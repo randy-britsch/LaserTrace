@@ -143,7 +143,7 @@ function buildMultiLayerSvg(layers: TraceLayer[], width: number, height: number)
   const reversed = [...layers].reverse();
   const layerGroups = reversed.map((layer, i) => {
     // Extract paths from the layer's SVG
-    const paths = layer.svg.match(/<path[^>]*\/?>\s*>/g) || [];
+    const paths = layer.svg.match(/<path[^>]*\/?\s*>/g) || [];
     const fillColor = layer.style.replace('fill:', '');
     const styledPaths = paths.map(p => {
       // Potrace puts fill on <g>, not <path> — add fill if missing

@@ -12,6 +12,9 @@ test.describe('G-code export', () => {
     // Convert first
     await page.getByRole('button', { name: 'Convert to SVG' }).click();
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
+
+    // G-code is inside the Advanced collapsible section
+    await page.getByText('Advanced').click();
   });
 
   test('G-code panel is collapsed by default', async ({ page }) => {

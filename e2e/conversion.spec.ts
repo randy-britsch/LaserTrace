@@ -44,6 +44,9 @@ test.describe('SVG conversion', () => {
     await page.getByRole('button', { name: 'Convert to SVG' }).click();
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
 
+    // Expand Advanced to access settings
+    await page.getByText('Advanced').click();
+
     // Change threshold
     const thresholdSlider = page.locator('input[type="range"]').first();
     await thresholdSlider.fill('200');
@@ -57,6 +60,9 @@ test.describe('SVG conversion', () => {
   });
 
   test('fill mode produces valid SVG', async ({ page }) => {
+    // Expand Advanced to access settings
+    await page.getByText('Advanced').click();
+
     // Switch to fill mode (4th select: thresholdMode, algorithm, engine, mode)
     const modeSelect = page.locator('select').nth(3);
     await modeSelect.selectOption('fill');

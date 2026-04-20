@@ -12,8 +12,8 @@ test.describe('Image upload', () => {
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
-    // Editor state: settings sidebar and preview should appear
-    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+    // Editor state: basic actions and preview should appear
+    await expect(page.getByText('Basic')).toBeVisible();
     await expect(page.getByText('Original Image')).toBeVisible();
     await expect(page.getByText('SVG Preview')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Convert to SVG' })).toBeVisible();
@@ -42,7 +42,7 @@ test.describe('Image upload', () => {
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
 
     await expect(page.getByText('Drop an image here or click to upload')).toBeVisible();
-    // The Settings heading (h2) should not be visible after reset
-    await expect(page.getByRole('heading', { name: 'Settings' })).not.toBeVisible();
+    // The Basic section heading should not be visible after reset
+    await expect(page.getByText('Basic')).not.toBeVisible();
   });
 });

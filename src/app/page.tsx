@@ -18,6 +18,7 @@ export default function Home() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const handleImageSelected = useCallback((dataUrl: string, file: File) => {
     setOriginalImage(dataUrl);
@@ -393,10 +394,13 @@ export default function Home() {
           </div>
         ) : (
           /* ── Editor State ──────────────────────────────────── */
-          <div className="space-y-4">
-            {/* ── Sticky Action Bar ─────────────────────────── */}
-            <div className="sticky top-0 z-10 bg-gray-50 dark:bg-gray-950 pb-2 pt-1">
-              <div className="flex items-center gap-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 shadow-sm">
+          <div className="space-y-6">
+            {/* ── Basic Section ──────────────────────────────── */}
+            <section>
+              <h2 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Basic</h2>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 shadow-sm">
                 <button
                   onClick={handleConvert}
                   disabled={isProcessing}
@@ -442,44 +446,27 @@ export default function Home() {
                   </span>
                 )}
               </div>
-            </div>
 
-            <div className="grid grid-cols-1 xl:grid-cols-[320px_1fr] gap-6">
-            {/* Settings Sidebar */}
-            <aside className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 p-4 h-fit xl:sticky xl:top-4 max-h-[calc(100vh-120px)] overflow-y-auto">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-200">Settings</h2>
-                <button
-                  onClick={() => setSettings(DEFAULT_SETTINGS)}
-                  className="text-xs text-blue-600 hover:text-blue-800"
-                >
-                  Reset defaults
-                </button>
-              </div>
-              <SettingsPanel settings={settings} onChange={setSettings} />
-            </aside>
-
-            {/* Main Content */}
-            <div className="space-y-4">
+              {/* Error */}
               {error && (
-                <div className="p-3 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg">
+                <div className="mt-4 p-3 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg">
                   <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
                 </div>
               )}
 
-              <PreviewPanel
-                originalImage={originalImage}
-                svgContent={svgContent}
-                isProcessing={isProcessing}
-                stats={stats}
-              />
-
-              {/* G-code Export */}
-              <GcodeExport svgContent={svgContent} />
+              {/* Preview */}
+              <div className="mt-4">
+                <PreviewPanel
+                  originalImage={originalImage}
+                  svgContent={svgContent}
+                  isProcessing={isProcessing}
+                  stats={stats}
+                />
+              </div>
 
               {/* Quick Tips */}
               {svgContent && stats && (
-                <div className="p-4 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-lg">
+                <div className="mt-4 p-4 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-lg">
                   <h3 className="text-sm font-medium text-amber-800 dark:text-amber-300 mb-2">
                     Optimization Tips
                   </h3>
@@ -500,8 +487,47 @@ export default function Home() {
                   </ul>
                 </div>
               )}
-            </div>
-          </div>
+            </section>
+
+            {/* ── Advanced Section (collapsible) ─────────────── */}
+            <section>
+              <button
+                onClick={() => setShowAdvanced(!showAdvanced)}
+                className="w-full flex items-center justify-between mb-3"
+              >
+                <h2 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Advanced</h2>
+                <svg
+                  className={`w-4 h-4 text-gray-400 transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  strokeWidth={2}
+                  stroke="currentColor"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+
+              {showAdvanced && (
+                <div className="space-y-4">
+                  {/* Settings */}
+                  <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200">Settings</h3>
+                      <button
+                        onClick={() => setSettings(DEFAULT_SETTINGS)}
+                        className="text-xs text-blue-600 hover:text-blue-800"
+                      >
+                        Reset defaults
+                      </button>
+                    </div>
+                    <SettingsPanel settings={settings} onChange={setSettings} />
+                  </div>
+
+                  {/* G-code Export */}
+                  <GcodeExport svgContent={svgContent} />
+                </div>
+              )}
+            </section>
           </div>
         )}
       </main>
