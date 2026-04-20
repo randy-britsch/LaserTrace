@@ -189,4 +189,55 @@ describe('optimizeSvg', () => {
       expect(result).toContain('<path d=');
     });
   });
+
+  describe('multi-layer SVG preservation', () => {
+    it('should preserve grayscale fills for brightness_multi traces', () => {
+      const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <g id="layer-0" opacity="1">
+    <path fill="#cccccc" d="M0 0 L100 100 Z"/>
+  </g>
+  <g id="layer-1" opacity="1">
+    <path fill="#666666" d="M10 10 L50 50 Z"/>
+  </g>
+</svg>`;
+      const settings = { ...baseSettings, traceType: 'brightness_multi' as const, mode: 'fill' as const };
+      const result = optimizeSvg(rawSvg, 100, 100, settings);
+
+      expect(result).toContain('fill="#cccccc"');
+      expect(result).toContain('fill="#666666"');
+      expect(result).toContain('id="layer-0"');
+      expect(result).toContain('id="layer-1"');
+      expect(result).not.toContain('fill="#000000"');
+    });
+
+    it('should preserve color-coded layers for deep_relief traces', () => {
+      const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
+  <g id="layer-0">
+    <path fill="#4169E1" d="M0 0 L200 200 Z"/>
+  </g>
+  <g id="layer-1">
+    <path fill="#DC143C" d="M20 20 L180 180 Z"/>
+  </g>
+</svg>`;
+      const settings = { ...baseSettings, traceType: 'deep_relief' as const, mode: 'fill' as const };
+      const result = optimizeSvg(rawSvg, 200, 200, settings);
+
+      expect(result).toContain('fill="#4169E1"');
+      expect(result).toContain('fill="#DC143C"');
+      expect(result).toContain('id="layer-0"');
+      expect(result).not.toContain('id="engraving-paths"');
+    });
+
+    it('should still apply proper dimensions to multi-layer SVGs', () => {
+      const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <g id="layer-0"><path fill="#aaaaaa" d="M0 0 L50 50 Z"/></g>
+</svg>`;
+      const settings = { ...baseSettings, traceType: 'brightness_multi' as const };
+      const result = optimizeSvg(rawSvg, 100, 100, settings);
+
+      expect(result).toContain('viewBox="0 0 100 100"');
+      expect(result).toMatch(/width="\d+\.\d+mm"/);
+      expect(result).toContain('data-dpi=');
+    });
+  });
 });
