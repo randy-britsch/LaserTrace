@@ -38,7 +38,7 @@ export function svgToGcode(svgContent: string, settings: GcodeSettings): string 
   let offsetY = 0;
 
   if (viewBoxMatch && widthMatch && heightMatch) {
-    const [, , , vbW, vbH] = viewBoxMatch[1].split(/\s+/).map(Number);
+    const [, , vbW, vbH] = viewBoxMatch[1].split(/\s+/).map(Number);
     const physW = parseFloat(widthMatch[1]);
     const physH = parseFloat(heightMatch[1]);
     scaleX = physW / vbW;
@@ -47,7 +47,7 @@ export function svgToGcode(svgContent: string, settings: GcodeSettings): string 
   }
 
   // Extract and convert paths
-  const pathRegex = /d="([^"]*)"/g;
+  const pathRegex = /\bd="([^"]*)"/g;
   let match;
   let pathIndex = 0;
 

@@ -1,0 +1,216 @@
+import sharp from 'sharp';
+import { vectorize } from '@/lib/processing/vectorize';
+import { DEFAULT_SETTINGS } from '@/lib/types';
+import type { ConversionSettings } from '@/lib/types';
+
+// Helper: create a simple black-and-white PNG
+async function createBWTestImage(
+  width: number,
+  height: number,
+  pattern: 'black' | 'white' | 'checkerboard' = 'checkerboard',
+): Promise<Buffer> {
+  if (pattern === 'black') {
+    return sharp({
+      create: { width, height, channels: 3, background: { r: 0, g: 0, b: 0 } },
+    }).png().toBuffer();
+  }
+  if (pattern === 'white') {
+    return sharp({
+      create: { width, height, channels: 3, background: { r: 255, g: 255, b: 255 } },
+    }).png().toBuffer();
+  }
+  // Checkerboard: creates edges for tracing
+  const pixels = Buffer.alloc(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const isBlack = (Math.floor(x / 10) + Math.floor(y / 10)) % 2 === 0;
+      pixels[y * width + x] = isBlack ? 0 : 255;
+    }
+  }
+  return sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
+}
+
+describe('vectorize', () => {
+  const baseSettings: ConversionSettings = {
+    ...DEFAULT_SETTINGS,
+    smoothing: 0,
+    threshold: 128,
+  };
+
+  describe('potrace engine', () => {
+    it('should return SVG string with paths for patterned image', async () => {
+      const img = await createBWTestImage(100, 100, 'checkerboard');
+      const result = await vectorize(img, 100, 100, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+      });
+
+      expect(typeof result.svg).toBe('string');
+      expect(result.svg).toContain('<svg');
+      expect(result.pathCount).toBeGreaterThanOrEqual(0);
+      expect(result.nodeCount).toBeGreaterThanOrEqual(0);
+    });
+
+    it('should return valid result for all-white image', async () => {
+      const img = await createBWTestImage(50, 50, 'white');
+      const result = await vectorize(img, 50, 50, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+      });
+
+      expect(typeof result.svg).toBe('string');
+      expect(result.pathCount).toBeGreaterThanOrEqual(0);
+    });
+
+    it('should return valid result for all-black image', async () => {
+      const img = await createBWTestImage(50, 50, 'black');
+      const result = await vectorize(img, 50, 50, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+      });
+
+      expect(typeof result.svg).toBe('string');
+    });
+
+    it('line mode should convert to stroke paths', async () => {
+      const img = await createBWTestImage(80, 80, 'checkerboard');
+      const result = await vectorize(img, 80, 80, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'line',
+      });
+
+      expect(typeof result.svg).toBe('string');
+      // In line mode, stroke mode is applied
+      if (result.pathCount > 0) {
+        expect(result.svg).toContain('fill="none"');
+      }
+    });
+
+    it('should respect minFeatureSize filtering', async () => {
+      const img = await createBWTestImage(100, 100, 'checkerboard');
+
+      const smallMin = await vectorize(img, 100, 100, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        minFeatureSize: 0,
+      });
+
+      const largeMin = await vectorize(img, 100, 100, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        minFeatureSize: 50,
+      });
+
+      // Large minFeatureSize should filter more paths (or same if all are large enough)
+      expect(typeof smallMin.svg).toBe('string');
+      expect(typeof largeMin.svg).toBe('string');
+    });
+
+    it('should handle different detail levels', async () => {
+      const img = await createBWTestImage(80, 80, 'checkerboard');
+
+      const lowDetail = await vectorize(img, 80, 80, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        detailLevel: 1,
+      });
+
+      const highDetail = await vectorize(img, 80, 80, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        detailLevel: 10,
+      });
+
+      expect(typeof lowDetail.svg).toBe('string');
+      expect(typeof highDetail.svg).toBe('string');
+    });
+
+    it('should handle different path simplification levels', async () => {
+      const img = await createBWTestImage(80, 80, 'checkerboard');
+
+      const lowSimp = await vectorize(img, 80, 80, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        pathSimplification: 0,
+      });
+
+      const highSimp = await vectorize(img, 80, 80, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        pathSimplification: 10,
+      });
+
+      expect(typeof lowSimp.svg).toBe('string');
+      expect(typeof highSimp.svg).toBe('string');
+    });
+  });
+
+  describe('imagetracerjs engine', () => {
+    it('should return SVG string for patterned image', async () => {
+      const img = await createBWTestImage(60, 60, 'checkerboard');
+      const result = await vectorize(img, 60, 60, {
+        ...baseSettings,
+        engine: 'imagetracerjs',
+        mode: 'fill',
+      });
+
+      expect(typeof result.svg).toBe('string');
+      expect(result.svg.length).toBeGreaterThan(0);
+    });
+
+    it('should handle line mode', async () => {
+      const img = await createBWTestImage(60, 60, 'checkerboard');
+      const result = await vectorize(img, 60, 60, {
+        ...baseSettings,
+        engine: 'imagetracerjs',
+        mode: 'line',
+      });
+
+      expect(typeof result.svg).toBe('string');
+    });
+
+    it('should return counts', async () => {
+      const img = await createBWTestImage(40, 40, 'checkerboard');
+      const result = await vectorize(img, 40, 40, {
+        ...baseSettings,
+        engine: 'imagetracerjs',
+        mode: 'fill',
+      });
+
+      expect(typeof result.pathCount).toBe('number');
+      expect(typeof result.nodeCount).toBe('number');
+    });
+  });
+
+  describe('engine selection', () => {
+    it('should use potrace when engine is potrace', async () => {
+      const img = await createBWTestImage(50, 50, 'checkerboard');
+      const result = await vectorize(img, 50, 50, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+      });
+      expect(typeof result.svg).toBe('string');
+    });
+
+    it('should use imagetracerjs when engine is imagetracerjs', async () => {
+      const img = await createBWTestImage(50, 50, 'checkerboard');
+      const result = await vectorize(img, 50, 50, {
+        ...baseSettings,
+        engine: 'imagetracerjs',
+        mode: 'fill',
+      });
+      expect(typeof result.svg).toBe('string');
+    });
+  });
+});

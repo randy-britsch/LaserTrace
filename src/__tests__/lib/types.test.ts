@@ -1,0 +1,110 @@
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_GCODE_SETTINGS,
+} from '@/lib/types';
+import type {
+  ConversionSettings,
+  GcodeSettings,
+  PreprocessResult,
+  VectorizationResult,
+  ConversionResult,
+} from '@/lib/types';
+
+describe('types', () => {
+  describe('DEFAULT_SETTINGS', () => {
+    it('should have all required ConversionSettings fields', () => {
+      const s: ConversionSettings = DEFAULT_SETTINGS;
+      expect(s.threshold).toBe(128);
+      expect(s.thresholdMode).toBe('binary');
+      expect(s.edgeDetection).toBe(false);
+      expect(s.smoothing).toBe(1);
+      expect(s.invert).toBe(false);
+      expect(s.mode).toBe('line');
+      expect(s.detailLevel).toBe(5);
+      expect(s.pathSimplification).toBe(5);
+      expect(s.minFeatureSize).toBe(4);
+      expect(s.outputWidth).toBe(100);
+      expect(s.outputHeight).toBe(100);
+      expect(s.dpi).toBe(96);
+      expect(s.engine).toBe('potrace');
+    });
+
+    it('threshold should be in valid range', () => {
+      expect(DEFAULT_SETTINGS.threshold).toBeGreaterThanOrEqual(0);
+      expect(DEFAULT_SETTINGS.threshold).toBeLessThanOrEqual(255);
+    });
+
+    it('smoothing should be in valid range', () => {
+      expect(DEFAULT_SETTINGS.smoothing).toBeGreaterThanOrEqual(0);
+      expect(DEFAULT_SETTINGS.smoothing).toBeLessThanOrEqual(10);
+    });
+
+    it('detailLevel should be in valid range', () => {
+      expect(DEFAULT_SETTINGS.detailLevel).toBeGreaterThanOrEqual(0);
+      expect(DEFAULT_SETTINGS.detailLevel).toBeLessThanOrEqual(10);
+    });
+  });
+
+  describe('DEFAULT_GCODE_SETTINGS', () => {
+    it('should have all required GcodeSettings fields', () => {
+      const g: GcodeSettings = DEFAULT_GCODE_SETTINGS;
+      expect(g.feedRate).toBe(1000);
+      expect(g.travelFeedRate).toBe(3000);
+      expect(g.laserPowerMax).toBe(1000);
+      expect(g.laserPowerMin).toBe(0);
+      expect(g.headerCommands).toBeInstanceOf(Array);
+      expect(g.footerCommands).toBeInstanceOf(Array);
+      expect(g.headerCommands.length).toBeGreaterThan(0);
+      expect(g.footerCommands.length).toBeGreaterThan(0);
+    });
+
+    it('headerCommands should include G21 (mm units)', () => {
+      expect(DEFAULT_GCODE_SETTINGS.headerCommands.some(c => c.includes('G21'))).toBe(true);
+    });
+
+    it('headerCommands should include G90 (absolute positioning)', () => {
+      expect(DEFAULT_GCODE_SETTINGS.headerCommands.some(c => c.includes('G90'))).toBe(true);
+    });
+
+    it('footerCommands should turn laser off', () => {
+      expect(DEFAULT_GCODE_SETTINGS.footerCommands.some(c => c.includes('M5'))).toBe(true);
+    });
+  });
+
+  describe('type interface compatibility', () => {
+    it('PreprocessResult type is structurally correct', () => {
+      const result: PreprocessResult = {
+        buffer: Buffer.from([]),
+        width: 100,
+        height: 100,
+      };
+      expect(result.buffer).toBeInstanceOf(Buffer);
+      expect(typeof result.width).toBe('number');
+      expect(typeof result.height).toBe('number');
+    });
+
+    it('VectorizationResult type is structurally correct', () => {
+      const result: VectorizationResult = {
+        svg: '<svg></svg>',
+        pathCount: 5,
+        nodeCount: 20,
+      };
+      expect(typeof result.svg).toBe('string');
+      expect(typeof result.pathCount).toBe('number');
+      expect(typeof result.nodeCount).toBe('number');
+    });
+
+    it('ConversionResult type extends VectorizationResult fields', () => {
+      const result: ConversionResult = {
+        svg: '<svg></svg>',
+        pathCount: 5,
+        nodeCount: 20,
+        width: 200,
+        height: 150,
+        processingTimeMs: 42,
+      };
+      expect(result.processingTimeMs).toBe(42);
+      expect(result.width).toBe(200);
+    });
+  });
+});
