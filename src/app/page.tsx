@@ -134,6 +134,47 @@ export default function Home() {
     }
   };
 
+  const handleEngraveWithShading = async () => {
+    if (!originalImage) return;
+
+    // Configure for multi-scan photo engraving that preserves shading
+    const shaded: ConversionSettings = {
+      ...settings,
+      traceType: 'brightness_multi',
+      multiScanColors: 12,
+      multiScanStack: true,
+      multiScanRemoveBackground: false,
+      mode: 'fill',
+      centerLine: false,
+      thresholdMode: 'adaptive',
+      smoothing: 1,
+      detailLevel: 6,
+      pathSimplification: 4,
+      minFeatureSize: 2,
+      despeckle: 1,
+    };
+
+    setSettings(shaded);
+
+    setIsProcessing(true);
+    setError(null);
+    try {
+      const response = await fetch('/api/convert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageData: originalImage, settings: shaded }),
+      });
+      const data = await response.json();
+      if (!data.success) throw new Error(data.error || 'Conversion failed');
+      setSvgContent(data.result.svg);
+      setStats(data.result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'An unknown error occurred');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
       {/* Header */}
@@ -385,6 +426,15 @@ export default function Home() {
                     Optimize for Laser
                   </button>
                 )}
+
+                <button
+                  onClick={handleEngraveWithShading}
+                  disabled={isProcessing}
+                  className="px-5 py-2 text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:text-purple-400 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 border border-purple-300 dark:border-purple-700 rounded-lg transition-colors"
+                  aria-label="Engrave with shading preserved"
+                >
+                  Engrave with Shading
+                </button>
 
                 {stats && (
                   <span className="ml-auto text-xs text-gray-500 dark:text-gray-400 hidden sm:inline">
