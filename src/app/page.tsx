@@ -176,6 +176,43 @@ export default function Home() {
     }
   };
 
+  const handleDeepRelief = async () => {
+    if (!originalImage) return;
+
+    // Configure for 4-layer deep relief engraving (Atomm pattern)
+    const relief: ConversionSettings = {
+      ...settings,
+      traceType: 'deep_relief',
+      mode: 'fill',
+      centerLine: false,
+      smoothing: 1,
+      detailLevel: 5,
+      pathSimplification: 5,
+      minFeatureSize: 4,
+      despeckle: 2,
+    };
+
+    setSettings(relief);
+
+    setIsProcessing(true);
+    setError(null);
+    try {
+      const response = await fetch('/api/convert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageData: originalImage, settings: relief }),
+      });
+      const data = await response.json();
+      if (!data.success) throw new Error(data.error || 'Conversion failed');
+      setSvgContent(data.result.svg);
+      setStats(data.result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'An unknown error occurred');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
       {/* Header */}
@@ -440,6 +477,15 @@ export default function Home() {
                   Engrave with Shading
                 </button>
 
+                <button
+                  onClick={handleDeepRelief}
+                  disabled={isProcessing}
+                  className="px-5 py-2 text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg transition-colors"
+                  aria-label="Deep relief 3D engraving with 4 layers"
+                >
+                  Deep Relief
+                </button>
+
                 {stats && (
                   <span className="ml-auto text-xs text-gray-500 dark:text-gray-400 hidden sm:inline">
                     {stats.pathCount} paths &bull; {stats.nodeCount.toLocaleString()} nodes &bull; {stats.processingTimeMs}ms
@@ -463,6 +509,35 @@ export default function Home() {
                   stats={stats}
                 />
               </div>
+
+              {/* Deep Relief Layer Legend */}
+              {svgContent && settings.traceType === 'deep_relief' && (
+                <div className="mt-4 p-4 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
+                  <h3 className="text-sm font-medium text-gray-800 dark:text-gray-200 mb-3">
+                    Deep Relief Layers — Engrave in order 1 → 4
+                  </h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                    Each layer targets a different brightness band. Darkest areas accumulate the most passes, creating 3D depth. Adjust power/speed in your laser software to match your material.
+                  </p>
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    {[
+                      { label: '1 — Light Pass', color: '#3b82f6', range: '16–245', power: 25, speed: 550 },
+                      { label: '2 — Mid Tones', color: '#ef4444', range: '16–130', power: 25, speed: 450 },
+                      { label: '3 — Dark Areas', color: '#22c55e', range: '0–65', power: 30, speed: 450 },
+                      { label: '4 — Deepest Cut', color: '#a855f7', range: '0–25', power: 50, speed: 175 },
+                    ].map((l) => (
+                      <div key={l.label} className="flex items-start gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded-md">
+                        <span className="w-3 h-3 rounded-sm mt-0.5 shrink-0" style={{ backgroundColor: l.color }} />
+                        <div className="text-xs">
+                          <p className="font-medium text-gray-700 dark:text-gray-300">{l.label}</p>
+                          <p className="text-gray-500 dark:text-gray-400">Gray {l.range}</p>
+                          <p className="text-gray-500 dark:text-gray-400">Power {l.power} · Speed {l.speed}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Quick Tips */}
               {svgContent && stats && (

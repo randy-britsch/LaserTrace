@@ -3,6 +3,7 @@
 export type TraceType =
   | 'brightness'          // Single brightness threshold (default)
   | 'brightness_multi'    // Multi-pass brightness scanning (grayscale engraving)
+  | 'deep_relief'         // 4-layer deep relief for 3D engraving (Atomm pattern)
   | 'canny'               // Canny edge detection with hysteresis
   | 'quant_color'         // Color quantization tracing
   | 'quant_mono';         // Monochrome quantization (banding)
@@ -85,7 +86,32 @@ export interface TraceLayer {
   svg: string;        // SVG path data for this layer
   pathCount: number;
   nodeCount: number;
+  label?: string;     // Human-readable layer name (e.g. "Layer 1 — Light Pass")
+  laserHint?: {       // Suggested laser settings for this layer
+    power: number;    // Laser power (percent or S-value)
+    speed: number;    // Feed rate (mm/min)
+    pass: number;     // Number of passes
+  };
 }
+
+// ─── Deep Relief Layer Definitions (Atomm pattern) ──────────────────────────
+
+export interface DeepReliefLayerDef {
+  label: string;
+  color: string;       // Layer identification color
+  grayLow: number;     // Grayscale range low (0-255)
+  grayHigh: number;    // Grayscale range high (0-255)
+  power: number;       // Suggested laser power
+  speed: number;       // Suggested laser speed (mm/min)
+  pass: number;        // Suggested number of passes
+}
+
+export const DEEP_RELIEF_LAYERS: DeepReliefLayerDef[] = [
+  { label: 'Light Pass',    color: '#3b82f6', grayLow: 16, grayHigh: 245, power: 25, speed: 550, pass: 1 },
+  { label: 'Mid Tones',     color: '#ef4444', grayLow: 16, grayHigh: 130, power: 25, speed: 450, pass: 1 },
+  { label: 'Dark Areas',    color: '#22c55e', grayLow: 0,  grayHigh: 65,  power: 30, speed: 450, pass: 1 },
+  { label: 'Deepest Cut',   color: '#a855f7', grayLow: 0,  grayHigh: 25,  power: 50, speed: 175, pass: 1 },
+];
 
 export interface VectorizationResult {
   svg: string;

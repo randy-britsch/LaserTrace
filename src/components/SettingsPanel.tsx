@@ -96,6 +96,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           options={[
             { value: 'brightness', label: 'Brightness (Single Pass)' },
             { value: 'brightness_multi', label: 'Brightness Multi-Scan (Grayscale)' },
+            { value: 'deep_relief', label: 'Deep Relief (4-Layer 3D)' },
             { value: 'canny', label: 'Canny Edge Detection' },
           ]}
           onChange={(v) => update('traceType', v as ConversionSettings['traceType'])}

@@ -18,6 +18,7 @@
  */
 
 import type { ConversionSettings, VectorizationResult, TraceLayer } from '../types';
+import { DEEP_RELIEF_LAYERS } from '../types';
 import { filterBrightness, applyGaussian5x5 } from './preprocess';
 
 /**
@@ -33,6 +34,11 @@ export async function vectorize(
   // Multi-scan brightness tracing (Inkscape pattern)
   if (settings.traceType === 'brightness_multi') {
     return vectorizeMultiScan(imageBuffer, width, height, settings);
+  }
+
+  // Deep relief 4-layer tracing (Atomm pattern)
+  if (settings.traceType === 'deep_relief') {
+    return vectorizeDeepRelief(imageBuffer, width, height, settings);
   }
 
   if (settings.engine === 'imagetracerjs') {
@@ -156,6 +162,118 @@ function buildMultiLayerSvg(layers: TraceLayer[], width: number, height: number)
   });
 
   return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="${width}" height="${height}"
+     viewBox="0 0 ${width} ${height}">
+${layerGroups.join('\n')}
+</svg>`;
+}
+
+// ─── Deep Relief 4-Layer Tracing (Atomm Pattern) ────────────────────────────
+
+/**
+ * Create 4 distinct layers based on grayscale brightness bands.
+ * Each layer targets a different brightness range and gets color-coded
+ * with suggested laser power/speed for progressive depth engraving.
+ *
+ * Based on the Atomm deep relief technique:
+ * - Layer 1 (Blue): grayLow 16 → grayHigh 245 — lightest pass, widest area
+ * - Layer 2 (Red):  grayLow 16 → grayHigh 130 — mid tones
+ * - Layer 3 (Green): grayLow 0  → grayHigh 65  — dark areas
+ * - Layer 4 (Purple): grayLow 0  → grayHigh 25  — darkest, deepest cut
+ *
+ * Darkest areas accumulate the most passes, creating 3D depth.
+ */
+async function vectorizeDeepRelief(
+  imageBuffer: Buffer,
+  width: number,
+  height: number,
+  settings: ConversionSettings,
+): Promise<VectorizationResult> {
+  const sharp = (await import('sharp')).default;
+
+  // Get raw grayscale pixels
+  const { data: rawData } = await sharp(imageBuffer)
+    .grayscale()
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  // Apply Gaussian pre-smoothing
+  const smoothedPixels = applyGaussian5x5(new Uint8Array(rawData), width, height);
+
+  const layers: TraceLayer[] = [];
+
+  for (const layerDef of DEEP_RELIEF_LAYERS) {
+    // Filter pixels: keep pixels within the grayscale band as black
+    const filteredPixels = new Uint8Array(width * height);
+    for (let i = 0; i < smoothedPixels.length; i++) {
+      const val = smoothedPixels[i];
+      const isInBand = val >= layerDef.grayLow && val <= layerDef.grayHigh;
+      filteredPixels[i] = isInBand ? 0 : 255; // black if in band, white if not
+    }
+
+    // Rebuild PNG from filtered pixels
+    const filteredBuffer = await sharp(Buffer.from(filteredPixels), {
+      raw: { width, height, channels: 1 },
+    }).png().toBuffer();
+
+    // Trace this layer
+    const layerResult = await vectorizeWithPotrace(filteredBuffer, width, height, {
+      ...settings,
+      traceType: 'brightness',
+      mode: 'fill',
+    });
+
+    if (layerResult.pathCount > 0) {
+      layers.push({
+        style: `fill:${layerDef.color}`,
+        svg: layerResult.svg,
+        pathCount: layerResult.pathCount,
+        nodeCount: layerResult.nodeCount,
+        label: `Layer ${layers.length + 1} — ${layerDef.label}`,
+        laserHint: {
+          power: layerDef.power,
+          speed: layerDef.speed,
+          pass: layerDef.pass,
+        },
+      });
+    }
+  }
+
+  const totalPathCount = layers.reduce((s, l) => s + l.pathCount, 0);
+  const totalNodeCount = layers.reduce((s, l) => s + l.nodeCount, 0);
+
+  const combinedSvg = buildDeepReliefSvg(layers, width, height);
+
+  return {
+    svg: combinedSvg,
+    pathCount: totalPathCount,
+    nodeCount: totalNodeCount,
+    layers,
+  };
+}
+
+function buildDeepReliefSvg(layers: TraceLayer[], width: number, height: number): string {
+  const layerGroups = layers.map((layer, i) => {
+    const paths = layer.svg.match(/<path[^>]*\/?\s*>/g) || [];
+    const fillColor = layer.style.replace('fill:', '');
+    const styledPaths = paths.map(p => {
+      if (p.includes('fill=')) {
+        return p.replace(/fill="[^"]*"/, `fill="${fillColor}"`);
+      }
+      return p.replace('<path', `<path fill="${fillColor}"`);
+    });
+    const hint = layer.laserHint;
+    const comment = hint
+      ? `    <!-- ${layer.label} | Power: ${hint.power} | Speed: ${hint.speed} | Pass: ${hint.pass} -->`
+      : '';
+    return `${comment}\n  <g id="layer-${i}" data-label="${layer.label || ''}" opacity="1">\n${styledPaths.join('\n')}\n  </g>`;
+  });
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!-- Deep Relief Engraving — 4-layer progressive depth -->
+<!-- Engrave layers in order: 1 (lightest) → 4 (deepest) -->
 <svg xmlns="http://www.w3.org/2000/svg"
      width="${width}" height="${height}"
      viewBox="0 0 ${width} ${height}">
