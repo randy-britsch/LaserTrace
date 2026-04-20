@@ -1,0 +1,299 @@
+'use client';
+
+import type { ConversionSettings } from '@/lib/types';
+
+interface SettingsPanelProps {
+  settings: ConversionSettings;
+  onChange: (settings: ConversionSettings) => void;
+}
+
+export default function SettingsPanel({ settings, onChange }: SettingsPanelProps) {
+  const update = <K extends keyof ConversionSettings>(
+    key: K,
+    value: ConversionSettings[K],
+  ) => {
+    onChange({ ...settings, [key]: value });
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* ── Image Preprocessing ─────────────────────────────── */}
+      <Section title="Image Preprocessing">
+        <SliderControl
+          label="Threshold"
+          value={settings.threshold}
+          min={0}
+          max={255}
+          step={1}
+          onChange={(v) => update('threshold', v)}
+          tooltip="Controls the black/white cutoff point. Lower = more black areas."
+        />
+
+        <SelectControl
+          label="Threshold Mode"
+          value={settings.thresholdMode}
+          options={[
+            { value: 'binary', label: 'Binary (Global)' },
+            { value: 'adaptive', label: 'Adaptive (Local)' },
+          ]}
+          onChange={(v) => update('thresholdMode', v as 'binary' | 'adaptive')}
+          tooltip="Binary uses a single cutoff. Adaptive adjusts locally for uneven lighting."
+        />
+
+        <SliderControl
+          label="Smoothing"
+          value={settings.smoothing}
+          min={0}
+          max={10}
+          step={0.5}
+          onChange={(v) => update('smoothing', v)}
+          tooltip="Gaussian blur to reduce noise. Higher = smoother but less detail."
+        />
+
+        <ToggleControl
+          label="Edge Detection"
+          checked={settings.edgeDetection}
+          onChange={(v) => update('edgeDetection', v)}
+          tooltip="Apply Sobel edge detection to extract outlines only."
+        />
+
+        <ToggleControl
+          label="Invert Colors"
+          checked={settings.invert}
+          onChange={(v) => update('invert', v)}
+          tooltip="Swap black and white before tracing."
+        />
+      </Section>
+
+      {/* ── Vectorization ───────────────────────────────────── */}
+      <Section title="Vectorization">
+        <SelectControl
+          label="Engine"
+          value={settings.engine}
+          options={[
+            { value: 'potrace', label: 'Potrace (Recommended)' },
+            { value: 'imagetracerjs', label: 'ImageTracerJS' },
+          ]}
+          onChange={(v) => update('engine', v as 'potrace' | 'imagetracerjs')}
+          tooltip="Potrace produces cleaner curves. ImageTracerJS is a fallback."
+        />
+
+        <SelectControl
+          label="Output Mode"
+          value={settings.mode}
+          options={[
+            { value: 'line', label: 'Line / Stroke (Cut)' },
+            { value: 'fill', label: 'Fill (Engrave)' },
+          ]}
+          onChange={(v) => update('mode', v as 'line' | 'fill')}
+          tooltip="Line mode: outlines only (for cutting). Fill mode: solid areas (for engraving)."
+        />
+
+        <SliderControl
+          label="Detail Level"
+          value={settings.detailLevel}
+          min={0}
+          max={10}
+          step={1}
+          onChange={(v) => update('detailLevel', v)}
+          tooltip="Higher = more fine detail preserved. Lower = cleaner, simpler paths."
+        />
+
+        <SliderControl
+          label="Path Simplification"
+          value={settings.pathSimplification}
+          min={0}
+          max={10}
+          step={1}
+          onChange={(v) => update('pathSimplification', v)}
+          tooltip="Higher = smoother curves with fewer nodes. Lower = more precise but complex."
+        />
+
+        <SliderControl
+          label="Min Feature Size"
+          value={settings.minFeatureSize}
+          min={0}
+          max={50}
+          step={1}
+          onChange={(v) => update('minFeatureSize', v)}
+          tooltip="Remove features smaller than this (pixels). Prevents tiny unusable details."
+        />
+      </Section>
+
+      {/* ── Output Dimensions ───────────────────────────────── */}
+      <Section title="Output Dimensions">
+        <NumberControl
+          label="Width (mm)"
+          value={settings.outputWidth}
+          min={1}
+          max={2000}
+          onChange={(v) => update('outputWidth', v)}
+        />
+        <NumberControl
+          label="Height (mm)"
+          value={settings.outputHeight}
+          min={1}
+          max={2000}
+          onChange={(v) => update('outputHeight', v)}
+        />
+        <NumberControl
+          label="DPI"
+          value={settings.dpi}
+          min={72}
+          max={600}
+          onChange={(v) => update('dpi', v)}
+        />
+      </Section>
+    </div>
+  );
+}
+
+// ─── Sub-Components ───────────────────────────────────────────────────────────
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-3 uppercase tracking-wide">
+        {title}
+      </h3>
+      <div className="space-y-3">{children}</div>
+    </div>
+  );
+}
+
+function SliderControl({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+  tooltip,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (v: number) => void;
+  tooltip?: string;
+}) {
+  return (
+    <div title={tooltip}>
+      <div className="flex justify-between items-center mb-1">
+        <label className="text-xs font-medium text-gray-600 dark:text-gray-400">{label}</label>
+        <span className="text-xs font-mono text-gray-500">{value}</span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="w-full h-1.5 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
+      />
+    </div>
+  );
+}
+
+function SelectControl<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  tooltip,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+  tooltip?: string;
+}) {
+  return (
+    <div title={tooltip}>
+      <label className="text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1">
+        {label}
+      </label>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value as T)}
+        className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+      >
+        {options.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function ToggleControl({
+  label,
+  checked,
+  onChange,
+  tooltip,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  tooltip?: string;
+}) {
+  return (
+    <div className="flex items-center justify-between" title={tooltip}>
+      <label className="text-xs font-medium text-gray-600 dark:text-gray-400">{label}</label>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`
+          relative inline-flex h-5 w-9 items-center rounded-full transition-colors
+          ${checked ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'}
+        `}
+      >
+        <span
+          className={`
+            inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform
+            ${checked ? 'translate-x-4.5' : 'translate-x-0.5'}
+          `}
+        />
+      </button>
+    </div>
+  );
+}
+
+function NumberControl({
+  label,
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <div>
+      <label className="text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1">
+        {label}
+      </label>
+      <input
+        type="number"
+        value={value}
+        min={min}
+        max={max}
+        onChange={(e) => {
+          const n = parseFloat(e.target.value);
+          if (!isNaN(n)) onChange(Math.max(min, Math.min(max, n)));
+        }}
+        className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+      />
+    </div>
+  );
+}
