@@ -52,14 +52,18 @@ export async function preprocessImage(
   }
 
   // Step 4: Thresholding
-  if (settings.thresholdMode === 'adaptive') {
-    applyAdaptiveThreshold(pixels, width, height, settings.threshold);
-  } else {
-    applyBinaryThreshold(pixels, settings.threshold);
+  // Skip for multi-scan and deep relief — those modes handle brightness
+  // separation in the vectorizer and need the full grayscale range intact.
+  if (settings.traceType !== 'brightness_multi' && settings.traceType !== 'deep_relief') {
+    if (settings.thresholdMode === 'adaptive') {
+      applyAdaptiveThreshold(pixels, width, height, settings.threshold);
+    } else {
+      applyBinaryThreshold(pixels, settings.threshold);
+    }
   }
 
-  // Step 5: Invert if requested
-  if (settings.invert) {
+  // Step 5: Invert if requested (skip for multi-layer modes that need intact grayscale)
+  if (settings.invert && settings.traceType !== 'brightness_multi' && settings.traceType !== 'deep_relief') {
     for (let i = 0; i < pixels.length; i++) {
       pixels[i] = pixels[i] === 0 ? 255 : 0;
     }
