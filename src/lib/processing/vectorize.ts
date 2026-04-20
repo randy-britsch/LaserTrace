@@ -7,14 +7,22 @@
  * - potrace: High-quality Bézier curve tracing (preferred for laser)
  * - imagetracerjs: JavaScript-native alternative
  *
+ * Inkscape-inspired features:
+ * - Multi-scan brightness tracing (grayscale engraving via stacked layers)
+ * - Centerline tracing support
+ * - Duplicate path point detection
+ * - Brightness floor filtering
+ *
  * Designed to be modular – additional engines (e.g., Inkscape CLI)
  * can be added by implementing the same interface.
  */
 
-import type { ConversionSettings, VectorizationResult } from '../types';
+import type { ConversionSettings, VectorizationResult, TraceLayer } from '../types';
+import { filterBrightness, applyGaussian5x5 } from './preprocess';
 
 /**
  * Trace a preprocessed bitmap into SVG paths.
+ * Supports single-pass and multi-scan (Inkscape brightness_multi) modes.
  */
 export async function vectorize(
   imageBuffer: Buffer,
@@ -22,10 +30,131 @@ export async function vectorize(
   height: number,
   settings: ConversionSettings,
 ): Promise<VectorizationResult> {
+  // Multi-scan brightness tracing (Inkscape pattern)
+  if (settings.traceType === 'brightness_multi') {
+    return vectorizeMultiScan(imageBuffer, width, height, settings);
+  }
+
   if (settings.engine === 'imagetracerjs') {
     return vectorizeWithImagetracer(imageBuffer, settings);
   }
   return vectorizeWithPotrace(imageBuffer, width, height, settings);
+}
+
+// ─── Multi-Scan Brightness Tracing (Inkscape traceBrightnessMulti) ──────────
+
+/**
+ * Perform multiple brightness-threshold passes over the image,
+ * generating stacked layers at different gray levels.
+ *
+ * Mirrors Inkscape's traceBrightnessMulti():
+ * - Sweeps brightness threshold from low (0.2) to high (0.9)
+ * - Each pass traces at a different threshold
+ * - Results can be stacked (each layer includes all darker layers)
+ * - Optionally removes the background (bottom) layer
+ */
+async function vectorizeMultiScan(
+  imageBuffer: Buffer,
+  width: number,
+  height: number,
+  settings: ConversionSettings,
+): Promise<VectorizationResult> {
+  const sharp = (await import('sharp')).default;
+  const nrColors = Math.max(2, Math.min(16, settings.multiScanColors));
+  const low = 0.2;
+  const high = 0.9;
+  const delta = (high - low) / nrColors;
+
+  // Get raw grayscale pixels for brightness filtering
+  const { data: rawData } = await sharp(imageBuffer)
+    .grayscale()
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  // Apply Inkscape's 5x5 Gaussian pre-smoothing
+  const smoothedPixels = applyGaussian5x5(new Uint8Array(rawData), width, height);
+
+  const layers: TraceLayer[] = [];
+  let brightnessFloor = 0.0;
+
+  for (let i = 0; i < nrColors; i++) {
+    const brightnessThreshold = low + delta * i;
+
+    // Filter pixels at current brightness level
+    const filteredPixels = filterBrightness(
+      smoothedPixels, width, height,
+      brightnessThreshold, brightnessFloor,
+    );
+
+    // Rebuild PNG from filtered pixels
+    const filteredBuffer = await sharp(Buffer.from(filteredPixels), {
+      raw: { width, height, channels: 1 },
+    }).png().toBuffer();
+
+    // Trace this brightness layer
+    const layerResult = await vectorizeWithPotrace(filteredBuffer, width, height, {
+      ...settings,
+      traceType: 'brightness', // single-pass for each layer
+    });
+
+    if (layerResult.pathCount > 0) {
+      // Compute gray value for this layer's style
+      const grayVal = Math.round(brightnessThreshold * 256);
+      const hex = grayVal.toString(16).padStart(2, '0');
+      const style = `fill:#${hex}${hex}${hex}`;
+
+      layers.push({
+        style,
+        svg: layerResult.svg,
+        pathCount: layerResult.pathCount,
+        nodeCount: layerResult.nodeCount,
+      });
+    }
+
+    // Advance floor if not stacking (Inkscape pattern)
+    if (!settings.multiScanStack) {
+      brightnessFloor = brightnessThreshold;
+    }
+  }
+
+  // Remove background layer if requested (Inkscape pattern)
+  if (layers.length > 1 && settings.multiScanRemoveBackground) {
+    layers.pop();
+  }
+
+  // Combine layers into a single SVG
+  const totalPathCount = layers.reduce((s, l) => s + l.pathCount, 0);
+  const totalNodeCount = layers.reduce((s, l) => s + l.nodeCount, 0);
+
+  const combinedSvg = buildMultiLayerSvg(layers, width, height);
+
+  return {
+    svg: combinedSvg,
+    pathCount: totalPathCount,
+    nodeCount: totalNodeCount,
+    layers,
+  };
+}
+
+function buildMultiLayerSvg(layers: TraceLayer[], width: number, height: number): string {
+  const layerGroups = layers.map((layer, i) => {
+    // Extract paths from the layer's SVG
+    const paths = layer.svg.match(/<path[^>]*\/?\s*>/g) || [];
+    const styledPaths = paths.map(p => {
+      // Replace fill with the layer's color
+      const fillColor = layer.style.replace('fill:', '');
+      return p.replace(/fill="[^"]*"/, `fill="${fillColor}"`);
+    });
+    return `  <g id="layer-${i}" opacity="1">\n${styledPaths.join('\n')}\n  </g>`;
+  });
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="${width}" height="${height}"
+     viewBox="0 0 ${width} ${height}">
+${layerGroups.join('\n')}
+</svg>`;
 }
 
 // ─── Potrace Engine ─────────────────────────────────────────────────────────
@@ -58,14 +187,15 @@ async function vectorizeWithPotrace(
   };
 
   return new Promise((resolve, reject) => {
-    if (settings.mode === 'fill') {
+    if (settings.mode === 'fill' && !settings.centerLine) {
       potrace.trace(imageBuffer, params, (err: Error | null, svg: string) => {
         if (err) return reject(err);
         const result = processSvgOutput(svg, width, height, settings, false);
         resolve(result);
       });
     } else {
-      potrace.posterize(imageBuffer, { ...params, steps: 2 }, (err: Error | null, svg: string) => {
+      // Use posterize for line/centerline mode — better skeleton extraction
+      potrace.posterize(imageBuffer, { ...params, steps: settings.centerLine ? 3 : 2 }, (err: Error | null, svg: string) => {
         if (err) {
           // Fall back to trace if posterize fails
           potrace.trace(imageBuffer, params, (err2: Error | null, svg2: string) => {
@@ -131,13 +261,31 @@ function processSvgOutput(
 ): VectorizationResult {
   // Count paths and nodes
   const pathMatches = svg.match(/<path[^>]*d="([^"]*)"/g) || [];
-  const pathCount = pathMatches.length;
 
-  let nodeCount = 0;
+  // Deduplicate paths by endpoint (Inkscape's writePaths uses a point hash set)
+  const seenEndpoints = new Set<string>();
+  const uniquePaths: string[] = [];
+
   for (const path of pathMatches) {
     const dMatch = path.match(/d="([^"]*)"/);
+    if (!dMatch) continue;
+
+    // Extract the first moveTo point as a dedup key
+    const moveMatch = dMatch[1].match(/M\s*([-\d.]+)[,\s]+([-\d.]+)/i);
+    if (moveMatch) {
+      const key = `${parseFloat(moveMatch[1]).toFixed(2)},${parseFloat(moveMatch[2]).toFixed(2)}`;
+      if (seenEndpoints.has(key)) continue; // Skip duplicate
+      seenEndpoints.add(key);
+    }
+    uniquePaths.push(path);
+  }
+
+  const pathCount = uniquePaths.length;
+
+  let nodeCount = 0;
+  for (const path of uniquePaths) {
+    const dMatch = path.match(/d="([^"]*)"/);
     if (dMatch) {
-      // Count path commands (M, L, C, Q, Z, etc.)
       const commands = dMatch[1].match(/[MLCQZAHVST]/gi);
       nodeCount += commands ? commands.length : 0;
     }

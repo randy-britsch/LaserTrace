@@ -40,6 +40,11 @@ export async function POST(request: NextRequest) {
     // Validate settings ranges
     const validatedSettings = validateSettings(settings);
 
+    // If traceType is 'canny', force edge detection on
+    if (validatedSettings.traceType === 'canny') {
+      validatedSettings.edgeDetection = true;
+    }
+
     // Decode base64 image
     const base64Data = imageData.replace(/^data:image\/\w+;base64,/, '');
     const imageBuffer = Buffer.from(base64Data, 'base64');
@@ -87,13 +92,26 @@ export async function POST(request: NextRequest) {
 }
 
 function validateSettings(settings: ConversionSettings): ConversionSettings {
+  const validTraceTypes = ['brightness', 'brightness_multi', 'canny', 'quant_color', 'quant_mono'] as const;
+  const traceType = validTraceTypes.includes(settings.traceType as typeof validTraceTypes[number])
+    ? settings.traceType
+    : 'brightness';
+
   return {
     threshold: clamp(settings.threshold ?? 128, 0, 255),
     thresholdMode: settings.thresholdMode === 'adaptive' ? 'adaptive' : 'binary',
     edgeDetection: Boolean(settings.edgeDetection),
     smoothing: clamp(settings.smoothing ?? 1, 0, 10),
     invert: Boolean(settings.invert),
+    traceType,
+    brightnessFloor: clamp(settings.brightnessFloor ?? 0, 0, 1),
+    cannyHighThreshold: clamp(settings.cannyHighThreshold ?? 0.65, 0.1, 1),
+    cannyLowThreshold: clamp(settings.cannyLowThreshold ?? 0.1, 0.01, 0.5),
+    multiScanColors: clamp(settings.multiScanColors ?? 8, 2, 16),
+    multiScanStack: Boolean(settings.multiScanStack ?? true),
+    multiScanRemoveBackground: Boolean(settings.multiScanRemoveBackground),
     mode: settings.mode === 'fill' ? 'fill' : 'line',
+    centerLine: Boolean(settings.centerLine),
     detailLevel: clamp(settings.detailLevel ?? 5, 0, 10),
     pathSimplification: clamp(settings.pathSimplification ?? 5, 0, 10),
     minFeatureSize: clamp(settings.minFeatureSize ?? 4, 0, 100),

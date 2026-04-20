@@ -54,8 +54,31 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           label="Edge Detection"
           checked={settings.edgeDetection}
           onChange={(v) => update('edgeDetection', v)}
-          tooltip="Apply Sobel edge detection to extract outlines only."
+          tooltip="Apply Canny edge detection with non-maximum suppression and hysteresis."
         />
+
+        {settings.edgeDetection && (
+          <>
+            <SliderControl
+              label="Canny High Threshold"
+              value={settings.cannyHighThreshold}
+              min={0.1}
+              max={1.0}
+              step={0.05}
+              onChange={(v) => update('cannyHighThreshold', v)}
+              tooltip="Strong edge threshold. Pixels above this are always edges."
+            />
+            <SliderControl
+              label="Canny Low Threshold"
+              value={settings.cannyLowThreshold}
+              min={0.01}
+              max={0.5}
+              step={0.01}
+              onChange={(v) => update('cannyLowThreshold', v)}
+              tooltip="Weak edge threshold. Pixels below this are never edges."
+            />
+          </>
+        )}
 
         <ToggleControl
           label="Invert Colors"
@@ -63,6 +86,47 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           onChange={(v) => update('invert', v)}
           tooltip="Swap black and white before tracing."
         />
+      </Section>
+
+      {/* ── Trace Type (Inkscape-inspired) ──────────────────── */}
+      <Section title="Trace Type">
+        <SelectControl
+          label="Algorithm"
+          value={settings.traceType}
+          options={[
+            { value: 'brightness', label: 'Brightness (Single Pass)' },
+            { value: 'brightness_multi', label: 'Brightness Multi-Scan (Grayscale)' },
+            { value: 'canny', label: 'Canny Edge Detection' },
+          ]}
+          onChange={(v) => update('traceType', v as ConversionSettings['traceType'])}
+          tooltip="Inkscape-style trace algorithms. Multi-scan enables grayscale engraving."
+        />
+
+        {settings.traceType === 'brightness_multi' && (
+          <>
+            <SliderControl
+              label="Number of Scans"
+              value={settings.multiScanColors}
+              min={2}
+              max={16}
+              step={1}
+              onChange={(v) => update('multiScanColors', v)}
+              tooltip="Number of brightness levels to scan. More = finer gradations."
+            />
+            <ToggleControl
+              label="Stack Layers"
+              checked={settings.multiScanStack}
+              onChange={(v) => update('multiScanStack', v)}
+              tooltip="Stack scans so each layer includes all darker layers."
+            />
+            <ToggleControl
+              label="Remove Background"
+              checked={settings.multiScanRemoveBackground}
+              onChange={(v) => update('multiScanRemoveBackground', v)}
+              tooltip="Remove the bottom-most (lightest) scan layer."
+            />
+          </>
+        )}
       </Section>
 
       {/* ── Vectorization ───────────────────────────────────── */}
@@ -87,6 +151,13 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           ]}
           onChange={(v) => update('mode', v as 'line' | 'fill')}
           tooltip="Line mode: outlines only (for cutting). Fill mode: solid areas (for engraving)."
+        />
+
+        <ToggleControl
+          label="Centerline Tracing"
+          checked={settings.centerLine}
+          onChange={(v) => update('centerLine', v)}
+          tooltip="Extract centerlines of strokes — ideal for single-line engraving and writing."
         />
 
         <SliderControl

@@ -1,3 +1,12 @@
+// ─── Trace Types (inspired by Inkscape's TracingEngine) ─────────────────────
+
+export type TraceType =
+  | 'brightness'          // Single brightness threshold (default)
+  | 'brightness_multi'    // Multi-pass brightness scanning (grayscale engraving)
+  | 'canny'               // Canny edge detection with hysteresis
+  | 'quant_color'         // Color quantization tracing
+  | 'quant_mono';         // Monochrome quantization (banding)
+
 // ─── Conversion Settings ────────────────────────────────────────────────────
 
 export interface ConversionSettings {
@@ -8,8 +17,18 @@ export interface ConversionSettings {
   smoothing: number;            // 0-10, Gaussian blur sigma
   invert: boolean;              // Invert colors before tracing
 
+  // Trace type (Inkscape-inspired)
+  traceType: TraceType;         // Algorithm selection
+  brightnessFloor: number;      // 0-1, lower bound for brightness filter
+  cannyHighThreshold: number;   // 0-1, upper Canny hysteresis threshold
+  cannyLowThreshold: number;    // 0-1, lower Canny hysteresis threshold
+  multiScanColors: number;      // Number of passes for multi-scan (2-16)
+  multiScanStack: boolean;      // Stack scans (vs. independent layers)
+  multiScanRemoveBackground: boolean; // Remove bottom-most scan
+
   // Vectorization
   mode: 'line' | 'fill';       // Stroke-only or filled paths
+  centerLine: boolean;          // Centerline tracing (ideal for engraving)
   detailLevel: number;          // 0-10, controls turdSize (min area)
   pathSimplification: number;   // 0-10, Potrace alphaMax / curve tolerance
   minFeatureSize: number;       // Minimum feature area in pixels
@@ -29,7 +48,15 @@ export const DEFAULT_SETTINGS: ConversionSettings = {
   edgeDetection: false,
   smoothing: 1,
   invert: false,
+  traceType: 'brightness',
+  brightnessFloor: 0.0,
+  cannyHighThreshold: 0.65,
+  cannyLowThreshold: 0.1,
+  multiScanColors: 8,
+  multiScanStack: true,
+  multiScanRemoveBackground: false,
   mode: 'line',
+  centerLine: false,
   detailLevel: 5,
   pathSimplification: 5,
   minFeatureSize: 4,
@@ -47,10 +74,18 @@ export interface PreprocessResult {
   height: number;
 }
 
+export interface TraceLayer {
+  style: string;      // CSS fill/stroke style
+  svg: string;        // SVG path data for this layer
+  pathCount: number;
+  nodeCount: number;
+}
+
 export interface VectorizationResult {
   svg: string;
   pathCount: number;
   nodeCount: number;
+  layers?: TraceLayer[];  // Multi-scan layers (for grayscale/color tracing)
 }
 
 export interface ConversionResult {

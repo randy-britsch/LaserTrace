@@ -46,10 +46,12 @@ export function svgToGcode(svgContent: string, settings: GcodeSettings): string 
     offsetY = vbH; // For Y-axis flip
   }
 
-  // Extract and convert paths
+  // Extract and convert paths (with duplicate point filtering)
   const pathRegex = /\bd="([^"]*)"/g;
   let match;
   let pathIndex = 0;
+  let lastGcodeX = NaN;
+  let lastGcodeY = NaN;
 
   while ((match = pathRegex.exec(svgContent)) !== null) {
     const d = match[1];
@@ -74,9 +76,15 @@ export function svgToGcode(svgContent: string, settings: GcodeSettings): string 
           break;
         }
         case 'L': {
-          // Line to (laser on)
+          // Line to (laser on) — skip if duplicate point
           const pt = transformPoint(cmd.points[0], scaleX, scaleY, offsetY);
-          lines.push(`G1 X${pt.x.toFixed(3)} Y${pt.y.toFixed(3)} F${settings.feedRate}`);
+          const ptX = parseFloat(pt.x.toFixed(3));
+          const ptY = parseFloat(pt.y.toFixed(3));
+          if (ptX !== lastGcodeX || ptY !== lastGcodeY) {
+            lines.push(`G1 X${pt.x.toFixed(3)} Y${pt.y.toFixed(3)} F${settings.feedRate}`);
+            lastGcodeX = ptX;
+            lastGcodeY = ptY;
+          }
           currentPos = cmd.points[0];
           break;
         }
@@ -135,11 +143,13 @@ interface PathCommand {
 function parseSvgPath(d: string): PathCommand[] {
   const commands: PathCommand[] = [];
   // Tokenize: split on command letters, keeping them
-  const tokens = d.match(/[MmLlCcQqZzHhVvSsAa][^MmLlCcQqZzHhVvSsAa]*/g);
+  const tokens = d.match(/[MmLlCcQqZzHhVvSsTtAa][^MmLlCcQqZzHhVvSsTtAa]*/g);
   if (!tokens) return commands;
 
   let currentX = 0;
   let currentY = 0;
+  let lastCp2: Point = { x: 0, y: 0 }; // For smooth curves (S/T commands)
+  let lastCommandType = '';
 
   for (const token of tokens) {
     const type = token[0];
@@ -175,20 +185,28 @@ function parseSvgPath(d: string): PathCommand[] {
         }
         break;
       case 'H':
-        currentX = nums[0];
-        commands.push({ type: 'L', points: [{ x: currentX, y: currentY }] });
+        for (let i = 0; i < nums.length; i++) {
+          currentX = nums[i];
+          commands.push({ type: 'L', points: [{ x: currentX, y: currentY }] });
+        }
         break;
       case 'h':
-        currentX += nums[0];
-        commands.push({ type: 'L', points: [{ x: currentX, y: currentY }] });
+        for (let i = 0; i < nums.length; i++) {
+          currentX += nums[i];
+          commands.push({ type: 'L', points: [{ x: currentX, y: currentY }] });
+        }
         break;
       case 'V':
-        currentY = nums[0];
-        commands.push({ type: 'L', points: [{ x: currentX, y: currentY }] });
+        for (let i = 0; i < nums.length; i++) {
+          currentY = nums[i];
+          commands.push({ type: 'L', points: [{ x: currentX, y: currentY }] });
+        }
         break;
       case 'v':
-        currentY += nums[0];
-        commands.push({ type: 'L', points: [{ x: currentX, y: currentY }] });
+        for (let i = 0; i < nums.length; i++) {
+          currentY += nums[i];
+          commands.push({ type: 'L', points: [{ x: currentX, y: currentY }] });
+        }
         break;
       case 'C':
         for (let i = 0; i < nums.length; i += 6) {
@@ -196,6 +214,7 @@ function parseSvgPath(d: string): PathCommand[] {
           const cp2 = { x: nums[i + 2], y: nums[i + 3] };
           const end = { x: nums[i + 4], y: nums[i + 5] };
           commands.push({ type: 'C', points: [cp1, cp2, end] });
+          lastCp2 = cp2;
           currentX = end.x;
           currentY = end.y;
         }
@@ -206,6 +225,35 @@ function parseSvgPath(d: string): PathCommand[] {
           const cp2 = { x: currentX + nums[i + 2], y: currentY + nums[i + 3] };
           const end = { x: currentX + nums[i + 4], y: currentY + nums[i + 5] };
           commands.push({ type: 'C', points: [cp1, cp2, end] });
+          lastCp2 = cp2;
+          currentX = end.x;
+          currentY = end.y;
+        }
+        break;
+      // Smooth cubic Bézier (S/s) — infers first control point from previous curve
+      case 'S':
+        for (let i = 0; i < nums.length; i += 4) {
+          // Reflect previous cp2 across current point
+          const cp1 = (lastCommandType === 'C' || lastCommandType === 'c' || lastCommandType === 'S' || lastCommandType === 's')
+            ? { x: 2 * currentX - lastCp2.x, y: 2 * currentY - lastCp2.y }
+            : { x: currentX, y: currentY };
+          const cp2 = { x: nums[i], y: nums[i + 1] };
+          const end = { x: nums[i + 2], y: nums[i + 3] };
+          commands.push({ type: 'C', points: [cp1, cp2, end] });
+          lastCp2 = cp2;
+          currentX = end.x;
+          currentY = end.y;
+        }
+        break;
+      case 's':
+        for (let i = 0; i < nums.length; i += 4) {
+          const cp1 = (lastCommandType === 'C' || lastCommandType === 'c' || lastCommandType === 'S' || lastCommandType === 's')
+            ? { x: 2 * currentX - lastCp2.x, y: 2 * currentY - lastCp2.y }
+            : { x: currentX, y: currentY };
+          const cp2 = { x: currentX + nums[i], y: currentY + nums[i + 1] };
+          const end = { x: currentX + nums[i + 2], y: currentY + nums[i + 3] };
+          commands.push({ type: 'C', points: [cp1, cp2, end] });
+          lastCp2 = cp2;
           currentX = end.x;
           currentY = end.y;
         }
@@ -215,6 +263,7 @@ function parseSvgPath(d: string): PathCommand[] {
           const cp = { x: nums[i], y: nums[i + 1] };
           const end = { x: nums[i + 2], y: nums[i + 3] };
           commands.push({ type: 'Q', points: [cp, end] });
+          lastCp2 = cp;
           currentX = end.x;
           currentY = end.y;
         }
@@ -224,6 +273,69 @@ function parseSvgPath(d: string): PathCommand[] {
           const cp = { x: currentX + nums[i], y: currentY + nums[i + 1] };
           const end = { x: currentX + nums[i + 2], y: currentY + nums[i + 3] };
           commands.push({ type: 'Q', points: [cp, end] });
+          lastCp2 = cp;
+          currentX = end.x;
+          currentY = end.y;
+        }
+        break;
+      // Smooth quadratic Bézier (T/t)
+      case 'T':
+        for (let i = 0; i < nums.length; i += 2) {
+          const cp = (lastCommandType === 'Q' || lastCommandType === 'q' || lastCommandType === 'T' || lastCommandType === 't')
+            ? { x: 2 * currentX - lastCp2.x, y: 2 * currentY - lastCp2.y }
+            : { x: currentX, y: currentY };
+          const end = { x: nums[i], y: nums[i + 1] };
+          commands.push({ type: 'Q', points: [cp, end] });
+          lastCp2 = cp;
+          currentX = end.x;
+          currentY = end.y;
+        }
+        break;
+      case 't':
+        for (let i = 0; i < nums.length; i += 2) {
+          const cp = (lastCommandType === 'Q' || lastCommandType === 'q' || lastCommandType === 'T' || lastCommandType === 't')
+            ? { x: 2 * currentX - lastCp2.x, y: 2 * currentY - lastCp2.y }
+            : { x: currentX, y: currentY };
+          const end = { x: currentX + nums[i], y: currentY + nums[i + 1] };
+          commands.push({ type: 'Q', points: [cp, end] });
+          lastCp2 = cp;
+          currentX = end.x;
+          currentY = end.y;
+        }
+        break;
+      // Arc commands (A/a) — approximate with line segments
+      case 'A':
+        for (let i = 0; i < nums.length; i += 7) {
+          const end = { x: nums[i + 5], y: nums[i + 6] };
+          const arcPoints = approximateArc(
+            currentX, currentY,
+            nums[i], nums[i + 1],      // rx, ry
+            nums[i + 2],                // rotation
+            nums[i + 3] !== 0,          // largeArc
+            nums[i + 4] !== 0,          // sweep
+            end.x, end.y,
+          );
+          for (const pt of arcPoints) {
+            commands.push({ type: 'L', points: [pt] });
+          }
+          currentX = end.x;
+          currentY = end.y;
+        }
+        break;
+      case 'a':
+        for (let i = 0; i < nums.length; i += 7) {
+          const end = { x: currentX + nums[i + 5], y: currentY + nums[i + 6] };
+          const arcPoints = approximateArc(
+            currentX, currentY,
+            nums[i], nums[i + 1],
+            nums[i + 2],
+            nums[i + 3] !== 0,
+            nums[i + 4] !== 0,
+            end.x, end.y,
+          );
+          for (const pt of arcPoints) {
+            commands.push({ type: 'L', points: [pt] });
+          }
           currentX = end.x;
           currentY = end.y;
         }
@@ -233,6 +345,8 @@ function parseSvgPath(d: string): PathCommand[] {
         commands.push({ type: 'Z', points: [] });
         break;
     }
+
+    lastCommandType = type;
   }
 
   return commands;
@@ -252,8 +366,15 @@ function transformPoint(
   };
 }
 
-// ─── Bézier Linearization ───────────────────────────────────────────────────
+// ─── Bézier Linearization (Adaptive Subdivision) ────────────────────────────
 
+/**
+ * Linearize a cubic Bézier using adaptive subdivision.
+ * Uses flatness test: if the control points are close enough to the
+ * baseline, output a line segment; otherwise subdivide recursively.
+ * This produces fewer points on straight segments and more on tight curves,
+ * matching Inkscape's approach to curve → G-code conversion.
+ */
 function linearizeCubic(
   p0: Point,
   p1: Point,
@@ -262,22 +383,36 @@ function linearizeCubic(
   tolerance: number,
 ): Point[] {
   const points: Point[] = [];
-  const steps = Math.max(4, Math.ceil(
-    Math.sqrt(
-      Math.pow(p3.x - p0.x, 2) + Math.pow(p3.y - p0.y, 2),
-    ) / tolerance,
-  ));
+  subdivideCubic(p0, p1, p2, p3, tolerance, points, 0);
+  return points;
+}
 
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const mt = 1 - t;
-    points.push({
-      x: mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x + 3 * mt * t * t * p2.x + t * t * t * p3.x,
-      y: mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y + 3 * mt * t * t * p2.y + t * t * t * p3.y,
-    });
+function subdivideCubic(
+  p0: Point, p1: Point, p2: Point, p3: Point,
+  tolerance: number, result: Point[], depth: number,
+): void {
+  // Flatness test: max distance from control points to baseline
+  const ux = 3 * p1.x - 2 * p0.x - p3.x;
+  const uy = 3 * p1.y - 2 * p0.y - p3.y;
+  const vx = 3 * p2.x - 2 * p3.x - p0.x;
+  const vy = 3 * p2.y - 2 * p3.y - p0.y;
+  const flatness = Math.max(ux * ux, vx * vx) + Math.max(uy * uy, vy * vy);
+
+  if (flatness <= 16 * tolerance * tolerance || depth > 12) {
+    result.push(p3);
+    return;
   }
 
-  return points;
+  // De Casteljau subdivision at t=0.5
+  const m01 = midpoint(p0, p1);
+  const m12 = midpoint(p1, p2);
+  const m23 = midpoint(p2, p3);
+  const m012 = midpoint(m01, m12);
+  const m123 = midpoint(m12, m23);
+  const mid = midpoint(m012, m123);
+
+  subdivideCubic(p0, m01, m012, mid, tolerance, result, depth + 1);
+  subdivideCubic(mid, m123, m23, p3, tolerance, result, depth + 1);
 }
 
 function linearizeQuadratic(
@@ -286,19 +421,90 @@ function linearizeQuadratic(
   p2: Point,
   tolerance: number,
 ): Point[] {
-  const points: Point[] = [];
-  const steps = Math.max(4, Math.ceil(
-    Math.sqrt(
-      Math.pow(p2.x - p0.x, 2) + Math.pow(p2.y - p0.y, 2),
-    ) / tolerance,
-  ));
+  // Convert quadratic to cubic and use adaptive subdivision
+  const cp1 = { x: p0.x + (2 / 3) * (p1.x - p0.x), y: p0.y + (2 / 3) * (p1.y - p0.y) };
+  const cp2 = { x: p2.x + (2 / 3) * (p1.x - p2.x), y: p2.y + (2 / 3) * (p1.y - p2.y) };
+  return linearizeCubic(p0, cp1, cp2, p2, tolerance);
+}
 
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const mt = 1 - t;
+function midpoint(a: Point, b: Point): Point {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+// ─── Arc Approximation (SVG A command → line segments) ──────────────────────
+
+/**
+ * Approximate an SVG elliptical arc with line segments.
+ * Follows the SVG spec's endpoint-to-center parameterization.
+ */
+function approximateArc(
+  x1: number, y1: number,
+  rxIn: number, ryIn: number,
+  angleDeg: number,
+  largeArc: boolean,
+  sweep: boolean,
+  x2: number, y2: number,
+): Point[] {
+  // Handle degenerate cases
+  if ((x1 === x2 && y1 === y2) || rxIn === 0 || ryIn === 0) {
+    return [{ x: x2, y: y2 }];
+  }
+
+  let rx = Math.abs(rxIn);
+  let ry = Math.abs(ryIn);
+  const phi = (angleDeg * Math.PI) / 180;
+  const cosPhi = Math.cos(phi);
+  const sinPhi = Math.sin(phi);
+
+  // Step 1: Compute (x1', y1')
+  const dx2 = (x1 - x2) / 2;
+  const dy2 = (y1 - y2) / 2;
+  const x1p = cosPhi * dx2 + sinPhi * dy2;
+  const y1p = -sinPhi * dx2 + cosPhi * dy2;
+
+  // Step 2: Ensure radii are large enough
+  const lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+  if (lambda > 1) {
+    const sqrtLambda = Math.sqrt(lambda);
+    rx *= sqrtLambda;
+    ry *= sqrtLambda;
+  }
+
+  // Step 3: Compute center point
+  const rx2 = rx * rx;
+  const ry2 = ry * ry;
+  const x1p2 = x1p * x1p;
+  const y1p2 = y1p * y1p;
+
+  let sq = (rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2) / (rx2 * y1p2 + ry2 * x1p2);
+  if (sq < 0) sq = 0;
+  let root = Math.sqrt(sq);
+  if (largeArc === sweep) root = -root;
+
+  const cxp = root * (rx * y1p) / ry;
+  const cyp = root * -(ry * x1p) / rx;
+
+  const cx = cosPhi * cxp - sinPhi * cyp + (x1 + x2) / 2;
+  const cy = sinPhi * cxp + cosPhi * cyp + (y1 + y2) / 2;
+
+  // Step 4: Compute start and sweep angles
+  const startAngle = Math.atan2((y1p - cyp) / ry, (x1p - cxp) / rx);
+  let dTheta = Math.atan2((-y1p - cyp) / ry, (-x1p - cxp) / rx) - startAngle;
+
+  if (sweep && dTheta < 0) dTheta += 2 * Math.PI;
+  if (!sweep && dTheta > 0) dTheta -= 2 * Math.PI;
+
+  // Step 5: Generate points
+  const segments = Math.max(4, Math.ceil(Math.abs(dTheta) / (Math.PI / 8)));
+  const points: Point[] = [];
+
+  for (let i = 1; i <= segments; i++) {
+    const t = startAngle + (i / segments) * dTheta;
+    const xr = rx * Math.cos(t);
+    const yr = ry * Math.sin(t);
     points.push({
-      x: mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x,
-      y: mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y,
+      x: cosPhi * xr - sinPhi * yr + cx,
+      y: sinPhi * xr + cosPhi * yr + cy,
     });
   }
 

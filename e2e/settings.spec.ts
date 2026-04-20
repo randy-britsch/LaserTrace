@@ -25,14 +25,14 @@ test.describe('Settings panel', () => {
   test('displays engine and mode selectors', async ({ page }) => {
     await expect(page.getByText('Engine')).toBeVisible();
     // Option text is hidden inside <select>; verify the select has the correct value
-    // first select is thresholdMode, second is engine
-    const engineSelect = page.locator('select').nth(1);
+    // selects: thresholdMode(0), algorithm(1), engine(2), mode(3)
+    const engineSelect = page.locator('select').nth(2);
     await expect(engineSelect).toHaveValue('potrace');
     await expect(page.getByText('Output Mode')).toBeVisible();
   });
 
   test('displays toggle controls', async ({ page }) => {
-    await expect(page.getByText('Edge Detection')).toBeVisible();
+    await expect(page.getByText('Edge Detection', { exact: true })).toBeVisible();
     await expect(page.getByText('Invert Colors')).toBeVisible();
   });
 

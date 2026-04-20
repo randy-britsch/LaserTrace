@@ -57,8 +57,8 @@ test.describe('SVG conversion', () => {
   });
 
   test('fill mode produces valid SVG', async ({ page }) => {
-    // Switch to fill mode (3rd select: thresholdMode, engine, mode)
-    const modeSelect = page.locator('select').nth(2);
+    // Switch to fill mode (4th select: thresholdMode, algorithm, engine, mode)
+    const modeSelect = page.locator('select').nth(3);
     await modeSelect.selectOption('fill');
 
     await page.getByRole('button', { name: 'Convert to SVG' }).click();

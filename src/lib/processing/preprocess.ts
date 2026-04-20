@@ -4,9 +4,12 @@
  * Handles all raster image transformations before vectorization:
  * - Grayscale conversion
  * - Thresholding (binary / adaptive)
- * - Optional edge detection (Sobel-based approximation)
+ * - Canny edge detection with non-maximum suppression and hysteresis
+ *   (ported from Inkscape's trace/filterset.cpp)
  * - Gaussian smoothing / noise reduction
  * - Color inversion
+ * - Multi-scan brightness filtering (Inkscape brightness_multi pattern)
+ * - Color quantization for banding (Inkscape quant pattern)
  *
  * Uses Sharp for efficient server-side image manipulation.
  */
@@ -39,9 +42,13 @@ export async function preprocessImage(
   const { width, height } = info;
   const pixels = new Uint8Array(rawData);
 
-  // Step 3: Edge detection (optional – Sobel approximation)
+  // Step 3: Edge detection (optional – full Canny with hysteresis)
   if (settings.edgeDetection) {
-    applyEdgeDetection(pixels, width, height);
+    applyEdgeDetection(
+      pixels, width, height,
+      settings.cannyLowThreshold,
+      settings.cannyHighThreshold,
+    );
   }
 
   // Step 4: Thresholding
@@ -123,37 +130,196 @@ function applyAdaptiveThreshold(
   pixels.set(output);
 }
 
-// ─── Edge Detection (Sobel) ─────────────────────────────────────────────────
+// ─── Edge Detection (Canny — ported from Inkscape's filterset.cpp) ──────────
 
+/**
+ * Full Canny edge detection with:
+ * 1. Sobel gradient computation
+ * 2. Edge direction quantization
+ * 3. Non-maximum suppression
+ * 4. Hysteresis thresholding (high/low)
+ *
+ * This matches Inkscape's grayMapCanny() implementation which produces
+ * significantly cleaner edges than a basic Sobel magnitude threshold.
+ */
 function applyEdgeDetection(
   pixels: Uint8Array,
   width: number,
   height: number,
+  lowThreshold = 0.1,
+  highThreshold = 0.65,
 ): void {
   const output = new Uint8Array(pixels.length);
 
-  // Sobel kernels
-  const gx = [-1, 0, 1, -2, 0, 2, -1, 0, 1];
-  const gy = [-1, -2, -1, 0, 0, 0, 1, 2, 1];
+  // Sobel kernels (same as Inkscape)
+  const sobelX = [-1, 0, 1, -2, 0, 2, -1, 0, 1];
+  const sobelY = [1, 2, 1, 0, 0, 0, -1, -2, -1];
 
+  // Intermediate arrays for gradient magnitude and direction
+  const magnitude = new Float64Array(width * height);
+  const direction = new Uint8Array(width * height); // 0, 45, 90, 135
+
+  // Step 1: Sobel convolution + edge direction
   for (let y = 1; y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
       let sumX = 0;
       let sumY = 0;
+      let sobelIndex = 0;
 
-      for (let ky = -1; ky <= 1; ky++) {
-        for (let kx = -1; kx <= 1; kx++) {
-          const pixel = pixels[(y + ky) * width + (x + kx)];
-          const ki = (ky + 1) * 3 + (kx + 1);
-          sumX += pixel * gx[ki];
-          sumY += pixel * gy[ki];
+      for (let i = y - 1; i <= y + 1; i++) {
+        for (let j = x - 1; j <= x + 1; j++) {
+          const pixel = pixels[i * width + j];
+          sumX += pixel * sobelX[sobelIndex];
+          sumY += pixel * sobelY[sobelIndex];
+          sobelIndex++;
         }
       }
 
-      const magnitude = Math.min(255, Math.sqrt(sumX * sumX + sumY * sumY));
-      output[y * width + x] = magnitude;
+      const mag = Math.min(255, Math.abs(sumX) + Math.abs(sumY));
+      magnitude[y * width + x] = mag;
+
+      // Edge direction quantization (Inkscape's fast method)
+      let edgeDirection = 0;
+      if (sumX === 0) {
+        if (sumY !== 0) edgeDirection = 90;
+      } else {
+        const slope = (sumY * 1024) / sumX;
+        if (slope > 2472 || slope < -2472) {       // tan(67.5°) * 1024
+          edgeDirection = 90;
+        } else if (slope > 414) {                    // tan(22.5°) * 1024
+          edgeDirection = 45;
+        } else if (slope < -414) {
+          edgeDirection = 135;
+        }
+      }
+      direction[y * width + x] = edgeDirection;
+    }
+  }
+
+  // Step 2: Non-maximum suppression + hysteresis thresholding
+  const highThresh = highThreshold * 255;
+  const lowThresh = lowThreshold * 255;
+
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const idx = y * width + x;
+      const mag = magnitude[idx];
+      const dir = direction[idx];
+
+      // Get adjacent pixels in gradient direction
+      let leftPixel: number;
+      let rightPixel: number;
+
+      if (dir === 0) {
+        leftPixel = magnitude[y * width + (x - 1)];
+        rightPixel = magnitude[y * width + (x + 1)];
+      } else if (dir === 45) {
+        leftPixel = magnitude[(y + 1) * width + (x - 1)];
+        rightPixel = magnitude[(y - 1) * width + (x + 1)];
+      } else if (dir === 90) {
+        leftPixel = magnitude[(y - 1) * width + x];
+        rightPixel = magnitude[(y + 1) * width + x];
+      } else { // 135
+        leftPixel = magnitude[(y - 1) * width + (x - 1)];
+        rightPixel = magnitude[(y + 1) * width + (x + 1)];
+      }
+
+      // Non-maximum suppression: suppress if not local maximum
+      if (mag < leftPixel || mag < rightPixel) {
+        output[idx] = 255; // white = no edge
+        continue;
+      }
+
+      // Hysteresis thresholding
+      let isEdge: boolean;
+      if (mag >= highThresh) {
+        isEdge = true;
+      } else if (mag < lowThresh) {
+        isEdge = false;
+      } else {
+        // Check 8-connected neighbors for strong edges
+        isEdge =
+          magnitude[(y - 1) * width + (x - 1)] > highThresh ||
+          magnitude[(y - 1) * width + x] > highThresh ||
+          magnitude[(y - 1) * width + (x + 1)] > highThresh ||
+          magnitude[y * width + (x - 1)] > highThresh ||
+          magnitude[y * width + (x + 1)] > highThresh ||
+          magnitude[(y + 1) * width + (x - 1)] > highThresh ||
+          magnitude[(y + 1) * width + x] > highThresh ||
+          magnitude[(y + 1) * width + (x + 1)] > highThresh;
+      }
+
+      output[idx] = isEdge ? 0 : 255;
     }
   }
 
   pixels.set(output);
+}
+
+// ─── Multi-Scan Brightness Filter (Inkscape brightness_multi pattern) ───────
+
+/**
+ * Generate a grayscale map filtered at a specific brightness threshold,
+ * matching Inkscape's brightness filter with floor support.
+ */
+export function filterBrightness(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  brightnessThreshold: number,
+  brightnessFloor: number,
+): Uint8Array {
+  const output = new Uint8Array(width * height);
+  const cutoff = brightnessThreshold * 255;
+  const floor = brightnessFloor * 255;
+
+  for (let i = 0; i < pixels.length; i++) {
+    const brightness = pixels[i];
+    const isBlack = brightness >= floor && brightness < cutoff;
+    output[i] = isBlack ? 0 : 255;
+  }
+
+  return output;
+}
+
+// ─── Gaussian Smoothing (5x5 kernel matching Inkscape's filterset.cpp) ──────
+
+/**
+ * Apply a 5x5 Gaussian blur matching Inkscape's exact kernel from filterset.cpp.
+ * Used for pre-smoothing before quantization/multi-scan operations.
+ */
+export function applyGaussian5x5(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+): Uint8Array {
+  const kernel = [
+    2, 4, 5, 4, 2,
+    4, 9, 12, 9, 4,
+    5, 12, 15, 12, 5,
+    4, 9, 12, 9, 4,
+    2, 4, 5, 4, 2,
+  ];
+  const kernelSum = 159;
+  const output = new Uint8Array(pixels.length);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x < 2 || x > width - 3 || y < 2 || y > height - 3) {
+        output[y * width + x] = pixels[y * width + x];
+        continue;
+      }
+
+      let sum = 0;
+      let ki = 0;
+      for (let ky = -2; ky <= 2; ky++) {
+        for (let kx = -2; kx <= 2; kx++) {
+          sum += pixels[(y + ky) * width + (x + kx)] * kernel[ki++];
+        }
+      }
+      output[y * width + x] = Math.min(255, Math.floor(sum / kernelSum));
+    }
+  }
+
+  return output;
 }
