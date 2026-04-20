@@ -175,8 +175,8 @@ describe('SettingsPanel', () => {
     render(<SettingsPanel settings={DEFAULT_SETTINGS} onChange={onChange} />);
 
     const sliders = screen.getAllByRole('slider');
-    // Min feature size is the 5th slider
-    const minFeatureSlider = sliders[4];
+    // Min feature size is the 6th slider (after despeckle)
+    const minFeatureSlider = sliders[5];
     fireEvent.change(minFeatureSlider, { target: { value: '20' } });
 
     expect(onChange).toHaveBeenCalledWith(

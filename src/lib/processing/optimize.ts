@@ -48,10 +48,15 @@ function cleanPath(pathElement: string, settings: ConversionSettings): string | 
   const dMatch = pathElement.match(/d="([^"]*)"/);
   if (!dMatch || !dMatch[1].trim()) return null;
 
-  const d = dMatch[1].trim();
+  let d = dMatch[1].trim();
 
   // Skip degenerate paths
   if (d.length < 3) return null;
+
+  // Ensure closed paths for fill mode (laser cutters need closed shapes)
+  if (settings.mode === 'fill' && !/[Zz]\s*$/.test(d)) {
+    d = d + ' Z';
+  }
 
   // Build clean path element based on mode
   if (settings.mode === 'fill') {
@@ -70,22 +75,23 @@ function buildSvgDocument(
 ): string {
   // Calculate physical dimensions
   const aspectRatio = sourceWidth / sourceHeight;
-  let widthMm = settings.outputWidth;
-  let heightMm = settings.outputHeight;
+  let width = settings.outputWidth;
+  let height = settings.outputHeight;
+  const unit = settings.outputUnit || 'mm';
 
   // Maintain aspect ratio based on the larger dimension
-  if (widthMm / heightMm > aspectRatio) {
-    widthMm = heightMm * aspectRatio;
+  if (width / height > aspectRatio) {
+    width = height * aspectRatio;
   } else {
-    heightMm = widthMm / aspectRatio;
+    height = width / aspectRatio;
   }
 
   const pathsContent = paths.join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
-     width="${widthMm.toFixed(2)}mm"
-     height="${heightMm.toFixed(2)}mm"
+     width="${width.toFixed(2)}${unit}"
+     height="${height.toFixed(2)}${unit}"
      viewBox="0 0 ${sourceWidth} ${sourceHeight}"
      data-dpi="${settings.dpi}"
      data-source-width="${sourceWidth}"

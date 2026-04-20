@@ -9,6 +9,8 @@ export type TraceType =
 
 // ─── Conversion Settings ────────────────────────────────────────────────────
 
+export type OutputUnit = 'mm' | 'in';
+
 export interface ConversionSettings {
   // Image preprocessing
   threshold: number;            // 0-255, binary threshold level
@@ -32,10 +34,12 @@ export interface ConversionSettings {
   detailLevel: number;          // 0-10, controls turdSize (min area)
   pathSimplification: number;   // 0-10, Potrace alphaMax / curve tolerance
   minFeatureSize: number;       // Minimum feature area in pixels
+  despeckle: number;            // 0-20, remove speckle artifacts (px radius)
 
   // Output
-  outputWidth: number;          // Output width in mm
-  outputHeight: number;         // Output height in mm
+  outputWidth: number;          // Output width in mm or inches
+  outputHeight: number;         // Output height in mm or inches
+  outputUnit: OutputUnit;       // 'mm' or 'in'
   dpi: number;                  // DPI for scaling (default 96)
 
   // Engine selection
@@ -60,8 +64,10 @@ export const DEFAULT_SETTINGS: ConversionSettings = {
   detailLevel: 5,
   pathSimplification: 5,
   minFeatureSize: 4,
+  despeckle: 2,
   outputWidth: 100,
   outputHeight: 100,
+  outputUnit: 'mm',
   dpi: 96,
   engine: 'potrace',
 };

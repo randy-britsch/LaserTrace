@@ -1,6 +1,8 @@
 # SVG Engraver Converter
 
-A web application that converts raster images (PNG, JPG, BMP, WebP) into optimized SVG vector files specifically designed for **laser engraving and cutting workflows**.
+Convert PNG images into **clean, simplified, laser-ready SVG** files for laser engraving and cutting.
+
+Not just "PNG to SVG" — this tool produces optimized vectors with minimal nodes, no messy overlaps, no tiny artifacts, and correct physical sizing. Ready for LightBurn, LaserGRBL, Inkscape, or direct G-code output to GRBL machines.
 
 Built as a lightweight, focused alternative to Inkscape's trace bitmap — with tracing patterns adopted from Inkscape's own C++ source, ported to TypeScript for the browser.
 
@@ -11,13 +13,15 @@ Built as a lightweight, focused alternative to Inkscape's trace bitmap — with 
 - **Image Upload** – Drag-and-drop or click to upload PNG, JPG, BMP, WebP images (max 10 MB)
 - **Real-time Preview** – Side-by-side comparison of original and converted SVG with path/node stats
 - **Multiple Trace Algorithms** – Brightness, Brightness Multi-Scan, Canny Edge, Quantized Color, Quantized Mono
-- **Engraving-Optimized Controls** – Threshold, detail, smoothing, path simplification, minimum feature size
+- **Engraving-Optimized Controls** – Threshold, detail, smoothing, path simplification, despeckle
 - **Dual Engine Support** – Potrace (recommended) and ImageTracerJS
 - **Multi-Scan Tracing** – Inkscape-style brightness sweep for grayscale layers from photos
 - **Canny Edge Detection** – Dual-threshold edge extraction with 5×5 Gaussian smoothing and non-maximum suppression
 - **Centerline Tracing** – Single-pass stroke paths for writing and single-line artwork
-- **Line & Fill Modes** – Stroke-only for cutting, fill for engraving
-- **Physical Dimensions** – Set output size in mm with DPI control
+- **Engrave Modes** – Outline trace (cut), filled silhouette (engrave), high-contrast stencil, centerline
+- **Despeckle / Artifact Removal** – Dedicated control to eliminate tiny noise the laser can't reproduce
+- **Physical Dimensions** – Set output size in mm or inches with DPI control
+- **Closed Path Enforcement** – Fill mode ensures all paths are closed for solid laser engraving
 - **SVG Download** – Clean, single-color SVG compatible with LightBurn, LaserGRBL, etc.
 - **G-code Export** – Convert SVG paths to GRBL-compatible G-code with configurable feed rate, travel speed, and laser power
 - **Full SVG Path Support** – M, L, C, Q, S, T, A, H, V, Z commands including smooth curves and elliptical arcs
@@ -152,6 +156,7 @@ Post-processing deduplicates paths using endpoint hashing (Inkscape `writePaths`
 | **Detail Level** | Fewer, simpler paths | More fine detail | Lower = faster engrave, fewer small burns |
 | **Path Simplification** | Precise but complex | Smooth but simplified | Higher = smoother curves, faster processing |
 | **Min Feature Size** | Keeps tiny details | Removes small features | Higher = prevents laser dwelling on tiny specs |
+| **Despeckle** | Minimal cleanup | Aggressive artifact removal | Removes noise and speckles the laser can't reproduce |
 | **Edge Detection** | Standard tracing | Outlines only | Good for line art / outline cutting |
 | **Brightness Floor** | Include dark tones | Skip dark tones | Controls the darkest brightness level traced |
 | **Canny Low Threshold** | More edges detected | Fewer weak edges | Lower = catches faint edges |
@@ -159,26 +164,34 @@ Post-processing deduplicates paths using endpoint hashing (Inkscape `writePaths`
 | **Multi-Scan Colors** | Fewer layers | More layers | More layers = finer grayscale but slower engrave |
 | **Centerline** | Off (filled paths) | On (stroke paths) | Single-line output for writing/single-line art |
 | **Invert** | Dark areas traced | Light areas traced | Swap engrave/skip areas |
-| **Mode: Line** | — | — | Outlines only – for **cutting** |
-| **Mode: Fill** | — | — | Solid areas – for **engraving** |
+| **Mode: Line** | — | — | Outline / stroke – for **cutting** |
+| **Mode: Fill** | — | — | Filled silhouette – for **engraving** |
 
 ### Recommended Presets
 
-**Clean Line Art / Logos:**
-- Trace: Brightness, Mode: Line, Simplification: 7, Smoothing: 2
-- Great for cutting outlines and simple graphics
+**Outline Trace (Cutting):**
+- Trace: Brightness, Mode: Outline, Simplification: 7, Smoothing: 2
+- Clean outlines for cutting logos, text, and shapes
 
-**Photo Engraving:**
-- Trace: Brightness Multi-Scan, 8–12 scans, Mode: Fill, Stack layers ON
+**Filled Silhouette (Engraving):**
+- Trace: Brightness, Mode: Filled, Threshold: 140, Despeckle: 5
+- Solid area engraving for icons, badges, and high-contrast artwork
+
+**High-Contrast Stencil:**
+- Trace: Brightness, Mode: Filled, Threshold: 180+, Despeckle: 15, Simplification: 8
+- Bold stencil output — push threshold to extremes for maximum contrast
+
+**Thresholded Photo Engraving:**
+- Trace: Brightness Multi-Scan, 8–12 scans, Mode: Filled, Stack layers ON
 - Creates grayscale layers for variable-power engraving
+
+**Centerline / Single-Line Writing:**
+- Trace: Brightness, Centerline: ON, Mode: Outline
+- Single-line stroke paths for text and pen-plotter style output
 
 **Edge Detection / Sketches:**
 - Trace: Canny, or enable Edge Detection toggle
 - Extracts outlines only — ideal for sketch-style engraving
-
-**Single-Line Writing:**
-- Trace: Brightness, Centerline: ON, Mode: Line
-- Produces stroke paths for text and pen-plotter style output
 
 ---
 

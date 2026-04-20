@@ -91,7 +91,7 @@ export default function Home() {
                 SVG Engraver Converter
               </h1>
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                Convert raster images to laser-ready SVG
+                Convert PNG images into clean, simplified, laser-ready SVG
               </p>
             </div>
           </div>
@@ -124,29 +124,37 @@ export default function Home() {
                 <li>Optionally export G-code for GRBL-based laser engravers</li>
               </ol>
             </div>
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
                 <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Line Art &amp; Logos
+                  Outline Trace
                 </h4>
                 <p className="text-[10px] text-gray-500 dark:text-gray-400">
-                  Use Brightness trace, Line mode, high Simplification. Great for cutting and outlines.
+                  Line mode with high simplification. Clean outlines for cutting logos, text, and shapes.
                 </p>
               </div>
               <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
                 <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Photo Engraving
+                  Filled Silhouette
                 </h4>
                 <p className="text-[10px] text-gray-500 dark:text-gray-400">
-                  Use Multi-Scan trace with 8–12 scans and Fill mode. Creates grayscale layers for variable-power engraving.
+                  Fill mode for solid area engraving. Great for icons, badges, and high-contrast artwork.
                 </p>
               </div>
               <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
                 <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Edge Detection
+                  High-Contrast Stencil
                 </h4>
                 <p className="text-[10px] text-gray-500 dark:text-gray-400">
-                  Use Canny trace or enable Edge Detection toggle. Extracts outlines only — ideal for sketch-style engraving.
+                  Push threshold to extremes, crank despeckle up, and use fill mode. Creates bold stencil output.
+                </p>
+              </div>
+              <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
+                <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                  Centerline Trace
+                </h4>
+                <p className="text-[10px] text-gray-500 dark:text-gray-400">
+                  Single-line stroke paths for writing, fine line art, and pen-plotter style engraving.
                 </p>
               </div>
             </div>
@@ -224,9 +232,9 @@ export default function Home() {
                     {stats.nodeCount <= 5000 && stats.pathCount <= 500 && (
                       <li>&bull; Good complexity — {stats.pathCount} paths, {stats.nodeCount.toLocaleString()} nodes. Should engrave efficiently.</li>
                     )}
-                    <li>&bull; Use &ldquo;Line&rdquo; mode for cutting outlines. Use &ldquo;Fill&rdquo; mode for solid area engraving.</li>
+                    <li>&bull; Use &ldquo;Outline&rdquo; mode for cutting shapes. Use &ldquo;Filled&rdquo; mode for solid area engraving.</li>
+                    <li>&bull; For stencil art, set threshold high (180+), despeckle to max, and use filled mode.</li>
                     <li>&bull; For photos, try Multi-Scan trace with 8+ scans to get grayscale layers.</li>
-                    <li>&bull; Enable Centerline Tracing for writing or single-line artwork.</li>
                     <li>&bull; Always test with your laser software before sending to the machine.</li>
                   </ul>
                 </div>

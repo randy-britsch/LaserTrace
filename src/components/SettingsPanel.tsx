@@ -146,11 +146,11 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           label="Output Mode"
           value={settings.mode}
           options={[
-            { value: 'line', label: 'Line / Stroke (Cut)' },
-            { value: 'fill', label: 'Fill (Engrave)' },
+            { value: 'line', label: 'Outline / Stroke (Cut)' },
+            { value: 'fill', label: 'Filled / Silhouette (Engrave)' },
           ]}
           onChange={(v) => update('mode', v as 'line' | 'fill')}
-          tooltip="Line mode: outlines only (for cutting). Fill mode: solid areas (for engraving)."
+          tooltip="Outline: stroke paths for cutting. Filled: solid shapes for engraving. Use filled with high threshold for stencil art."
         />
 
         <ToggleControl
@@ -181,33 +181,56 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
         />
 
         <SliderControl
+          label="Despeckle"
+          value={settings.despeckle}
+          min={0}
+          max={20}
+          step={1}
+          onChange={(v) => update('despeckle', v)}
+          tooltip="Remove speckle artifacts and noise. Higher = more aggressive cleanup."
+        />
+
+        <SliderControl
           label="Min Feature Size"
           value={settings.minFeatureSize}
           min={0}
           max={50}
           step={1}
           onChange={(v) => update('minFeatureSize', v)}
-          tooltip="Remove features smaller than this (pixels). Prevents tiny unusable details."
+          tooltip="Remove features smaller than this (pixels). Eliminates tiny details the laser can't reproduce."
         />
       </Section>
 
       {/* ── Output Dimensions ───────────────────────────────── */}
       <Section title="Output Dimensions" description="Set the physical size of the output. Aspect ratio is preserved automatically.">
-        <NumberControl
-          label="Width (mm)"
-          value={settings.outputWidth}
-          min={1}
-          max={2000}
-          onChange={(v) => update('outputWidth', v)}
-          tooltip="Physical width of the SVG output in millimeters. Measure your workpiece first."
+        <SelectControl
+          label="Unit"
+          value={settings.outputUnit || 'mm'}
+          options={[
+            { value: 'mm', label: 'Millimeters (mm)' },
+            { value: 'in', label: 'Inches (in)' },
+          ]}
+          onChange={(v) => update('outputUnit', v as 'mm' | 'in')}
+          tooltip="Physical unit for width and height. Most laser software accepts both."
         />
         <NumberControl
-          label="Height (mm)"
+          label={`Width (${settings.outputUnit || 'mm'})`}
+          value={settings.outputWidth}
+          min={1}
+          max={settings.outputUnit === 'in' ? 80 : 2000}
+          onChange={(v) => update('outputWidth', v)}
+          tooltip={settings.outputUnit === 'in'
+            ? 'Physical width in inches. Measure your workpiece first.'
+            : 'Physical width in millimeters. Measure your workpiece first.'
+          }
+        />
+        <NumberControl
+          label={`Height (${settings.outputUnit || 'mm'})`}
           value={settings.outputHeight}
           min={1}
-          max={2000}
+          max={settings.outputUnit === 'in' ? 80 : 2000}
           onChange={(v) => update('outputHeight', v)}
-          tooltip="Physical height in millimeters. Aspect ratio is maintained automatically."
+          tooltip="Aspect ratio is maintained automatically."
         />
         <NumberControl
           label="DPI"
@@ -215,7 +238,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           min={72}
           max={600}
           onChange={(v) => update('dpi', v)}
-          tooltip="Dots per inch for pixel-to-mm scaling. 96 is standard for screens. Use 254 for high-precision work."
+          tooltip="Dots per inch for pixel-to-physical scaling. 96 is standard for screens. Use 254 for high-precision work."
         />
       </Section>
     </div>

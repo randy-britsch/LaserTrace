@@ -115,8 +115,10 @@ function validateSettings(settings: ConversionSettings): ConversionSettings {
     detailLevel: clamp(settings.detailLevel ?? 5, 0, 10),
     pathSimplification: clamp(settings.pathSimplification ?? 5, 0, 10),
     minFeatureSize: clamp(settings.minFeatureSize ?? 4, 0, 100),
+    despeckle: clamp(settings.despeckle ?? 2, 0, 20),
     outputWidth: clamp(settings.outputWidth ?? 100, 1, 2000),
     outputHeight: clamp(settings.outputHeight ?? 100, 1, 2000),
+    outputUnit: settings.outputUnit === 'in' ? 'in' : 'mm',
     dpi: clamp(settings.dpi ?? 96, 72, 600),
     engine: settings.engine === 'imagetracerjs' ? 'imagetracerjs' : 'potrace',
   };

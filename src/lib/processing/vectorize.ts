@@ -171,13 +171,15 @@ async function vectorizeWithPotrace(
   // Map user-friendly settings to Potrace params
   // turdSize: suppress speckles of up to this size (detail control)
   const turdSize = Math.max(1, Math.round((10 - settings.detailLevel) * 3));
+  // Also factor in despeckle setting (additional small artifact removal)
+  const effectiveTurdSize = Math.max(turdSize, (settings.despeckle || 0) * 2);
   // alphaMax: corner threshold (path simplification)
   const alphaMax = 0.5 + (settings.pathSimplification / 10) * 0.8;
   // optTolerance: curve optimization tolerance
   const optTolerance = 0.1 + (settings.pathSimplification / 10) * 0.5;
 
   const params = {
-    turdSize,
+    turdSize: effectiveTurdSize,
     alphaMax,
     optTolerance,
     threshold: settings.threshold,
