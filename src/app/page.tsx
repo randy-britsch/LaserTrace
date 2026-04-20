@@ -116,12 +116,39 @@ export default function Home() {
                 How it works
               </h3>
               <ol className="text-xs text-blue-700 dark:text-blue-400 space-y-1 list-decimal list-inside">
-                <li>Upload a raster image (PNG, JPG, BMP)</li>
-                <li>Adjust threshold, detail, and smoothing settings</li>
-                <li>Convert to optimized SVG for laser engraving</li>
-                <li>Download SVG for LightBurn, LaserGRBL, etc.</li>
-                <li>Optionally export G-code for GRBL machines</li>
+                <li>Upload a raster image (PNG, JPG, BMP, WebP — max 10 MB)</li>
+                <li>Adjust preprocessing to get a clean black-and-white image</li>
+                <li>Choose a trace algorithm — Brightness for most images, Multi-Scan for photos</li>
+                <li>Tune vectorization to balance detail vs. engraving speed</li>
+                <li>Convert and download SVG for LightBurn, LaserGRBL, or Inkscape</li>
+                <li>Optionally export G-code for GRBL-based laser engravers</li>
               </ol>
+            </div>
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
+                <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                  Line Art &amp; Logos
+                </h4>
+                <p className="text-[10px] text-gray-500 dark:text-gray-400">
+                  Use Brightness trace, Line mode, high Simplification. Great for cutting and outlines.
+                </p>
+              </div>
+              <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
+                <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                  Photo Engraving
+                </h4>
+                <p className="text-[10px] text-gray-500 dark:text-gray-400">
+                  Use Multi-Scan trace with 8–12 scans and Fill mode. Creates grayscale layers for variable-power engraving.
+                </p>
+              </div>
+              <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
+                <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                  Edge Detection
+                </h4>
+                <p className="text-[10px] text-gray-500 dark:text-gray-400">
+                  Use Canny trace or enable Edge Detection toggle. Extracts outlines only — ideal for sketch-style engraving.
+                </p>
+              </div>
             </div>
           </div>
         ) : (
@@ -146,6 +173,7 @@ export default function Home() {
                   onClick={handleConvert}
                   disabled={isProcessing}
                   className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 rounded-lg transition-colors"
+                  aria-label={isProcessing ? 'Converting image' : 'Convert to SVG'}
                 >
                   {isProcessing ? 'Converting...' : 'Convert to SVG'}
                 </button>
@@ -154,6 +182,7 @@ export default function Home() {
                   <button
                     onClick={handleDownloadSvg}
                     className="w-full py-2.5 px-4 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 dark:text-blue-400 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 rounded-lg transition-colors"
+                    aria-label="Download SVG file"
                   >
                     Download SVG
                   </button>
@@ -187,13 +216,18 @@ export default function Home() {
                   </h3>
                   <ul className="text-xs text-amber-700 dark:text-amber-400 space-y-1">
                     {stats.nodeCount > 5000 && (
-                      <li>High node count ({stats.nodeCount}). Increase Path Simplification or reduce Detail Level.</li>
+                      <li>&bull; High node count ({stats.nodeCount.toLocaleString()}). Increase Path Simplification or reduce Detail Level for faster engraving.</li>
                     )}
                     {stats.pathCount > 500 && (
-                      <li>Many paths ({stats.pathCount}). Increase Min Feature Size to remove tiny details.</li>
+                      <li>&bull; Many paths ({stats.pathCount.toLocaleString()}). Increase Min Feature Size to remove tiny details the laser can&apos;t reproduce.</li>
                     )}
-                    <li>Use &ldquo;Line&rdquo; mode for cutting, &ldquo;Fill&rdquo; mode for engraving.</li>
-                    <li>Test with your laser software before sending to machine.</li>
+                    {stats.nodeCount <= 5000 && stats.pathCount <= 500 && (
+                      <li>&bull; Good complexity — {stats.pathCount} paths, {stats.nodeCount.toLocaleString()} nodes. Should engrave efficiently.</li>
+                    )}
+                    <li>&bull; Use &ldquo;Line&rdquo; mode for cutting outlines. Use &ldquo;Fill&rdquo; mode for solid area engraving.</li>
+                    <li>&bull; For photos, try Multi-Scan trace with 8+ scans to get grayscale layers.</li>
+                    <li>&bull; Enable Centerline Tracing for writing or single-line artwork.</li>
+                    <li>&bull; Always test with your laser software before sending to the machine.</li>
                   </ul>
                 </div>
               )}

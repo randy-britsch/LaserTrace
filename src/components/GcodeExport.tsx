@@ -74,6 +74,9 @@ export default function GcodeExport({ svgContent }: GcodeExportProps) {
 
       {isOpen && (
         <div className="p-4 space-y-4">
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            Generate GRBL-compatible G-code for direct machine control. SVG paths are converted to linear moves (G0/G1) with laser on/off commands (M4/M5).
+          </p>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1">
@@ -86,7 +89,9 @@ export default function GcodeExport({ svgContent }: GcodeExportProps) {
                 max={10000}
                 onChange={(e) => setSettings({ ...settings, feedRate: parseInt(e.target.value) || 1000 })}
                 className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+                aria-label="Feed Rate"
               />
+              <p className="text-[10px] text-gray-400 dark:text-gray-500 mt-0.5">Speed while engraving/cutting. Lower = deeper/darker burn.</p>
             </div>
             <div>
               <label className="text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1">
@@ -99,7 +104,9 @@ export default function GcodeExport({ svgContent }: GcodeExportProps) {
                 max={10000}
                 onChange={(e) => setSettings({ ...settings, travelFeedRate: parseInt(e.target.value) || 3000 })}
                 className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+                aria-label="Travel Speed"
               />
+              <p className="text-[10px] text-gray-400 dark:text-gray-500 mt-0.5">Speed for non-cutting moves (laser off). Can be much faster than feed rate.</p>
             </div>
             <div>
               <label className="text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1">
@@ -112,7 +119,9 @@ export default function GcodeExport({ svgContent }: GcodeExportProps) {
                 max={1000}
                 onChange={(e) => setSettings({ ...settings, laserPowerMax: parseInt(e.target.value) || 1000 })}
                 className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+                aria-label="Laser Power Max"
               />
+              <p className="text-[10px] text-gray-400 dark:text-gray-500 mt-0.5">GRBL S-value (0–1000). Start at 300 for testing, increase for deeper cuts.</p>
             </div>
             <div>
               <label className="text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1">
@@ -125,7 +134,9 @@ export default function GcodeExport({ svgContent }: GcodeExportProps) {
                 max={1000}
                 onChange={(e) => setSettings({ ...settings, laserPowerMin: parseInt(e.target.value) || 0 })}
                 className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+                aria-label="Laser Power Min"
               />
+              <p className="text-[10px] text-gray-400 dark:text-gray-500 mt-0.5">Power during travel moves. Usually 0 (laser off while moving).</p>
             </div>
           </div>
 
@@ -134,6 +145,7 @@ export default function GcodeExport({ svgContent }: GcodeExportProps) {
               onClick={generateGcode}
               disabled={!svgContent || isGenerating}
               className="flex-1 px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 disabled:bg-gray-400 rounded-lg transition-colors"
+              aria-label={isGenerating ? 'Generating G-code' : 'Generate G-code'}
             >
               {isGenerating ? 'Generating...' : 'Generate G-code'}
             </button>
@@ -141,11 +153,17 @@ export default function GcodeExport({ svgContent }: GcodeExportProps) {
               <button
                 onClick={downloadGcode}
                 className="px-4 py-2 text-sm font-medium text-green-700 bg-green-50 hover:bg-green-100 dark:text-green-400 dark:bg-green-900/30 dark:hover:bg-green-900/50 rounded-lg transition-colors"
+                aria-label="Download G-code file"
               >
                 Download .gcode
               </button>
             )}
           </div>
+          {!gcode && !error && (
+            <p className="text-[10px] text-gray-400 dark:text-gray-500">
+              G-code output uses absolute positioning (G90), mm units (G21), and M4/M5 for laser control. Compatible with GRBL 1.1+.
+            </p>
+          )}
 
           {error && (
             <p className="text-sm text-red-600 dark:text-red-400">{error}</p>

@@ -18,7 +18,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
   return (
     <div className="space-y-6">
       {/* ── Image Preprocessing ─────────────────────────────── */}
-      <Section title="Image Preprocessing">
+      <Section title="Image Preprocessing" description="Prepare the image before tracing. Adjust these first to get a clean black-and-white input.">
         <SliderControl
           label="Threshold"
           value={settings.threshold}
@@ -89,7 +89,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
       </Section>
 
       {/* ── Trace Type (Inkscape-inspired) ──────────────────── */}
-      <Section title="Trace Type">
+      <Section title="Trace Type" description="Choose how the image is analyzed. Brightness works for most images. Multi-scan creates grayscale layers for photo engraving.">
         <SelectControl
           label="Algorithm"
           value={settings.traceType}
@@ -130,7 +130,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
       </Section>
 
       {/* ── Vectorization ───────────────────────────────────── */}
-      <Section title="Vectorization">
+      <Section title="Vectorization" description="Control how bitmap pixels become vector paths. These settings directly affect path count and engraving speed.">
         <SelectControl
           label="Engine"
           value={settings.engine}
@@ -192,13 +192,14 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
       </Section>
 
       {/* ── Output Dimensions ───────────────────────────────── */}
-      <Section title="Output Dimensions">
+      <Section title="Output Dimensions" description="Set the physical size of the output. Aspect ratio is preserved automatically.">
         <NumberControl
           label="Width (mm)"
           value={settings.outputWidth}
           min={1}
           max={2000}
           onChange={(v) => update('outputWidth', v)}
+          tooltip="Physical width of the SVG output in millimeters. Measure your workpiece first."
         />
         <NumberControl
           label="Height (mm)"
@@ -206,6 +207,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           min={1}
           max={2000}
           onChange={(v) => update('outputHeight', v)}
+          tooltip="Physical height in millimeters. Aspect ratio is maintained automatically."
         />
         <NumberControl
           label="DPI"
@@ -213,6 +215,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           min={72}
           max={600}
           onChange={(v) => update('dpi', v)}
+          tooltip="Dots per inch for pixel-to-mm scaling. 96 is standard for screens. Use 254 for high-precision work."
         />
       </Section>
     </div>
@@ -221,15 +224,23 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
 
 // ─── Sub-Components ───────────────────────────────────────────────────────────
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
   return (
     <div>
-      <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-3 uppercase tracking-wide">
+      <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-1 uppercase tracking-wide">
         {title}
       </h3>
+      {description && (
+        <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">{description}</p>
+      )}
+      {!description && <div className="mb-3" />}
       <div className="space-y-3">{children}</div>
     </div>
   );
+}
+
+function HelpText({ text }: { text: string }) {
+  return <p className="text-[10px] leading-tight text-gray-400 dark:text-gray-500 mt-0.5">{text}</p>;
 }
 
 function SliderControl({
@@ -250,7 +261,7 @@ function SliderControl({
   tooltip?: string;
 }) {
   return (
-    <div title={tooltip}>
+    <div>
       <div className="flex justify-between items-center mb-1">
         <label className="text-xs font-medium text-gray-600 dark:text-gray-400">{label}</label>
         <span className="text-xs font-mono text-gray-500">{value}</span>
@@ -263,7 +274,9 @@ function SliderControl({
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
         className="w-full h-1.5 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
+        aria-label={label}
       />
+      {tooltip && <HelpText text={tooltip} />}
     </div>
   );
 }
@@ -282,7 +295,7 @@ function SelectControl<T extends string>({
   tooltip?: string;
 }) {
   return (
-    <div title={tooltip}>
+    <div>
       <label className="text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1">
         {label}
       </label>
@@ -290,6 +303,7 @@ function SelectControl<T extends string>({
         value={value}
         onChange={(e) => onChange(e.target.value as T)}
         className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+        aria-label={label}
       >
         {options.map((opt) => (
           <option key={opt.value} value={opt.value}>
@@ -297,6 +311,7 @@ function SelectControl<T extends string>({
           </option>
         ))}
       </select>
+      {tooltip && <HelpText text={tooltip} />}
     </div>
   );
 }
@@ -313,25 +328,29 @@ function ToggleControl({
   tooltip?: string;
 }) {
   return (
-    <div className="flex items-center justify-between" title={tooltip}>
-      <label className="text-xs font-medium text-gray-600 dark:text-gray-400">{label}</label>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        onClick={() => onChange(!checked)}
-        className={`
-          relative inline-flex h-5 w-9 items-center rounded-full transition-colors
-          ${checked ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'}
-        `}
-      >
-        <span
+    <div>
+      <div className="flex items-center justify-between">
+        <label className="text-xs font-medium text-gray-600 dark:text-gray-400">{label}</label>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          aria-label={label}
+          onClick={() => onChange(!checked)}
           className={`
-            inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform
-            ${checked ? 'translate-x-4.5' : 'translate-x-0.5'}
+            relative inline-flex h-5 w-9 items-center rounded-full transition-colors
+            ${checked ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'}
           `}
-        />
-      </button>
+        >
+          <span
+            className={`
+              inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform
+              ${checked ? 'translate-x-4.5' : 'translate-x-0.5'}
+            `}
+          />
+        </button>
+      </div>
+      {tooltip && <HelpText text={tooltip} />}
     </div>
   );
 }
@@ -342,12 +361,14 @@ function NumberControl({
   min,
   max,
   onChange,
+  tooltip,
 }: {
   label: string;
   value: number;
   min: number;
   max: number;
   onChange: (v: number) => void;
+  tooltip?: string;
 }) {
   return (
     <div>
@@ -364,7 +385,9 @@ function NumberControl({
           if (!isNaN(n)) onChange(Math.max(min, Math.min(max, n)));
         }}
         className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+        aria-label={label}
       />
+      {tooltip && <HelpText text={tooltip} />}
     </div>
   );
 }

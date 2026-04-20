@@ -8,7 +8,7 @@ test.describe('Settings panel', () => {
     await page.goto('/');
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles(FIXTURE_PATH);
-    await expect(page.getByText('Settings')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   });
 
   test('displays all setting sections', async ({ page }) => {

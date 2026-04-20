@@ -1,21 +1,26 @@
 # SVG Engraver Converter
 
-A web application that converts raster images (PNG, JPG, BMP) into optimized SVG vector files specifically designed for **laser engraving and cutting workflows**.
+A web application that converts raster images (PNG, JPG, BMP, WebP) into optimized SVG vector files specifically designed for **laser engraving and cutting workflows**.
 
-Built as a lightweight, focused alternative to Inkscape's trace bitmap — optimized for clean vector paths over visual fidelity.
+Built as a lightweight, focused alternative to Inkscape's trace bitmap — with tracing patterns adopted from Inkscape's own C++ source, ported to TypeScript for the browser.
 
 ---
 
 ## Features
 
-- **Image Upload** – Drag-and-drop or click to upload PNG, JPG, BMP, WebP images
-- **Real-time Preview** – Side-by-side comparison of original and converted SVG
+- **Image Upload** – Drag-and-drop or click to upload PNG, JPG, BMP, WebP images (max 10 MB)
+- **Real-time Preview** – Side-by-side comparison of original and converted SVG with path/node stats
+- **Multiple Trace Algorithms** – Brightness, Brightness Multi-Scan, Canny Edge, Quantized Color, Quantized Mono
 - **Engraving-Optimized Controls** – Threshold, detail, smoothing, path simplification, minimum feature size
 - **Dual Engine Support** – Potrace (recommended) and ImageTracerJS
+- **Multi-Scan Tracing** – Inkscape-style brightness sweep for grayscale layers from photos
+- **Canny Edge Detection** – Dual-threshold edge extraction with 5×5 Gaussian smoothing and non-maximum suppression
+- **Centerline Tracing** – Single-pass stroke paths for writing and single-line artwork
 - **Line & Fill Modes** – Stroke-only for cutting, fill for engraving
 - **Physical Dimensions** – Set output size in mm with DPI control
 - **SVG Download** – Clean, single-color SVG compatible with LightBurn, LaserGRBL, etc.
-- **G-code Export** – Convert SVG paths to GRBL-compatible G-code with configurable feed rate and laser power
+- **G-code Export** – Convert SVG paths to GRBL-compatible G-code with configurable feed rate, travel speed, and laser power
+- **Full SVG Path Support** – M, L, C, Q, S, T, A, H, V, Z commands including smooth curves and elliptical arcs
 
 ---
 
@@ -64,17 +69,17 @@ src/
 │   └── page.tsx                 # Main application page
 ├── components/
 │   ├── ImageUpload.tsx          # Drag-and-drop file upload
-│   ├── SettingsPanel.tsx        # All conversion controls
-│   ├── PreviewPanel.tsx         # Original + SVG preview
-│   └── GcodeExport.tsx          # G-code generation UI
+│   ├── SettingsPanel.tsx        # All conversion controls with inline help
+│   ├── PreviewPanel.tsx         # Original + SVG preview with stats
+│   └── GcodeExport.tsx          # G-code generation & download UI
 ├── lib/
-│   ├── types.ts                 # TypeScript interfaces & defaults
+│   ├── types.ts                 # TypeScript interfaces, defaults & validation
 │   └── processing/
 │       ├── index.ts             # Barrel exports
-│       ├── preprocess.ts        # Image preprocessing (Sharp)
-│       ├── vectorize.ts         # Bitmap → vector (Potrace/ImageTracerJS)
-│       ├── optimize.ts          # SVG cleanup & optimization
-│       └── gcode.ts             # SVG → G-code converter
+│       ├── preprocess.ts        # Image preprocessing (Sharp, Canny, Gaussian)
+│       ├── vectorize.ts         # Bitmap → vector (Potrace/ImageTracerJS/Multi-Scan)
+│       ├── optimize.ts          # SVG cleanup, deduplication & optimization
+│       └── gcode.ts             # SVG → G-code with adaptive Bézier subdivision
 └── types/
     └── modules.d.ts             # Type declarations for potrace/imagetracerjs
 ```
@@ -89,16 +94,22 @@ src/
 |------|-------------|
 | Grayscale | Convert to single-channel grayscale |
 | Smoothing | Gaussian blur for noise reduction |
-| Edge Detection | Optional Sobel-based edge extraction |
+| Gaussian 5×5 | Inkscape-style kernel (sum=159) for Canny edge preparation |
+| Edge Detection | Canny (dual-threshold with non-maximum suppression) or Sobel |
+| Brightness Filter | Multi-scan brightness layer extraction with configurable floor |
 | Thresholding | Binary (global) or Adaptive (local) |
 | Inversion | Optional color inversion |
 
 ### 2. Vectorization (`vectorize.ts`)
 
-Converts the preprocessed bitmap into SVG paths using either:
+Converts the preprocessed bitmap into SVG paths using:
 
 - **Potrace** – Produces smooth Bézier curves, preferred for laser work
 - **ImageTracerJS** – JavaScript-native alternative
+- **Multi-Scan** – Inkscape's `traceBrightnessMulti` pattern: sweeps brightness 0.2→0.9, generates stacked layers with optional background removal
+- **Centerline** – Uses Potrace posterize (3 steps) for single-line stroke paths
+
+Post-processing deduplicates paths using endpoint hashing (Inkscape `writePaths` pattern).
 
 ### 3. SVG Optimization (`optimize.ts`)
 
@@ -106,17 +117,31 @@ Converts the preprocessed bitmap into SVG paths using either:
 - Enforces single-color black paths
 - Sets proper viewBox with mm-based dimensions
 - Adds DPI metadata for scaling
+- Deduplicates overlapping paths
 
 ### 4. G-code Generation (`gcode.ts`)
 
-- Parses SVG path data (M, L, C, Q, Z commands)
-- Linearizes Bézier curves for CNC compatibility
+- Parses all SVG path commands: M, L, C, Q, S, T, A, H, V, Z
+- Smooth curve reflection (S/s uses last control point, T/t uses last quadratic CP)
+- Full elliptical arc endpoint-to-center parameterization (A/a)
+- Adaptive De Casteljau subdivision with flatness test (replaces fixed-step linearization)
 - Outputs GRBL-compatible G-code (G0/G1/M4/M5)
+- Skips duplicate consecutive points for cleaner output
 - Flips Y-axis for CNC coordinate system
 
 ---
 
 ## Parameter Guide
+
+### Trace Algorithms
+
+| Algorithm | Best For | Description |
+|-----------|----------|-------------|
+| **Brightness** | Line art, logos, text | Standard single-threshold trace. Fast and clean |
+| **Brightness Multi-Scan** | Photos, grayscale | Sweeps multiple brightness levels to build layered output |
+| **Canny Edge** | Outlines, sketches | Dual-threshold edge detection for outline-only extraction |
+| **Quantized Color** | Color images | Reduces to N colors before tracing |
+| **Quantized Mono** | Detailed B&W | Quantizes to grayscale levels before mono trace |
 
 ### How Each Setting Affects Engraving Quality
 
@@ -128,6 +153,11 @@ Converts the preprocessed bitmap into SVG paths using either:
 | **Path Simplification** | Precise but complex | Smooth but simplified | Higher = smoother curves, faster processing |
 | **Min Feature Size** | Keeps tiny details | Removes small features | Higher = prevents laser dwelling on tiny specs |
 | **Edge Detection** | Standard tracing | Outlines only | Good for line art / outline cutting |
+| **Brightness Floor** | Include dark tones | Skip dark tones | Controls the darkest brightness level traced |
+| **Canny Low Threshold** | More edges detected | Fewer weak edges | Lower = catches faint edges |
+| **Canny High Threshold** | More uncertain edges | Only strong edges | Higher = cleaner but fewer edges |
+| **Multi-Scan Colors** | Fewer layers | More layers | More layers = finer grayscale but slower engrave |
+| **Centerline** | Off (filled paths) | On (stroke paths) | Single-line output for writing/single-line art |
 | **Invert** | Dark areas traced | Light areas traced | Swap engrave/skip areas |
 | **Mode: Line** | — | — | Outlines only – for **cutting** |
 | **Mode: Fill** | — | — | Solid areas – for **engraving** |
@@ -135,13 +165,54 @@ Converts the preprocessed bitmap into SVG paths using either:
 ### Recommended Presets
 
 **Clean Line Art / Logos:**
-- Threshold: 128, Detail: 3, Simplification: 7, Smoothing: 2, Mode: Line
+- Trace: Brightness, Mode: Line, Simplification: 7, Smoothing: 2
+- Great for cutting outlines and simple graphics
 
 **Photo Engraving:**
-- Threshold: 140, Detail: 7, Simplification: 4, Smoothing: 1, Mode: Fill, Adaptive threshold
+- Trace: Brightness Multi-Scan, 8–12 scans, Mode: Fill, Stack layers ON
+- Creates grayscale layers for variable-power engraving
 
-**Simple Cutout:**
-- Threshold: 100, Detail: 2, Simplification: 8, Smoothing: 3, Mode: Line, Edge Detection ON
+**Edge Detection / Sketches:**
+- Trace: Canny, or enable Edge Detection toggle
+- Extracts outlines only — ideal for sketch-style engraving
+
+**Single-Line Writing:**
+- Trace: Brightness, Centerline: ON, Mode: Line
+- Produces stroke paths for text and pen-plotter style output
+
+---
+
+## G-code Settings
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| **Feed Rate** | 1000 mm/min | Speed while engraving/cutting. Lower = deeper/darker burn |
+| **Travel Speed** | 3000 mm/min | Speed for non-cutting moves (laser off) |
+| **Laser Power Max** | 1000 (S-value) | GRBL S-value 0–1000. Start at 300 for testing |
+| **Laser Power Min** | 0 (S-value) | Power during travel moves. Usually 0 |
+
+Output uses G90 (absolute positioning), G21 (mm units), M4/M5 (laser control). Compatible with GRBL 1.1+.
+
+---
+
+## Testing
+
+```bash
+# Unit tests (Jest)
+npm test
+
+# Unit tests with coverage
+npm run test:coverage
+
+# End-to-end tests (Playwright)
+npx playwright test
+
+# Linting
+npx eslint .
+
+# Type checking
+npx tsc --noEmit
+```
 
 ---
 
@@ -163,39 +234,24 @@ Converts the preprocessed bitmap into SVG paths using either:
 
 ## Architecture Notes
 
-### Modularity
+### Inkscape-Derived Patterns
 
-The processing pipeline is designed for easy extension:
+Key algorithms were ported from Inkscape's C++ source to TypeScript:
 
-```typescript
-// Swap in a different vectorization engine:
-import { vectorize } from '@/lib/processing/vectorize';
-
-// Add Inkscape CLI integration:
-// vectorizeWithInkscape(buffer, settings) → SVG
-```
+- **Canny edge detection** – Gaussian 5×5 smoothing → Sobel gradients → non-maximum suppression → hysteresis thresholding (from `filterset.cpp`)
+- **Multi-scan brightness tracing** – Brightness sweep with stacked layers and background removal (from `trace.cpp`)
+- **Path deduplication** – Endpoint hashing to remove overlapping paths (from `writePaths` in trace output)
+- **Adaptive Bézier subdivision** – De Casteljau with flatness test instead of fixed step count
 
 ### Future Extensibility
 
 The system is structured so you can later add:
-- **Inkscape CLI integration** for advanced tracing (autotrace/potrace via CLI)
 - **Dithering modes** (Floyd-Steinberg, ordered) for grayscale photo engraving
 - **Halftone patterns** for simulating grayscale with line density
-- **Multi-pass engraving** with different power levels per layer
 - **DXF export** for CNC routers
 - **Path ordering optimization** to minimize laser travel time
-
----
-
-## Future Improvements
-
-1. **Dithering / Halftone** – Convert grayscale images to dot patterns for photo-quality engraving
-2. **Path Ordering** – Optimize path sequence to minimize non-cutting travel
-3. **Multi-layer SVG** – Separate cut and engrave layers with different colors
-4. **Batch Processing** – Convert multiple images at once
-5. **Preview with Material** – Simulate how the engrave will look on wood/acrylic
-6. **Inkscape CLI** – Use Inkscape's autotrace for higher-quality vectorization
-7. **WebAssembly Potrace** – Client-side processing for faster feedback
+- **Batch processing** for multiple images
+- **WebAssembly Potrace** for client-side processing
 
 ---
 

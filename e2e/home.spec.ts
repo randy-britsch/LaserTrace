@@ -12,7 +12,7 @@ test.describe('Home page', () => {
   test('shows step instructions', async ({ page }) => {
     await page.goto('/');
 
-    await expect(page.getByText('Upload a raster image (PNG, JPG, BMP)')).toBeVisible();
-    await expect(page.getByText('Convert to optimized SVG for laser engraving')).toBeVisible();
+    await expect(page.getByText('Upload a raster image (PNG, JPG, BMP, WebP')).toBeVisible();
+    await expect(page.getByText('Convert and download SVG for LightBurn')).toBeVisible();
   });
 });

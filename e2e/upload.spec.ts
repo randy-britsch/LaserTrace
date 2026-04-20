@@ -13,10 +13,10 @@ test.describe('Image upload', () => {
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     // Editor state: settings sidebar and preview should appear
-    await expect(page.getByText('Settings')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
     await expect(page.getByText('Original Image')).toBeVisible();
     await expect(page.getByText('SVG Preview')).toBeVisible();
-    await expect(page.getByText('Convert to SVG')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Convert to SVG' })).toBeVisible();
   });
 
   test('shows the original image preview', async ({ page }) => {

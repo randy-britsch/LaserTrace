@@ -61,9 +61,16 @@ export default function PreviewPanel({
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
           ) : (
-            <p className="text-sm text-gray-400">
-              {originalImage ? 'Click "Convert" to generate SVG' : 'Upload an image to start'}
-            </p>
+            <div className="text-center">
+              <p className="text-sm text-gray-400">
+                {originalImage ? 'Click "Convert to SVG" to generate the vector preview' : 'Upload an image to start'}
+              </p>
+              {originalImage && (
+                <p className="text-xs text-gray-400 mt-1">
+                  Adjust settings in the sidebar first, then convert
+                </p>
+              )}
+            </div>
           )}
         </div>
       </div>

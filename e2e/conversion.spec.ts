@@ -25,8 +25,8 @@ test.describe('SVG conversion', () => {
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
 
     // Stats should include paths and nodes
-    await expect(page.getByText(/\d+ paths/)).toBeVisible();
-    await expect(page.getByText(/\d+ nodes/)).toBeVisible();
+    await expect(page.getByText(/\d+ paths/).first()).toBeVisible();
+    await expect(page.getByText(/\d+ nodes/).first()).toBeVisible();
     await expect(page.getByText(/\d+ms/)).toBeVisible();
   });
 
@@ -53,7 +53,7 @@ test.describe('SVG conversion', () => {
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
 
     // Still shows stats
-    await expect(page.getByText(/\d+ paths/)).toBeVisible();
+    await expect(page.getByText(/\d+ paths/).first()).toBeVisible();
   });
 
   test('fill mode produces valid SVG', async ({ page }) => {
