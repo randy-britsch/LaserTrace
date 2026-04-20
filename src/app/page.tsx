@@ -17,6 +17,7 @@ export default function Home() {
   const [stats, setStats] = useState<ConversionResult | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
 
   const handleImageSelected = useCallback((dataUrl: string, file: File) => {
     setOriginalImage(dataUrl);
@@ -157,6 +158,140 @@ export default function Home() {
                   Single-line stroke paths for writing, fine line art, and pen-plotter style engraving.
                 </p>
               </div>
+            </div>
+
+            {/* ── Complete Novice Guide ──────────────────────── */}
+            <div className="mt-6">
+              <button
+                onClick={() => setShowBeginnerGuide(!showBeginnerGuide)}
+                className="w-full flex items-center justify-between p-3 bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-800 rounded-lg hover:bg-green-100 dark:hover:bg-green-900 transition-colors"
+              >
+                <span className="text-sm font-medium text-green-800 dark:text-green-300">
+                  New to laser engraving? Start here
+                </span>
+                <svg
+                  className={`w-4 h-4 text-green-600 transition-transform ${showBeginnerGuide ? 'rotate-180' : ''}`}
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  strokeWidth={2}
+                  stroke="currentColor"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+
+              {showBeginnerGuide && (
+                <div className="mt-2 p-5 bg-white dark:bg-gray-900 border border-green-200 dark:border-green-800 rounded-lg space-y-5">
+                  {/* What is SVG? */}
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-1">
+                      What is an SVG?
+                    </h4>
+                    <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                      SVG (Scalable Vector Graphics) is a file format that describes images using mathematical lines and curves instead of pixels. Unlike a photo (PNG/JPG), an SVG can be scaled to any size without getting blurry. Laser cutters and engravers need vector files like SVG because they follow <strong>paths</strong> — the laser traces along these paths to cut or engrave your material.
+                    </p>
+                  </div>
+
+                  {/* Why can't I just use a photo? */}
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-1">
+                      Why can&apos;t I just use a photo directly?
+                    </h4>
+                    <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                      Photos are made of millions of colored dots (pixels). A laser doesn&apos;t know how to &ldquo;follow&rdquo; pixels — it needs clean lines and shapes. This tool <strong>traces</strong> your photo into simple black-and-white vector paths that the laser can follow. Think of it like tracing a coloring book outline over a photograph.
+                    </p>
+                  </div>
+
+                  {/* Key terms */}
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">
+                      Key terms you&apos;ll see
+                    </h4>
+                    <dl className="text-xs text-gray-600 dark:text-gray-400 space-y-2">
+                      <div>
+                        <dt className="font-medium text-gray-700 dark:text-gray-300">Threshold</dt>
+                        <dd className="ml-3">The brightness cutoff that decides what becomes black (engraved) vs. white (skipped). Slide it left to engrave more area, right to engrave less.</dd>
+                      </div>
+                      <div>
+                        <dt className="font-medium text-gray-700 dark:text-gray-300">Paths &amp; Nodes</dt>
+                        <dd className="ml-3">A path is one continuous line or shape. Nodes are the points along that path. Fewer nodes = cleaner, faster engraving. Too many nodes can make the laser stutter.</dd>
+                      </div>
+                      <div>
+                        <dt className="font-medium text-gray-700 dark:text-gray-300">Outline vs. Filled</dt>
+                        <dd className="ml-3"><strong>Outline</strong> traces just the edges — good for cutting shapes out. <strong>Filled</strong> makes solid black areas — good for engraving logos and artwork onto surfaces.</dd>
+                      </div>
+                      <div>
+                        <dt className="font-medium text-gray-700 dark:text-gray-300">Despeckle</dt>
+                        <dd className="ml-3">Removes tiny dots and noise from the trace. Photos often have speckles that would cause the laser to make tiny, useless burns. Crank this up for cleaner results.</dd>
+                      </div>
+                      <div>
+                        <dt className="font-medium text-gray-700 dark:text-gray-300">DPI (Dots Per Inch)</dt>
+                        <dd className="ml-3">Controls how detailed the conversion is. 96 is fine for most work. You rarely need to change this unless your laser software specifies a different value.</dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  {/* Your first engraving */}
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-1">
+                      Your first engraving — step by step
+                    </h4>
+                    <ol className="text-xs text-gray-600 dark:text-gray-400 space-y-1.5 list-decimal list-inside leading-relaxed">
+                      <li><strong>Pick a simple image.</strong> Start with a high-contrast logo or black-and-white clipart. Photos are harder — save those for later.</li>
+                      <li><strong>Upload it above.</strong> Drag it onto the upload area or click to browse.</li>
+                      <li><strong>Leave settings at defaults.</strong> The defaults work well for simple images. You can always tweak later.</li>
+                      <li><strong>Click &ldquo;Convert to SVG.&rdquo;</strong> Check the preview — the right panel shows what the laser will actually trace.</li>
+                      <li><strong>Look at the stats.</strong> Under 500 paths and 5,000 nodes is ideal. If the numbers are higher, increase Path Simplification or Despeckle.</li>
+                      <li><strong>Download the SVG.</strong> Open it in your laser software (LightBurn, LaserGRBL, xTool Creative Space, etc.).</li>
+                      <li><strong>Set power and speed in your laser software.</strong> This tool makes the SVG — your laser software controls the machine settings like power, speed, and material type.</li>
+                      <li><strong>Do a test run.</strong> Always test on scrap material first. Adjust the threshold or simplification if the result isn&apos;t right, then re-convert.</li>
+                    </ol>
+                  </div>
+
+                  {/* Common mistakes */}
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-1">
+                      Common beginner mistakes
+                    </h4>
+                    <ul className="text-xs text-gray-600 dark:text-gray-400 space-y-1 leading-relaxed">
+                      <li>&bull; <strong>Using a low-quality image.</strong> Blurry or tiny images produce messy traces. Use the highest resolution you have.</li>
+                      <li>&bull; <strong>Skipping the preview.</strong> Always check the SVG preview before downloading. If it looks messy here, it&apos;ll look messy on your material.</li>
+                      <li>&bull; <strong>Too many nodes.</strong> If the stats show thousands of nodes, the laser will be slow and may stutter. Increase Path Simplification.</li>
+                      <li>&bull; <strong>Wrong output size.</strong> Measure your workpiece and set the width/height to match. You can use mm or inches.</li>
+                      <li>&bull; <strong>Setting laser power here.</strong> This tool only creates the SVG file. Power, speed, and material settings are configured in your laser software, not here.</li>
+                    </ul>
+                  </div>
+
+                  {/* What this tool does NOT do */}
+                  <div className="p-3 bg-gray-50 dark:bg-gray-800 rounded-md">
+                    <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                      What this tool does vs. what your laser software does
+                    </h4>
+                    <div className="grid grid-cols-2 gap-3 text-[10px] text-gray-500 dark:text-gray-400">
+                      <div>
+                        <p className="font-medium text-gray-700 dark:text-gray-300 mb-0.5">This tool (SVG Engraver Converter)</p>
+                        <ul className="space-y-0.5">
+                          <li>&#10003; Convert image to clean vector paths</li>
+                          <li>&#10003; Remove noise and simplify shapes</li>
+                          <li>&#10003; Set physical dimensions (mm/in)</li>
+                          <li>&#10003; Choose outline vs. filled mode</li>
+                          <li>&#10003; Download laser-ready SVG</li>
+                        </ul>
+                      </div>
+                      <div>
+                        <p className="font-medium text-gray-700 dark:text-gray-300 mb-0.5">Your laser software (LightBurn, etc.)</p>
+                        <ul className="space-y-0.5">
+                          <li>&#10003; Set laser power and speed</li>
+                          <li>&#10003; Choose material presets</li>
+                          <li>&#10003; Position design on the bed</li>
+                          <li>&#10003; Configure cut vs. engrave layers</li>
+                          <li>&#10003; Send job to the machine</li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         ) : (
