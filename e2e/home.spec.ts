@@ -1,0 +1,18 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('Home page', () => {
+  test('shows upload UI on initial load', async ({ page }) => {
+    await page.goto('/');
+
+    await expect(page.getByText('SVG Engraver Converter')).toBeVisible();
+    await expect(page.getByText('Drop an image here or click to upload')).toBeVisible();
+    await expect(page.getByText('How it works')).toBeVisible();
+  });
+
+  test('shows step instructions', async ({ page }) => {
+    await page.goto('/');
+
+    await expect(page.getByText('Upload a raster image (PNG, JPG, BMP)')).toBeVisible();
+    await expect(page.getByText('Convert to optimized SVG for laser engraving')).toBeVisible();
+  });
+});

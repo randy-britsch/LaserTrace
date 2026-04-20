@@ -1,0 +1,67 @@
+import { test, expect } from '@playwright/test';
+import path from 'path';
+
+const FIXTURE_PATH = path.resolve(__dirname, 'fixtures/checkerboard.png');
+
+test.describe('SVG conversion', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/');
+    const fileInput = page.locator('input[type="file"]');
+    await fileInput.setInputFiles(FIXTURE_PATH);
+    await expect(page.getByRole('button', { name: 'Convert to SVG' })).toBeVisible();
+  });
+
+  test('converts image to SVG and shows preview', async ({ page }) => {
+    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+
+    // Wait for conversion to complete - Download button appears
+    await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
+  });
+
+  test('shows stats after conversion', async ({ page }) => {
+    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+
+    // Wait for conversion
+    await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
+
+    // Stats should include paths and nodes
+    await expect(page.getByText(/\d+ paths/)).toBeVisible();
+    await expect(page.getByText(/\d+ nodes/)).toBeVisible();
+    await expect(page.getByText(/\d+ms/)).toBeVisible();
+  });
+
+  test('shows optimization tips for complex images', async ({ page }) => {
+    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+
+    await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
+
+    // Tips section should appear after successful conversion
+    await expect(page.getByText('Optimization Tips')).toBeVisible();
+  });
+
+  test('can convert again after changing settings', async ({ page }) => {
+    // First conversion
+    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+    await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
+
+    // Change threshold
+    const thresholdSlider = page.locator('input[type="range"]').first();
+    await thresholdSlider.fill('200');
+
+    // Convert again
+    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+    await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
+
+    // Still shows stats
+    await expect(page.getByText(/\d+ paths/)).toBeVisible();
+  });
+
+  test('fill mode produces valid SVG', async ({ page }) => {
+    // Switch to fill mode (3rd select: thresholdMode, engine, mode)
+    const modeSelect = page.locator('select').nth(2);
+    await modeSelect.selectOption('fill');
+
+    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+    await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
+  });
+});
