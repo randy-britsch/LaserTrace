@@ -172,17 +172,16 @@ ${layerGroups.join('\n')}
 // ─── Deep Relief 4-Layer Tracing (Atomm Pattern) ────────────────────────────
 
 /**
- * Create 4 distinct layers based on grayscale brightness bands.
- * Each layer targets a different brightness range and gets color-coded
- * with suggested laser power/speed for progressive depth engraving.
+ * Create 4 distinct layers, each traced at a different brightness threshold.
+ * Layer 1 uses a high threshold (traces most area), layer 4 uses a low
+ * threshold (traces only the darkest pixels). When stacked, the darkest
+ * areas accumulate all 4 passes, creating 3D depth.
  *
  * Based on the Atomm deep relief technique:
- * - Layer 1 (Blue): grayLow 16 → grayHigh 245 — lightest pass, widest area
- * - Layer 2 (Red):  grayLow 16 → grayHigh 130 — mid tones
- * - Layer 3 (Green): grayLow 0  → grayHigh 65  — dark areas
- * - Layer 4 (Purple): grayLow 0  → grayHigh 25  — darkest, deepest cut
- *
- * Darkest areas accumulate the most passes, creating 3D depth.
+ * - Layer 1 (Blue): threshold 245 — lightest pass, widest area
+ * - Layer 2 (Red):  threshold 130 — mid tones
+ * - Layer 3 (Green): threshold 65  — dark areas only
+ * - Layer 4 (Purple): threshold 25  — darkest, deepest cut
  */
 async function vectorizeDeepRelief(
   imageBuffer: Buffer,
@@ -190,39 +189,20 @@ async function vectorizeDeepRelief(
   height: number,
   settings: ConversionSettings,
 ): Promise<VectorizationResult> {
-  const sharp = (await import('sharp')).default;
-
-  // Get raw grayscale pixels
-  const { data: rawData } = await sharp(imageBuffer)
-    .grayscale()
-    .removeAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-
-  // Apply Gaussian pre-smoothing
-  const smoothedPixels = applyGaussian5x5(new Uint8Array(rawData), width, height);
-
   const layers: TraceLayer[] = [];
+  let layerIndex = 0;
 
   for (const layerDef of DEEP_RELIEF_LAYERS) {
-    // Filter pixels: keep pixels within the grayscale band as black
-    const filteredPixels = new Uint8Array(width * height);
-    for (let i = 0; i < smoothedPixels.length; i++) {
-      const val = smoothedPixels[i];
-      const isInBand = val >= layerDef.grayLow && val <= layerDef.grayHigh;
-      filteredPixels[i] = isInBand ? 0 : 255; // black if in band, white if not
-    }
+    layerIndex++;
 
-    // Rebuild PNG from filtered pixels
-    const filteredBuffer = await sharp(Buffer.from(filteredPixels), {
-      raw: { width, height, channels: 1 },
-    }).png().toBuffer();
-
-    // Trace this layer
-    const layerResult = await vectorizeWithPotrace(filteredBuffer, width, height, {
+    // Trace the original image at this layer's threshold level
+    // Higher threshold → more area traced (wider coverage)
+    // Lower threshold → less area traced (only darkest pixels)
+    const layerResult = await vectorizeWithPotrace(imageBuffer, width, height, {
       ...settings,
       traceType: 'brightness',
       mode: 'fill',
+      threshold: layerDef.grayHigh,
     });
 
     if (layerResult.pathCount > 0) {
@@ -231,7 +211,7 @@ async function vectorizeDeepRelief(
         svg: layerResult.svg,
         pathCount: layerResult.pathCount,
         nodeCount: layerResult.nodeCount,
-        label: `Layer ${layers.length + 1} — ${layerDef.label}`,
+        label: `Layer ${layerIndex} — ${layerDef.label}`,
         laserHint: {
           power: layerDef.power,
           speed: layerDef.speed,
