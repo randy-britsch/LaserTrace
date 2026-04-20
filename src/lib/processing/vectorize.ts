@@ -138,13 +138,19 @@ async function vectorizeMultiScan(
 }
 
 function buildMultiLayerSvg(layers: TraceLayer[], width: number, height: number): string {
-  const layerGroups = layers.map((layer, i) => {
+  // Reverse layer order: widest/lightest on bottom, narrowest/darkest on top
+  // This creates proper grayscale stacking for laser engraving
+  const reversed = [...layers].reverse();
+  const layerGroups = reversed.map((layer, i) => {
     // Extract paths from the layer's SVG
-    const paths = layer.svg.match(/<path[^>]*\/?\s*>/g) || [];
+    const paths = layer.svg.match(/<path[^>]*\/?>\s*>/g) || [];
+    const fillColor = layer.style.replace('fill:', '');
     const styledPaths = paths.map(p => {
-      // Replace fill with the layer's color
-      const fillColor = layer.style.replace('fill:', '');
-      return p.replace(/fill="[^"]*"/, `fill="${fillColor}"`);
+      // Potrace puts fill on <g>, not <path> — add fill if missing
+      if (p.includes('fill=')) {
+        return p.replace(/fill="[^"]*"/, `fill="${fillColor}"`);
+      }
+      return p.replace('<path', `<path fill="${fillColor}"`);
     });
     return `  <g id="layer-${i}" opacity="1">\n${styledPaths.join('\n')}\n  </g>`;
   });
