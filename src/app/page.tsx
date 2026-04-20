@@ -78,6 +78,62 @@ export default function Home() {
     setSettings(DEFAULT_SETTINGS);
   };
 
+  const handleOptimizeForLaser = async () => {
+    if (!originalImage || !stats) return;
+
+    // Calculate optimized settings based on current conversion results
+    const optimized = { ...settings };
+
+    if (stats.nodeCount > 20000) {
+      // Very complex — aggressive simplification
+      optimized.pathSimplification = 9;
+      optimized.detailLevel = 2;
+      optimized.minFeatureSize = 15;
+      optimized.despeckle = 12;
+      optimized.smoothing = 3;
+    } else if (stats.nodeCount > 10000) {
+      // Complex — moderate simplification
+      optimized.pathSimplification = 8;
+      optimized.detailLevel = 3;
+      optimized.minFeatureSize = 10;
+      optimized.despeckle = 8;
+      optimized.smoothing = 2;
+    } else if (stats.nodeCount > 5000) {
+      // Somewhat complex — light simplification
+      optimized.pathSimplification = 7;
+      optimized.detailLevel = 4;
+      optimized.minFeatureSize = 8;
+      optimized.despeckle = 5;
+      optimized.smoothing = 2;
+    }
+
+    if (stats.pathCount > 500) {
+      optimized.minFeatureSize = Math.max(optimized.minFeatureSize, 12);
+      optimized.despeckle = Math.max(optimized.despeckle, 10);
+    }
+
+    setSettings(optimized);
+
+    // Auto-reconvert with optimized settings
+    setIsProcessing(true);
+    setError(null);
+    try {
+      const response = await fetch('/api/convert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageData: originalImage, settings: optimized }),
+      });
+      const data = await response.json();
+      if (!data.success) throw new Error(data.error || 'Conversion failed');
+      setSvgContent(data.result.svg);
+      setStats(data.result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'An unknown error occurred');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
       {/* Header */}
@@ -296,7 +352,49 @@ export default function Home() {
           </div>
         ) : (
           /* ── Editor State ──────────────────────────────────── */
-          <div className="grid grid-cols-1 xl:grid-cols-[320px_1fr] gap-6">
+          <div className="space-y-4">
+            {/* ── Sticky Action Bar ─────────────────────────── */}
+            <div className="sticky top-0 z-10 bg-gray-50 dark:bg-gray-950 pb-2 pt-1">
+              <div className="flex items-center gap-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 shadow-sm">
+                <button
+                  onClick={handleConvert}
+                  disabled={isProcessing}
+                  className="px-5 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 rounded-lg transition-colors"
+                  aria-label={isProcessing ? 'Converting image' : 'Convert to SVG'}
+                >
+                  {isProcessing ? 'Converting...' : 'Convert to SVG'}
+                </button>
+
+                {svgContent && (
+                  <button
+                    onClick={handleDownloadSvg}
+                    className="px-5 py-2 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 dark:text-blue-400 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 rounded-lg transition-colors"
+                    aria-label="Download SVG file"
+                  >
+                    Download SVG
+                  </button>
+                )}
+
+                {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && (
+                  <button
+                    onClick={handleOptimizeForLaser}
+                    disabled={isProcessing}
+                    className="px-5 py-2 text-sm font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-700 rounded-lg transition-colors"
+                    aria-label="Optimize for laser engraving"
+                  >
+                    Optimize for Laser
+                  </button>
+                )}
+
+                {stats && (
+                  <span className="ml-auto text-xs text-gray-500 dark:text-gray-400 hidden sm:inline">
+                    {stats.pathCount} paths &bull; {stats.nodeCount.toLocaleString()} nodes &bull; {stats.processingTimeMs}ms
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-[320px_1fr] gap-6">
             {/* Settings Sidebar */}
             <aside className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 p-4 h-fit xl:sticky xl:top-4 max-h-[calc(100vh-120px)] overflow-y-auto">
               <div className="flex items-center justify-between mb-4">
@@ -309,28 +407,6 @@ export default function Home() {
                 </button>
               </div>
               <SettingsPanel settings={settings} onChange={setSettings} />
-
-              {/* Convert Button */}
-              <div className="mt-6 space-y-3">
-                <button
-                  onClick={handleConvert}
-                  disabled={isProcessing}
-                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 rounded-lg transition-colors"
-                  aria-label={isProcessing ? 'Converting image' : 'Convert to SVG'}
-                >
-                  {isProcessing ? 'Converting...' : 'Convert to SVG'}
-                </button>
-
-                {svgContent && (
-                  <button
-                    onClick={handleDownloadSvg}
-                    className="w-full py-2.5 px-4 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 dark:text-blue-400 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 rounded-lg transition-colors"
-                    aria-label="Download SVG file"
-                  >
-                    Download SVG
-                  </button>
-                )}
-              </div>
             </aside>
 
             {/* Main Content */}
@@ -375,6 +451,7 @@ export default function Home() {
                 </div>
               )}
             </div>
+          </div>
           </div>
         )}
       </main>

@@ -27,7 +27,7 @@ test.describe('SVG conversion', () => {
     // Stats should include paths and nodes
     await expect(page.getByText(/\d+ paths/).first()).toBeVisible();
     await expect(page.getByText(/\d+ nodes/).first()).toBeVisible();
-    await expect(page.getByText(/\d+ms/)).toBeVisible();
+    await expect(page.getByText(/\d+ms/).first()).toBeVisible();
   });
 
   test('shows optimization tips for complex images', async ({ page }) => {
