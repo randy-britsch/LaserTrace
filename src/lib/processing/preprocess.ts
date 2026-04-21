@@ -26,7 +26,16 @@ export async function preprocessImage(
     .grayscale()
     .removeAlpha();
 
-  // Step 2: Gaussian smoothing / noise reduction
+  // Step 2: Contrast enhancement for multi-layer modes
+  // Deep Relief and Shading need the full grayscale range spread across 0–255
+  // so that layer thresholds produce distinct, well-separated depth bands.
+  if (settings.traceType === 'deep_relief' || settings.traceType === 'brightness_multi') {
+    pipeline = pipeline
+      .normalize()                     // stretch min/max to 0–255
+      .clahe({ width: 3, height: 3 }); // adaptive local contrast
+  }
+
+  // Step 3: Gaussian smoothing / noise reduction
   if (settings.smoothing > 0) {
     const sigma = settings.smoothing * 0.5; // map 0-10 → 0-5 sigma
     if (sigma >= 0.3) {
@@ -42,7 +51,7 @@ export async function preprocessImage(
   const { width, height } = info;
   const pixels = new Uint8Array(rawData);
 
-  // Step 3: Edge detection (optional – full Canny with hysteresis)
+  // Step 4: Edge detection (optional – full Canny with hysteresis)
   if (settings.edgeDetection) {
     applyEdgeDetection(
       pixels, width, height,
@@ -51,7 +60,7 @@ export async function preprocessImage(
     );
   }
 
-  // Step 4: Thresholding
+  // Step 5: Thresholding
   // Skip for multi-scan and deep relief — those modes handle brightness
   // separation in the vectorizer and need the full grayscale range intact.
   if (settings.traceType !== 'brightness_multi' && settings.traceType !== 'deep_relief') {
@@ -62,7 +71,7 @@ export async function preprocessImage(
     }
   }
 
-  // Step 5: Invert if requested (skip for multi-layer modes that need intact grayscale)
+  // Step 6: Invert if requested (skip for multi-layer modes that need intact grayscale)
   if (settings.invert && settings.traceType !== 'brightness_multi' && settings.traceType !== 'deep_relief') {
     for (let i = 0; i < pixels.length; i++) {
       pixels[i] = pixels[i] === 0 ? 255 : 0;

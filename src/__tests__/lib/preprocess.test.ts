@@ -219,4 +219,90 @@ describe('preprocessImage', () => {
     const result = await preprocessImage(img, baseSettings);
     expect(result.buffer).toBeInstanceOf(Buffer);
   });
+
+  describe('contrast enhancement for multi-layer modes', () => {
+    // Create a low-contrast image (values clustered in 100–150 range)
+    async function createLowContrastImage(width: number, height: number): Promise<Buffer> {
+      const pixels = Buffer.alloc(width * height * 3);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const idx = (y * width + x) * 3;
+          const value = 100 + Math.floor((x / width) * 50); // 100–150 range
+          pixels[idx] = value;
+          pixels[idx + 1] = value;
+          pixels[idx + 2] = value;
+        }
+      }
+      return sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
+    }
+
+    it('should expand grayscale range for deep_relief', async () => {
+      const img = await createLowContrastImage(50, 50);
+      const result = await preprocessImage(img, {
+        ...baseSettings,
+        traceType: 'deep_relief',
+        smoothing: 0,
+      });
+
+      const { data } = await sharp(result.buffer).raw().toBuffer({ resolveWithObject: true });
+      const pixels = new Uint8Array(data);
+      const min = Math.min(...pixels);
+      const max = Math.max(...pixels);
+
+      // After normalize + CLAHE, the range should be much wider than 100–150
+      expect(max - min).toBeGreaterThan(100);
+    });
+
+    it('should expand grayscale range for brightness_multi', async () => {
+      const img = await createLowContrastImage(50, 50);
+      const result = await preprocessImage(img, {
+        ...baseSettings,
+        traceType: 'brightness_multi',
+        smoothing: 0,
+      });
+
+      const { data } = await sharp(result.buffer).raw().toBuffer({ resolveWithObject: true });
+      const pixels = new Uint8Array(data);
+      const min = Math.min(...pixels);
+      const max = Math.max(...pixels);
+
+      expect(max - min).toBeGreaterThan(100);
+    });
+
+    it('should NOT apply contrast enhancement for standard brightness traces', async () => {
+      const img = await createLowContrastImage(50, 1);
+
+      // Standard trace applies thresholding → only 0 and 255
+      const result = await preprocessImage(img, {
+        ...baseSettings,
+        traceType: 'brightness',
+        smoothing: 0,
+        threshold: 128,
+      });
+
+      const { data } = await sharp(result.buffer).raw().toBuffer({ resolveWithObject: true });
+      const pixels = new Uint8Array(data);
+      for (let i = 0; i < pixels.length; i++) {
+        expect(pixels[i] === 0 || pixels[i] === 255).toBe(true);
+      }
+    });
+
+    it('should produce different output than without enhancement', async () => {
+      const img = await createLowContrastImage(50, 50);
+
+      const enhanced = await preprocessImage(img, {
+        ...baseSettings,
+        traceType: 'deep_relief',
+        smoothing: 0,
+      });
+      const standard = await preprocessImage(img, {
+        ...baseSettings,
+        traceType: 'brightness',
+        smoothing: 0,
+      });
+
+      // The raw pixel data should differ (one is enhanced grayscale, other is thresholded)
+      expect(enhanced.buffer.equals(standard.buffer)).toBe(false);
+    });
+  });
 });
