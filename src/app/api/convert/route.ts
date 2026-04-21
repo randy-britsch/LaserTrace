@@ -92,7 +92,7 @@ export async function POST(request: NextRequest) {
 }
 
 function validateSettings(settings: ConversionSettings): ConversionSettings {
-  const validTraceTypes = ['brightness', 'brightness_multi', 'canny', 'quant_color', 'quant_mono'] as const;
+  const validTraceTypes = ['brightness', 'brightness_multi', 'deep_relief', 'canny', 'quant_color', 'quant_mono'] as const;
   const traceType = validTraceTypes.includes(settings.traceType as typeof validTraceTypes[number])
     ? settings.traceType
     : 'brightness';
