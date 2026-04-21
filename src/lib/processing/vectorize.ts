@@ -191,15 +191,24 @@ async function vectorizeDeepRelief(
 ): Promise<VectorizationResult> {
   const sharp = (await import('sharp')).default;
 
-  // Get raw grayscale pixels for brightness filtering
+  // Get raw grayscale pixels and apply Gaussian pre-smoothing
+  // for cleaner layer edges when tracing
   const { data: rawData } = await sharp(imageBuffer)
     .grayscale()
     .removeAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
 
-  // Apply Gaussian pre-smoothing for smoother layer transitions
   const smoothedPixels = applyGaussian5x5(new Uint8Array(rawData), width, height);
+
+  // Compute adaptive thresholds from the image histogram so that
+  // all 4 layers are well-distributed regardless of actual tonal range.
+  const adaptiveThresholds = computeDeepReliefThresholds(smoothedPixels);
+
+  // Rebuild a single smoothed PNG that all layers trace against
+  const smoothedBuffer = await sharp(Buffer.from(smoothedPixels), {
+    raw: { width, height, channels: 1 },
+  }).png().toBuffer();
 
   const layers: TraceLayer[] = [];
   let layerIndex = 0;
@@ -207,28 +216,16 @@ async function vectorizeDeepRelief(
   for (const layerDef of DEEP_RELIEF_LAYERS) {
     layerIndex++;
 
-    // Use filterBrightness to properly extract the tonal band
-    // for this layer using both grayLow and grayHigh bounds.
-    // brightnessThreshold = grayHigh/255, brightnessFloor = grayLow/255
-    const brightnessThreshold = layerDef.grayHigh / 255;
-    const brightnessFloor = layerDef.grayLow / 255;
+    // Use potrace's native threshold on the smoothed image.
+    // Adaptive thresholds ensure each layer captures a meaningful
+    // tonal band regardless of the image's brightness distribution.
+    const threshold = adaptiveThresholds[layerIndex - 1];
 
-    const filteredPixels = filterBrightness(
-      smoothedPixels, width, height,
-      brightnessThreshold, brightnessFloor,
-    );
-
-    // Rebuild PNG from filtered pixels for potrace
-    const filteredBuffer = await sharp(Buffer.from(filteredPixels), {
-      raw: { width, height, channels: 1 },
-    }).png().toBuffer();
-
-    // Trace this brightness layer
-    const layerResult = await vectorizeWithPotrace(filteredBuffer, width, height, {
+    const layerResult = await vectorizeWithPotrace(smoothedBuffer, width, height, {
       ...settings,
       traceType: 'brightness',
       mode: 'fill',
-      threshold: 128, // binary threshold on already-filtered image
+      threshold,
     });
 
     layers.push({
@@ -256,6 +253,52 @@ async function vectorizeDeepRelief(
     nodeCount: totalNodeCount,
     layers,
   };
+}
+
+/**
+ * Compute adaptive thresholds for 4 deep relief layers based on the
+ * actual histogram of non-background pixels. Returns thresholds at the
+ * 85th, 60th, 35th, and 15th percentiles of content pixels, ensuring
+ * all 4 layers produce visually distinct output.
+ */
+function computeDeepReliefThresholds(pixels: Uint8Array): [number, number, number, number] {
+  // Build histogram
+  const histogram = new Uint32Array(256);
+  for (let i = 0; i < pixels.length; i++) {
+    histogram[pixels[i]]++;
+  }
+
+  // Collect non-background pixels (exclude near-white: 245-255)
+  let contentPixelCount = 0;
+  for (let v = 0; v < 245; v++) {
+    contentPixelCount += histogram[v];
+  }
+
+  // If almost no content, fall back to static thresholds
+  if (contentPixelCount < 100) {
+    return [200, 140, 85, 40];
+  }
+
+  // Find percentile thresholds from darkest to lightest.
+  // Layer 1 = 85th percentile (widest), Layer 4 = 15th percentile (narrowest)
+  const percentiles = [0.85, 0.60, 0.35, 0.15];
+  const thresholds: number[] = [];
+
+  for (const pct of percentiles) {
+    const target = Math.floor(contentPixelCount * pct);
+    let cumulative = 0;
+    let threshold = 128; // fallback
+    for (let v = 0; v < 245; v++) {
+      cumulative += histogram[v];
+      if (cumulative >= target) {
+        threshold = v + 1; // potrace traces pixels < threshold
+        break;
+      }
+    }
+    thresholds.push(Math.max(10, Math.min(245, threshold)));
+  }
+
+  return thresholds as [number, number, number, number];
 }
 
 function buildDeepReliefSvg(layers: TraceLayer[], width: number, height: number): string {

@@ -27,9 +27,11 @@ export async function preprocessImage(
     .removeAlpha();
 
   // Step 2: Contrast enhancement for multi-layer modes
-  // Deep Relief and Shading need the full grayscale range spread across 0–255
+  // Brightness_multi benefits from spreading the full grayscale range across 0–255
   // so that layer thresholds produce distinct, well-separated depth bands.
-  if (settings.traceType === 'deep_relief' || settings.traceType === 'brightness_multi') {
+  // Deep Relief uses the original grayscale distribution — normalize/CLAHE would
+  // flatten the histogram and make the fixed layer thresholds less meaningful.
+  if (settings.traceType === 'brightness_multi') {
     pipeline = pipeline
       .normalize()                     // stretch min/max to 0–255
       .clahe({ width: 3, height: 3 }); // adaptive local contrast

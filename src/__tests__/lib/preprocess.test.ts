@@ -236,7 +236,7 @@ describe('preprocessImage', () => {
       return sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
     }
 
-    it('should expand grayscale range for deep_relief', async () => {
+    it('should preserve original grayscale range for deep_relief', async () => {
       const img = await createLowContrastImage(50, 50);
       const result = await preprocessImage(img, {
         ...baseSettings,
@@ -249,8 +249,9 @@ describe('preprocessImage', () => {
       const min = Math.min(...pixels);
       const max = Math.max(...pixels);
 
-      // After normalize + CLAHE, the range should be much wider than 100–150
-      expect(max - min).toBeGreaterThan(100);
+      // Deep relief skips normalize/CLAHE to preserve natural tonal distribution
+      // so the range stays close to the original 100–150 input
+      expect(max - min).toBeLessThanOrEqual(100);
     });
 
     it('should expand grayscale range for brightness_multi', async () => {
