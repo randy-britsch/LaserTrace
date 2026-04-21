@@ -189,36 +189,60 @@ async function vectorizeDeepRelief(
   height: number,
   settings: ConversionSettings,
 ): Promise<VectorizationResult> {
+  const sharp = (await import('sharp')).default;
+
+  // Get raw grayscale pixels for brightness filtering
+  const { data: rawData } = await sharp(imageBuffer)
+    .grayscale()
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  // Apply Gaussian pre-smoothing for smoother layer transitions
+  const smoothedPixels = applyGaussian5x5(new Uint8Array(rawData), width, height);
+
   const layers: TraceLayer[] = [];
   let layerIndex = 0;
 
   for (const layerDef of DEEP_RELIEF_LAYERS) {
     layerIndex++;
 
-    // Trace the original image at this layer's threshold level
-    // Higher threshold → more area traced (wider coverage)
-    // Lower threshold → less area traced (only darkest pixels)
-    const layerResult = await vectorizeWithPotrace(imageBuffer, width, height, {
+    // Use filterBrightness to properly extract the tonal band
+    // for this layer using both grayLow and grayHigh bounds.
+    // brightnessThreshold = grayHigh/255, brightnessFloor = grayLow/255
+    const brightnessThreshold = layerDef.grayHigh / 255;
+    const brightnessFloor = layerDef.grayLow / 255;
+
+    const filteredPixels = filterBrightness(
+      smoothedPixels, width, height,
+      brightnessThreshold, brightnessFloor,
+    );
+
+    // Rebuild PNG from filtered pixels for potrace
+    const filteredBuffer = await sharp(Buffer.from(filteredPixels), {
+      raw: { width, height, channels: 1 },
+    }).png().toBuffer();
+
+    // Trace this brightness layer
+    const layerResult = await vectorizeWithPotrace(filteredBuffer, width, height, {
       ...settings,
       traceType: 'brightness',
       mode: 'fill',
-      threshold: layerDef.grayHigh,
+      threshold: 128, // binary threshold on already-filtered image
     });
 
-    if (layerResult.pathCount > 0) {
-      layers.push({
-        style: `fill:${layerDef.color}`,
-        svg: layerResult.svg,
-        pathCount: layerResult.pathCount,
-        nodeCount: layerResult.nodeCount,
-        label: `Layer ${layerIndex} — ${layerDef.label}`,
-        laserHint: {
-          power: layerDef.power,
-          speed: layerDef.speed,
-          pass: layerDef.pass,
-        },
-      });
-    }
+    layers.push({
+      style: `fill:${layerDef.color}`,
+      svg: layerResult.svg,
+      pathCount: layerResult.pathCount,
+      nodeCount: layerResult.nodeCount,
+      label: `Layer ${layerIndex} — ${layerDef.label}`,
+      laserHint: {
+        power: layerDef.power,
+        speed: layerDef.speed,
+        pass: layerDef.pass,
+      },
+    });
   }
 
   const totalPathCount = layers.reduce((s, l) => s + l.pathCount, 0);

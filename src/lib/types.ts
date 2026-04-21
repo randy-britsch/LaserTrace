@@ -107,10 +107,10 @@ export interface DeepReliefLayerDef {
 }
 
 export const DEEP_RELIEF_LAYERS: DeepReliefLayerDef[] = [
-  { label: 'Light Pass',    color: '#3b82f6', grayLow: 16, grayHigh: 245, power: 25, speed: 550, pass: 1 },
-  { label: 'Mid Tones',     color: '#ef4444', grayLow: 16, grayHigh: 130, power: 25, speed: 450, pass: 1 },
-  { label: 'Dark Areas',    color: '#22c55e', grayLow: 0,  grayHigh: 65,  power: 30, speed: 450, pass: 1 },
-  { label: 'Deepest Cut',   color: '#a855f7', grayLow: 0,  grayHigh: 25,  power: 50, speed: 175, pass: 1 },
+  { label: 'Light Pass',    color: '#3b82f6', grayLow: 0, grayHigh: 220, power: 25, speed: 550, pass: 1 },
+  { label: 'Mid Tones',     color: '#ef4444', grayLow: 0, grayHigh: 155, power: 25, speed: 450, pass: 1 },
+  { label: 'Dark Areas',    color: '#22c55e', grayLow: 0, grayHigh: 100, power: 30, speed: 450, pass: 1 },
+  { label: 'Deepest Cut',   color: '#a855f7', grayLow: 0, grayHigh: 50,  power: 50, speed: 175, pass: 1 },
 ];
 
 export interface VectorizationResult {
