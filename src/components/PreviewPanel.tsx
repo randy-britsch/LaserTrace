@@ -67,7 +67,7 @@ export default function PreviewPanel({
               </p>
               {originalImage && (
                 <p className="text-xs text-gray-400 mt-1">
-                  Or expand Advanced for manual settings
+                  Or expand Fine-Tune &amp; Export for manual settings
                 </p>
               )}
             </div>

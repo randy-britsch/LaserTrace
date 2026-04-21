@@ -1,8 +1,8 @@
-# SVG Engraver Converter
+# LaserTrace
 
-Convert PNG images into **clean, simplified, laser-ready SVG** files for laser engraving and cutting.
+Turn any image into **clean, laser-ready SVG** files for engraving, cutting, and 3D relief carving.
 
-Not just "PNG to SVG" — this tool produces optimized vectors with minimal nodes, no messy overlaps, no tiny artifacts, and correct physical sizing. Ready for LightBurn, LaserGRBL, Inkscape, or direct G-code output to GRBL machines.
+Not just a simple image-to-SVG converter — LaserTrace produces optimized vectors with minimal nodes, no messy overlaps, no tiny artifacts, and correct physical sizing. Ready for LightBurn, LaserGRBL, Inkscape, or direct G-code output to GRBL machines.
 
 Built as a lightweight, focused alternative to Inkscape's trace bitmap — with tracing patterns adopted from Inkscape's own C++ source, ported to TypeScript for the browser.
 

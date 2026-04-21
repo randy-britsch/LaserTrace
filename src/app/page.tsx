@@ -220,14 +220,16 @@ export default function Home() {
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <svg className="w-8 h-8 text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 3v11.25A2.25 2.25 0 006 16.5h2.25M3.75 3h-1.5m1.5 0h16.5m0 0h1.5m-1.5 0v11.25A2.25 2.25 0 0118 16.5h-2.25m-7.5 0h7.5m-7.5 0l-1 3m8.5-3l1 3m0 0l.5 1.5m-.5-1.5h-9.5m0 0l-.5 1.5" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v6m0 0l-2-2m2 2l2-2" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9l-8 12h16L12 9z" />
+              <circle cx="12" cy="3" r="1.5" fill="currentColor" stroke="none" />
             </svg>
             <div>
               <h1 className="text-lg font-bold text-gray-900 dark:text-white">
-                SVG Engraver Converter
+                LaserTrace
               </h1>
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                Convert PNG images into clean, simplified, laser-ready SVG
+                Turn any image into clean, laser-ready SVG
               </p>
             </div>
           </div>
@@ -257,7 +259,7 @@ export default function Home() {
                 <li>Review the SVG preview and stats (paths, nodes, processing time)</li>
                 <li>If the result is too complex, click <strong>Optimize for Laser</strong> to auto-simplify</li>
                 <li>Download SVG for LightBurn, LaserGRBL, Inkscape, or xTool</li>
-                <li>For advanced users: expand <strong>Advanced</strong> to fine-tune settings or export G-code</li>
+                <li>For advanced users: expand <strong>Fine-Tune &amp; Export</strong> to adjust settings or export G-code</li>
               </ol>
             </div>
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -404,7 +406,7 @@ export default function Home() {
                     </h4>
                     <div className="grid grid-cols-2 gap-3 text-[10px] text-gray-500 dark:text-gray-400">
                       <div>
-                        <p className="font-medium text-gray-700 dark:text-gray-300 mb-0.5">This tool (SVG Engraver Converter)</p>
+                        <p className="font-medium text-gray-700 dark:text-gray-300 mb-0.5">LaserTrace</p>
                         <ul className="space-y-0.5">
                           <li>&#10003; Convert image to clean vector paths</li>
                           <li>&#10003; Remove noise and simplify shapes</li>
@@ -434,7 +436,7 @@ export default function Home() {
           <div className="space-y-6">
             {/* ── Basic Section ──────────────────────────────── */}
             <section>
-              <h2 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Basic</h2>
+              <h2 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Convert</h2>
 
               {/* Action Buttons */}
               <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 shadow-sm space-y-3">
@@ -484,10 +486,10 @@ export default function Home() {
                   {svgContent && (
                     <button
                       onClick={handleDownloadSvg}
-                      className="px-5 py-2 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 dark:text-blue-400 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 rounded-lg transition-colors"
+                      className="px-5 py-2 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-lg transition-colors shadow-sm"
                       aria-label="Download SVG file"
                     >
-                      Download SVG
+                      ⬇ Download SVG
                     </button>
                   )}
 
@@ -502,7 +504,7 @@ export default function Home() {
                 {!svgContent && (
                   <p className="text-xs text-gray-500 dark:text-gray-400">
                     <strong>Which to choose?</strong>
-                    {' '}<span className="text-blue-600 dark:text-blue-400">Convert to SVG</span> for logos &amp; line art.
+                {' '}<span className="text-blue-600 dark:text-blue-400">Convert to SVG</span> for logos &amp; line art.
                     {' '}<span className="text-purple-600 dark:text-purple-400">Engrave with Shading</span> for photos with tonal gradients.
                     {' '}<span className="text-rose-600 dark:text-rose-400">Deep Relief</span> for 3D carving with depth layers.
                   </p>
@@ -566,10 +568,10 @@ export default function Home() {
                     {settings.traceType === 'brightness' && (
                       <>
                         {stats.nodeCount > 5000 && (
-                          <li>&bull; High node count ({stats.nodeCount.toLocaleString()}). Click <strong>Optimize for Laser</strong> or expand Advanced to increase Path Simplification.</li>
+                          <li>&bull; High node count ({stats.nodeCount.toLocaleString()}). Click <strong>Optimize for Laser</strong> or expand Fine-Tune &amp; Export to increase Path Simplification.</li>
                         )}
                         {stats.pathCount > 500 && (
-                          <li>&bull; Many paths ({stats.pathCount.toLocaleString()}). Increase Min Feature Size in Advanced settings to remove tiny details the laser can&apos;t reproduce.</li>
+                          <li>&bull; Many paths ({stats.pathCount.toLocaleString()}). Increase Min Feature Size in Fine-Tune &amp; Export to remove tiny details the laser can&apos;t reproduce.</li>
                         )}
                         {stats.nodeCount <= 5000 && stats.pathCount <= 500 && (
                           <li>&bull; Good complexity — {stats.pathCount} paths, {stats.nodeCount.toLocaleString()} nodes. Should engrave efficiently.</li>
@@ -610,7 +612,7 @@ export default function Home() {
                 onClick={() => setShowAdvanced(!showAdvanced)}
                 className="w-full flex items-center justify-between mb-3"
               >
-                <h2 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Advanced</h2>
+                <h2 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Fine-Tune &amp; Export</h2>
                 <svg
                   className={`w-4 h-4 text-gray-400 transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
                   fill="none"

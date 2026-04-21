@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SVG Engraver Converter",
-  description: "Convert raster images to optimized SVG files for laser engraving and cutting",
+  title: "LaserTrace — Image to Laser-Ready SVG",
+  description: "Convert any image to optimized SVG files for laser engraving, cutting, and 3D relief carving",
 };
 
 export default function RootLayout({
