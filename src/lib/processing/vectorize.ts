@@ -201,6 +201,10 @@ async function vectorizeDeepRelief(
 
   const smoothedPixels = applyGaussian5x5(new Uint8Array(rawData), width, height);
 
+  // Compute adaptive thresholds from the image histogram so that
+  // all 4 layers are well-distributed regardless of actual tonal range.
+  const adaptiveThresholds = computeDeepReliefThresholds(smoothedPixels);
+
   const layers: TraceLayer[] = [];
   let layerIndex = 0;
 
@@ -220,13 +224,13 @@ async function vectorizeDeepRelief(
       raw: { width, height, channels: 1 },
     }).png().toBuffer();
 
-    // Trace with potrace at grayHigh threshold (Atomm's high-end slider).
-    // Pixels darker than grayHigh are traced; lighter ones are ignored.
+    // Use adaptive threshold derived from the image histogram so each
+    // layer captures a meaningful tonal band on any image.
     const layerResult = await vectorizeWithPotrace(layerBuffer, width, height, {
       ...settings,
       traceType: 'brightness',
       mode: 'fill',
-      threshold: layerDef.grayHigh,
+      threshold: adaptiveThresholds[layerIndex - 1],
     });
 
     layers.push({
@@ -254,6 +258,48 @@ async function vectorizeDeepRelief(
     nodeCount: totalNodeCount,
     layers,
   };
+}
+
+/**
+ * Compute adaptive thresholds for 4 deep relief layers based on the
+ * actual histogram of non-background pixels. Returns thresholds at the
+ * 85th, 60th, 35th, and 15th percentiles of content pixels, ensuring
+ * all 4 layers produce visually distinct output.
+ */
+function computeDeepReliefThresholds(pixels: Uint8Array): [number, number, number, number] {
+  const histogram = new Uint32Array(256);
+  for (let i = 0; i < pixels.length; i++) {
+    histogram[pixels[i]]++;
+  }
+
+  // Collect non-background pixels (exclude near-white: 245-255)
+  let contentPixelCount = 0;
+  for (let v = 0; v < 245; v++) {
+    contentPixelCount += histogram[v];
+  }
+
+  if (contentPixelCount < 100) {
+    return [200, 140, 85, 40];
+  }
+
+  const percentiles = [0.85, 0.60, 0.35, 0.15];
+  const thresholds: number[] = [];
+
+  for (const pct of percentiles) {
+    const target = Math.floor(contentPixelCount * pct);
+    let cumulative = 0;
+    let threshold = 128;
+    for (let v = 0; v < 245; v++) {
+      cumulative += histogram[v];
+      if (cumulative >= target) {
+        threshold = v + 1;
+        break;
+      }
+    }
+    thresholds.push(Math.max(10, Math.min(245, threshold)));
+  }
+
+  return thresholds as [number, number, number, number];
 }
 
 function buildDeepReliefSvg(layers: TraceLayer[], width: number, height: number): string {
