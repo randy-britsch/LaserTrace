@@ -63,11 +63,11 @@ export default function PreviewPanel({
           ) : (
             <div className="text-center">
               <p className="text-sm text-gray-400">
-                {originalImage ? 'Click "Convert to SVG" to generate the vector preview' : 'Upload an image to start'}
+                {originalImage ? 'Choose a conversion mode above to generate the vector preview' : 'Upload an image to start'}
               </p>
               {originalImage && (
                 <p className="text-xs text-gray-400 mt-1">
-                  Adjust settings in the sidebar first, then convert
+                  Or expand Advanced for manual settings
                 </p>
               )}
             </div>

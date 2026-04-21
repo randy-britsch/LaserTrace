@@ -253,44 +253,44 @@ export default function Home() {
               </h3>
               <ol className="text-xs text-blue-700 dark:text-blue-400 space-y-1 list-decimal list-inside">
                 <li>Upload a raster image (PNG, JPG, BMP, WebP — max 10 MB)</li>
-                <li>Adjust preprocessing to get a clean black-and-white image</li>
-                <li>Choose a trace algorithm — Brightness for most images, Multi-Scan for photos</li>
-                <li>Tune vectorization to balance detail vs. engraving speed</li>
-                <li>Convert and download SVG for LightBurn, LaserGRBL, or Inkscape</li>
-                <li>Optionally export G-code for GRBL-based laser engravers</li>
+                <li>Choose a conversion mode — see the four options below</li>
+                <li>Review the SVG preview and stats (paths, nodes, processing time)</li>
+                <li>If the result is too complex, click <strong>Optimize for Laser</strong> to auto-simplify</li>
+                <li>Download SVG for LightBurn, LaserGRBL, Inkscape, or xTool</li>
+                <li>For advanced users: expand <strong>Advanced</strong> to fine-tune settings or export G-code</li>
               </ol>
             </div>
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
-                <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Outline Trace
+              <div className="p-3 bg-white dark:bg-gray-900 border border-blue-200 dark:border-blue-800 rounded-lg">
+                <h4 className="text-xs font-semibold text-blue-700 dark:text-blue-300 mb-1">
+                  Convert to SVG
                 </h4>
                 <p className="text-[10px] text-gray-500 dark:text-gray-400">
-                  Line mode with high simplification. Clean outlines for cutting logos, text, and shapes.
+                  Single-pass black &amp; white trace. Best for <strong>logos, text, clipart, and line art</strong>. Produces clean outlines or filled silhouettes ready for cutting or engraving.
                 </p>
               </div>
-              <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
-                <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Filled Silhouette
+              <div className="p-3 bg-white dark:bg-gray-900 border border-purple-200 dark:border-purple-800 rounded-lg">
+                <h4 className="text-xs font-semibold text-purple-700 dark:text-purple-300 mb-1">
+                  Engrave with Shading
                 </h4>
                 <p className="text-[10px] text-gray-500 dark:text-gray-400">
-                  Fill mode for solid area engraving. Great for icons, badges, and high-contrast artwork.
+                  Multi-scan brightness trace producing <strong>12 grayscale layers</strong>. Vary laser power per layer to simulate continuous tone. Best for <strong>photo engraving</strong> — portraits, landscapes, detailed artwork.
                 </p>
               </div>
-              <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
-                <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  High-Contrast Stencil
+              <div className="p-3 bg-white dark:bg-gray-900 border border-rose-200 dark:border-rose-800 rounded-lg">
+                <h4 className="text-xs font-semibold text-rose-700 dark:text-rose-300 mb-1">
+                  Deep Relief
                 </h4>
                 <p className="text-[10px] text-gray-500 dark:text-gray-400">
-                  Push threshold to extremes, crank despeckle up, and use fill mode. Creates bold stencil output.
+                  4 color-coded depth layers with preset power/speed values. Each layer carves progressively deeper. Best for <strong>3D relief carving</strong> in wood, acrylic, or MDF.
                 </p>
               </div>
-              <div className="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
-                <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Centerline Trace
+              <div className="p-3 bg-white dark:bg-gray-900 border border-amber-200 dark:border-amber-800 rounded-lg">
+                <h4 className="text-xs font-semibold text-amber-700 dark:text-amber-300 mb-1">
+                  Optimize for Laser
                 </h4>
                 <p className="text-[10px] text-gray-500 dark:text-gray-400">
-                  Single-line stroke paths for writing, fine line art, and pen-plotter style engraving.
+                  Appears after any conversion if the result is complex (&gt;5,000 nodes or &gt;200 paths). <strong>Auto-reduces complexity</strong> by increasing simplification and despeckle — fewer nodes means faster, cleaner cuts.
                 </p>
               </div>
             </div>
@@ -437,59 +437,75 @@ export default function Home() {
               <h2 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Basic</h2>
 
               {/* Action Buttons */}
-              <div className="flex flex-wrap items-center gap-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 shadow-sm">
-                <button
-                  onClick={handleConvert}
-                  disabled={isProcessing}
-                  className="px-5 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 rounded-lg transition-colors"
-                  aria-label={isProcessing ? 'Converting image' : 'Convert to SVG'}
-                >
-                  {isProcessing ? 'Converting...' : 'Convert to SVG'}
-                </button>
-
-                {svgContent && (
+              <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 shadow-sm space-y-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <button
-                    onClick={handleDownloadSvg}
-                    className="px-5 py-2 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 dark:text-blue-400 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 rounded-lg transition-colors"
-                    aria-label="Download SVG file"
-                  >
-                    Download SVG
-                  </button>
-                )}
-
-                {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && (
-                  <button
-                    onClick={handleOptimizeForLaser}
+                    onClick={handleConvert}
                     disabled={isProcessing}
-                    className="px-5 py-2 text-sm font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-700 rounded-lg transition-colors"
-                    aria-label="Optimize for laser engraving"
+                    className="px-5 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 rounded-lg transition-colors"
+                    aria-label={isProcessing ? 'Converting image' : 'Convert to SVG'}
+                    title="Single-pass trace — best for logos, text, and line art"
                   >
-                    Optimize for Laser
+                    {isProcessing ? 'Converting...' : 'Convert to SVG'}
                   </button>
-                )}
 
-                <button
-                  onClick={handleEngraveWithShading}
-                  disabled={isProcessing}
-                  className="px-5 py-2 text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:text-purple-400 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 border border-purple-300 dark:border-purple-700 rounded-lg transition-colors"
-                  aria-label="Engrave with shading preserved"
-                >
-                  Engrave with Shading
-                </button>
+                  <button
+                    onClick={handleEngraveWithShading}
+                    disabled={isProcessing}
+                    className="px-5 py-2 text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:text-purple-400 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 border border-purple-300 dark:border-purple-700 rounded-lg transition-colors"
+                    aria-label="Engrave with shading preserved"
+                    title="12 grayscale layers — best for photo engraving with tonal depth"
+                  >
+                    Engrave with Shading
+                  </button>
 
-                <button
-                  onClick={handleDeepRelief}
-                  disabled={isProcessing}
-                  className="px-5 py-2 text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg transition-colors"
-                  aria-label="Deep relief 3D engraving with 4 layers"
-                >
-                  Deep Relief
-                </button>
+                  <button
+                    onClick={handleDeepRelief}
+                    disabled={isProcessing}
+                    className="px-5 py-2 text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg transition-colors"
+                    aria-label="Deep relief 3D engraving with 4 layers"
+                    title="4 depth layers with power/speed presets — best for 3D carving in wood or acrylic"
+                  >
+                    Deep Relief
+                  </button>
 
-                {stats && (
-                  <span className="ml-auto text-xs text-gray-500 dark:text-gray-400 hidden sm:inline">
-                    {stats.pathCount} paths &bull; {stats.nodeCount.toLocaleString()} nodes &bull; {stats.processingTimeMs}ms
-                  </span>
+                  {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && (
+                    <button
+                      onClick={handleOptimizeForLaser}
+                      disabled={isProcessing}
+                      className="px-5 py-2 text-sm font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-700 rounded-lg transition-colors"
+                      aria-label="Optimize for laser engraving"
+                      title="Auto-simplify complex results — reduces nodes and paths for faster engraving"
+                    >
+                      Optimize for Laser
+                    </button>
+                  )}
+
+                  {svgContent && (
+                    <button
+                      onClick={handleDownloadSvg}
+                      className="px-5 py-2 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 dark:text-blue-400 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 rounded-lg transition-colors"
+                      aria-label="Download SVG file"
+                    >
+                      Download SVG
+                    </button>
+                  )}
+
+                  {stats && (
+                    <span className="ml-auto text-xs text-gray-500 dark:text-gray-400 hidden sm:inline">
+                      {stats.pathCount} paths &bull; {stats.nodeCount.toLocaleString()} nodes &bull; {stats.processingTimeMs}ms
+                    </span>
+                  )}
+                </div>
+
+                {/* Inline help — which button to choose */}
+                {!svgContent && (
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    <strong>Which to choose?</strong>
+                    {' '}<span className="text-blue-600 dark:text-blue-400">Convert to SVG</span> for logos &amp; line art.
+                    {' '}<span className="text-purple-600 dark:text-purple-400">Engrave with Shading</span> for photos with tonal gradients.
+                    {' '}<span className="text-rose-600 dark:text-rose-400">Deep Relief</span> for 3D carving with depth layers.
+                  </p>
                 )}
               </div>
 
@@ -539,26 +555,50 @@ export default function Home() {
                 </div>
               )}
 
-              {/* Quick Tips */}
+              {/* Quick Tips — contextual based on trace type */}
               {svgContent && stats && (
                 <div className="mt-4 p-4 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-lg">
                   <h3 className="text-sm font-medium text-amber-800 dark:text-amber-300 mb-2">
-                    Optimization Tips
+                    {settings.traceType === 'deep_relief' ? 'Deep Relief Tips' : settings.traceType === 'brightness_multi' ? 'Shading Tips' : 'Optimization Tips'}
                   </h3>
                   <ul className="text-xs text-amber-700 dark:text-amber-400 space-y-1">
-                    {stats.nodeCount > 5000 && (
-                      <li>&bull; High node count ({stats.nodeCount.toLocaleString()}). Increase Path Simplification or reduce Detail Level for faster engraving.</li>
+                    {/* Standard trace tips */}
+                    {settings.traceType === 'brightness' && (
+                      <>
+                        {stats.nodeCount > 5000 && (
+                          <li>&bull; High node count ({stats.nodeCount.toLocaleString()}). Click <strong>Optimize for Laser</strong> or expand Advanced to increase Path Simplification.</li>
+                        )}
+                        {stats.pathCount > 500 && (
+                          <li>&bull; Many paths ({stats.pathCount.toLocaleString()}). Increase Min Feature Size in Advanced settings to remove tiny details the laser can&apos;t reproduce.</li>
+                        )}
+                        {stats.nodeCount <= 5000 && stats.pathCount <= 500 && (
+                          <li>&bull; Good complexity — {stats.pathCount} paths, {stats.nodeCount.toLocaleString()} nodes. Should engrave efficiently.</li>
+                        )}
+                        <li>&bull; Want tonal depth? Try <strong>Engrave with Shading</strong> for photo-quality grayscale layers.</li>
+                        <li>&bull; Need 3D carving? Try <strong>Deep Relief</strong> for multi-pass depth layers with preset laser settings.</li>
+                      </>
                     )}
-                    {stats.pathCount > 500 && (
-                      <li>&bull; Many paths ({stats.pathCount.toLocaleString()}). Increase Min Feature Size to remove tiny details the laser can&apos;t reproduce.</li>
+                    {/* Shading trace tips */}
+                    {settings.traceType === 'brightness_multi' && (
+                      <>
+                        <li>&bull; This SVG contains <strong>12 grayscale layers</strong>. Each layer should be engraved at a different power level in your laser software.</li>
+                        <li>&bull; Lightest layers (near white) need very low power. Darkest layers need higher power.</li>
+                        <li>&bull; In LightBurn: import the SVG, then assign each gray fill a different power/speed in the Cuts/Layers panel.</li>
+                        <li>&bull; Start with a test piece — adjust power per layer until the tonal range looks right on your material.</li>
+                        <li>&bull; Hardwood and leather show the most contrast. Light-colored materials work best.</li>
+                      </>
                     )}
-                    {stats.nodeCount <= 5000 && stats.pathCount <= 500 && (
-                      <li>&bull; Good complexity — {stats.pathCount} paths, {stats.nodeCount.toLocaleString()} nodes. Should engrave efficiently.</li>
+                    {/* Deep relief tips */}
+                    {settings.traceType === 'deep_relief' && (
+                      <>
+                        <li>&bull; This SVG contains <strong>4 depth layers</strong> (see legend above). Engrave them in order: Layer 1 first, Layer 4 last.</li>
+                        <li>&bull; Each layer includes suggested <strong>Power</strong> and <strong>Speed</strong> values — adjust for your specific machine and material.</li>
+                        <li>&bull; The color coding (blue → red → green → purple) helps you identify layers in your laser software.</li>
+                        <li>&bull; For deeper relief, run Layers 3–4 with multiple passes. Increase power gradually to avoid charring.</li>
+                        <li>&bull; Best materials: softwood (basswood, pine), MDF, thick acrylic. Avoid thin or brittle materials.</li>
+                      </>
                     )}
-                    <li>&bull; Use &ldquo;Outline&rdquo; mode for cutting shapes. Use &ldquo;Filled&rdquo; mode for solid area engraving.</li>
-                    <li>&bull; For stencil art, set threshold high (180+), despeckle to max, and use filled mode.</li>
-                    <li>&bull; For photos, try Multi-Scan trace with 8+ scans to get grayscale layers.</li>
-                    <li>&bull; Always test with your laser software before sending to the machine.</li>
+                    <li>&bull; Always test on scrap material before your final piece.</li>
                   </ul>
                 </div>
               )}

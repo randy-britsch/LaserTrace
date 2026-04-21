@@ -44,7 +44,7 @@ describe('PreviewPanel', () => {
       />,
     );
 
-    expect(screen.getByText(/Click "Convert to SVG" to generate the vector preview/)).toBeInTheDocument();
+    expect(screen.getByText(/Choose a conversion mode above to generate the vector preview/)).toBeInTheDocument();
   });
 
   it('should display original image when provided', () => {
