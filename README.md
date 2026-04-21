@@ -38,8 +38,8 @@ Built as a lightweight, focused alternative to Inkscape's trace bitmap — with 
 ### Installation
 
 ```bash
-git clone https://github.com/randybritsch/svg-engraver-converter.git
-cd svg-engraver-converter
+git clone https://github.com/randybritsch/LaserTrace.git
+cd LaserTrace
 npm install
 ```
 

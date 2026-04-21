@@ -612,7 +612,7 @@ export default function Home() {
         <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-gray-400 dark:text-gray-500">
           <span>LaserTrace v0.1.0</span>
           <a
-            href="https://github.com/randybritsch/svg-engraver-converter"
+            href="https://github.com/randybritsch/LaserTrace"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
