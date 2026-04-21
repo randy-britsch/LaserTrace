@@ -51,9 +51,16 @@ export default function PreviewPanel({
         </div>
         <div className="p-4 flex items-center justify-center min-h-[300px] bg-white">
           {isProcessing ? (
-            <div className="flex flex-col items-center gap-3">
-              <div className="animate-spin h-8 w-8 border-2 border-blue-600 border-t-transparent rounded-full" />
-              <p className="text-sm text-gray-500">Converting...</p>
+            <div className="flex flex-col items-center gap-4">
+              <div className="relative h-12 w-12">
+                <div className="absolute inset-0 rounded-full border-2 border-blue-200 dark:border-blue-900" />
+                <div className="absolute inset-0 rounded-full border-2 border-blue-600 border-t-transparent animate-spin" />
+                <div className="absolute inset-2 rounded-full border-2 border-purple-400 border-b-transparent animate-spin" style={{ animationDirection: 'reverse', animationDuration: '0.8s' }} />
+              </div>
+              <div className="text-center">
+                <p className="text-sm font-medium text-gray-700 dark:text-gray-300">Converting...</p>
+                <p className="text-xs text-gray-400 mt-0.5">Tracing vector paths from your image</p>
+              </div>
             </div>
           ) : svgContent ? (
             <div
