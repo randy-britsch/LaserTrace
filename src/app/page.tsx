@@ -214,29 +214,39 @@ export default function Home() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
+    <div className="min-h-screen bg-background">
       {/* Header */}
-      <header className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800">
+      <header className="bg-surface/80 backdrop-blur-md border-b border-border-subtle sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <svg className="w-8 h-8 text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v6m0 0l-2-2m2 2l2-2" />
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9l-8 12h16L12 9z" />
-              <circle cx="12" cy="3" r="1.5" fill="currentColor" stroke="none" />
-            </svg>
+            <div className="relative">
+              <div className="absolute inset-0 bg-accent/20 rounded-lg blur-md" />
+              <svg className="relative w-8 h-8 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                {/* Laser emitter */}
+                <rect x="9" y="1" width="6" height="4" rx="1" fill="currentColor" stroke="none" opacity={0.85} />
+                {/* Focused beam */}
+                <path strokeLinecap="round" d="M10.5 5L12 12M13.5 5L12 12" strokeWidth={1.2} />
+                {/* Impact point glow */}
+                <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+                {/* Trace path on surface */}
+                <path strokeLinecap="round" strokeLinejoin="round" d="M5 18c2-3 4-4 7-6m0 0c3 2 5 3 7 6" strokeWidth={1.5} />
+                {/* Surface/workpiece */}
+                <path strokeLinecap="round" d="M3 22h18" strokeWidth={1.8} />
+              </svg>
+            </div>
             <div>
-              <h1 className="text-lg font-bold text-gray-900 dark:text-white">
+              <h1 className="text-xl font-extrabold tracking-tight text-foreground" style={{ fontFamily: 'var(--font-display)' }}>
                 LaserTrace
               </h1>
-              <p className="text-xs text-gray-500 dark:text-gray-400">
-                Turn any image into clean, laser-ready SVG
+              <p className="text-[11px] text-text-muted tracking-wide uppercase">
+                Image → Laser-Ready SVG
               </p>
             </div>
           </div>
           {originalImage && (
             <button
               onClick={handleReset}
-              className="text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+              className="text-sm text-text-muted hover:text-accent transition-colors"
             >
               Reset
             </button>
@@ -248,11 +258,13 @@ export default function Home() {
         {!originalImage ? (
           /* ── Upload State ──────────────────────────────────── */
           <div className="max-w-xl mx-auto mt-8 sm:mt-16 px-2 sm:px-0">
-            <ImageUpload onImageSelected={handleImageSelected} />
+            <div className="animate-fade-up">
+              <ImageUpload onImageSelected={handleImageSelected} />
+            </div>
 
             {/* ── Try a Sample ────────────────────────────────── */}
-            <div className="mt-4 text-center">
-              <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">Or try a sample image:</p>
+            <div className="mt-4 text-center animate-fade-up delay-1">
+              <p className="text-xs text-text-muted mb-2">Or try a sample image:</p>
               <div className="flex flex-wrap justify-center gap-3">
                 {[
                   { src: '/samples/star-logo.png', label: 'Star Logo' },
@@ -272,19 +284,19 @@ export default function Home() {
                       };
                       reader.readAsDataURL(blob);
                     }}
-                    className="group flex flex-col items-center gap-1 p-2 rounded-lg border border-gray-200 dark:border-gray-700 hover:border-blue-400 dark:hover:border-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950 transition-colors"
+                    className="card-hover group flex flex-col items-center gap-1 p-2 rounded-lg border border-border-subtle bg-surface hover:border-accent/50 transition-colors"
                   >
                     <img src={sample.src} alt={sample.label} className="w-12 h-12 object-contain rounded" />
-                    <span className="text-[10px] text-gray-500 group-hover:text-blue-600 dark:text-gray-400 dark:group-hover:text-blue-400">{sample.label}</span>
+                    <span className="text-[10px] text-text-muted group-hover:text-accent">{sample.label}</span>
                   </button>
                 ))}
               </div>
             </div>
-            <div className="mt-8 p-4 bg-blue-50 dark:bg-blue-950 rounded-lg">
-              <h3 className="text-sm font-medium text-blue-800 dark:text-blue-300 mb-2">
+            <div className="mt-8 p-4 bg-accent-soft rounded-xl border border-accent/10 animate-fade-up delay-2">
+              <h3 className="text-sm font-semibold text-accent mb-2" style={{ fontFamily: 'var(--font-display)' }}>
                 How it works
               </h3>
-              <ol className="text-xs text-blue-700 dark:text-blue-400 space-y-1 list-decimal list-inside">
+              <ol className="text-xs text-text-secondary space-y-1 list-decimal list-inside">
                 <li>Upload a raster image (PNG, JPG, BMP, WebP — max 10 MB)</li>
                 <li>Choose a conversion mode — see the four options below</li>
                 <li>Review the SVG preview and stats (paths, nodes, processing time)</li>
@@ -294,51 +306,51 @@ export default function Home() {
               </ol>
             </div>
             <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
-              <div className="p-3 bg-white dark:bg-gray-900 border border-blue-200 dark:border-blue-800 rounded-lg">
-                <h4 className="text-xs font-semibold text-blue-700 dark:text-blue-300 mb-1">
+              <div className="card-hover p-3 bg-surface border border-blue-200 dark:border-blue-800/50 rounded-xl shadow-sm animate-fade-up delay-3">
+                <h4 className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
                   Convert to SVG
                 </h4>
-                <p className="text-[10px] text-gray-500 dark:text-gray-400">
+                <p className="text-[10px] text-text-muted leading-relaxed">
                   Single-pass black &amp; white trace. Best for <strong>logos, text, clipart, and line art</strong>. Produces clean outlines or filled silhouettes ready for cutting or engraving.
                 </p>
               </div>
-              <div className="p-3 bg-white dark:bg-gray-900 border border-purple-200 dark:border-purple-800 rounded-lg">
-                <h4 className="text-xs font-semibold text-purple-700 dark:text-purple-300 mb-1">
+              <div className="card-hover p-3 bg-surface border border-purple-200 dark:border-purple-800/50 rounded-xl shadow-sm animate-fade-up delay-4">
+                <h4 className="text-xs font-bold text-purple-600 dark:text-purple-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
                   Engrave with Shading
                 </h4>
-                <p className="text-[10px] text-gray-500 dark:text-gray-400">
+                <p className="text-[10px] text-text-muted leading-relaxed">
                   Multi-scan brightness trace producing <strong>12 grayscale layers</strong>. Vary laser power per layer to simulate continuous tone. Best for <strong>photo engraving</strong> — portraits, landscapes, detailed artwork.
                 </p>
               </div>
-              <div className="p-3 bg-white dark:bg-gray-900 border border-rose-200 dark:border-rose-800 rounded-lg">
-                <h4 className="text-xs font-semibold text-rose-700 dark:text-rose-300 mb-1">
+              <div className="card-hover p-3 bg-surface border border-rose-200 dark:border-rose-800/50 rounded-xl shadow-sm animate-fade-up delay-5">
+                <h4 className="text-xs font-bold text-rose-600 dark:text-rose-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
                   Deep Relief
                 </h4>
-                <p className="text-[10px] text-gray-500 dark:text-gray-400">
+                <p className="text-[10px] text-text-muted leading-relaxed">
                   4 color-coded depth layers with preset power/speed values. Each layer carves progressively deeper. Best for <strong>3D relief carving</strong> in wood, acrylic, or MDF.
                 </p>
               </div>
-              <div className="p-3 bg-white dark:bg-gray-900 border border-amber-200 dark:border-amber-800 rounded-lg">
-                <h4 className="text-xs font-semibold text-amber-700 dark:text-amber-300 mb-1">
+              <div className="card-hover p-3 bg-surface border border-amber-200 dark:border-amber-800/50 rounded-xl shadow-sm animate-fade-up delay-6">
+                <h4 className="text-xs font-bold text-amber-600 dark:text-amber-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
                   Optimize for Laser
                 </h4>
-                <p className="text-[10px] text-gray-500 dark:text-gray-400">
+                <p className="text-[10px] text-text-muted leading-relaxed">
                   Appears after any conversion if the result is complex (&gt;5,000 nodes or &gt;200 paths). <strong>Auto-reduces complexity</strong> by increasing simplification and despeckle — fewer nodes means faster, cleaner cuts.
                 </p>
               </div>
             </div>
 
             {/* ── Complete Novice Guide ──────────────────────── */}
-            <div className="mt-6">
+            <div className="mt-6 animate-fade-up delay-6">
               <button
                 onClick={() => setShowBeginnerGuide(!showBeginnerGuide)}
-                className="w-full flex items-center justify-between p-3 bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-800 rounded-lg hover:bg-green-100 dark:hover:bg-green-900 transition-colors"
+                className="w-full flex items-center justify-between p-3 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/50 rounded-xl hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
               >
-                <span className="text-sm font-medium text-green-800 dark:text-green-300">
+                <span className="text-sm font-semibold text-emerald-700 dark:text-emerald-300" style={{ fontFamily: 'var(--font-display)' }}>
                   New to laser engraving? Start here
                 </span>
                 <svg
-                  className={`w-4 h-4 text-green-600 transition-transform ${showBeginnerGuide ? 'rotate-180' : ''}`}
+                  className={`w-4 h-4 text-emerald-500 transition-transform duration-300 ${showBeginnerGuide ? 'rotate-180' : ''}`}
                   fill="none"
                   viewBox="0 0 24 24"
                   strokeWidth={2}
@@ -349,17 +361,17 @@ export default function Home() {
               </button>
 
               {showBeginnerGuide && (
-                <div className="mt-2 p-4 bg-white dark:bg-gray-900 border border-green-200 dark:border-green-800 rounded-lg space-y-4">
+                <div className="animate-slide-down mt-2 p-4 bg-surface border border-emerald-200 dark:border-emerald-800/50 rounded-xl space-y-4">
                   <div>
-                    <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-1">The basics</h4>
-                    <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                    <h4 className="text-sm font-semibold text-foreground mb-1">The basics</h4>
+                    <p className="text-xs text-text-secondary leading-relaxed">
                       Laser cutters follow <strong>vector paths</strong>, not pixels. This tool traces your photo into clean SVG paths the laser can follow — like tracing a coloring book outline over a photograph. The SVG scales to any size without losing quality.
                     </p>
                   </div>
 
                   <div>
-                    <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-1">Quick-start steps</h4>
-                    <ol className="text-xs text-gray-600 dark:text-gray-400 space-y-1 list-decimal list-inside leading-relaxed">
+                    <h4 className="text-sm font-semibold text-foreground mb-1">Quick-start steps</h4>
+                    <ol className="text-xs text-text-secondary space-y-1 list-decimal list-inside leading-relaxed">
                       <li>Upload a high-contrast image (logo or clipart works best to start)</li>
                       <li>Click <strong>Convert to SVG</strong> — check the preview and stats</li>
                       <li>Aim for under 500 paths / 5,000 nodes — use <strong>Optimize for Laser</strong> if too complex</li>
@@ -369,18 +381,18 @@ export default function Home() {
                   </div>
 
                   <div>
-                    <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-1">Key terms</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-gray-600 dark:text-gray-400">
-                      <div><strong className="text-gray-700 dark:text-gray-300">Threshold</strong> — brightness cutoff for black vs. white</div>
-                      <div><strong className="text-gray-700 dark:text-gray-300">Paths/Nodes</strong> — fewer = cleaner, faster engraving</div>
-                      <div><strong className="text-gray-700 dark:text-gray-300">Despeckle</strong> — removes tiny noise dots</div>
-                      <div><strong className="text-gray-700 dark:text-gray-300">Outline</strong> — traces edges only (for cutting)</div>
-                      <div><strong className="text-gray-700 dark:text-gray-300">Filled</strong> — solid areas (for engraving)</div>
-                      <div><strong className="text-gray-700 dark:text-gray-300">DPI</strong> — conversion detail level (96 is fine)</div>
+                    <h4 className="text-sm font-semibold text-foreground mb-1">Key terms</h4>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-text-secondary">
+                      <div><strong className="text-foreground">Threshold</strong> — brightness cutoff for black vs. white</div>
+                      <div><strong className="text-foreground">Paths/Nodes</strong> — fewer = cleaner, faster engraving</div>
+                      <div><strong className="text-foreground">Despeckle</strong> — removes tiny noise dots</div>
+                      <div><strong className="text-foreground">Outline</strong> — traces edges only (for cutting)</div>
+                      <div><strong className="text-foreground">Filled</strong> — solid areas (for engraving)</div>
+                      <div><strong className="text-foreground">DPI</strong> — conversion detail level (96 is fine)</div>
                     </div>
                   </div>
 
-                  <div className="p-3 bg-amber-50 dark:bg-amber-950/50 rounded-md">
+                  <div className="p-3 bg-amber-50 dark:bg-amber-950/50 rounded-lg border border-amber-200/50 dark:border-amber-800/30">
                     <p className="text-xs text-amber-700 dark:text-amber-400">
                       <strong>Remember:</strong> LaserTrace creates the SVG file. Power, speed, and material settings are configured in your laser software — not here.
                     </p>
@@ -391,18 +403,18 @@ export default function Home() {
           </div>
         ) : (
           /* ── Editor State ──────────────────────────────────── */
-          <div className="space-y-6">
+          <div className="space-y-6 animate-fade-in">
             {/* ── Basic Section ──────────────────────────────── */}
             <section>
-              <h2 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Convert</h2>
+              <h2 className="text-xs font-bold text-text-muted uppercase tracking-[0.15em] mb-3" style={{ fontFamily: 'var(--font-display)' }}>Convert</h2>
 
               {/* Action Buttons */}
-              <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 shadow-sm space-y-3">
+              <div className="bg-surface border border-border-subtle rounded-xl px-4 py-3 shadow-sm space-y-3">
                 <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                   <button
                     onClick={handleConvert}
                     disabled={isProcessing}
-                    className="px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 rounded-lg transition-colors"
+                    className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:bg-gray-400 rounded-lg"
                     aria-label={isProcessing ? 'Converting image' : 'Convert to SVG'}
                     title="Single-pass trace — best for logos, text, and line art"
                   >
@@ -412,7 +424,7 @@ export default function Home() {
                   <button
                     onClick={handleEngraveWithShading}
                     disabled={isProcessing}
-                    className="px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:text-purple-400 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 border border-purple-300 dark:border-purple-700 rounded-lg transition-colors"
+                    className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:text-purple-400 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 border border-purple-300 dark:border-purple-700 rounded-lg"
                     aria-label="Engrave with shading preserved"
                     title="12 grayscale layers — best for photo engraving with tonal depth"
                   >
@@ -422,7 +434,7 @@ export default function Home() {
                   <button
                     onClick={handleDeepRelief}
                     disabled={isProcessing}
-                    className="px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg transition-colors"
+                    className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg"
                     aria-label="Deep relief 3D engraving with 4 layers"
                     title="4 depth layers with power/speed presets — best for 3D carving in wood or acrylic"
                   >
@@ -433,7 +445,7 @@ export default function Home() {
                     <button
                       onClick={handleOptimizeForLaser}
                       disabled={isProcessing}
-                      className="px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-700 rounded-lg transition-colors"
+                      className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-700 rounded-lg"
                       aria-label="Optimize for laser engraving"
                       title="Auto-simplify complex results — reduces nodes and paths for faster engraving"
                     >
@@ -444,7 +456,7 @@ export default function Home() {
                   {svgContent && (
                     <button
                       onClick={handleDownloadSvg}
-                      className="px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-lg transition-colors shadow-sm"
+                      className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
                       aria-label="Download SVG file"
                     >
                       ⬇ Download SVG
@@ -452,7 +464,7 @@ export default function Home() {
                   )}
 
                   {stats && (
-                    <span className="ml-auto text-xs text-gray-500 dark:text-gray-400 hidden sm:inline">
+                    <span className="ml-auto text-xs text-text-muted hidden sm:inline font-mono">
                       {stats.pathCount} paths &bull; {stats.nodeCount.toLocaleString()} nodes &bull; {stats.processingTimeMs}ms
                     </span>
                   )}
@@ -460,9 +472,9 @@ export default function Home() {
 
                 {/* Inline help — which button to choose */}
                 {!svgContent && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    <strong>Which to choose?</strong>
-                {' '}<span className="text-blue-600 dark:text-blue-400">Convert to SVG</span> for logos &amp; line art.
+                  <p className="text-xs text-text-muted">
+                    <strong className="text-foreground">Which to choose?</strong>
+                {' '}<span className="text-accent">Convert to SVG</span> for logos &amp; line art.
                     {' '}<span className="text-purple-600 dark:text-purple-400">Engrave with Shading</span> for photos with tonal gradients.
                     {' '}<span className="text-rose-600 dark:text-rose-400">Deep Relief</span> for 3D carving with depth layers.
                   </p>
@@ -471,7 +483,7 @@ export default function Home() {
 
               {/* Error */}
               {error && (
-                <div className="mt-4 p-3 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg">
+                <div className="mt-4 p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/50 rounded-xl">
                   <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
                 </div>
               )}
@@ -488,11 +500,11 @@ export default function Home() {
 
               {/* Deep Relief Layer Legend */}
               {svgContent && settings.traceType === 'deep_relief' && (
-                <div className="mt-4 p-4 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg">
-                  <h3 className="text-sm font-medium text-gray-800 dark:text-gray-200 mb-3">
+                <div className="mt-4 p-4 bg-surface border border-border-subtle rounded-xl animate-scale-in">
+                  <h3 className="text-sm font-semibold text-foreground mb-3" style={{ fontFamily: 'var(--font-display)' }}>
                     Deep Relief Layers — Engrave in order 1 → 4
                   </h3>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                  <p className="text-xs text-text-muted mb-3">
                     Each layer targets a different brightness band. Darkest areas accumulate the most passes, creating 3D depth. Adjust power/speed in your laser software to match your material.
                   </p>
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -502,12 +514,12 @@ export default function Home() {
                       { label: '3 — Dark Areas', color: '#22c55e', range: '0–65', power: 30, speed: 450 },
                       { label: '4 — Deepest Cut', color: '#a855f7', range: '0–25', power: 50, speed: 175 },
                     ].map((l) => (
-                      <div key={l.label} className="flex items-start gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded-md">
+                      <div key={l.label} className="flex items-start gap-2 p-2 bg-background rounded-lg border border-border-subtle">
                         <span className="w-3 h-3 rounded-sm mt-0.5 shrink-0" style={{ backgroundColor: l.color }} />
                         <div className="text-xs">
-                          <p className="font-medium text-gray-700 dark:text-gray-300">{l.label}</p>
-                          <p className="text-gray-500 dark:text-gray-400">Gray {l.range}</p>
-                          <p className="text-gray-500 dark:text-gray-400">Power {l.power} · Speed {l.speed}</p>
+                          <p className="font-medium text-foreground">{l.label}</p>
+                          <p className="text-text-muted">Gray {l.range}</p>
+                          <p className="text-text-muted">Power {l.power} · Speed {l.speed}</p>
                         </div>
                       </div>
                     ))}
@@ -517,8 +529,8 @@ export default function Home() {
 
               {/* Quick Tips — contextual based on trace type */}
               {svgContent && stats && (
-                <div className="mt-4 p-4 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <h3 className="text-sm font-medium text-amber-800 dark:text-amber-300 mb-2">
+                <div className="mt-4 p-4 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/50 rounded-xl animate-fade-in">
+                  <h3 className="text-sm font-semibold text-amber-700 dark:text-amber-300 mb-2" style={{ fontFamily: 'var(--font-display)' }}>
                     {settings.traceType === 'deep_relief' ? 'Deep Relief Tips' : settings.traceType === 'brightness_multi' ? 'Shading Tips' : 'Optimization Tips'}
                   </h3>
                   <ul className="text-xs text-amber-700 dark:text-amber-400 space-y-1">
@@ -570,9 +582,9 @@ export default function Home() {
                 onClick={() => setShowAdvanced(!showAdvanced)}
                 className="w-full flex items-center justify-between mb-3"
               >
-                <h2 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Fine-Tune &amp; Export</h2>
+                <h2 className="text-xs font-bold text-text-muted uppercase tracking-[0.15em]" style={{ fontFamily: 'var(--font-display)' }}>Fine-Tune &amp; Export</h2>
                 <svg
-                  className={`w-4 h-4 text-gray-400 transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
+                  className={`w-4 h-4 text-text-muted transition-transform duration-300 ${showAdvanced ? 'rotate-180' : ''}`}
                   fill="none"
                   viewBox="0 0 24 24"
                   strokeWidth={2}
@@ -583,14 +595,14 @@ export default function Home() {
               </button>
 
               {showAdvanced && (
-                <div className="space-y-4">
+                <div className="space-y-4 animate-slide-down">
                   {/* Settings */}
-                  <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
+                  <div className="bg-surface rounded-xl border border-border-subtle p-4">
                     <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200">Settings</h3>
+                      <h3 className="text-sm font-bold text-foreground" style={{ fontFamily: 'var(--font-display)' }}>Settings</h3>
                       <button
                         onClick={() => setSettings(DEFAULT_SETTINGS)}
-                        className="text-xs text-blue-600 hover:text-blue-800"
+                        className="text-xs text-accent hover:text-accent-hover transition-colors"
                       >
                         Reset defaults
                       </button>
@@ -608,14 +620,14 @@ export default function Home() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-gray-200 dark:border-gray-800 mt-12">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-gray-400 dark:text-gray-500">
-          <span>LaserTrace v0.1.0</span>
+      <footer className="border-t border-border-subtle mt-12">
+        <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-text-muted">
+          <span style={{ fontFamily: 'var(--font-display)' }}>LaserTrace v0.1.0</span>
           <a
             href="https://github.com/randybritsch/LaserTrace"
             target="_blank"
             rel="noopener noreferrer"
-            className="hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+            className="hover:text-accent transition-colors"
           >
             GitHub
           </a>

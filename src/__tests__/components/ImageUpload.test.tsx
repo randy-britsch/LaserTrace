@@ -29,8 +29,8 @@ describe('ImageUpload', () => {
     const dropZone = container.firstElementChild as HTMLElement;
 
     fireEvent.dragOver(dropZone, { preventDefault: jest.fn() });
-    // After drag over, should have blue border class
-    expect(dropZone.className).toContain('border-blue-500');
+    // After drag over, should have accent border class
+    expect(dropZone.className).toContain('border-accent');
   });
 
   it('should reset drag state on drag leave', () => {
