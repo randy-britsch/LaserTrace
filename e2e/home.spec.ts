@@ -4,7 +4,7 @@ test.describe('Home page', () => {
   test('shows upload UI on initial load', async ({ page }) => {
     await page.goto('/');
 
-    await expect(page.getByText('SVG Engraver Converter')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'LaserTrace' })).toBeVisible();
     await expect(page.getByText('Drop an image here or click to upload')).toBeVisible();
     await expect(page.getByText('How it works')).toBeVisible();
   });
@@ -13,6 +13,6 @@ test.describe('Home page', () => {
     await page.goto('/');
 
     await expect(page.getByText('Upload a raster image (PNG, JPG, BMP, WebP')).toBeVisible();
-    await expect(page.getByText('Convert and download SVG for LightBurn')).toBeVisible();
+    await expect(page.getByText('Download SVG for LightBurn')).toBeVisible();
   });
 });

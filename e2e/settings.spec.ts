@@ -8,8 +8,8 @@ test.describe('Settings panel', () => {
     await page.goto('/');
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles(FIXTURE_PATH);
-    // Settings is inside the Advanced collapsible section
-    await page.getByText('Advanced').click();
+    // Settings is inside the Fine-Tune & Export collapsible section
+    await page.getByRole('button', { name: 'Fine-Tune & Export' }).click();
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   });
 

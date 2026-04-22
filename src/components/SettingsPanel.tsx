@@ -251,11 +251,11 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
 function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
   return (
     <div>
-      <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-1 uppercase tracking-wide">
+      <h3 className="text-xs font-bold text-text-muted mb-1 uppercase tracking-[0.12em]" style={{ fontFamily: 'var(--font-display)' }}>
         {title}
       </h3>
       {description && (
-        <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">{description}</p>
+        <p className="text-xs text-text-muted mb-3">{description}</p>
       )}
       {!description && <div className="mb-3" />}
       <div className="space-y-3">{children}</div>
@@ -264,7 +264,7 @@ function Section({ title, description, children }: { title: string; description?
 }
 
 function HelpText({ text }: { text: string }) {
-  return <p className="text-[10px] leading-tight text-gray-400 dark:text-gray-500 mt-0.5">{text}</p>;
+  return <p className="text-[10px] leading-tight text-text-muted mt-0.5">{text}</p>;
 }
 
 function SliderControl({
@@ -287,8 +287,8 @@ function SliderControl({
   return (
     <div>
       <div className="flex justify-between items-center mb-1">
-        <label className="text-xs font-medium text-gray-600 dark:text-gray-400">{label}</label>
-        <span className="text-xs font-mono text-gray-500">{value}</span>
+        <label className="text-xs font-medium text-text-secondary">{label}</label>
+        <span className="text-xs font-mono text-text-muted">{value}</span>
       </div>
       <input
         type="range"
@@ -297,7 +297,7 @@ function SliderControl({
         step={step}
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="w-full h-1.5 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
+        className="w-full h-1.5 bg-border-subtle rounded-lg appearance-none cursor-pointer"
         aria-label={label}
       />
       {tooltip && <HelpText text={tooltip} />}
@@ -320,13 +320,13 @@ function SelectControl<T extends string>({
 }) {
   return (
     <div>
-      <label className="text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1">
+      <label className="text-xs font-medium text-text-secondary block mb-1">
         {label}
       </label>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value as T)}
-        className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+        className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
         aria-label={label}
       >
         {options.map((opt) => (
@@ -354,7 +354,7 @@ function ToggleControl({
   return (
     <div>
       <div className="flex items-center justify-between">
-        <label className="text-xs font-medium text-gray-600 dark:text-gray-400">{label}</label>
+        <label className="text-xs font-medium text-text-secondary">{label}</label>
         <button
           type="button"
           role="switch"
@@ -363,7 +363,7 @@ function ToggleControl({
           onClick={() => onChange(!checked)}
           className={`
             relative inline-flex h-5 w-9 items-center rounded-full transition-colors
-            ${checked ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'}
+            ${checked ? 'bg-accent' : 'bg-border-strong'}
           `}
         >
           <span
@@ -396,7 +396,7 @@ function NumberControl({
 }) {
   return (
     <div>
-      <label className="text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1">
+      <label className="text-xs font-medium text-text-secondary block mb-1">
         {label}
       </label>
       <input
@@ -408,7 +408,7 @@ function NumberControl({
           const n = parseFloat(e.target.value);
           if (!isNaN(n)) onChange(Math.max(min, Math.min(max, n)));
         }}
-        className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+        className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
         aria-label={label}
       />
       {tooltip && <HelpText text={tooltip} />}
