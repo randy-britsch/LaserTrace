@@ -308,7 +308,7 @@ export default function Home() {
             <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
               <div className="card-hover p-3 bg-surface border border-blue-200 dark:border-blue-800/50 rounded-xl shadow-sm animate-fade-up delay-3">
                 <h4 className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
-                  Convert to SVG
+                  Trace Image
                 </h4>
                 <p className="text-[10px] text-text-muted leading-relaxed">
                   Single-pass black &amp; white trace. Best for <strong>logos, text, clipart, and line art</strong>. Produces clean outlines or filled silhouettes ready for cutting or engraving.
@@ -373,7 +373,7 @@ export default function Home() {
                     <h4 className="text-sm font-semibold text-foreground mb-1">Quick-start steps</h4>
                     <ol className="text-xs text-text-secondary space-y-1 list-decimal list-inside leading-relaxed">
                       <li>Upload a high-contrast image (logo or clipart works best to start)</li>
-                      <li>Click <strong>Convert to SVG</strong> — check the preview and stats</li>
+                      <li>Click <strong>Trace Image</strong> — check the preview and stats</li>
                       <li>Aim for under 500 paths / 5,000 nodes — use <strong>Optimize for Laser</strong> if too complex</li>
                       <li>Download the SVG and open it in your laser software (LightBurn, LaserGRBL, xTool, etc.)</li>
                       <li>Set power &amp; speed in your laser software, then test on scrap material first</li>
@@ -406,7 +406,7 @@ export default function Home() {
           <div className="space-y-6 animate-fade-in">
             {/* ── Basic Section ──────────────────────────────── */}
             <section>
-              <h2 className="text-xs font-bold text-text-muted uppercase tracking-[0.15em] mb-3" style={{ fontFamily: 'var(--font-display)' }}>Convert</h2>
+              <h2 className="text-xs font-bold text-text-muted uppercase tracking-[0.15em] mb-3" style={{ fontFamily: 'var(--font-display)' }}>Step 1 — Trace</h2>
 
               {/* Action Buttons */}
               <div className="bg-surface border border-border-subtle rounded-xl px-4 py-3 shadow-sm space-y-3">
@@ -415,10 +415,10 @@ export default function Home() {
                     onClick={handleConvert}
                     disabled={isProcessing}
                     className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:bg-gray-400 rounded-lg"
-                    aria-label={isProcessing ? 'Converting image' : 'Convert to SVG'}
+                    aria-label={isProcessing ? 'Converting image' : 'Trace Image'}
                     title="Single-pass trace — best for logos, text, and line art"
                   >
-                    {isProcessing ? 'Converting...' : 'Convert to SVG'}
+                    {isProcessing ? 'Tracing...' : 'Trace Image'}
                   </button>
 
                   <button
@@ -453,16 +453,6 @@ export default function Home() {
                     </button>
                   )}
 
-                  {svgContent && (
-                    <button
-                      onClick={handleDownloadSvg}
-                      className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
-                      aria-label="Download SVG file"
-                    >
-                      ⬇ Download SVG
-                    </button>
-                  )}
-
                   {stats && (
                     <span className="ml-auto text-xs text-text-muted hidden sm:inline font-mono">
                       {stats.pathCount} paths &bull; {stats.nodeCount.toLocaleString()} nodes &bull; {stats.processingTimeMs}ms
@@ -474,7 +464,7 @@ export default function Home() {
                 {!svgContent && (
                   <p className="text-xs text-text-muted">
                     <strong className="text-foreground">Which to choose?</strong>
-                {' '}<span className="text-accent">Convert to SVG</span> for logos &amp; line art.
+                {' '}<span className="text-accent">Trace Image</span> for logos &amp; line art.
                     {' '}<span className="text-purple-600 dark:text-purple-400">Engrave with Shading</span> for photos with tonal gradients.
                     {' '}<span className="text-rose-600 dark:text-rose-400">Deep Relief</span> for 3D carving with depth layers.
                   </p>
@@ -575,6 +565,27 @@ export default function Home() {
                 </div>
               )}
             </section>
+
+            {/* ── Export Section ────────────────────────────── */}
+            {svgContent && (
+              <section className="animate-fade-in">
+                <h2 className="text-xs font-bold text-text-muted uppercase tracking-[0.15em] mb-3" style={{ fontFamily: 'var(--font-display)' }}>Step 2 — Export</h2>
+                <div className="bg-surface border border-border-subtle rounded-xl px-4 py-3 shadow-sm">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      onClick={handleDownloadSvg}
+                      className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
+                      aria-label="Download SVG file"
+                    >
+                      ⬇ Download SVG
+                    </button>
+                    <p className="text-xs text-text-muted">
+                      Open in LightBurn, LaserGRBL, xTool, or Inkscape. For G-code export, expand <strong>Fine-Tune &amp; Export</strong> below.
+                    </p>
+                  </div>
+                </div>
+              </section>
+            )}
 
             {/* ── Advanced Section (collapsible) ─────────────── */}
             <section>

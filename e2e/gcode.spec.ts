@@ -10,7 +10,7 @@ test.describe('G-code export', () => {
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     // Convert first
-    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+    await page.getByRole('button', { name: 'Trace Image' }).click();
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
 
     // G-code is inside the Fine-Tune & Export collapsible section
