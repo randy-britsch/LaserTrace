@@ -323,13 +323,14 @@ function buildDeepReliefSvg(layers: TraceLayer[], width: number, height: number)
     const comment = hint
       ? `    <!-- ${layer.label} | Power: ${hint.power} | Speed: ${hint.speed} | Pass: ${hint.pass} -->`
       : '';
-    return `${comment}\n  <g id="layer-${i}" data-label="${layer.label || ''}" opacity="1">\n${styledPaths.join('\n')}\n  </g>`;
+    return `${comment}\n  <g id="layer-${i + 1}" inkscape:groupmode="layer" inkscape:label="${layer.label || `Layer ${i + 1}`}" data-label="${layer.label || ''}" opacity="1">\n${styledPaths.join('\n')}\n  </g>`;
   });
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!-- Deep Relief Engraving — ${layers.length}-layer progressive depth -->
 <!-- Engrave layers in order: 1 (lightest) → ${layers.length} (deepest) -->
 <svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
      width="${width}" height="${height}"
      viewBox="0 0 ${width} ${height}">
 ${layerGroups.join('\n')}
