@@ -32,8 +32,13 @@ export default function Home() {
   const handleConvert = async () => {
     if (!originalImage) return;
 
-    // Reset all settings to defaults for a clean single-pass B&W trace
-    const traceSettings = { ...DEFAULT_SETTINGS };
+    // Only reset trace-type fields to ensure single-pass B&W trace;
+    // preserve user-adjusted settings (threshold, detail, simplification, etc.)
+    const traceSettings = {
+      ...settings,
+      traceType: 'brightness' as const,
+      deepReliefLayers: DEFAULT_SETTINGS.deepReliefLayers,
+    };
     setSettings(traceSettings);
 
     setIsProcessing(true);
