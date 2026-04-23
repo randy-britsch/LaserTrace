@@ -6,7 +6,7 @@ import SettingsPanel from '@/components/SettingsPanel';
 import PreviewPanel from '@/components/PreviewPanel';
 import GcodeExport from '@/components/GcodeExport';
 import type { ConversionResult } from '@/lib/types';
-import { DEFAULT_SETTINGS } from '@/lib/types';
+import { DEFAULT_SETTINGS, generateDeepReliefLayers } from '@/lib/types';
 import type { ConversionSettings } from '@/lib/types';
 
 export default function Home() {
@@ -19,6 +19,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [deepReliefLayerCount, setDeepReliefLayerCount] = useState(4);
 
   const handleImageSelected = useCallback((dataUrl: string, file: File) => {
     setOriginalImage(dataUrl);
@@ -141,54 +142,14 @@ export default function Home() {
     }
   };
 
-  const handleEngraveWithShading = async () => {
-    if (!originalImage) return;
-
-    // Configure for multi-scan photo engraving that preserves shading
-    const shaded: ConversionSettings = {
-      ...settings,
-      traceType: 'brightness_multi',
-      multiScanColors: 12,
-      multiScanStack: true,
-      multiScanRemoveBackground: false,
-      mode: 'fill',
-      centerLine: false,
-      thresholdMode: 'adaptive',
-      smoothing: 1,
-      detailLevel: 6,
-      pathSimplification: 4,
-      minFeatureSize: 2,
-      despeckle: 1,
-    };
-
-    setSettings(shaded);
-
-    setIsProcessing(true);
-    setError(null);
-    try {
-      const response = await fetch('/api/convert', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageData: originalImage, settings: shaded }),
-      });
-      const data = await response.json();
-      if (!data.success) throw new Error(data.error || 'Conversion failed');
-      setSvgContent(data.result.svg);
-      setStats(data.result);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'An unknown error occurred');
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
   const handleDeepRelief = async () => {
     if (!originalImage) return;
 
-    // Configure for 4-layer deep relief engraving (Atomm pattern)
+    // Configure for N-layer deep relief engraving
     const relief: ConversionSettings = {
-      ...settings,
+      ...DEFAULT_SETTINGS,
       traceType: 'deep_relief',
+      deepReliefLayers: deepReliefLayerCount,
       mode: 'fill',
       centerLine: false,
       smoothing: 1,
@@ -311,7 +272,7 @@ export default function Home() {
                 <li>For advanced users: expand <strong>Fine-Tune &amp; Export</strong> to adjust settings or export G-code</li>
               </ol>
             </div>
-            <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3">
               <div className="card-hover p-3 bg-surface border border-blue-200 dark:border-blue-800/50 rounded-xl shadow-sm animate-fade-up delay-3">
                 <h4 className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
                   Trace Image
@@ -320,28 +281,20 @@ export default function Home() {
                   Single-pass black &amp; white trace. Best for <strong>logos, text, clipart, and line art</strong>. Produces clean outlines or filled silhouettes ready for cutting or engraving.
                 </p>
               </div>
-              <div className="card-hover p-3 bg-surface border border-purple-200 dark:border-purple-800/50 rounded-xl shadow-sm animate-fade-up delay-4">
-                <h4 className="text-xs font-bold text-purple-600 dark:text-purple-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
-                  Engrave with Shading
-                </h4>
-                <p className="text-[10px] text-text-muted leading-relaxed">
-                  Multi-scan brightness trace producing <strong>12 grayscale layers</strong>. Vary laser power per layer to simulate continuous tone. Best for <strong>photo engraving</strong> — portraits, landscapes, detailed artwork.
-                </p>
-              </div>
-              <div className="card-hover p-3 bg-surface border border-rose-200 dark:border-rose-800/50 rounded-xl shadow-sm animate-fade-up delay-5">
+              <div className="card-hover p-3 bg-surface border border-rose-200 dark:border-rose-800/50 rounded-xl shadow-sm animate-fade-up delay-4">
                 <h4 className="text-xs font-bold text-rose-600 dark:text-rose-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
                   Deep Relief
                 </h4>
                 <p className="text-[10px] text-text-muted leading-relaxed">
-                  4 color-coded depth layers with preset power/speed values. Each layer carves progressively deeper. Best for <strong>3D relief carving</strong> in wood, acrylic, or MDF.
+                  4–12 color-coded depth layers with preset power/speed values. Use the slider to control detail: <strong>4 layers</strong> for fast 3D carving, <strong>12 layers</strong> for smooth photo-quality gradients.
                 </p>
               </div>
-              <div className="card-hover p-3 bg-surface border border-amber-200 dark:border-amber-800/50 rounded-xl shadow-sm animate-fade-up delay-6">
+              <div className="card-hover p-3 bg-surface border border-amber-200 dark:border-amber-800/50 rounded-xl shadow-sm animate-fade-up delay-5">
                 <h4 className="text-xs font-bold text-amber-600 dark:text-amber-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
                   Optimize for Laser
                 </h4>
                 <p className="text-[10px] text-text-muted leading-relaxed">
-                  Appears after any conversion if the result is complex (&gt;5,000 nodes or &gt;200 paths). <strong>Auto-reduces complexity</strong> by increasing simplification and despeckle — fewer nodes means faster, cleaner cuts.
+                  Appears after a Trace Image if the result is complex (&gt;5,000 nodes or &gt;200 paths). <strong>Auto-reduces complexity</strong> by increasing simplification and despeckle — fewer nodes means faster, cleaner cuts.
                 </p>
               </div>
             </div>
@@ -432,28 +385,28 @@ export default function Home() {
 
                   <div className="flex flex-col items-center gap-1">
                     <button
-                      onClick={handleEngraveWithShading}
-                      disabled={isProcessing}
-                      className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:text-purple-400 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 border border-purple-300 dark:border-purple-700 rounded-lg"
-                      aria-label="Engrave with shading preserved"
-                      title="12 grayscale layers — best for photo engraving with tonal depth"
-                    >
-                      Engrave with Shading
-                    </button>
-                    <span className="text-[10px] text-text-muted text-center leading-tight">Photos, portraits,<br />grayscale tones</span>
-                  </div>
-
-                  <div className="flex flex-col items-center gap-1">
-                    <button
                       onClick={handleDeepRelief}
                       disabled={isProcessing}
                       className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg"
-                      aria-label="Deep relief 3D engraving with 4 layers"
-                      title="4 depth layers with power/speed presets — best for 3D carving in wood or acrylic"
+                      aria-label={`Deep relief engraving with ${deepReliefLayerCount} layers`}
+                      title={`${deepReliefLayerCount} depth layers with power/speed presets`}
                     >
-                      Deep Relief
+                      Deep Relief ({deepReliefLayerCount} layers)
                     </button>
-                    <span className="text-[10px] text-text-muted text-center leading-tight">3D carving,<br />multi-pass depth</span>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <span className="text-[10px] text-text-muted">Fast</span>
+                      <input
+                        type="range"
+                        min={4}
+                        max={12}
+                        step={1}
+                        value={deepReliefLayerCount}
+                        onChange={(e) => setDeepReliefLayerCount(parseInt(e.target.value))}
+                        className="w-20 h-1 accent-rose-500"
+                        aria-label="Number of depth layers"
+                      />
+                      <span className="text-[10px] text-text-muted">Smooth</span>
+                    </div>
                   </div>
 
                   {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && settings.traceType === 'brightness' && (
@@ -516,23 +469,17 @@ export default function Home() {
               {svgContent && settings.traceType === 'deep_relief' && (
                 <div className="mt-4 p-4 bg-surface border border-border-subtle rounded-xl animate-scale-in">
                   <h3 className="text-sm font-semibold text-foreground mb-3" style={{ fontFamily: 'var(--font-display)' }}>
-                    Deep Relief Layers — Engrave in order 1 → 4
+                    Deep Relief Layers — Engrave in order 1 → {settings.deepReliefLayers}
                   </h3>
                   <p className="text-xs text-text-muted mb-3">
                     Each layer targets a different brightness band. Darkest areas accumulate the most passes, creating 3D depth. Adjust power/speed in your laser software to match your material.
                   </p>
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                    {[
-                      { label: '1 — Light Pass', color: '#3b82f6', range: '16–245', power: 25, speed: 550 },
-                      { label: '2 — Mid Tones', color: '#ef4444', range: '16–130', power: 25, speed: 450 },
-                      { label: '3 — Dark Areas', color: '#22c55e', range: '0–65', power: 30, speed: 450 },
-                      { label: '4 — Deepest Cut', color: '#a855f7', range: '0–25', power: 50, speed: 175 },
-                    ].map((l) => (
-                      <div key={l.label} className="flex items-start gap-2 p-2 bg-background rounded-lg border border-border-subtle">
+                    {generateDeepReliefLayers(settings.deepReliefLayers).map((l, i) => (
+                      <div key={i} className="flex items-start gap-2 p-2 bg-background rounded-lg border border-border-subtle">
                         <span className="w-3 h-3 rounded-sm mt-0.5 shrink-0" style={{ backgroundColor: l.color }} />
                         <div className="text-xs">
-                          <p className="font-medium text-foreground">{l.label}</p>
-                          <p className="text-text-muted">Gray {l.range}</p>
+                          <p className="font-medium text-foreground">{i + 1} — {l.label}</p>
                           <p className="text-text-muted">Power {l.power} · Speed {l.speed}</p>
                         </div>
                       </div>
@@ -545,7 +492,7 @@ export default function Home() {
               {svgContent && stats && (
                 <div className="mt-4 p-4 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/50 rounded-xl animate-fade-in">
                   <h3 className="text-sm font-semibold text-amber-700 dark:text-amber-300 mb-2" style={{ fontFamily: 'var(--font-display)' }}>
-                    {settings.traceType === 'deep_relief' ? 'Deep Relief Tips' : settings.traceType === 'brightness_multi' ? 'Shading Tips' : 'Optimization Tips'}
+                    {settings.traceType === 'deep_relief' ? 'Deep Relief Tips' : 'Optimization Tips'}
                   </h3>
                   <ul className="text-xs text-amber-700 dark:text-amber-400 space-y-1">
                     {/* Standard trace tips */}
@@ -560,27 +507,21 @@ export default function Home() {
                         {stats.nodeCount <= 5000 && stats.pathCount <= 500 && (
                           <li>&bull; Good complexity — {stats.pathCount} paths, {stats.nodeCount.toLocaleString()} nodes. Should engrave efficiently.</li>
                         )}
-                        <li>&bull; Want tonal depth? Try <strong>Engrave with Shading</strong> for photo-quality grayscale layers.</li>
-                        <li>&bull; Need 3D carving? Try <strong>Deep Relief</strong> for multi-pass depth layers with preset laser settings.</li>
-                      </>
-                    )}
-                    {/* Shading trace tips */}
-                    {settings.traceType === 'brightness_multi' && (
-                      <>
-                        <li>&bull; This SVG contains <strong>12 grayscale layers</strong>. Each layer should be engraved at a different power level in your laser software.</li>
-                        <li>&bull; Lightest layers (near white) need very low power. Darkest layers need higher power.</li>
-                        <li>&bull; In LightBurn: import the SVG, then assign each gray fill a different power/speed in the Cuts/Layers panel.</li>
-                        <li>&bull; Start with a test piece — adjust power per layer until the tonal range looks right on your material.</li>
-                        <li>&bull; Hardwood and leather show the most contrast. Light-colored materials work best.</li>
+                        <li>&bull; Want tonal depth or 3D carving? Try <strong>Deep Relief</strong> — use the slider to choose 4–12 layers.</li>
                       </>
                     )}
                     {/* Deep relief tips */}
                     {settings.traceType === 'deep_relief' && (
                       <>
-                        <li>&bull; This SVG contains <strong>4 depth layers</strong> (see legend above). Engrave them in order: Layer 1 first, Layer 4 last.</li>
+                        <li>&bull; This SVG contains <strong>{settings.deepReliefLayers} depth layers</strong> (see legend above). Engrave them in order: Layer 1 first, Layer {settings.deepReliefLayers} last.</li>
                         <li>&bull; Each layer includes suggested <strong>Power</strong> and <strong>Speed</strong> values — adjust for your specific machine and material.</li>
-                        <li>&bull; The color coding (blue → red → green → purple) helps you identify layers in your laser software.</li>
-                        <li>&bull; For deeper relief, run Layers 3–4 with multiple passes. Increase power gradually to avoid charring.</li>
+                        <li>&bull; The color coding helps you identify layers in your laser software.</li>
+                        {settings.deepReliefLayers <= 6 && (
+                          <li>&bull; For deeper relief, run the last layers with multiple passes. Increase power gradually to avoid charring.</li>
+                        )}
+                        {settings.deepReliefLayers >= 8 && (
+                          <li>&bull; With {settings.deepReliefLayers} layers, lightest layers need very low power. Darkest need higher power. Start with a test piece.</li>
+                        )}
                         <li>&bull; Best materials: softwood (basswood, pine), MDF, thick acrylic. Avoid thin or brittle materials.</li>
                       </>
                     )}

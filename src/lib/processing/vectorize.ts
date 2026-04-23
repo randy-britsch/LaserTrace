@@ -18,7 +18,7 @@
  */
 
 import type { ConversionSettings, VectorizationResult, TraceLayer } from '../types';
-import { DEEP_RELIEF_LAYERS } from '../types';
+import { generateDeepReliefLayers } from '../types';
 import { filterBrightness, applyGaussian5x5 } from './preprocess';
 
 /**
@@ -202,13 +202,14 @@ async function vectorizeDeepRelief(
   const smoothedPixels = applyGaussian5x5(new Uint8Array(rawData), width, height);
 
   // Compute adaptive thresholds from the image histogram so that
-  // all 4 layers are well-distributed regardless of actual tonal range.
-  const adaptiveThresholds = computeDeepReliefThresholds(smoothedPixels);
+  // all N layers are well-distributed regardless of actual tonal range.
+  const layerDefs = generateDeepReliefLayers(settings.deepReliefLayers);
+  const adaptiveThresholds = computeDeepReliefThresholds(smoothedPixels, layerDefs.length);
 
   const layers: TraceLayer[] = [];
   let layerIndex = 0;
 
-  for (const layerDef of DEEP_RELIEF_LAYERS) {
+  for (const layerDef of layerDefs) {
     layerIndex++;
 
     // Apply grayLow floor: pixels below grayLow are set to white (255)
@@ -261,12 +262,12 @@ async function vectorizeDeepRelief(
 }
 
 /**
- * Compute adaptive thresholds for 4 deep relief layers based on the
- * actual histogram of non-background pixels. Returns thresholds at the
- * 85th, 60th, 35th, and 15th percentiles of content pixels, ensuring
- * all 4 layers produce visually distinct output.
+ * Compute adaptive thresholds for N deep relief layers based on the
+ * actual histogram of non-background pixels. Returns thresholds at
+ * evenly-spaced percentiles of content pixels, ensuring all layers
+ * produce visually distinct output.
  */
-function computeDeepReliefThresholds(pixels: Uint8Array): [number, number, number, number] {
+function computeDeepReliefThresholds(pixels: Uint8Array, layerCount: number): number[] {
   const histogram = new Uint32Array(256);
   for (let i = 0; i < pixels.length; i++) {
     histogram[pixels[i]]++;
@@ -279,10 +280,16 @@ function computeDeepReliefThresholds(pixels: Uint8Array): [number, number, numbe
   }
 
   if (contentPixelCount < 100) {
-    return [200, 140, 85, 40];
+    // Fallback: evenly spaced thresholds
+    return Array.from({ length: layerCount }, (_, i) =>
+      Math.round(200 - (i * 180) / (layerCount - 1))
+    );
   }
 
-  const percentiles = [0.85, 0.60, 0.35, 0.15];
+  // Generate evenly-spaced percentiles from high (lightest) to low (deepest)
+  const percentiles = Array.from({ length: layerCount }, (_, i) =>
+    0.85 - (i * 0.70) / (layerCount - 1)
+  );
   const thresholds: number[] = [];
 
   for (const pct of percentiles) {
@@ -299,7 +306,7 @@ function computeDeepReliefThresholds(pixels: Uint8Array): [number, number, numbe
     thresholds.push(Math.max(10, Math.min(245, threshold)));
   }
 
-  return thresholds as [number, number, number, number];
+  return thresholds;
 }
 
 function buildDeepReliefSvg(layers: TraceLayer[], width: number, height: number): string {
@@ -320,8 +327,8 @@ function buildDeepReliefSvg(layers: TraceLayer[], width: number, height: number)
   });
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<!-- Deep Relief Engraving — 4-layer progressive depth -->
-<!-- Engrave layers in order: 1 (lightest) → 4 (deepest) -->
+<!-- Deep Relief Engraving — ${layers.length}-layer progressive depth -->
+<!-- Engrave layers in order: 1 (lightest) → ${layers.length} (deepest) -->
 <svg xmlns="http://www.w3.org/2000/svg"
      width="${width}" height="${height}"
      viewBox="0 0 ${width} ${height}">

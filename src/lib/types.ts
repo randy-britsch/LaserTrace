@@ -2,8 +2,8 @@
 
 export type TraceType =
   | 'brightness'          // Single brightness threshold (default)
-  | 'brightness_multi'    // Multi-pass brightness scanning (grayscale engraving)
-  | 'deep_relief'         // 4-layer deep relief for 3D engraving (Atomm pattern)
+  | 'brightness_multi'    // Multi-pass brightness scanning (legacy, mapped to deep_relief)
+  | 'deep_relief'         // N-layer deep relief for 3D engraving (4–12 layers)
   | 'canny'               // Canny edge detection with hysteresis
   | 'quant_color'         // Color quantization tracing
   | 'quant_mono';         // Monochrome quantization (banding)
@@ -43,6 +43,9 @@ export interface ConversionSettings {
   outputUnit: OutputUnit;       // 'mm' or 'in'
   dpi: number;                  // DPI for scaling (default 96)
 
+  // Deep Relief
+  deepReliefLayers: number;     // Number of depth layers (4-12)
+
   // Engine selection
   engine: 'potrace' | 'imagetracerjs';
 }
@@ -70,6 +73,7 @@ export const DEFAULT_SETTINGS: ConversionSettings = {
   outputHeight: 100,
   outputUnit: 'mm',
   dpi: 96,
+  deepReliefLayers: 4,
   engine: 'potrace',
 };
 
@@ -106,12 +110,46 @@ export interface DeepReliefLayerDef {
   pass: number;        // Suggested number of passes
 }
 
-export const DEEP_RELIEF_LAYERS: DeepReliefLayerDef[] = [
+export const DEEP_RELIEF_LAYERS_4: DeepReliefLayerDef[] = [
   { label: 'Light Pass',    color: '#3b82f6', grayLow: 16, grayHigh: 245, power: 25, speed: 550, pass: 1 },
   { label: 'Mid Tones',     color: '#ef4444', grayLow: 16, grayHigh: 130, power: 25, speed: 450, pass: 1 },
   { label: 'Dark Areas',    color: '#22c55e', grayLow: 0,  grayHigh: 65,  power: 30, speed: 450, pass: 1 },
   { label: 'Deepest Cut',   color: '#a855f7', grayLow: 0,  grayHigh: 25,  power: 50, speed: 175, pass: 1 },
 ];
+
+// Colors for up to 12 layers — visually distinct for laser software
+const LAYER_COLORS = [
+  '#3b82f6', '#ef4444', '#22c55e', '#a855f7',
+  '#f59e0b', '#06b6d4', '#ec4899', '#84cc16',
+  '#6366f1', '#14b8a6', '#f97316', '#8b5cf6',
+];
+
+/**
+ * Generate N evenly-distributed deep relief layer definitions.
+ * Interpolates grayscale bands and power/speed from light (layer 1) to deep (layer N).
+ */
+export function generateDeepReliefLayers(count?: number): DeepReliefLayerDef[] {
+  const n = Math.max(4, Math.min(12, count || 4));
+  if (n === 4) return DEEP_RELIEF_LAYERS_4;
+
+  const layers: DeepReliefLayerDef[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1); // 0 (lightest) to 1 (deepest)
+    const grayHigh = Math.round(245 - t * 220);  // 245 → 25
+    const power = Math.round(25 + t * 25);        // 25 → 50
+    const speed = Math.round(550 - t * 375);      // 550 → 175
+    layers.push({
+      label: i === 0 ? 'Lightest' : i === n - 1 ? 'Deepest' : `Layer ${i + 1}`,
+      color: LAYER_COLORS[i % LAYER_COLORS.length],
+      grayLow: i < n / 2 ? 16 : 0,
+      grayHigh,
+      power,
+      speed,
+      pass: 1,
+    });
+  }
+  return layers;
+}
 
 export interface VectorizationResult {
   svg: string;
