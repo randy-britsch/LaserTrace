@@ -410,78 +410,83 @@ export default function Home() {
 
               {/* Action Buttons */}
               <div className="bg-surface border border-border-subtle rounded-xl px-4 py-3 shadow-sm space-y-3">
-                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                  <button
-                    onClick={handleConvert}
-                    disabled={isProcessing}
-                    className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:bg-gray-400 rounded-lg"
-                    aria-label={isProcessing ? 'Converting image' : 'Trace Image'}
-                    title="Single-pass trace — best for logos, text, and line art"
-                  >
-                    {isProcessing ? 'Tracing...' : 'Trace Image'}
-                  </button>
+                <div className="flex flex-wrap items-start gap-2 sm:gap-3">
+                  <div className="flex flex-col items-center gap-1">
+                    <button
+                      onClick={handleConvert}
+                      disabled={isProcessing}
+                      className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:bg-gray-400 rounded-lg"
+                      aria-label={isProcessing ? 'Converting image' : 'Trace Image'}
+                      title="Single-pass trace — best for logos, text, and line art"
+                    >
+                      {isProcessing ? 'Tracing...' : 'Trace Image'}
+                    </button>
+                    <span className="text-[10px] text-text-muted text-center leading-tight">Logos, text,<br />line art</span>
+                  </div>
 
-                  <button
-                    onClick={handleEngraveWithShading}
-                    disabled={isProcessing}
-                    className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:text-purple-400 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 border border-purple-300 dark:border-purple-700 rounded-lg"
-                    aria-label="Engrave with shading preserved"
-                    title="12 grayscale layers — best for photo engraving with tonal depth"
-                  >
-                    Engrave with Shading
-                  </button>
+                  <div className="flex flex-col items-center gap-1">
+                    <button
+                      onClick={handleEngraveWithShading}
+                      disabled={isProcessing}
+                      className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:text-purple-400 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 border border-purple-300 dark:border-purple-700 rounded-lg"
+                      aria-label="Engrave with shading preserved"
+                      title="12 grayscale layers — best for photo engraving with tonal depth"
+                    >
+                      Engrave with Shading
+                    </button>
+                    <span className="text-[10px] text-text-muted text-center leading-tight">Photos, portraits,<br />grayscale tones</span>
+                  </div>
 
-                  <button
-                    onClick={handleDeepRelief}
-                    disabled={isProcessing}
-                    className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg"
-                    aria-label="Deep relief 3D engraving with 4 layers"
-                    title="4 depth layers with power/speed presets — best for 3D carving in wood or acrylic"
-                  >
-                    Deep Relief
-                  </button>
+                  <div className="flex flex-col items-center gap-1">
+                    <button
+                      onClick={handleDeepRelief}
+                      disabled={isProcessing}
+                      className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg"
+                      aria-label="Deep relief 3D engraving with 4 layers"
+                      title="4 depth layers with power/speed presets — best for 3D carving in wood or acrylic"
+                    >
+                      Deep Relief
+                    </button>
+                    <span className="text-[10px] text-text-muted text-center leading-tight">3D carving,<br />multi-pass depth</span>
+                  </div>
 
                   {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && (
-                    <button
-                      onClick={handleOptimizeForLaser}
-                      disabled={isProcessing}
-                      className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-700 rounded-lg"
-                      aria-label="Optimize for laser engraving"
-                      title="Auto-simplify complex results — reduces nodes and paths for faster engraving"
-                    >
-                      Optimize for Laser
-                    </button>
+                    <div className="flex flex-col items-center gap-1">
+                      <button
+                        onClick={handleOptimizeForLaser}
+                        disabled={isProcessing}
+                        className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-700 rounded-lg"
+                        aria-label="Optimize for laser engraving"
+                        title="Auto-simplify complex results — reduces nodes and paths for faster engraving"
+                      >
+                        Optimize for Laser
+                      </button>
+                      <span className="text-[10px] text-text-muted text-center leading-tight">Too complex?<br />Auto-simplify</span>
+                    </div>
                   )}
 
                   {svgContent && (
                     <>
-                      <span className="hidden sm:block w-px h-6 bg-text-muted/30" />
-                      <button
-                        onClick={handleDownloadSvg}
-                        className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
-                        aria-label="Download SVG file"
-                      >
-                        ⬇ Download SVG
-                      </button>
+                      <span className="hidden sm:block w-px h-6 bg-text-muted/30 mt-2" />
+                      <div className="flex flex-col items-center gap-1">
+                        <button
+                          onClick={handleDownloadSvg}
+                          className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
+                          aria-label="Download SVG file"
+                        >
+                          ⬇ Download SVG
+                        </button>
+                        <span className="text-[10px] text-text-muted text-center leading-tight">Save file for<br />your laser software</span>
+                      </div>
                     </>
                   )}
 
                   {stats && (
-                    <span className="ml-auto text-xs text-text-muted hidden sm:inline font-mono">
+                    <span className="ml-auto text-xs text-text-muted hidden sm:inline font-mono mt-2">
                       {stats.pathCount} paths &bull; {stats.nodeCount.toLocaleString()} nodes &bull; {stats.processingTimeMs}ms
                     </span>
                   )}
                 </div>
-
-                {/* Inline help — which button to choose */}
-                {!svgContent && (
-                  <p className="text-xs text-text-muted">
-                    <strong className="text-foreground">Which to choose?</strong>
-                {' '}<span className="text-accent">Trace Image</span> for logos &amp; line art.
-                    {' '}<span className="text-purple-600 dark:text-purple-400">Engrave with Shading</span> for photos with tonal gradients.
-                    {' '}<span className="text-rose-600 dark:text-rose-400">Deep Relief</span> for 3D carving with depth layers.
-                  </p>
-                )}
               </div>
 
               {/* Error */}
