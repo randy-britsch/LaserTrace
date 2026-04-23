@@ -455,7 +455,7 @@ export default function Home() {
 
                   {svgContent && (
                     <>
-                      <span className="hidden sm:inline text-border-subtle">|</span>
+                      <span className="hidden sm:block w-px h-6 bg-text-muted/30" />
                       <button
                         onClick={handleDownloadSvg}
                         className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
