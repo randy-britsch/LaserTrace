@@ -31,6 +31,10 @@ export default function Home() {
   const handleConvert = async () => {
     if (!originalImage) return;
 
+    // Reset to single-pass B&W trace in case a previous mode changed it
+    const traceSettings = { ...settings, traceType: 'brightness' as const };
+    setSettings(traceSettings);
+
     setIsProcessing(true);
     setError(null);
 
@@ -40,7 +44,7 @@ export default function Home() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           imageData: originalImage,
-          settings,
+          settings: traceSettings,
         }),
       });
 
