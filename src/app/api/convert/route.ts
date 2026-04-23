@@ -121,6 +121,7 @@ function validateSettings(settings: ConversionSettings): ConversionSettings {
     outputUnit: settings.outputUnit === 'in' ? 'in' : 'mm',
     dpi: clamp(settings.dpi ?? 96, 72, 600),
     engine: settings.engine === 'imagetracerjs' ? 'imagetracerjs' : 'potrace',
+    deepReliefLayers: clamp(settings.deepReliefLayers ?? 4, 4, 12),
   };
 }
 
