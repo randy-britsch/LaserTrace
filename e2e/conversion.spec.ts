@@ -8,18 +8,18 @@ test.describe('SVG conversion', () => {
     await page.goto('/');
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles(FIXTURE_PATH);
-    await expect(page.getByRole('button', { name: 'Convert to SVG' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Trace Image' })).toBeVisible();
   });
 
   test('converts image to SVG and shows preview', async ({ page }) => {
-    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+    await page.getByRole('button', { name: 'Trace Image' }).click();
 
     // Wait for conversion to complete - Download button appears
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
   });
 
   test('shows stats after conversion', async ({ page }) => {
-    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+    await page.getByRole('button', { name: 'Trace Image' }).click();
 
     // Wait for conversion
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
@@ -31,7 +31,7 @@ test.describe('SVG conversion', () => {
   });
 
   test('shows optimization tips for complex images', async ({ page }) => {
-    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+    await page.getByRole('button', { name: 'Trace Image' }).click();
 
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
 
@@ -41,7 +41,7 @@ test.describe('SVG conversion', () => {
 
   test('can convert again after changing settings', async ({ page }) => {
     // First conversion
-    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+    await page.getByRole('button', { name: 'Trace Image' }).click();
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
 
     // Expand Fine-Tune & Export to access settings
@@ -52,7 +52,7 @@ test.describe('SVG conversion', () => {
     await thresholdSlider.fill('200');
 
     // Convert again
-    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+    await page.getByRole('button', { name: 'Trace Image' }).click();
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
 
     // Still shows stats
@@ -67,7 +67,7 @@ test.describe('SVG conversion', () => {
     const modeSelect = page.locator('select').nth(3);
     await modeSelect.selectOption('fill');
 
-    await page.getByRole('button', { name: 'Convert to SVG' }).click();
+    await page.getByRole('button', { name: 'Trace Image' }).click();
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
   });
 });

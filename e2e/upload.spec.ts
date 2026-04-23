@@ -13,10 +13,10 @@ test.describe('Image upload', () => {
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     // Editor state: basic actions and preview should appear
-    await expect(page.getByRole('heading', { name: 'Convert', exact: true, level: 2 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Step 1 — Trace', level: 2 })).toBeVisible();
     await expect(page.getByText('Original Image')).toBeVisible();
     await expect(page.getByText('SVG Preview')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Convert to SVG' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Trace Image' })).toBeVisible();
   });
 
   test('shows the original image preview', async ({ page }) => {
