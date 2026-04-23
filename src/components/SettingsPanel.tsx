@@ -26,7 +26,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           max={255}
           step={1}
           onChange={(v) => update('threshold', v)}
-          tooltip="Controls the black/white cutoff point. Lower = more black areas."
+          tooltip="Black/white cutoff point. Lower = more black. Most impactful on photos and images with gray tones. Has little effect on already high-contrast line art."
         />
 
         <SelectControl
