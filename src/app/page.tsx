@@ -453,6 +453,19 @@ export default function Home() {
                     </button>
                   )}
 
+                  {svgContent && (
+                    <>
+                      <span className="hidden sm:inline text-border-subtle">|</span>
+                      <button
+                        onClick={handleDownloadSvg}
+                        className="btn-lift px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
+                        aria-label="Download SVG file"
+                      >
+                        ⬇ Download SVG
+                      </button>
+                    </>
+                  )}
+
                   {stats && (
                     <span className="ml-auto text-xs text-text-muted hidden sm:inline font-mono">
                       {stats.pathCount} paths &bull; {stats.nodeCount.toLocaleString()} nodes &bull; {stats.processingTimeMs}ms
@@ -565,27 +578,6 @@ export default function Home() {
                 </div>
               )}
             </section>
-
-            {/* ── Export Section ────────────────────────────── */}
-            {svgContent && (
-              <section className="animate-fade-in">
-                <h2 className="text-xs font-bold text-text-muted uppercase tracking-[0.15em] mb-3" style={{ fontFamily: 'var(--font-display)' }}>Step 2 — Export</h2>
-                <div className="bg-surface border border-border-subtle rounded-xl px-4 py-3 shadow-sm">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      onClick={handleDownloadSvg}
-                      className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
-                      aria-label="Download SVG file"
-                    >
-                      ⬇ Download SVG
-                    </button>
-                    <p className="text-xs text-text-muted">
-                      Open in LightBurn, LaserGRBL, xTool, or Inkscape. For G-code export, expand <strong>Fine-Tune &amp; Export</strong> below.
-                    </p>
-                  </div>
-                </div>
-              </section>
-            )}
 
             {/* ── Advanced Section (collapsible) ─────────────── */}
             <section>
