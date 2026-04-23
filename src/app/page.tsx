@@ -85,8 +85,7 @@ export default function Home() {
     // Calculate optimized settings based on current conversion results
     const optimized = { ...settings };
 
-    // Reset to single-pass trace — Optimize is for simplifying, not multi-layer modes
-    optimized.traceType = 'brightness';
+    // Keep the current trace type — simplify within whatever mode is active
 
     if (stats.nodeCount > 20000) {
       // Very complex — aggressive simplification
@@ -453,7 +452,7 @@ export default function Home() {
                     <span className="text-[10px] text-text-muted text-center leading-tight">3D carving,<br />multi-pass depth</span>
                   </div>
 
-                  {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && (
+                  {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && settings.traceType === 'brightness' && (
                     <div className="flex flex-col items-center gap-1">
                       <button
                         onClick={handleOptimizeForLaser}
