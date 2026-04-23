@@ -85,6 +85,9 @@ export default function Home() {
     // Calculate optimized settings based on current conversion results
     const optimized = { ...settings };
 
+    // Reset to single-pass trace — Optimize is for simplifying, not multi-layer modes
+    optimized.traceType = 'brightness';
+
     if (stats.nodeCount > 20000) {
       // Very complex — aggressive simplification
       optimized.pathSimplification = 9;
