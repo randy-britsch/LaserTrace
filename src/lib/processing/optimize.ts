@@ -70,8 +70,10 @@ function rewrapMultiLayerSvg(
     height = width / aspectRatio;
   }
 
+  // Always include inkscape namespace — deep relief SVGs use inkscape:groupmode/label on layers
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
      width="${width.toFixed(2)}${unit}"
      height="${height.toFixed(2)}${unit}"
      viewBox="0 0 ${sourceWidth} ${sourceHeight}"

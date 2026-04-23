@@ -169,16 +169,26 @@ export interface ConversionResult {
 
 // ─── G-code Types ───────────────────────────────────────────────────────────
 
+export type GcodeMode = 'vector' | 'raster';
+export type ScanDirection = 'horizontal' | 'vertical';
+
 export interface GcodeSettings {
+  mode: GcodeMode;              // Vector (path-following) or raster (scanline)
   feedRate: number;             // mm/min
   travelFeedRate: number;      // mm/min for rapid moves
   laserPowerMax: number;       // 0-1000 (S value)
   laserPowerMin: number;       // Power when moving (usually 0)
   headerCommands: string[];    // Custom header G-code
   footerCommands: string[];    // Custom footer G-code
+  // Raster-specific settings
+  pixelSize: number;           // mm per pixel (scan resolution), e.g. 0.1
+  scanDirection: ScanDirection; // horizontal (Y-scan) or vertical (X-scan)
+  overscan: number;            // mm to overshoot past edges for deceleration
+  biDirectional: boolean;      // Alternate scan direction each line
 }
 
 export const DEFAULT_GCODE_SETTINGS: GcodeSettings = {
+  mode: 'vector',
   feedRate: 1000,
   travelFeedRate: 3000,
   laserPowerMax: 1000,
@@ -192,6 +202,10 @@ export const DEFAULT_GCODE_SETTINGS: GcodeSettings = {
     'M5  ; Laser off',
     'G0 X0 Y0 ; Return home',
   ],
+  pixelSize: 0.1,
+  scanDirection: 'horizontal',
+  overscan: 0,
+  biDirectional: true,
 };
 
 // ─── API Types ──────────────────────────────────────────────────────────────

@@ -571,7 +571,7 @@ export default function Home() {
                   </div>
 
                   {/* G-code Export */}
-                  <GcodeExport svgContent={svgContent} />
+                  <GcodeExport svgContent={svgContent} originalImage={originalImage} />
                 </div>
               )}
             </section>
