@@ -6,7 +6,7 @@
  * - Ensures single-color black paths
  * - Removes unnecessary attributes and metadata
  * - Adds DPI / physical dimension metadata
- * - Ensures compatibility with LightBurn, LaserGRBL, etc.
+ * - Ensures compatibility with Inkscape, LightBurn, LaserGRBL, etc.
  */
 
 import type { ConversionSettings } from '../types';

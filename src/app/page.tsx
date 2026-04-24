@@ -273,7 +273,7 @@ export default function Home() {
                 <li>Choose a conversion mode — see the four options below</li>
                 <li>Review the SVG preview and stats (paths, nodes, processing time)</li>
                 <li>If the result is too complex, click <strong>Optimize for Laser</strong> to auto-simplify</li>
-                <li>Download SVG for LightBurn, LaserGRBL, Inkscape, or xTool</li>
+                <li>Download SVG — compatible with Inkscape, LightBurn, LaserGRBL, and xTool</li>
                 <li>For advanced users: expand <strong>Fine-Tune &amp; Export</strong> to adjust settings or export G-code</li>
               </ol>
             </div>
@@ -291,7 +291,7 @@ export default function Home() {
                   Deep Relief
                 </h4>
                 <p className="text-[10px] text-text-muted leading-relaxed">
-                  4–12 color-coded depth layers with preset power/speed values. Use the slider to control detail: <strong>4 layers</strong> for fast 3D carving, <strong>12 layers</strong> for smooth photo-quality gradients.
+                  4–12 color-coded depth layers with preset power/speed values. Use the slider to control detail: <strong>4 layers</strong> for fast 3D carving, <strong>12 layers</strong> for smooth photo-quality gradients. Deep Relief SVGs open as named layers in Inkscape&apos;s Layers panel.
                 </p>
               </div>
               <div className="card-hover p-3 bg-surface border border-amber-200 dark:border-amber-800/50 rounded-xl shadow-sm animate-fade-up delay-5">
@@ -339,7 +339,7 @@ export default function Home() {
                       <li>Upload a high-contrast image (logo or clipart works best to start)</li>
                       <li>Click <strong>Trace Image</strong> — check the preview and stats</li>
                       <li>Aim for under 500 paths / 5,000 nodes — use <strong>Optimize for Laser</strong> if too complex</li>
-                      <li>Download the SVG and open it in your laser software (LightBurn, LaserGRBL, xTool, etc.)</li>
+                      <li>Download the SVG and open it in your laser software (Inkscape, LightBurn, LaserGRBL, xTool, etc.)</li>
                       <li>Set power &amp; speed in your laser software, then test on scrap material first</li>
                     </ol>
                   </div>
@@ -358,7 +358,7 @@ export default function Home() {
 
                   <div className="p-3 bg-amber-50 dark:bg-amber-950/50 rounded-lg border border-amber-200/50 dark:border-amber-800/30">
                     <p className="text-xs text-amber-700 dark:text-amber-400">
-                      <strong>Remember:</strong> LaserTrace creates the SVG file. Power, speed, and material settings are configured in your laser software — not here.
+                      <strong>Remember:</strong> LaserTrace creates SVG files compatible with Inkscape, LightBurn, LaserGRBL, and xTool. Power, speed, and material settings are configured in your laser software — not here.
                     </p>
                   </div>
                 </div>
@@ -440,7 +440,7 @@ export default function Home() {
                         >
                           ⬇ Download SVG
                         </button>
-                        <span className="text-[10px] text-text-muted text-center leading-tight">Save file for<br />your laser software</span>
+                        <span className="text-[10px] text-text-muted text-center leading-tight">Save for Inkscape,<br />LightBurn, etc.</span>
                       </div>
                     </>
                   )}
@@ -477,7 +477,7 @@ export default function Home() {
                     Deep Relief Layers — Engrave in order 1 → {settings.deepReliefLayers}
                   </h3>
                   <p className="text-xs text-text-muted mb-3">
-                    Each layer targets a different brightness band. Darkest areas accumulate the most passes, creating 3D depth. Adjust power/speed in your laser software to match your material.
+                    Each layer targets a different brightness band. Darkest areas accumulate the most passes, creating 3D depth. Layers appear as named layers in Inkscape&apos;s Layers panel. Adjust power/speed in your laser software to match your material.
                   </p>
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     {generateDeepReliefLayers(settings.deepReliefLayers).map((l, i) => (
@@ -520,7 +520,7 @@ export default function Home() {
                       <>
                         <li>&bull; This SVG contains <strong>{settings.deepReliefLayers} depth layers</strong> (see legend above). Engrave them in order: Layer 1 first, Layer {settings.deepReliefLayers} last.</li>
                         <li>&bull; Each layer includes suggested <strong>Power</strong> and <strong>Speed</strong> values — adjust for your specific machine and material.</li>
-                        <li>&bull; The color coding helps you identify layers in your laser software.</li>
+                        <li>&bull; The color coding helps you identify layers in your laser software. In Inkscape, each layer appears in the Layers panel with its name and power/speed preset.</li>
                         {settings.deepReliefLayers <= 6 && (
                           <li>&bull; For deeper relief, run the last layers with multiple passes. Increase power gradually to avoid charring.</li>
                         )}

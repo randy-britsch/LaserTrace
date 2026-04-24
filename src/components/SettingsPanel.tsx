@@ -100,7 +100,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
             { value: 'canny', label: 'Canny Edge Detection' },
           ]}
           onChange={(v) => update('traceType', v as ConversionSettings['traceType'])}
-          tooltip="Inkscape-style trace algorithms. Multi-scan enables grayscale engraving."
+          tooltip="Inkscape-compatible trace algorithms. Deep Relief layers appear in Inkscape's Layers panel."
         />
 
         {settings.traceType === 'brightness_multi' && (
