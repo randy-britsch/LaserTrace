@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback } from 'react';
+import Link from 'next/link';
 import ImageUpload from '@/components/ImageUpload';
 import SettingsPanel from '@/components/SettingsPanel';
 import PreviewPanel from '@/components/PreviewPanel';
@@ -190,7 +191,16 @@ export default function Home() {
       {/* Header */}
       <header className="bg-surface/80 backdrop-blur-md border-b border-border-subtle sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+          <Link
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              handleReset();
+            }}
+            className="flex items-center gap-3 rounded-lg transition-opacity hover:opacity-85 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:ring-offset-2 focus:ring-offset-surface"
+            aria-label="Reset to upload screen"
+            prefetch={false}
+          >
             <div className="relative">
               <div className="absolute inset-0 bg-accent/20 rounded-lg blur-md" />
               <svg className="relative w-8 h-8 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
@@ -214,7 +224,7 @@ export default function Home() {
                 Image → Laser-Ready SVG
               </p>
             </div>
-          </div>
+          </Link>
           {originalImage && (
             <button
               onClick={handleReset}

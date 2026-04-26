@@ -71,4 +71,15 @@ test.describe('Image upload', () => {
     // The Convert section heading should not be visible after reset
     await expect(page.getByRole('heading', { name: 'Convert', exact: true, level: 2 })).not.toBeVisible();
   });
+
+  test('logo returns to upload state', async ({ page }) => {
+    const fileInput = page.locator('input[type="file"]');
+    await fileInput.setInputFiles(FIXTURE_PATH);
+
+    await expect(page.getByRole('heading', { name: 'Step 1 — Trace', level: 2 })).toBeVisible();
+    await page.getByRole('link', { name: 'Reset to upload screen' }).click();
+
+    await expect(page.getByText('Drop an image here or click to upload')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Trace Image' })).not.toBeVisible();
+  });
 });
