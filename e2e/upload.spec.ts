@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test';
+import fs from 'fs';
 import path from 'path';
 
 const FIXTURE_PATH = path.resolve(__dirname, 'fixtures/checkerboard.png');
+const FIXTURE_DATA_URL = `data:image/png;base64,${fs.readFileSync(FIXTURE_PATH).toString('base64')}`;
 
 test.describe('Image upload', () => {
   test.beforeEach(async ({ page }) => {
@@ -33,6 +35,30 @@ test.describe('Image upload', () => {
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
+  });
+
+  test('transitions to editor after pasting an image URL', async ({ page }) => {
+    await page.route('**/api/image-url', async (route) => {
+      const body = route.request().postDataJSON() as { imageUrl?: string };
+      expect(body.imageUrl).toBe('https://example.com/checkerboard.png');
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          imageData: FIXTURE_DATA_URL,
+          fileName: 'checkerboard.png',
+          contentType: 'image/png',
+        }),
+      });
+    });
+
+    await page.getByLabel('Paste an image URL').fill('https://example.com/checkerboard.png');
+    await page.getByRole('button', { name: 'Use URL' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Step 1 — Trace', level: 2 })).toBeVisible();
+    await expect(page.locator('img[alt="Original"]')).toHaveAttribute('src', /^data:image\/png;base64,/);
   });
 
   test('Reset returns to upload state', async ({ page }) => {

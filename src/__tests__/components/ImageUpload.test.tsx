@@ -3,16 +3,24 @@
  */
 
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import ImageUpload from '@/components/ImageUpload';
 
 describe('ImageUpload', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    global.fetch = originalFetch;
+  });
+
   it('should render the upload area', () => {
     render(<ImageUpload onImageSelected={jest.fn()} />);
 
     expect(screen.getByText(/drop an image here/i)).toBeInTheDocument();
     expect(screen.getByText(/PNG, JPG, BMP, or WebP/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/paste an image url/i)).toBeInTheDocument();
   });
 
   it('should render a hidden file input', () => {
@@ -25,8 +33,8 @@ describe('ImageUpload', () => {
   });
 
   it('should handle drag over state', () => {
-    const { container } = render(<ImageUpload onImageSelected={jest.fn()} />);
-    const dropZone = container.firstElementChild as HTMLElement;
+    render(<ImageUpload onImageSelected={jest.fn()} />);
+    const dropZone = screen.getByTestId('drop-zone');
 
     fireEvent.dragOver(dropZone, { preventDefault: jest.fn() });
     // After drag over, should have accent border class
@@ -34,8 +42,8 @@ describe('ImageUpload', () => {
   });
 
   it('should reset drag state on drag leave', () => {
-    const { container } = render(<ImageUpload onImageSelected={jest.fn()} />);
-    const dropZone = container.firstElementChild as HTMLElement;
+    render(<ImageUpload onImageSelected={jest.fn()} />);
+    const dropZone = screen.getByTestId('drop-zone');
 
     fireEvent.dragOver(dropZone, { preventDefault: jest.fn() });
     fireEvent.dragLeave(dropZone);
@@ -106,8 +114,8 @@ describe('ImageUpload', () => {
 
   it('should handle file drop', () => {
     const onSelected = jest.fn();
-    const { container } = render(<ImageUpload onImageSelected={onSelected} />);
-    const dropZone = container.firstElementChild as HTMLElement;
+    render(<ImageUpload onImageSelected={onSelected} />);
+    const dropZone = screen.getByTestId('drop-zone');
 
     const file = new File(['fake-png-data'], 'test.png', { type: 'image/png' });
 
@@ -132,7 +140,7 @@ describe('ImageUpload', () => {
 
   it('should trigger file input on click', () => {
     const { container } = render(<ImageUpload onImageSelected={jest.fn()} />);
-    const dropZone = container.firstElementChild as HTMLElement;
+    const dropZone = screen.getByTestId('drop-zone');
 
     const clickMock = jest.fn();
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
@@ -141,5 +149,58 @@ describe('ImageUpload', () => {
     fireEvent.click(dropZone);
 
     expect(clickMock).toHaveBeenCalled();
+  });
+
+  it('should load an image URL', async () => {
+    const onSelected = jest.fn();
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        imageData: 'data:image/png;base64,abc123',
+        fileName: 'remote.png',
+        contentType: 'image/png',
+      }),
+    } as Response);
+    global.fetch = fetchMock;
+
+    render(<ImageUpload onImageSelected={onSelected} />);
+
+    fireEvent.change(screen.getByLabelText(/paste an image url/i), {
+      target: { value: 'https://example.com/remote.png' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /use url/i }));
+
+    await waitFor(() => {
+      expect(onSelected).toHaveBeenCalledWith(
+        'data:image/png;base64,abc123',
+        expect.any(File),
+      );
+    });
+    expect(onSelected.mock.calls[0][1].name).toBe('remote.png');
+    expect(fetchMock).toHaveBeenCalledWith('/api/image-url', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ imageUrl: 'https://example.com/remote.png' }),
+    }));
+  });
+
+  it('should show URL loading errors', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: false,
+      json: async () => ({
+        success: false,
+        error: 'URL must point to a PNG, JPG, BMP, or WebP image.',
+      }),
+    } as Response);
+    global.fetch = fetchMock;
+
+    render(<ImageUpload onImageSelected={jest.fn()} />);
+
+    fireEvent.change(screen.getByLabelText(/paste an image url/i), {
+      target: { value: 'https://example.com/file.txt' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /use url/i }));
+
+    expect(await screen.findByText(/must point to a PNG/i)).toBeInTheDocument();
   });
 });

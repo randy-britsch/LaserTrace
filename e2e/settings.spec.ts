@@ -46,7 +46,7 @@ test.describe('Settings panel', () => {
 
   test('Reset defaults button resets slider values', async ({ page }) => {
     // Change threshold slider
-    const thresholdSlider = page.locator('input[type="range"]').first();
+    const thresholdSlider = page.getByRole('slider', { name: 'Threshold' });
     await thresholdSlider.fill('200');
     await expect(page.getByText('200')).toBeVisible();
 

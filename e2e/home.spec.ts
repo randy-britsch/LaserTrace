@@ -13,6 +13,6 @@ test.describe('Home page', () => {
     await page.goto('/');
 
     await expect(page.getByText('Upload a raster image (PNG, JPG, BMP, WebP')).toBeVisible();
-    await expect(page.getByText('Download SVG for LightBurn')).toBeVisible();
+    await expect(page.getByText(/Download SVG.*LightBurn/)).toBeVisible();
   });
 });

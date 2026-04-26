@@ -48,7 +48,7 @@ test.describe('SVG conversion', () => {
     await page.getByRole('button', { name: 'Fine-Tune & Export' }).click();
 
     // Change threshold
-    const thresholdSlider = page.locator('input[type="range"]').first();
+    const thresholdSlider = page.getByRole('slider', { name: 'Threshold' });
     await thresholdSlider.fill('200');
 
     // Convert again

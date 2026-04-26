@@ -6,8 +6,19 @@ interface ImageUploadProps {
   onImageSelected: (dataUrl: string, file: File) => void;
 }
 
+interface ImageUrlResponse {
+  success: boolean;
+  imageData?: string;
+  fileName?: string;
+  contentType?: string;
+  error?: string;
+}
+
 export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
   const [dragActive, setDragActive] = useState(false);
+  const [imageUrl, setImageUrl] = useState('');
+  const [isUrlLoading, setIsUrlLoading] = useState(false);
+  const [urlError, setUrlError] = useState<string | null>(null);
 
   const handleFile = useCallback(
     (file: File) => {
@@ -42,42 +53,112 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
     [handleFile],
   );
 
-  return (
-    <div
-      className={`
-        relative border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-all duration-200
-        ${dragActive
-          ? 'border-accent bg-accent-soft scale-[1.01] shadow-lg'
-          : 'border-border-strong hover:border-accent/50 hover:bg-accent-soft/30 animate-glow-pulse'
+  const handleUrlSubmit = useCallback(
+    async (e: React.FormEvent<HTMLFormElement>) => {
+      e.preventDefault();
+
+      const trimmedUrl = imageUrl.trim();
+      if (!trimmedUrl || isUrlLoading) {
+        return;
+      }
+
+      setUrlError(null);
+      setIsUrlLoading(true);
+
+      try {
+        const response = await fetch('/api/image-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageUrl: trimmedUrl }),
+        });
+        const data = await response.json() as ImageUrlResponse;
+
+        if (!response.ok || !data.success || !data.imageData) {
+          throw new Error(data.error || 'Could not load image URL.');
         }
-      `}
-      onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
-      onDragLeave={() => setDragActive(false)}
-      onDrop={handleDrop}
-      onClick={() => document.getElementById('file-input')?.click()}
-    >
-      <input
-        id="file-input"
-        type="file"
-        accept="image/png,image/jpeg,image/bmp,image/webp"
-        className="hidden"
-        onChange={(e) => {
-          if (e.target.files?.[0]) handleFile(e.target.files[0]);
-        }}
-      />
-      <div className="space-y-3">
-        <svg className="mx-auto h-12 w-12 text-accent/60" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-        </svg>
-        <div>
-          <p className="text-sm font-medium text-foreground">
-            Drop an image here or click to upload
-          </p>
-          <p className="text-xs text-text-muted mt-1">
-            PNG, JPG, BMP, or WebP &bull; Max 10 MB
-          </p>
+
+        const file = new File([], data.fileName || 'remote-image.png', {
+          type: data.contentType || 'image/png',
+        });
+        onImageSelected(data.imageData, file);
+      } catch (err) {
+        setUrlError(err instanceof Error ? err.message : 'Could not load image URL.');
+      } finally {
+        setIsUrlLoading(false);
+      }
+    },
+    [imageUrl, isUrlLoading, onImageSelected],
+  );
+
+  return (
+    <div className="space-y-4">
+      <div
+        data-testid="drop-zone"
+        className={`
+          relative border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-all duration-200
+          ${dragActive
+            ? 'border-accent bg-accent-soft scale-[1.01] shadow-lg'
+            : 'border-border-strong hover:border-accent/50 hover:bg-accent-soft/30 animate-glow-pulse'
+          }
+        `}
+        onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={handleDrop}
+        onClick={() => document.getElementById('file-input')?.click()}
+      >
+        <input
+          id="file-input"
+          type="file"
+          accept="image/png,image/jpeg,image/bmp,image/webp"
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.[0]) handleFile(e.target.files[0]);
+          }}
+        />
+        <div className="space-y-3">
+          <svg className="mx-auto h-12 w-12 text-accent/60" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+          </svg>
+          <div>
+            <p className="text-sm font-medium text-foreground">
+              Drop an image here or click to upload
+            </p>
+            <p className="text-xs text-text-muted mt-1">
+              PNG, JPG, BMP, or WebP &bull; Max 10 MB
+            </p>
+          </div>
         </div>
       </div>
+
+      <form onSubmit={handleUrlSubmit} className="bg-surface border border-border-subtle rounded-xl p-3 shadow-sm">
+        <label htmlFor="image-url-input" className="block text-xs font-semibold text-foreground mb-2">
+          Paste an image URL
+        </label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            id="image-url-input"
+            type="url"
+            inputMode="url"
+            value={imageUrl}
+            onChange={(e) => setImageUrl(e.target.value)}
+            placeholder="https://example.com/image.png"
+            className="min-w-0 flex-1 rounded-lg border border-border-strong bg-background px-3 py-2 text-sm text-foreground placeholder:text-text-muted outline-none transition-colors focus:border-accent"
+            aria-describedby={urlError ? 'image-url-error' : undefined}
+          />
+          <button
+            type="submit"
+            disabled={isUrlLoading || !imageUrl.trim()}
+            className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:bg-gray-400 rounded-lg"
+          >
+            {isUrlLoading ? 'Loading...' : 'Use URL'}
+          </button>
+        </div>
+        {urlError && (
+          <p id="image-url-error" className="mt-2 text-xs text-red-700 dark:text-red-400">
+            {urlError}
+          </p>
+        )}
+      </form>
     </div>
   );
 }
