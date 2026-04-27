@@ -33,12 +33,13 @@ export default function Home() {
   const handleConvert = async () => {
     if (!originalImage) return;
 
-    // Only reset trace-type fields to ensure single-pass B&W trace;
-    // preserve user-adjusted settings (threshold, detail, simplification, etc.)
+    // Preserve advanced settings so the Algorithm selector in Fine-Tune
+    // controls what the Trace Image button actually runs.
     const traceSettings = {
       ...settings,
-      traceType: 'brightness' as const,
-      deepReliefLayers: DEFAULT_SETTINGS.deepReliefLayers,
+      deepReliefLayers: settings.traceType === 'deep_relief'
+        ? deepReliefLayerCount
+        : DEFAULT_SETTINGS.deepReliefLayers,
     };
     setSettings(traceSettings);
 
@@ -280,8 +281,9 @@ export default function Home() {
               </h3>
               <ol className="text-xs text-text-secondary space-y-1 list-decimal list-inside">
                 <li>Upload a raster image (PNG, JPG, BMP, WebP — max 10 MB)</li>
-                <li>Choose a conversion mode — see the four options below</li>
-                <li>Review the SVG preview and stats (paths, nodes, processing time)</li>
+                <li>Choose a conversion mode — see the options below</li>
+                <li>LaserTrace checks image quality and auto-upscales low-resolution sources before tracing</li>
+                <li>Review the SVG preview, quality report, and stats (paths, nodes, processing time)</li>
                 <li>If the result is too complex, click <strong>Optimize for Laser</strong> to auto-simplify</li>
                 <li>Download SVG — compatible with Inkscape, LightBurn, LaserGRBL, and xTool</li>
                 <li>For advanced users: expand <strong>Fine-Tune &amp; Export</strong> to adjust settings or export G-code</li>
@@ -293,7 +295,7 @@ export default function Home() {
                   Trace Image
                 </h4>
                 <p className="text-[10px] text-text-muted leading-relaxed">
-                  Single-pass black &amp; white trace. Best for <strong>logos, text, clipart, and line art</strong>. Produces clean outlines or filled silhouettes ready for cutting or engraving.
+                  Default single-pass black &amp; white trace. Best for <strong>logos, text, clipart, and line art</strong>. Fine-Tune can switch this button to brightness multi-scan or Canny edge tracing.
                 </p>
               </div>
               <div className="card-hover p-3 bg-surface border border-rose-200 dark:border-rose-800/50 rounded-xl shadow-sm animate-fade-up delay-4">
@@ -339,7 +341,7 @@ export default function Home() {
                   <div>
                     <h4 className="text-sm font-semibold text-foreground mb-1">The basics</h4>
                     <p className="text-xs text-text-secondary leading-relaxed">
-                      Laser cutters follow <strong>vector paths</strong>, not pixels. This tool traces your photo into clean SVG paths the laser can follow — like tracing a coloring book outline over a photograph. The SVG scales to any size without losing quality.
+                      Laser cutters follow <strong>vector paths</strong>, not pixels. This tool checks source quality, improves low-resolution images when useful, then traces your image into SVG paths the laser can follow. The SVG scales to any size without losing quality.
                     </p>
                   </div>
 
@@ -347,7 +349,7 @@ export default function Home() {
                     <h4 className="text-sm font-semibold text-foreground mb-1">Quick-start steps</h4>
                     <ol className="text-xs text-text-secondary space-y-1 list-decimal list-inside leading-relaxed">
                       <li>Upload a high-contrast image (logo or clipart works best to start)</li>
-                      <li>Click <strong>Trace Image</strong> — check the preview and stats</li>
+                      <li>Click <strong>Trace Image</strong> — check the preview, quality report, and stats</li>
                       <li>Aim for under 500 paths / 5,000 nodes — use <strong>Optimize for Laser</strong> if too complex</li>
                       <li>Download the SVG and open it in your laser software (Inkscape, LightBurn, LaserGRBL, xTool, etc.)</li>
                       <li>Set power &amp; speed in your laser software, then test on scrap material first</li>
@@ -362,7 +364,7 @@ export default function Home() {
                       <div><strong className="text-foreground">Despeckle</strong> — removes tiny noise dots</div>
                       <div><strong className="text-foreground">Outline</strong> — traces edges only (for cutting)</div>
                       <div><strong className="text-foreground">Filled</strong> — solid areas (for engraving)</div>
-                      <div><strong className="text-foreground">DPI</strong> — conversion detail level (96 is fine)</div>
+                      <div><strong className="text-foreground">DPI</strong> — metadata for pixel-to-size context</div>
                     </div>
                   </div>
 
@@ -391,9 +393,9 @@ export default function Home() {
                       disabled={isProcessing}
                       className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:bg-gray-400 rounded-lg"
                       aria-label={isProcessing ? 'Converting image' : 'Trace Image'}
-                      title="Single-pass trace — best for logos, text, and line art"
+                      title="Trace with the current Fine-Tune settings; default is single-pass brightness"
                     >
-                      {isProcessing ? 'Tracing...' : 'Trace Image'}
+                      {isProcessing ? 'Converting...' : 'Trace Image'}
                     </button>
                     <span className="text-[10px] text-text-muted text-center leading-tight">Logos, text,<br />line art</span>
                   </div>
@@ -507,7 +509,13 @@ export default function Home() {
               {svgContent && stats && (
                 <div className="mt-4 p-4 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/50 rounded-xl animate-fade-in">
                   <h3 className="text-sm font-semibold text-amber-700 dark:text-amber-300 mb-2" style={{ fontFamily: 'var(--font-display)' }}>
-                    {settings.traceType === 'deep_relief' ? 'Deep Relief Tips' : 'Optimization Tips'}
+                    {settings.traceType === 'deep_relief'
+                      ? 'Deep Relief Tips'
+                      : settings.traceType === 'brightness_multi'
+                        ? 'Multi-Scan Tips'
+                        : settings.traceType === 'canny'
+                          ? 'Canny Tips'
+                          : 'Optimization Tips'}
                   </h3>
                   <ul className="text-xs text-amber-700 dark:text-amber-400 space-y-1">
                     {/* Standard trace tips */}
@@ -523,6 +531,18 @@ export default function Home() {
                           <li>&bull; Good complexity — {stats.pathCount} paths, {stats.nodeCount.toLocaleString()} nodes. Should engrave efficiently.</li>
                         )}
                         <li>&bull; Want tonal depth or 3D carving? Try <strong>Deep Relief</strong> — use the slider to choose 4–12 layers.</li>
+                      </>
+                    )}
+                    {settings.traceType === 'brightness_multi' && (
+                      <>
+                        <li>&bull; Brightness Multi-Scan creates stacked grayscale layers from multiple brightness thresholds.</li>
+                        <li>&bull; More scans give smoother tonal bands but create more paths and longer engrave jobs.</li>
+                      </>
+                    )}
+                    {settings.traceType === 'canny' && (
+                      <>
+                        <li>&bull; Canny tracing emphasizes detected edges and outlines rather than filled regions.</li>
+                        <li>&bull; Adjust Canny thresholds in Fine-Tune if faint edges are missing or noise is being traced.</li>
                       </>
                     )}
                     {/* Deep relief tips */}

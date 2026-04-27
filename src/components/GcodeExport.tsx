@@ -150,27 +150,31 @@ export default function GcodeExport({ svgContent, originalImage }: GcodeExportPr
                 className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 outline-none transition-colors"
                 aria-label="Laser Power Max"
               />
-              <p className="text-[10px] text-text-muted mt-0.5">GRBL S-value (0–1000). Start at 300 for testing.</p>
-            </div>
-            <div>
-              <label className="text-xs font-medium text-text-secondary block mb-1">
-                Laser Power Min (S)
-              </label>
-              <input
-                type="number"
-                value={settings.laserPowerMin}
-                min={0}
-                max={1000}
-                onChange={(e) => setSettings({ ...settings, laserPowerMin: parseInt(e.target.value) || 0 })}
-                className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 outline-none transition-colors"
-                aria-label="Laser Power Min"
-              />
-              <p className="text-[10px] text-text-muted mt-0.5">Power during travel moves. Usually 0.</p>
+              <p className="text-[10px] text-text-muted mt-0.5">
+                {settings.mode === 'vector'
+                  ? 'GRBL S-value while following SVG paths. Travel moves turn the laser off.'
+                  : 'GRBL S-value for black raster pixels. Start low when testing a material.'}
+              </p>
             </div>
 
             {/* Raster-specific settings */}
             {settings.mode === 'raster' && (
               <>
+                <div>
+                  <label className="text-xs font-medium text-text-secondary block mb-1">
+                    Laser Power Min (S)
+                  </label>
+                  <input
+                    type="number"
+                    value={settings.laserPowerMin}
+                    min={0}
+                    max={1000}
+                    onChange={(e) => setSettings({ ...settings, laserPowerMin: parseInt(e.target.value) || 0 })}
+                    className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 outline-none transition-colors"
+                    aria-label="Laser Power Min"
+                  />
+                  <p className="text-[10px] text-text-muted mt-0.5">Minimum burn power for non-white raster pixels. White pixels and travel moves stay off.</p>
+                </div>
                 <div>
                   <label className="text-xs font-medium text-text-secondary block mb-1">
                     Pixel Size (mm/px)

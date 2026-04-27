@@ -18,7 +18,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
   return (
     <div className="space-y-6">
       {/* ── Image Preprocessing ─────────────────────────────── */}
-      <Section title="Image Preprocessing" description="Prepare the image before tracing. Adjust these first to get a clean black-and-white input.">
+      <Section title="Image Preprocessing" description="Prepare the image before tracing. Threshold applies to single-pass and edge traces; multi-layer modes preserve grayscale tones.">
         <SliderControl
           label="Threshold"
           value={settings.threshold}
@@ -89,18 +89,18 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
       </Section>
 
       {/* ── Trace Type (Inkscape-inspired) ──────────────────── */}
-      <Section title="Trace Type" description="Choose how the image is analyzed. Brightness works for most images. Multi-scan creates grayscale layers for photo engraving.">
+      <Section title="Trace Algorithm" description="Choose what Trace Image runs. Brightness works for most images; multi-scan creates grayscale layers; Canny traces detected edges.">
         <SelectControl
           label="Algorithm"
           value={settings.traceType}
           options={[
             { value: 'brightness', label: 'Brightness (Single Pass)' },
             { value: 'brightness_multi', label: 'Brightness Multi-Scan (Grayscale)' },
-            { value: 'deep_relief', label: 'Deep Relief (4-Layer 3D)' },
+            { value: 'deep_relief', label: 'Deep Relief (4-12 Layers)' },
             { value: 'canny', label: 'Canny Edge Detection' },
           ]}
           onChange={(v) => update('traceType', v as ConversionSettings['traceType'])}
-          tooltip="Inkscape-compatible trace algorithms. Deep Relief layers appear in Inkscape's Layers panel."
+          tooltip="Inkscape-inspired trace algorithms. Deep Relief layers appear in Inkscape's Layers panel."
         />
 
         {settings.traceType === 'brightness_multi' && (
@@ -158,7 +158,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           label="Centerline Tracing"
           checked={settings.centerLine}
           onChange={(v) => update('centerLine', v)}
-          tooltip="Extract centerlines of strokes — ideal for single-line engraving and writing."
+          tooltip="Attempts simpler single-line stroke output for writing and pen-plotter-style engraving."
         />
 
         <SliderControl
@@ -239,7 +239,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           min={72}
           max={600}
           onChange={(v) => update('dpi', v)}
-          tooltip="Dots per inch for pixel-to-physical scaling. 96 is standard for screens. Use 254 for high-precision work."
+          tooltip="DPI metadata for downstream software. Output width and height control the actual SVG size."
         />
       </Section>
     </div>

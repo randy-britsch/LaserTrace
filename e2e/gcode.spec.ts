@@ -28,6 +28,9 @@ test.describe('G-code export', () => {
     await expect(page.getByText('Feed Rate (mm/min)')).toBeVisible();
     await expect(page.getByText('Travel Speed (mm/min)')).toBeVisible();
     await expect(page.getByText('Laser Power Max (S)')).toBeVisible();
+    await expect(page.getByText('Laser Power Min (S)')).not.toBeVisible();
+
+    await page.getByRole('button', { name: 'raster mode' }).click();
     await expect(page.getByText('Laser Power Min (S)')).toBeVisible();
     await expect(page.getByText('Generate G-code')).toBeVisible();
   });

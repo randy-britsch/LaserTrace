@@ -54,7 +54,7 @@ test.describe('Image upload', () => {
       });
     });
 
-    await page.getByLabel('Paste an image URL').fill('https://example.com/checkerboard.png');
+    await page.getByLabel('Paste a public image URL').fill('https://example.com/checkerboard.png');
     await page.getByRole('button', { name: 'Use URL' }).click();
 
     await expect(page.getByRole('heading', { name: 'Step 1 — Trace', level: 2 })).toBeVisible();

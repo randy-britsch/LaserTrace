@@ -132,7 +132,7 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
 
       <form onSubmit={handleUrlSubmit} className="bg-surface border border-border-subtle rounded-xl p-3 shadow-sm">
         <label htmlFor="image-url-input" className="block text-xs font-semibold text-foreground mb-2">
-          Paste an image URL
+          Paste a public image URL
         </label>
         <div className="flex flex-col sm:flex-row gap-2">
           <input

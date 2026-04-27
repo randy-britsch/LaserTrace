@@ -61,7 +61,7 @@ export default function PreviewPanel({
               </div>
               <div className="text-center">
                 <p className="text-sm font-semibold text-foreground">Converting...</p>
-                <p className="text-xs text-text-muted mt-0.5">Tracing vector paths from your image</p>
+                <p className="text-xs text-text-muted mt-0.5">Analyzing image quality and tracing vector paths</p>
               </div>
             </div>
           ) : svgContent ? (

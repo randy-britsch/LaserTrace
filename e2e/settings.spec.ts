@@ -41,7 +41,7 @@ test.describe('Settings panel', () => {
   test('displays dimension inputs', async ({ page }) => {
     await expect(page.getByText('Width (mm)')).toBeVisible();
     await expect(page.getByText('Height (mm)')).toBeVisible();
-    await expect(page.getByText('DPI')).toBeVisible();
+    await expect(page.getByText('DPI', { exact: true })).toBeVisible();
   });
 
   test('Reset defaults button resets slider values', async ({ page }) => {

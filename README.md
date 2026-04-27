@@ -4,25 +4,27 @@ Turn any image into **clean, laser-ready SVG** files for engraving, cutting, and
 
 Not just a simple image-to-SVG converter — LaserTrace produces optimized vectors with minimal nodes, no messy overlaps, no tiny artifacts, and correct physical sizing. Ready for LightBurn, LaserGRBL, Inkscape, or direct G-code output to GRBL machines.
 
-Built as a lightweight, focused alternative to Inkscape's trace bitmap — with tracing patterns adopted from Inkscape's own C++ source, ported to TypeScript for the browser.
+Built as a lightweight, focused alternative to Inkscape's trace bitmap — with tracing patterns adopted from Inkscape's own C++ source and implemented in TypeScript for the Next.js app.
 
 ---
 
 ## Features
 
 - **Image Upload** – Drag-and-drop or click to upload PNG, JPG, BMP, WebP images (max 10 MB)
-- **Real-time Preview** – Side-by-side comparison of original and converted SVG with path/node stats
-- **Multiple Trace Algorithms** – Brightness, Brightness Multi-Scan, Canny Edge, Quantized Color, Quantized Mono
+- **Conversion Preview** – Side-by-side comparison of original and converted SVG with quality, path, and node stats
+- **Image Quality Analysis** – Scores source resolution, contrast, sharpness, and edge detail before tracing
+- **Automatic Upscaling** – Conservatively upscales low-resolution sources before vectorization when it can improve trace quality
+- **Multiple Trace Algorithms** – Brightness, Brightness Multi-Scan, Canny Edge, and Deep Relief
 - **Engraving-Optimized Controls** – Threshold, detail, smoothing, path simplification, despeckle
 - **Dual Engine Support** – Potrace (recommended) and ImageTracerJS
 - **Multi-Scan Tracing** – Inkscape-style brightness sweep for grayscale layers from photos
-- **Canny Edge Detection** – Dual-threshold edge extraction with 5×5 Gaussian smoothing and non-maximum suppression
+- **Canny Edge Detection** – Dual-threshold edge extraction with Sobel gradients, non-maximum suppression, and hysteresis
 - **Centerline Tracing** – Single-pass stroke paths for writing and single-line artwork
 - **Engrave Modes** – Outline trace (cut), filled silhouette (engrave), high-contrast stencil, centerline
 - **Despeckle / Artifact Removal** – Dedicated control to eliminate tiny noise the laser can't reproduce
-- **Physical Dimensions** – Set output size in mm or inches with DPI control
+- **Physical Dimensions** – Set output size in mm or inches with DPI metadata
 - **Closed Path Enforcement** – Fill mode ensures all paths are closed for solid laser engraving
-- **SVG Download** – Clean, single-color SVG compatible with LightBurn, LaserGRBL, etc.
+- **SVG Download** – Clean single-color or layered SVG compatible with LightBurn, LaserGRBL, etc.
 - **G-code Export** – Convert SVG paths to GRBL-compatible G-code with configurable feed rate, travel speed, and laser power
 - **Full SVG Path Support** – M, L, C, Q, S, T, A, H, V, Z commands including smooth curves and elliptical arcs
 
@@ -67,20 +69,22 @@ src/
 ├── app/
 │   ├── api/
 │   │   ├── convert/route.ts     # Image → SVG conversion endpoint
-│   │   └── gcode/route.ts       # SVG → G-code endpoint
+│   │   ├── gcode/route.ts       # SVG → G-code endpoint
+│   │   └── image-url/route.ts   # Public image URL importer
 │   ├── globals.css
 │   ├── layout.tsx
 │   └── page.tsx                 # Main application page
 ├── components/
 │   ├── ImageUpload.tsx          # Drag-and-drop file upload
 │   ├── SettingsPanel.tsx        # All conversion controls with inline help
-│   ├── PreviewPanel.tsx         # Original + SVG preview with stats
+│   ├── PreviewPanel.tsx         # Original + SVG preview with quality/stats
 │   └── GcodeExport.tsx          # G-code generation & download UI
 ├── lib/
 │   ├── types.ts                 # TypeScript interfaces, defaults & validation
 │   └── processing/
 │       ├── index.ts             # Barrel exports
-│       ├── preprocess.ts        # Image preprocessing (Sharp, Canny, Gaussian)
+│       ├── quality.ts           # Image quality scoring and auto-upscaling
+│       ├── preprocess.ts        # Image preprocessing (Sharp, Canny, thresholding)
 │       ├── vectorize.ts         # Bitmap → vector (Potrace/ImageTracerJS/Multi-Scan)
 │       ├── optimize.ts          # SVG cleanup, deduplication & optimization
 │       └── gcode.ts             # SVG → G-code with adaptive Bézier subdivision
@@ -92,38 +96,49 @@ src/
 
 ## Processing Pipeline
 
-### 1. Image Preprocessing (`preprocess.ts`)
+### 1. Quality Analysis (`quality.ts`)
+
+Before tracing, LaserTrace measures the source image for:
+
+- Pixel dimensions and total image area
+- Contrast range
+- Edge sharpness
+- Edge density
+
+If the image is too small for reliable tracing, it is upscaled with Lanczos resampling and light sharpening before preprocessing. The conversion response includes the quality score, reasons, effective dimensions, and whether upscaling was applied.
+
+### 2. Image Preprocessing (`preprocess.ts`)
 
 | Step | Description |
 |------|-------------|
 | Grayscale | Convert to single-channel grayscale |
 | Smoothing | Gaussian blur for noise reduction |
-| Gaussian 5×5 | Inkscape-style kernel (sum=159) for Canny edge preparation |
-| Edge Detection | Canny (dual-threshold with non-maximum suppression) or Sobel |
+| Gaussian 5×5 | Inkscape-style kernel (sum=159) for multi-layer smoothing |
+| Edge Detection | Canny with Sobel gradients, non-maximum suppression, and hysteresis |
 | Brightness Filter | Multi-scan brightness layer extraction with configurable floor |
 | Thresholding | Binary (global) or Adaptive (local) |
 | Inversion | Optional color inversion |
 
-### 2. Vectorization (`vectorize.ts`)
+### 3. Vectorization (`vectorize.ts`)
 
 Converts the preprocessed bitmap into SVG paths using:
 
 - **Potrace** – Produces smooth Bézier curves, preferred for laser work
 - **ImageTracerJS** – JavaScript-native alternative
 - **Multi-Scan** – Inkscape's `traceBrightnessMulti` pattern: sweeps brightness 0.2→0.9, generates stacked layers with optional background removal
+- **Deep Relief** – 4–12 named depth layers with color-coded laser hints
 - **Centerline** – Uses Potrace posterize (3 steps) for single-line stroke paths
 
 Post-processing deduplicates paths using endpoint hashing (Inkscape `writePaths` pattern).
 
-### 3. SVG Optimization (`optimize.ts`)
+### 4. SVG Optimization (`optimize.ts`)
 
 - Strips unnecessary attributes and metadata
-- Enforces single-color black paths
+- Enforces single-color black paths for standard traces while preserving layer colors for multi-layer output
 - Sets proper viewBox with mm-based dimensions
-- Adds DPI metadata for scaling
-- Deduplicates overlapping paths
+- Adds DPI metadata for downstream software
 
-### 4. G-code Generation (`gcode.ts`)
+### 5. G-code Generation (`gcode.ts`)
 
 - Parses all SVG path commands: M, L, C, Q, S, T, A, H, V, Z
 - Smooth curve reflection (S/s uses last control point, T/t uses last quadratic CP)
@@ -144,8 +159,7 @@ Post-processing deduplicates paths using endpoint hashing (Inkscape `writePaths`
 | **Brightness** | Line art, logos, text | Standard single-threshold trace. Fast and clean |
 | **Brightness Multi-Scan** | Photos, grayscale | Sweeps multiple brightness levels to build layered output |
 | **Canny Edge** | Outlines, sketches | Dual-threshold edge detection for outline-only extraction |
-| **Quantized Color** | Color images | Reduces to N colors before tracing |
-| **Quantized Mono** | Detailed B&W | Quantizes to grayscale levels before mono trace |
+| **Deep Relief** | 3D carving, tonal photos | Builds 4–12 color-coded depth layers with power/speed hints |
 
 ### How Each Setting Affects Engraving Quality
 
@@ -164,6 +178,7 @@ Post-processing deduplicates paths using endpoint hashing (Inkscape `writePaths`
 | **Multi-Scan Colors** | Fewer layers | More layers | More layers = finer grayscale but slower engrave |
 | **Centerline** | Off (filled paths) | On (stroke paths) | Single-line output for writing/single-line art |
 | **Invert** | Dark areas traced | Light areas traced | Swap engrave/skip areas |
+| **Quality Upscaling** | No resize when source is sufficient | Automatic resize when source is too small | Gives the vectorizer more pixels around edges |
 | **Mode: Line** | — | — | Outline / stroke – for **cutting** |
 | **Mode: Fill** | — | — | Filled silhouette – for **engraving** |
 
@@ -202,7 +217,7 @@ Post-processing deduplicates paths using endpoint hashing (Inkscape `writePaths`
 | **Feed Rate** | 1000 mm/min | Speed while engraving/cutting. Lower = deeper/darker burn |
 | **Travel Speed** | 3000 mm/min | Speed for non-cutting moves (laser off) |
 | **Laser Power Max** | 1000 (S-value) | GRBL S-value 0–1000. Start at 300 for testing |
-| **Laser Power Min** | 0 (S-value) | Power during travel moves. Usually 0 |
+| **Laser Power Min** | 0 (S-value) | Raster mode only: minimum burn power for non-white pixels. White pixels and travel moves stay off |
 
 Output uses G90 (absolute positioning), G21 (mm units), M4/M5 (laser control). Compatible with GRBL 1.1+.
 
@@ -251,7 +266,7 @@ npx tsc --noEmit
 
 Key algorithms were ported from Inkscape's C++ source to TypeScript:
 
-- **Canny edge detection** – Gaussian 5×5 smoothing → Sobel gradients → non-maximum suppression → hysteresis thresholding (from `filterset.cpp`)
+- **Canny edge detection** – Sobel gradients → non-maximum suppression → hysteresis thresholding (from `filterset.cpp`)
 - **Multi-scan brightness tracing** – Brightness sweep with stacked layers and background removal (from `trace.cpp`)
 - **Path deduplication** – Endpoint hashing to remove overlapping paths (from `writePaths` in trace output)
 - **Adaptive Bézier subdivision** – De Casteljau with flatness test instead of fixed step count

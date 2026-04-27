@@ -41,7 +41,18 @@ describe('GcodeExport', () => {
     expect(screen.getByText('Feed Rate (mm/min)')).toBeInTheDocument();
     expect(screen.getByText('Travel Speed (mm/min)')).toBeInTheDocument();
     expect(screen.getByText('Laser Power Max (S)')).toBeInTheDocument();
+    expect(screen.queryByText('Laser Power Min (S)')).not.toBeInTheDocument();
+  });
+
+  it('should show raster-only power and scan settings in raster mode', () => {
+    render(<GcodeExport svgContent="<svg></svg>" originalImage="data:image/png;base64,abc" />);
+
+    fireEvent.click(screen.getByText('G-code Export (GRBL)'));
+    fireEvent.click(screen.getByText('Raster (Photo)'));
+
     expect(screen.getByText('Laser Power Min (S)')).toBeInTheDocument();
+    expect(screen.getByText('Pixel Size (mm/px)')).toBeInTheDocument();
+    expect(screen.getByText('Overscan (mm)')).toBeInTheDocument();
   });
 
   it('should show Generate button when expanded', () => {
@@ -153,15 +164,20 @@ describe('GcodeExport', () => {
   });
 
   it('should allow changing laser power min', () => {
-    render(<GcodeExport svgContent="<svg></svg>" />);
+    render(<GcodeExport svgContent="<svg></svg>" originalImage="data:image/png;base64,abc" />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
+    fireEvent.click(screen.getByText('Raster (Photo)'));
 
     const inputs = screen.getAllByRole('spinbutton');
-    const laserMinInput = inputs[3];
-    fireEvent.change(laserMinInput, { target: { value: '100' } });
+    const laserMinInput = inputs.find((input) =>
+      input.getAttribute('aria-label') === 'Laser Power Min'
+    );
+    expect(laserMinInput).toBeDefined();
+    const laserMinElement = laserMinInput as HTMLElement;
+    fireEvent.change(laserMinElement, { target: { value: '100' } });
 
-    expect(laserMinInput).toHaveValue(100);
+    expect(laserMinElement).toHaveValue(100);
   });
 
   it('should download gcode file when download button is clicked', async () => {

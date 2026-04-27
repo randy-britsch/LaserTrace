@@ -20,7 +20,7 @@ describe('ImageUpload', () => {
 
     expect(screen.getByText(/drop an image here/i)).toBeInTheDocument();
     expect(screen.getByText(/PNG, JPG, BMP, or WebP/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/paste an image url/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/paste a public image url/i)).toBeInTheDocument();
   });
 
   it('should render a hidden file input', () => {
@@ -166,7 +166,7 @@ describe('ImageUpload', () => {
 
     render(<ImageUpload onImageSelected={onSelected} />);
 
-    fireEvent.change(screen.getByLabelText(/paste an image url/i), {
+    fireEvent.change(screen.getByLabelText(/paste a public image url/i), {
       target: { value: 'https://example.com/remote.png' },
     });
     fireEvent.click(screen.getByRole('button', { name: /use url/i }));
@@ -196,7 +196,7 @@ describe('ImageUpload', () => {
 
     render(<ImageUpload onImageSelected={jest.fn()} />);
 
-    fireEvent.change(screen.getByLabelText(/paste an image url/i), {
+    fireEvent.change(screen.getByLabelText(/paste a public image url/i), {
       target: { value: 'https://example.com/file.txt' },
     });
     fireEvent.click(screen.getByRole('button', { name: /use url/i }));

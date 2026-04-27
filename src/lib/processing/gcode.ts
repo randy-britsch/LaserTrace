@@ -543,6 +543,7 @@ export function imageToRasterGcode(
     feedRate,
     travelFeedRate,
     laserPowerMax,
+    laserPowerMin,
     pixelSize,
     scanDirection,
     overscan,
@@ -561,6 +562,7 @@ export function imageToRasterGcode(
   lines.push(`; Pixel size: ${pixelSize} mm/px`);
   lines.push(`; Feed Rate: ${feedRate} mm/min`);
   lines.push(`; Laser Power Max: S${laserPowerMax}`);
+  lines.push(`; Laser Power Min: S${laserPowerMin}`);
   lines.push(`; Scan: ${scanDirection}, ${biDirectional ? 'bi-directional' : 'uni-directional'}`);
   lines.push('');
   lines.push(...headerCommands);
@@ -571,13 +573,13 @@ export function imageToRasterGcode(
     generateHorizontalScan(
       lines, pixels, width, height,
       pixelSize, feedRate, travelFeedRate,
-      laserPowerMax, overscan, biDirectional,
+      laserPowerMax, laserPowerMin, overscan, biDirectional,
     );
   } else {
     generateVerticalScan(
       lines, pixels, width, height,
       pixelSize, feedRate, travelFeedRate,
-      laserPowerMax, overscan, biDirectional,
+      laserPowerMax, laserPowerMin, overscan, biDirectional,
     );
   }
 
@@ -592,10 +594,16 @@ export function imageToRasterGcode(
 
 /**
  * Map pixel brightness (0=black, 255=white) to laser S-value.
- * Black (0) → full power, White (255) → 0 power.
+ * Black (0) → max power, non-white tones can use a min burn power,
+ * and pure white stays off.
  */
-function brightnessToSValue(brightness: number, maxPower: number): number {
-  return Math.round(((255 - brightness) / 255) * maxPower);
+function brightnessToSValue(brightness: number, maxPower: number, minPower: number): number {
+  if (brightness >= 255) {
+    return 0;
+  }
+
+  const safeMinPower = Math.min(minPower, maxPower);
+  return safeMinPower + Math.round(((255 - brightness) / 255) * (maxPower - safeMinPower));
 }
 
 function generateHorizontalScan(
@@ -607,6 +615,7 @@ function generateHorizontalScan(
   feedRate: number,
   travelFeedRate: number,
   laserPowerMax: number,
+  laserPowerMin: number,
   overscan: number,
   biDirectional: boolean,
 ): void {
@@ -619,7 +628,7 @@ function generateHorizontalScan(
     lines.push(`G0 X${startX} Y${y} F${travelFeedRate}`);
 
     // Build run-length encoded segments for this scanline
-    const segments = encodeRow(pixels, row, width, reverse, laserPowerMax);
+    const segments = encodeRow(pixels, row, width, reverse, laserPowerMax, laserPowerMin);
 
     // Emit G-code for each segment
     for (const seg of segments) {
@@ -644,6 +653,7 @@ function generateVerticalScan(
   feedRate: number,
   travelFeedRate: number,
   laserPowerMax: number,
+  laserPowerMin: number,
   overscan: number,
   biDirectional: boolean,
 ): void {
@@ -654,7 +664,7 @@ function generateVerticalScan(
     const startY = reverse ? ((height - 1) * pixelSize + overscan).toFixed(3) : (-overscan).toFixed(3);
     lines.push(`G0 X${x} Y${startY} F${travelFeedRate}`);
 
-    const segments = encodeCol(pixels, col, width, height, reverse, laserPowerMax);
+    const segments = encodeCol(pixels, col, width, height, reverse, laserPowerMax, laserPowerMin);
 
     for (const seg of segments) {
       const endY = (seg.endCol * pixelSize).toFixed(3);
@@ -683,6 +693,7 @@ function encodeRow(
   width: number,
   reverse: boolean,
   maxPower: number,
+  minPower: number,
 ): ScanSegment[] {
   const segments: ScanSegment[] = [];
   const start = reverse ? width - 1 : 0;
@@ -693,7 +704,7 @@ function encodeRow(
 
   for (let col = start; col !== end; col += step) {
     const brightness = pixels[row * width + col];
-    const power = brightnessToSValue(brightness, maxPower);
+    const power = brightnessToSValue(brightness, maxPower, minPower);
 
     if (power !== currentPower) {
       segments.push({ endCol: col, power });
@@ -717,6 +728,7 @@ function encodeCol(
   height: number,
   reverse: boolean,
   maxPower: number,
+  minPower: number,
 ): ScanSegment[] {
   const segments: ScanSegment[] = [];
   const start = reverse ? height - 1 : 0;
@@ -727,7 +739,7 @@ function encodeCol(
 
   for (let row = start; row !== end; row += step) {
     const brightness = pixels[row * width + col];
-    const power = brightnessToSValue(brightness, maxPower);
+    const power = brightnessToSValue(brightness, maxPower, minPower);
 
     if (power !== currentPower) {
       segments.push({ endCol: row, power });

@@ -41,7 +41,7 @@ export interface ConversionSettings {
   outputWidth: number;          // Output width in mm or inches
   outputHeight: number;         // Output height in mm or inches
   outputUnit: OutputUnit;       // 'mm' or 'in'
-  dpi: number;                  // DPI for scaling (default 96)
+  dpi: number;                  // DPI metadata for downstream software (default 96)
 
   // Deep Relief
   deepReliefLayers: number;     // Number of depth layers (4-12)

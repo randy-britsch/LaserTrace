@@ -444,5 +444,19 @@ describe('imageToRasterGcode', () => {
       expect(gcode).toContain('S500');
       expect(gcode).not.toContain('S1000');
     });
+
+    it('should respect custom min power for non-white raster pixels', () => {
+      const img = makeImage([128, 255], 2, 1);
+      const settings: GcodeSettings = {
+        ...rasterSettings,
+        laserPowerMax: 1000,
+        laserPowerMin: 100,
+      };
+      const gcode = imageToRasterGcode(img, settings);
+
+      expect(gcode).toContain('; Laser Power Min: S100');
+      expect(gcode).toContain('S548');
+      expect(gcode).toContain('S0');
+    });
   });
 });
