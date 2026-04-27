@@ -52,7 +52,10 @@ export async function POST(request: NextRequest) {
     const startTime = Date.now();
 
     // Step 1: Analyze quality and upscale low-resolution sources when useful
-    const { buffer: enhancedImage, quality } = await analyzeAndEnhanceImage(imageBuffer);
+    const { buffer: enhancedImage, quality } = await analyzeAndEnhanceImage(
+      imageBuffer,
+      validatedSettings.traceType,
+    );
 
     // Step 2: Preprocess
     const { buffer: preprocessed, width, height } = await preprocessImage(

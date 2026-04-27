@@ -32,10 +32,15 @@ const MAX_UPSCALE_FACTOR = 4;
 const MAX_UPSCALED_DIMENSION = 1600;
 const UPSCALE_EPSILON = 0.05;
 
-export async function analyzeAndEnhanceImage(imageBuffer: Buffer): Promise<ImageEnhancementResult> {
+export async function analyzeAndEnhanceImage(
+  imageBuffer: Buffer,
+  traceType: string = 'brightness',
+): Promise<ImageEnhancementResult> {
   const metrics = await analyzeImageQuality(imageBuffer);
   const upscaleFactor = metrics.recommendedScale;
-  const shouldUpscale = upscaleFactor > 1 + UPSCALE_EPSILON;
+  // Deep relief traces tonal gradients — upscaling adds interpolation
+  // artifacts that get traced as false concentric rings between layers.
+  const shouldUpscale = traceType !== 'deep_relief' && upscaleFactor > 1 + UPSCALE_EPSILON;
 
   if (!shouldUpscale) {
     return {

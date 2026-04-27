@@ -91,6 +91,16 @@ describe('image quality analysis and enhancement', () => {
     expect(result.quality.effectiveHeight).toBe(384);
   });
 
+  it('skips upscaling for deep_relief to preserve tonal gradients', async () => {
+    const image = await createCheckerImage(40, 30, 4);
+    const result = await analyzeAndEnhanceImage(image, 'deep_relief');
+
+    expect(result.quality.needsUpscale).toBe(true);
+    expect(result.quality.upscaled).toBe(false);
+    expect(result.quality.effectiveWidth).toBe(40);
+    expect(result.quality.effectiveHeight).toBe(30);
+  });
+
   it('populates all quality report fields', async () => {
     const image = await createCheckerImage(200, 150, 8);
     const result = await analyzeAndEnhanceImage(image);
