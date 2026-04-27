@@ -39,17 +39,19 @@ async function generateAll() {
   console.log('line-art.png   500x500 done');
 
   // 3. Depth Rings - sharp-boundary concentric rings with distinct gray levels
-  // Alternating black/white rings so every boundary crosses the binary
-  // threshold — Trace Image captures all concentric circles, Deep Relief
-  // separates them into depth layers.
+  // Four distinct gray levels (0, 85, 170, 255) arranged so adjacent rings
+  // always cross the binary threshold at 128:
+  // - Trace Image captures every boundary (multiple circles)
+  // - Deep Relief gets 4 meaningful depth layers
   const bands = [
-    { r: 220, gray: 0   },
-    { r: 190, gray: 255 },
-    { r: 160, gray: 0   },
-    { r: 130, gray: 255 },
-    { r: 100, gray: 0   },
-    { r: 70,  gray: 255 },
-    { r: 40,  gray: 0   },
+    { r: 230, gray: 170 },
+    { r: 200, gray: 0   },
+    { r: 170, gray: 255 },
+    { r: 140, gray: 85  },
+    { r: 110, gray: 170 },
+    { r: 80,  gray: 0   },
+    { r: 50,  gray: 255 },
+    { r: 25,  gray: 85  },
   ];
   const rings = bands
     .map(b => `  <circle cx="250" cy="250" r="${b.r}" fill="rgb(${b.gray},${b.gray},${b.gray})"/>`)
