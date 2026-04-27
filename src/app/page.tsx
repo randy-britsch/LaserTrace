@@ -256,7 +256,7 @@ export default function Home() {
               <div className="flex flex-wrap justify-center gap-3">
                 {[
                   { src: '/samples/star-logo.png', label: 'Star Logo' },
-                  { src: '/samples/gradient.png', label: 'Gradient' },
+                  { src: '/samples/line-art.png', label: 'Line Art' },
                   { src: '/samples/depth-rings.png', label: 'Depth Rings' },
                 ].map((sample) => (
                   <button
