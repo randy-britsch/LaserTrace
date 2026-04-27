@@ -106,6 +106,44 @@ describe('PreviewPanel', () => {
     expect(screen.getByText(/99ms/)).toBeInTheDocument();
   });
 
+  it('should display image quality analysis when available', () => {
+    render(
+      <PreviewPanel
+        originalImage="data:image/png;base64,abc"
+        svgContent="<svg></svg>"
+        isProcessing={false}
+        stats={{
+          pathCount: 12,
+          nodeCount: 456,
+          width: 160,
+          height: 120,
+          processingTimeMs: 99,
+          quality: {
+            originalWidth: 40,
+            originalHeight: 30,
+            effectiveWidth: 160,
+            effectiveHeight: 120,
+            megapixels: 0.001,
+            score: 42,
+            level: 'poor',
+            needsUpscale: true,
+            upscaled: true,
+            upscaleFactor: 4,
+            contrastScore: 80,
+            sharpnessScore: 55,
+            edgeDensity: 0.04,
+            reasons: ['Low source resolution (40x30) limits trace detail.'],
+            recommendation: 'Auto-upscaled 4x before tracing to give the vectorizer cleaner edges.',
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/Quality: poor 42\/100/i)).toBeInTheDocument();
+    expect(screen.getByText(/Auto-upscaled 4x to 160x120/)).toBeInTheDocument();
+    expect(screen.getByText(/Low source resolution/)).toBeInTheDocument();
+  });
+
   it('should show panel headers', () => {
     render(
       <PreviewPanel

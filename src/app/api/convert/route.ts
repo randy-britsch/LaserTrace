@@ -6,7 +6,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { preprocessImage, vectorize, optimizeSvg } from '@/lib/processing';
+import { analyzeAndEnhanceImage, preprocessImage, vectorize, optimizeSvg } from '@/lib/processing';
 import type { ConversionSettings } from '@/lib/types';
 
 export const maxDuration = 30; // Allow up to 30s for large images
@@ -51,13 +51,16 @@ export async function POST(request: NextRequest) {
 
     const startTime = Date.now();
 
-    // Step 1: Preprocess
+    // Step 1: Analyze quality and upscale low-resolution sources when useful
+    const { buffer: enhancedImage, quality } = await analyzeAndEnhanceImage(imageBuffer);
+
+    // Step 2: Preprocess
     const { buffer: preprocessed, width, height } = await preprocessImage(
-      imageBuffer,
+      enhancedImage,
       validatedSettings,
     );
 
-    // Step 2: Vectorize
+    // Step 3: Vectorize
     const { svg: rawSvg, pathCount, nodeCount } = await vectorize(
       preprocessed,
       width,
@@ -65,7 +68,7 @@ export async function POST(request: NextRequest) {
       validatedSettings,
     );
 
-    // Step 3: Optimize
+    // Step 4: Optimize
     const optimizedSvg = optimizeSvg(rawSvg, width, height, validatedSettings);
 
     const processingTimeMs = Date.now() - startTime;
@@ -79,6 +82,7 @@ export async function POST(request: NextRequest) {
         width,
         height,
         processingTimeMs,
+        quality,
       },
     });
   } catch (error) {

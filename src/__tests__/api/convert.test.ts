@@ -86,6 +86,12 @@ describe('POST /api/convert', () => {
     expect(typeof data.result.width).toBe('number');
     expect(typeof data.result.height).toBe('number');
     expect(typeof data.result.processingTimeMs).toBe('number');
+    expect(data.result.quality).toMatchObject({
+      originalWidth: 30,
+      originalHeight: 30,
+      upscaled: true,
+    });
+    expect(data.result.width).toBeGreaterThan(30);
   });
 
   it('should validate and clamp settings', async () => {

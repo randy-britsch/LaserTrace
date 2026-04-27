@@ -1,16 +1,12 @@
 'use client';
 
+import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/lib/types';
+
 interface PreviewPanelProps {
   originalImage: string | null;
   svgContent: string | null;
   isProcessing: boolean;
-  stats: {
-    pathCount: number;
-    nodeCount: number;
-    width: number;
-    height: number;
-    processingTimeMs: number;
-  } | null;
+  stats: ConversionResult | null;
 }
 
 export default function PreviewPanel({
@@ -23,8 +19,11 @@ export default function PreviewPanel({
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* Original Image */}
       <div className="border border-border-subtle rounded-xl overflow-hidden bg-surface shadow-sm">
-        <div className="px-4 py-2 border-b border-border-subtle bg-background">
+        <div className="px-4 py-2 border-b border-border-subtle bg-background flex items-center justify-between gap-2">
           <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>Original Image</h3>
+          {stats?.quality && (
+            <QualityBadge level={stats.quality.level} score={stats.quality.score} />
+          )}
         </div>
         <div className="p-4 flex items-center justify-center min-h-[300px] bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAiIGhlaWdodD0iMjAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHJlY3Qgd2lkdGg9IjEwIiBoZWlnaHQ9IjEwIiBmaWxsPSIjZjBmMGYwIi8+PHJlY3QgeD0iMTAiIHk9IjEwIiB3aWR0aD0iMTAiIGhlaWdodD0iMTAiIGZpbGw9IiNmMGYwZjAiLz48L3N2Zz4=')]">
           {originalImage ? (
@@ -37,6 +36,9 @@ export default function PreviewPanel({
             <p className="text-sm text-text-muted">No image loaded</p>
           )}
         </div>
+        {stats?.quality && (
+          <QualitySummary quality={stats.quality} />
+        )}
       </div>
 
       {/* SVG Preview */}
@@ -81,6 +83,47 @@ export default function PreviewPanel({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function QualityBadge({ level, score }: { level: ImageQualityLevel; score: number }) {
+  const classes = {
+    good: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/50',
+    fair: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/50',
+    poor: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/50',
+  };
+
+  return (
+    <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${classes[level]}`}>
+      Quality: {level} {score}/100
+    </span>
+  );
+}
+
+function QualitySummary({ quality }: { quality: ImageQualityReport }) {
+  const visibleReasons = quality.reasons.slice(0, 2);
+
+  return (
+    <div className="border-t border-border-subtle bg-background px-4 py-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-text-secondary">
+        <span className="font-mono">
+          Source {quality.originalWidth}x{quality.originalHeight}
+        </span>
+        {quality.upscaled && (
+          <span className="rounded-full border border-accent/25 bg-accent-soft px-2 py-0.5 font-semibold text-accent">
+            Auto-upscaled {quality.upscaleFactor}x to {quality.effectiveWidth}x{quality.effectiveHeight}
+          </span>
+        )}
+      </div>
+      <p className="mt-1 text-text-muted">{quality.recommendation}</p>
+      {visibleReasons.length > 0 && (
+        <ul className="mt-2 space-y-1 text-text-muted">
+          {visibleReasons.map((reason) => (
+            <li key={reason}>&bull; {reason}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

@@ -85,6 +85,26 @@ export interface PreprocessResult {
   height: number;
 }
 
+export type ImageQualityLevel = 'good' | 'fair' | 'poor';
+
+export interface ImageQualityReport {
+  originalWidth: number;
+  originalHeight: number;
+  effectiveWidth: number;
+  effectiveHeight: number;
+  megapixels: number;
+  score: number;
+  level: ImageQualityLevel;
+  needsUpscale: boolean;
+  upscaled: boolean;
+  upscaleFactor: number;
+  contrastScore: number;
+  sharpnessScore: number;
+  edgeDensity: number;
+  reasons: string[];
+  recommendation: string;
+}
+
 export interface TraceLayer {
   style: string;      // CSS fill/stroke style
   svg: string;        // SVG path data for this layer
@@ -165,6 +185,7 @@ export interface ConversionResult {
   width: number;
   height: number;
   processingTimeMs: number;
+  quality?: ImageQualityReport;
 }
 
 // ─── G-code Types ───────────────────────────────────────────────────────────
