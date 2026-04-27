@@ -21,6 +21,8 @@ export default function Home() {
   const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [deepReliefLayerCount, setDeepReliefLayerCount] = useState(4);
+  const [lastUsedTraceType, setLastUsedTraceType] = useState<ConversionSettings['traceType']>(DEFAULT_SETTINGS.traceType);
+  const [lastUsedLayerCount, setLastUsedLayerCount] = useState(4);
 
   const handleImageSelected = useCallback((dataUrl: string, file: File) => {
     setOriginalImage(dataUrl);
@@ -42,6 +44,8 @@ export default function Home() {
         : DEFAULT_SETTINGS.deepReliefLayers,
     };
     setSettings(traceSettings);
+    setLastUsedTraceType(traceSettings.traceType);
+    setLastUsedLayerCount(traceSettings.deepReliefLayers ?? deepReliefLayerCount);
 
     setIsProcessing(true);
     setError(null);
@@ -166,7 +170,8 @@ export default function Home() {
       despeckle: 2,
     };
 
-    setSettings(relief);
+    setLastUsedTraceType('deep_relief');
+    setLastUsedLayerCount(deepReliefLayerCount);
 
     setIsProcessing(true);
     setError(null);
@@ -426,7 +431,7 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && settings.traceType === 'brightness' && (
+                  {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && lastUsedTraceType === 'brightness' && (
                     <div className="flex flex-col items-center gap-1">
                       <button
                         onClick={handleOptimizeForLaser}
@@ -483,16 +488,16 @@ export default function Home() {
               </div>
 
               {/* Deep Relief Layer Legend */}
-              {svgContent && settings.traceType === 'deep_relief' && (
+              {svgContent && lastUsedTraceType === 'deep_relief' && (
                 <div className="mt-4 p-4 bg-surface border border-border-subtle rounded-xl animate-scale-in">
                   <h3 className="text-sm font-semibold text-foreground mb-3" style={{ fontFamily: 'var(--font-display)' }}>
-                    Deep Relief Layers — Engrave in order 1 → {settings.deepReliefLayers}
+                    Deep Relief Layers — Engrave in order 1 → {lastUsedLayerCount}
                   </h3>
                   <p className="text-xs text-text-muted mb-3">
                     Each layer targets a different brightness band. Darkest areas accumulate the most passes, creating 3D depth. Layers appear as named layers in Inkscape&apos;s Layers panel. Adjust power/speed in your laser software to match your material.
                   </p>
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                    {generateDeepReliefLayers(settings.deepReliefLayers).map((l, i) => (
+                    {generateDeepReliefLayers(lastUsedLayerCount).map((l, i) => (
                       <div key={i} className="flex items-start gap-2 p-2 bg-background rounded-lg border border-border-subtle">
                         <span className="w-3 h-3 rounded-sm mt-0.5 shrink-0" style={{ backgroundColor: l.color }} />
                         <div className="text-xs">
@@ -509,17 +514,17 @@ export default function Home() {
               {svgContent && stats && (
                 <div className="mt-4 p-4 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/50 rounded-xl animate-fade-in">
                   <h3 className="text-sm font-semibold text-amber-700 dark:text-amber-300 mb-2" style={{ fontFamily: 'var(--font-display)' }}>
-                    {settings.traceType === 'deep_relief'
+                    {lastUsedTraceType === 'deep_relief'
                       ? 'Deep Relief Tips'
-                      : settings.traceType === 'brightness_multi'
+                      : lastUsedTraceType === 'brightness_multi'
                         ? 'Multi-Scan Tips'
-                        : settings.traceType === 'canny'
+                        : lastUsedTraceType === 'canny'
                           ? 'Canny Tips'
                           : 'Optimization Tips'}
                   </h3>
                   <ul className="text-xs text-amber-700 dark:text-amber-400 space-y-1">
                     {/* Standard trace tips */}
-                    {settings.traceType === 'brightness' && (
+                    {lastUsedTraceType === 'brightness' && (
                       <>
                         {stats.nodeCount > 5000 && (
                           <li>&bull; High node count ({stats.nodeCount.toLocaleString()}). Click <strong>Optimize for Laser</strong> or expand Fine-Tune &amp; Export to increase Path Simplification.</li>
@@ -533,29 +538,29 @@ export default function Home() {
                         <li>&bull; Want tonal depth or 3D carving? Try <strong>Deep Relief</strong> — use the slider to choose 4–12 layers.</li>
                       </>
                     )}
-                    {settings.traceType === 'brightness_multi' && (
+                    {lastUsedTraceType === 'brightness_multi' && (
                       <>
                         <li>&bull; Brightness Multi-Scan creates stacked grayscale layers from multiple brightness thresholds.</li>
                         <li>&bull; More scans give smoother tonal bands but create more paths and longer engrave jobs.</li>
                       </>
                     )}
-                    {settings.traceType === 'canny' && (
+                    {lastUsedTraceType === 'canny' && (
                       <>
                         <li>&bull; Canny tracing emphasizes detected edges and outlines rather than filled regions.</li>
                         <li>&bull; Adjust Canny thresholds in Fine-Tune if faint edges are missing or noise is being traced.</li>
                       </>
                     )}
                     {/* Deep relief tips */}
-                    {settings.traceType === 'deep_relief' && (
+                    {lastUsedTraceType === 'deep_relief' && (
                       <>
-                        <li>&bull; This SVG contains <strong>{settings.deepReliefLayers} depth layers</strong> (see legend above). Engrave them in order: Layer 1 first, Layer {settings.deepReliefLayers} last.</li>
+                        <li>&bull; This SVG contains <strong>{lastUsedLayerCount} depth layers</strong> (see legend above). Engrave them in order: Layer 1 first, Layer {lastUsedLayerCount} last.</li>
                         <li>&bull; Each layer includes suggested <strong>Power</strong> and <strong>Speed</strong> values — adjust for your specific machine and material.</li>
                         <li>&bull; The color coding helps you identify layers in your laser software. In Inkscape, each layer appears in the Layers panel with its name and power/speed preset.</li>
-                        {settings.deepReliefLayers <= 6 && (
+                        {lastUsedLayerCount <= 6 && (
                           <li>&bull; For deeper relief, run the last layers with multiple passes. Increase power gradually to avoid charring.</li>
                         )}
-                        {settings.deepReliefLayers >= 8 && (
-                          <li>&bull; With {settings.deepReliefLayers} layers, lightest layers need very low power. Darkest need higher power. Start with a test piece.</li>
+                        {lastUsedLayerCount >= 8 && (
+                          <li>&bull; With {lastUsedLayerCount} layers, lightest layers need very low power. Darkest need higher power. Start with a test piece.</li>
                         )}
                         <li>&bull; Best materials: softwood (basswood, pine), MDF, thick acrylic. Avoid thin or brittle materials.</li>
                       </>
