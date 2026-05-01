@@ -3,7 +3,6 @@
 import { useEffect, useRef } from 'react';
 import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/lib/types';
 import type { StitchPlan } from '@/lib/processing/stitch';
-import { STITCH } from '@/lib/processing/stitch';
 
 interface PreviewPanelProps {
   originalImage: string | null;
@@ -15,140 +14,130 @@ interface PreviewPanelProps {
 }
 
 /**
- * Renders a realistic embroidery stitch preview on a canvas.
- * Draws a subtle fabric texture background, then renders each stitch
- * as a thread-like line with highlight and shadow for a 3D effect.
+ * Renders the color-traced SVG on a fabric background with a diagonal
+ * thread-texture overlay (source-atop compositing) so filled regions
+ * look like real satin-stitch embroidery.
  */
-function RealisticStitchCanvas({ plan }: { plan: StitchPlan }) {
+function EmbroideryTexturedPreview({ svgContent }: { svgContent: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || plan.blocks.length === 0) return;
-
+    if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     const dpr = window.devicePixelRatio || 1;
-    const displayWidth = canvas.clientWidth;
-    const displayHeight = canvas.clientHeight;
-
-    canvas.width = displayWidth * dpr;
-    canvas.height = displayHeight * dpr;
+    const dw = canvas.clientWidth;
+    const dh = canvas.clientHeight;
+    canvas.width = dw * dpr;
+    canvas.height = dh * dpr;
     ctx.scale(dpr, dpr);
 
-    // ── Fabric background ──
-    ctx.fillStyle = '#f5f0e8';
-    ctx.fillRect(0, 0, displayWidth, displayHeight);
+    // ── 1. Fabric background ──
+    ctx.fillStyle = '#ede8df';
+    ctx.fillRect(0, 0, dw, dh);
 
-    // Subtle woven texture (batched)
-    ctx.strokeStyle = 'rgba(0,0,0,0.035)';
-    ctx.lineWidth = 0.5;
-    const weaveGap = 4;
+    // Woven crosshatch
     ctx.beginPath();
-    for (let x = 0; x < displayWidth; x += weaveGap) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, displayHeight);
-    }
-    for (let y = 0; y < displayHeight; y += weaveGap) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(displayWidth, y);
+    ctx.strokeStyle = 'rgba(0,0,0,0.03)';
+    ctx.lineWidth = 0.5;
+    for (let i = 0; i < Math.max(dw, dh); i += 4) {
+      if (i < dw) { ctx.moveTo(i, 0); ctx.lineTo(i, dh); }
+      if (i < dh) { ctx.moveTo(0, i); ctx.lineTo(dw, i); }
     }
     ctx.stroke();
 
-    // ── Compute bounds ──
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const block of plan.blocks) {
-      for (const s of block.stitches) {
-        if (s.x < minX) minX = s.x;
-        if (s.y < minY) minY = s.y;
-        if (s.x > maxX) maxX = s.x;
-        if (s.y > maxY) maxY = s.y;
-      }
+    // ── 2. Parse viewBox for correct sizing ──
+    const vbMatch = svgContent.match(/viewBox\s*=\s*"([^"]*)"/i);
+    let svgW = 400, svgH = 400;
+    if (vbMatch) {
+      const parts = vbMatch[1].trim().split(/[\s,]+/).map(Number);
+      if (parts.length >= 4) { svgW = parts[2]; svgH = parts[3]; }
     }
 
-    const designW = (maxX - minX) || 1;
-    const designH = (maxY - minY) || 1;
+    // Ensure explicit width/height so the Image rasterises correctly
+    let svgForRender = svgContent;
+    if (!svgContent.match(/\bwidth\s*=/i)) {
+      svgForRender = svgContent.replace(/<svg\b/, `<svg width="${svgW}" height="${svgH}" `);
+    }
 
-    const padding = 20;
-    const availW = displayWidth - padding * 2;
-    const availH = displayHeight - padding * 2;
-    const scale = Math.min(availW / designW, availH / designH);
-    const offsetX = padding + (availW - designW * scale) / 2 - minX * scale;
-    const offsetY = padding + (availH - designH * scale) / 2 - minY * scale;
+    // ── 3. Load SVG as Image ──
+    const img = new Image();
+    let cancelled = false;
+    const blob = new Blob([svgForRender], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
 
-    const tx = (x: number) => x * scale + offsetX;
-    const ty = (y: number) => y * scale + offsetY;
+    img.onload = () => {
+      if (cancelled) return;
 
-    // Thread width: use a fixed physical thread look, clamped to scale
-    const threadWidth = Math.max(1.2, Math.min(3.5, scale * 0.8));
+      const iw = img.naturalWidth || svgW;
+      const ih = img.naturalHeight || svgH;
+      const pad = 24;
+      const scale = Math.min((dw - pad * 2) / iw, (dh - pad * 2) / ih);
+      const w = iw * scale;
+      const h = ih * scale;
+      const x = (dw - w) / 2;
+      const y = (dh - h) / 2;
 
-    // Helper: parse hex to RGB
-    const hexToRgb = (hex: string): [number, number, number] => {
-      const h = hex.replace('#', '');
-      return [
-        parseInt(h.substring(0, 2), 16),
-        parseInt(h.substring(2, 4), 16),
-        parseInt(h.substring(4, 6), 16),
-      ];
+      // ── Temp canvas: SVG + thread texture ──
+      const tmp = document.createElement('canvas');
+      tmp.width = canvas.width;
+      tmp.height = canvas.height;
+      const tc = tmp.getContext('2d')!;
+      tc.scale(dpr, dpr);
+
+      // Draw the flat color SVG
+      tc.drawImage(img, x, y, w, h);
+
+      // ── Thread texture (source-atop = only on filled regions) ──
+      tc.globalCompositeOperation = 'source-atop';
+
+      // Dark thread grooves — diagonal satin lines
+      const step = 2.2;
+      const diag = dw + dh;
+      tc.strokeStyle = 'rgba(0,0,0,0.12)';
+      tc.lineWidth = 0.5;
+      tc.beginPath();
+      for (let d = -diag; d < diag; d += step) {
+        tc.moveTo(d, 0);
+        tc.lineTo(d + dh * 0.35, dh);
+      }
+      tc.stroke();
+
+      // Light highlight lines — offset from grooves for sheen
+      tc.strokeStyle = 'rgba(255,255,255,0.15)';
+      tc.lineWidth = 0.4;
+      tc.beginPath();
+      for (let d = -diag; d < diag; d += step) {
+        tc.moveTo(d + 0.9, 0);
+        tc.lineTo(d + dh * 0.35 + 0.9, dh);
+      }
+      tc.stroke();
+
+      tc.globalCompositeOperation = 'source-over';
+
+      // ── Composite onto main canvas with drop shadow ──
+      ctx.shadowColor = 'rgba(0,0,0,0.18)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetX = 2;
+      ctx.shadowOffsetY = 3;
+      ctx.drawImage(tmp, 0, 0, dw, dh);
+      ctx.shadowColor = 'transparent';
+
+      URL.revokeObjectURL(url);
     };
 
-    // Helper: build a batched path for all STITCH segments in a block
-    const buildBlockPath = (block: StitchPlan['blocks'][0], dx = 0, dy = 0) => {
-      ctx.beginPath();
-      let lastX = block.stitches[0].x;
-      let lastY = block.stitches[0].y;
-      for (let i = 1; i < block.stitches.length; i++) {
-        const s = block.stitches[i];
-        if (s.cmd === STITCH) {
-          ctx.moveTo(tx(lastX) + dx, ty(lastY) + dy);
-          ctx.lineTo(tx(s.x) + dx, ty(s.y) + dy);
-        }
-        lastX = s.x;
-        lastY = s.y;
-      }
-    };
-
-    // ── Pass 1: Soft shadow (single batched path per block) ──
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(0,0,0,0.08)';
-    ctx.lineWidth = threadWidth + 0.6;
-    for (const block of plan.blocks) {
-      if (block.stitches.length < 2) continue;
-      buildBlockPath(block, 0.5, 0.7);
-      ctx.stroke();
-    }
-
-    // ── Pass 2: Main thread color (batched) ──
-    ctx.lineWidth = threadWidth;
-    for (const block of plan.blocks) {
-      if (block.stitches.length < 2) continue;
-      ctx.strokeStyle = block.color;
-      buildBlockPath(block);
-      ctx.stroke();
-    }
-
-    // ── Pass 3: Highlight sheen (batched, thinner offset) ──
-    ctx.lineWidth = Math.max(0.4, threadWidth * 0.25);
-    for (const block of plan.blocks) {
-      if (block.stitches.length < 2) continue;
-      const [r, g, b] = hexToRgb(block.color);
-      const lr = Math.min(255, r + 80);
-      const lg = Math.min(255, g + 80);
-      const lb = Math.min(255, b + 80);
-      ctx.strokeStyle = `rgba(${lr},${lg},${lb},0.35)`;
-      buildBlockPath(block, -0.3, -0.3);
-      ctx.stroke();
-    }
-  }, [plan]);
+    img.src = url;
+    return () => { cancelled = true; URL.revokeObjectURL(url); };
+  }, [svgContent]);
 
   return (
     <canvas
       ref={canvasRef}
       className="w-full animate-scale-in"
       style={{ height: 400 }}
-      aria-label="Realistic embroidery stitch preview"
+      aria-label="Embroidery preview with thread texture"
     />
   );
 }
@@ -191,7 +180,7 @@ export default function PreviewPanel({
       <div className="border border-border-subtle rounded-xl overflow-hidden bg-surface shadow-sm">
         <div className="px-4 py-2 border-b border-border-subtle bg-background flex items-center justify-between">
           <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>
-            {embroideryStitchPlan ? 'Embroidery Preview' : !svgContent && embroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
+            {embroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
           </h3>
           {embroideryStitchPlan && (
             <span className="text-[10px] text-text-muted font-mono">
@@ -204,7 +193,7 @@ export default function PreviewPanel({
             </span>
           )}
         </div>
-        <div className={`p-4 flex items-center justify-center min-h-[300px] ${embroideryStitchPlan ? 'bg-[#f5f0e8]' : 'bg-white'}`}>
+        <div className={`p-4 flex items-center justify-center min-h-[300px] ${embroideryPreview ? 'bg-[#ede8df]' : 'bg-white'}`}>
           {isProcessing ? (
             <div className="flex flex-col items-center gap-4">
               <div className="relative h-12 w-12">
@@ -222,15 +211,8 @@ export default function PreviewPanel({
               className="max-w-full max-h-[400px] overflow-auto animate-scale-in"
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
-          ) : embroideryStitchPlan ? (
-            <RealisticStitchCanvas plan={embroideryStitchPlan} />
           ) : embroideryPreview ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={`data:image/svg+xml;base64,${btoa(embroideryPreview)}`}
-              alt="Embroidery color preview"
-              className="max-h-[400px] max-w-full object-contain animate-scale-in"
-            />
+            <EmbroideryTexturedPreview svgContent={embroideryPreview} />
           ) : (
             <div className="text-center">
               <p className="text-sm text-text-muted">
