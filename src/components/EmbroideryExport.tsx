@@ -416,7 +416,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   <img
                     src={`data:image/svg+xml;base64,${btoa(colorSvg)}`}
                     alt="Embroidery color preview"
-                    className="max-h-[280px] w-auto object-contain"
+                    className="max-h-[400px] max-w-full object-contain"
                   />
                 </div>
                 {stitchPlan && (

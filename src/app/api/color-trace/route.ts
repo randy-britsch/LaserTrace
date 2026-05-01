@@ -182,10 +182,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Build combined multi-color SVG
+    // Build combined multi-color SVG (no fixed width/height so it scales to container)
     const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
-     width="${hoopWidth}" height="${hoopHeight}"
      viewBox="0 0 ${w} ${h}">
 ${pathGroups.join('\n')}
 </svg>`;
