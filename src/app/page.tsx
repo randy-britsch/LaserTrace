@@ -6,6 +6,7 @@ import ImageUpload from '@/components/ImageUpload';
 import SettingsPanel from '@/components/SettingsPanel';
 import PreviewPanel from '@/components/PreviewPanel';
 import GcodeExport from '@/components/GcodeExport';
+import EmbroideryExport from '@/components/EmbroideryExport';
 import type { ConversionResult } from '@/lib/types';
 import { DEFAULT_SETTINGS, generateDeepReliefLayers } from '@/lib/types';
 import type { ConversionSettings } from '@/lib/types';
@@ -20,6 +21,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showEmbroidery, setShowEmbroidery] = useState(false);
   const [deepReliefLayerCount, setDeepReliefLayerCount] = useState(4);
   const [lastUsedTraceType, setLastUsedTraceType] = useState<ConversionSettings['traceType']>(DEFAULT_SETTINGS.traceType);
   const [lastUsedLayerCount, setLastUsedLayerCount] = useState(4);
@@ -227,7 +229,7 @@ export default function Home() {
                 LaserTrace
               </h1>
               <p className="text-[11px] text-text-muted tracking-wide uppercase">
-                Image → Laser-Ready SVG
+                Image → Laser + Embroidery SVG
               </p>
             </div>
           </Link>
@@ -291,10 +293,11 @@ export default function Home() {
                 <li>Review the SVG preview, quality report, and stats (paths, nodes, processing time)</li>
                 <li>If the result is too complex, click <strong>Optimize for Laser</strong> to auto-simplify</li>
                 <li>Download SVG — compatible with Inkscape, LightBurn, LaserGRBL, and xTool</li>
-                <li>For advanced users: expand <strong>Fine-Tune &amp; Export</strong> to adjust settings or export G-code</li>
+                <li>For embroidery: export an Ink/Stitch SVG, open it in Inkscape, run Params, then save PES, DST, JEF, VP3, or another machine format</li>
+                <li>For advanced users: expand <strong>Fine-Tune &amp; Export</strong> to adjust settings, export G-code, or prepare embroidery files</li>
               </ol>
             </div>
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3">
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
               <div className="card-hover p-3 bg-surface border border-blue-200 dark:border-blue-800/50 rounded-xl shadow-sm animate-fade-up delay-3">
                 <h4 className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
                   Trace Image
@@ -317,6 +320,14 @@ export default function Home() {
                 </h4>
                 <p className="text-[10px] text-text-muted leading-relaxed">
                   Appears after a Trace Image if the result is complex (&gt;5,000 nodes or &gt;200 paths). <strong>Auto-reduces complexity</strong> by increasing simplification and despeckle — fewer nodes means faster, cleaner cuts.
+                </p>
+              </div>
+              <div className="card-hover p-3 bg-surface border border-indigo-200 dark:border-indigo-800/50 rounded-xl shadow-sm animate-fade-up delay-6">
+                <h4 className="text-xs font-bold text-indigo-600 dark:text-indigo-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
+                  Embroidery
+                </h4>
+                <p className="text-[10px] text-text-muted leading-relaxed">
+                  Prepare an <strong>Ink/Stitch handoff SVG</strong> with hoop size, thread colors, stitch intent, and target machine format. Use Ink/Stitch in Inkscape to preview and export PES, DST, JEF, VP3, EXP, and more.
                 </p>
               </div>
             </div>
@@ -458,6 +469,16 @@ export default function Home() {
                           ⬇ Download SVG
                         </button>
                         <span className="text-[10px] text-text-muted text-center leading-tight">Save for Inkscape,<br />LightBurn, etc.</span>
+                      </div>
+                      <div className="flex flex-col items-center gap-1">
+                        <button
+                          onClick={() => { setShowAdvanced(true); setShowEmbroidery(true); }}
+                          className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:text-indigo-400 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 border border-indigo-300 dark:border-indigo-700 rounded-lg"
+                          aria-label="Open embroidery export"
+                        >
+                          Embroidery Export
+                        </button>
+                        <span className="text-[10px] text-text-muted text-center leading-tight">Ink/Stitch<br />handoff</span>
                       </div>
                     </>
                   )}
@@ -607,6 +628,9 @@ export default function Home() {
 
                   {/* G-code Export */}
                   <GcodeExport svgContent={svgContent} originalImage={originalImage} />
+
+                  {/* Embroidery Export */}
+                  <EmbroideryExport svgContent={svgContent} fileName={fileName} defaultOpen={showEmbroidery} />
                 </div>
               )}
             </section>

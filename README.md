@@ -1,8 +1,8 @@
 # LaserTrace
 
-Turn any image into **clean, laser-ready SVG** files for engraving, cutting, and 3D relief carving.
+Turn any image into **clean, laser-ready SVG** files for engraving, cutting, 3D relief carving, and Ink/Stitch embroidery handoff.
 
-Not just a simple image-to-SVG converter — LaserTrace produces optimized vectors with minimal nodes, no messy overlaps, no tiny artifacts, and correct physical sizing. Ready for LightBurn, LaserGRBL, Inkscape, or direct G-code output to GRBL machines.
+Not just a simple image-to-SVG converter — LaserTrace produces optimized vectors with minimal nodes, no messy overlaps, no tiny artifacts, and correct physical sizing. Ready for LightBurn, LaserGRBL, Inkscape, direct G-code output to GRBL machines, or embroidery preparation through Ink/Stitch.
 
 Built as a lightweight, focused alternative to Inkscape's trace bitmap — with tracing patterns adopted from Inkscape's own C++ source and implemented in TypeScript for the Next.js app.
 
@@ -26,6 +26,8 @@ Built as a lightweight, focused alternative to Inkscape's trace bitmap — with 
 - **Closed Path Enforcement** – Fill mode ensures all paths are closed for solid laser engraving
 - **SVG Download** – Clean single-color or layered SVG compatible with LightBurn, LaserGRBL, etc.
 - **G-code Export** – Convert SVG paths to GRBL-compatible G-code with configurable feed rate, travel speed, and laser power
+- **Ink/Stitch Handoff** – Export embroidery-ready SVGs with hoop size, thread colors, stitch intent, and target machine format notes
+- **Embroidery Format Targeting** – Prepare files for Ink/Stitch export to PES, DST, JEF, VP3, EXP, PEC, XXX, U01, and TBF
 - **Full SVG Path Support** – M, L, C, Q, S, T, A, H, V, Z commands including smooth curves and elliptical arcs
 
 ---
@@ -78,8 +80,10 @@ src/
 │   ├── ImageUpload.tsx          # Drag-and-drop file upload
 │   ├── SettingsPanel.tsx        # All conversion controls with inline help
 │   ├── PreviewPanel.tsx         # Original + SVG preview with quality/stats
-│   └── GcodeExport.tsx          # G-code generation & download UI
+│   ├── GcodeExport.tsx          # G-code generation & download UI
+│   └── EmbroideryExport.tsx     # Ink/Stitch handoff SVG download UI
 ├── lib/
+│   ├── embroidery.ts            # SVG -> Ink/Stitch handoff SVG transformer
 │   ├── types.ts                 # TypeScript interfaces, defaults & validation
 │   └── processing/
 │       ├── index.ts             # Barrel exports
@@ -147,6 +151,16 @@ Post-processing deduplicates paths using endpoint hashing (Inkscape `writePaths`
 - Outputs GRBL-compatible G-code (G0/G1/M4/M5)
 - Skips duplicate consecutive points for cleaner output
 - Flips Y-axis for CNC coordinate system
+
+### 6. Embroidery Handoff (`embroidery.ts`)
+
+LaserTrace does not directly digitize PES/DST/JEF files in the browser. Instead, it creates an Ink/Stitch handoff SVG:
+
+- Fits the traced design inside a configured hoop size
+- Assigns thread colors across traced paths
+- Marks paths as either running stitch outlines or auto-fill shapes
+- Stores target machine format metadata for PES, DST, JEF, VP3, EXP, PEC, XXX, U01, and TBF workflows
+- Keeps SVG as the editable master before final export from Inkscape with Ink/Stitch
 
 ---
 
@@ -223,6 +237,32 @@ Output uses G90 (absolute positioning), G21 (mm units), M4/M5 (laser control). C
 
 ---
 
+## Embroidery Workflow
+
+1. Upload and trace an image.
+2. Click **Embroidery Export** in the action bar (or expand **Fine-Tune & Export** and open **Embroidery Export (Ink/Stitch)**).
+3. Choose a target machine format, stitch plan, hoop size, and thread colors.
+4. Download the Ink/Stitch SVG.
+5. Open the SVG in Inkscape with [Ink/Stitch](https://inkstitch.org/) installed.
+6. Run `Extensions > Ink/Stitch > Params`, preview the stitch plan, then use `File > Save a copy...` to export PES, DST, JEF, VP3, EXP, or another machine format supported by Ink/Stitch.
+
+Running stitch works best for outlines and sketch art. Auto-fill works best for closed filled shapes, especially when the trace output mode is set to **Filled / Silhouette**.
+
+### Embroidery Settings
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| **Target Format** | PES | Machine format for Ink/Stitch export (PES, DST, JEF, VP3, EXP, PEC, XXX, U01, TBF) |
+| **Stitch Plan** | Running stitch | Running stitch outlines for line art; auto-fill for closed shapes |
+| **Hoop Width/Height** | 100 mm | Design is scaled to fit within these hoop dimensions |
+| **Thread Colors** | 4 default colors | Assign 1–12 hex colors; paths cycle through the palette |
+| **Running Stitch Length** | 2.5 mm | Stitch length for running stitch outlines |
+| **Max Stitch Length** | 3.0 mm | Maximum stitch length for auto-fill |
+| **Row Spacing** | 0.4 mm | Distance between auto-fill rows |
+| **Pull Compensation** | 0.2 mm | Compensates for fabric pull during auto-fill stitching |
+
+---
+
 ## Testing
 
 ```bash
@@ -257,6 +297,12 @@ npx tsc --noEmit
 - Single-color (#000000) paths
 - Clean path data with minimal nodes
 - No embedded raster data
+
+### Embroidery Handoff
+- Ink/Stitch-ready SVG with hoop metadata
+- Running stitch or auto-fill path intent
+- Thread color swatches stored in SVG path styles
+- Final machine file export performed by Ink/Stitch in Inkscape
 
 ---
 

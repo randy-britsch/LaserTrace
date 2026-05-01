@@ -229,6 +229,63 @@ export const DEFAULT_GCODE_SETTINGS: GcodeSettings = {
   biDirectional: true,
 };
 
+// ─── Embroidery / Ink/Stitch Types ─────────────────────────────────────────
+
+export type EmbroideryFormat =
+  | 'pes'
+  | 'dst'
+  | 'jef'
+  | 'vp3'
+  | 'exp'
+  | 'pec'
+  | 'xxx'
+  | 'u01'
+  | 'tbf';
+
+export type EmbroideryStitchType = 'running_stitch' | 'auto_fill';
+
+export interface EmbroideryFormatOption {
+  value: EmbroideryFormat;
+  label: string;
+  machineHint: string;
+}
+
+export const EMBROIDERY_FORMAT_OPTIONS: EmbroideryFormatOption[] = [
+  { value: 'pes', label: 'PES', machineHint: 'Brother, Baby Lock, Bernina Deco' },
+  { value: 'dst', label: 'DST', machineHint: 'Tajima and many commercial machines' },
+  { value: 'jef', label: 'JEF', machineHint: 'Janome, Elna, Kenmore' },
+  { value: 'vp3', label: 'VP3', machineHint: 'Husqvarna Viking, Pfaff' },
+  { value: 'exp', label: 'EXP', machineHint: 'Melco, Bernina' },
+  { value: 'pec', label: 'PEC', machineHint: 'Brother/Baby Lock companion format' },
+  { value: 'xxx', label: 'XXX', machineHint: 'Singer' },
+  { value: 'u01', label: 'U01', machineHint: 'Barudan' },
+  { value: 'tbf', label: 'TBF', machineHint: 'Tajima binary format' },
+];
+
+export interface EmbroiderySettings {
+  targetFormat: EmbroideryFormat;
+  stitchType: EmbroideryStitchType;
+  hoopWidth: number;           // mm
+  hoopHeight: number;          // mm
+  threadColors: string[];      // Hex colors assigned across traced paths
+  runningStitchLength: number; // mm
+  fillStitchLength: number;    // mm
+  rowSpacing: number;          // mm
+  pullCompensation: number;    // mm
+}
+
+export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
+  targetFormat: 'pes',
+  stitchType: 'running_stitch',
+  hoopWidth: 100,
+  hoopHeight: 100,
+  threadColors: ['#111827', '#dc2626', '#2563eb', '#16a34a'],
+  runningStitchLength: 2.5,
+  fillStitchLength: 3.0,
+  rowSpacing: 0.4,
+  pullCompensation: 0.2,
+};
+
 // ─── API Types ──────────────────────────────────────────────────────────────
 
 export interface ConvertRequest {

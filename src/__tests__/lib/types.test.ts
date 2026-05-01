@@ -1,10 +1,13 @@
 import {
   DEFAULT_SETTINGS,
   DEFAULT_GCODE_SETTINGS,
+  DEFAULT_EMBROIDERY_SETTINGS,
+  EMBROIDERY_FORMAT_OPTIONS,
 } from '@/lib/types';
 import type {
   ConversionSettings,
   GcodeSettings,
+  EmbroiderySettings,
   PreprocessResult,
   VectorizationResult,
   ConversionResult,
@@ -68,6 +71,26 @@ describe('types', () => {
 
     it('footerCommands should turn laser off', () => {
       expect(DEFAULT_GCODE_SETTINGS.footerCommands.some(c => c.includes('M5'))).toBe(true);
+    });
+  });
+
+  describe('DEFAULT_EMBROIDERY_SETTINGS', () => {
+    it('should have all required EmbroiderySettings fields', () => {
+      const e: EmbroiderySettings = DEFAULT_EMBROIDERY_SETTINGS;
+      expect(e.targetFormat).toBe('pes');
+      expect(e.stitchType).toBe('running_stitch');
+      expect(e.hoopWidth).toBe(100);
+      expect(e.hoopHeight).toBe(100);
+      expect(e.threadColors.length).toBeGreaterThan(0);
+      expect(e.runningStitchLength).toBeGreaterThan(0);
+      expect(e.fillStitchLength).toBeGreaterThan(0);
+      expect(e.rowSpacing).toBeGreaterThan(0);
+      expect(e.pullCompensation).toBeGreaterThanOrEqual(0);
+    });
+
+    it('should include common Ink/Stitch export target formats', () => {
+      const formats = EMBROIDERY_FORMAT_OPTIONS.map((option) => option.value);
+      expect(formats).toEqual(expect.arrayContaining(['pes', 'dst', 'jef', 'vp3', 'exp']));
     });
   });
 

@@ -14,5 +14,6 @@ test.describe('Home page', () => {
 
     await expect(page.getByText('Upload a raster image (PNG, JPG, BMP, WebP')).toBeVisible();
     await expect(page.getByText(/Download SVG.*LightBurn/)).toBeVisible();
+    await expect(page.getByText(/For embroidery: export an Ink\/Stitch SVG/)).toBeVisible();
   });
 });
