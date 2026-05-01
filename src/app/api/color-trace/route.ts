@@ -92,16 +92,17 @@ function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[
 
   // Quantize each group separately so minority colors survive
   const achroPalette = achromaticPixels.length >= 2
-    ? medianCut(achromaticPixels, 3) // up to 8 gray buckets
+    ? medianCut(achromaticPixels, 4) // up to 16 gray buckets for finer detail
     : achromaticPixels.length === 1 ? [achromaticPixels[0]] : [];
   const chromaPalette = chromaticPixels.length >= 2
-    ? medianCut(chromaticPixels, 3)   // up to 8 color buckets
+    ? medianCut(chromaticPixels, 4)   // up to 16 color buckets for finer detail
     : chromaticPixels.length === 1 ? [chromaticPixels[0]] : [];
 
   const rawPalette = [...achroPalette, ...chromaPalette];
 
   // Deduplicate: merge colors within perceptual distance
-  const MERGE_THRESHOLD = 1500;
+  // Higher threshold prevents near-identical colors (e.g. three "Grey" shades)
+  const MERGE_THRESHOLD = 2500;
   const merged: number[][] = [];
   for (const color of rawPalette) {
     let found = false;
