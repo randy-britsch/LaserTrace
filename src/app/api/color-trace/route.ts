@@ -66,10 +66,14 @@ function medianCut(pixels: number[][], depth: number): number[][] {
 
 function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[] {
   const colorPixels: number[][] = [];
+  let whiteCount = 0;
   for (let i = 0; i < totalPixels; i++) {
     const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
-    // Skip near-white background
-    if (r > 230 && g > 230 && b > 230) continue;
+    // Track near-white pixels separately
+    if (r > 230 && g > 230 && b > 230) {
+      whiteCount++;
+      continue;
+    }
     colorPixels.push([r, g, b]);
   }
   if (colorPixels.length === 0) return ['#111827'];
@@ -93,6 +97,11 @@ function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[
 
   // Sort by luminance (dark to light)
   merged.sort((a, b) => (0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2]) - (0.299 * b[0] + 0.587 * b[1] + 0.114 * b[2]));
+
+  // If white/near-white pixels are a significant portion (>5%), add white as a thread color
+  if (whiteCount / totalPixels > 0.05) {
+    merged.push([255, 255, 255]);
+  }
 
   return merged.map(c => rgbToHex(c[0], c[1], c[2]));
 }
@@ -145,6 +154,9 @@ export async function POST(request: NextRequest) {
     const threadColors = (providedColors && providedColors.length >= 2) ? providedColors : detectedColors;
     const palette = threadColors.map(hexToRgb);
 
+    // Check if white is in the palette (don't skip white pixels if so)
+    const hasWhiteThread = palette.some(([r, g, b]) => r > 240 && g > 240 && b > 240);
+
     // Classify every pixel to its nearest thread color
     const pathGroups: string[] = [];
     const assignment = new Uint8Array(w * h);
@@ -153,8 +165,8 @@ export async function POST(request: NextRequest) {
       const g = pixels[i * 3 + 1];
       const b = pixels[i * 3 + 2];
 
-      // Check if pixel is near-white (background) — skip it
-      if (r > 240 && g > 240 && b > 240) {
+      // Skip near-white pixels as background — unless white is a thread color
+      if (!hasWhiteThread && r > 240 && g > 240 && b > 240) {
         assignment[i] = 255; // background sentinel
         continue;
       }
