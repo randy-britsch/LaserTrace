@@ -17,6 +17,7 @@ const TWO_PATHS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" heig
 
 const settings: EmbroiderySettings = {
   ...DEFAULT_EMBROIDERY_SETTINGS,
+  stitchType: 'running_stitch',
   runningStitchLength: 5,
   hoopWidth: 100,
   hoopHeight: 100,

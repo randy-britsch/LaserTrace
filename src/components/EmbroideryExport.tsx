@@ -403,7 +403,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             {exportMode === 'direct' ? (
               <button
                 onClick={downloadMachineFile}
-                disabled={!svgContent || !stitchPlan}
+                disabled={!stitchPlan}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
                 aria-label={`Download ${settings.targetFormat === 'dst' ? 'DST' : 'PES'} file`}
               >

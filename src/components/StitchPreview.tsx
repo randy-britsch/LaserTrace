@@ -61,12 +61,20 @@ export default function StitchPreview({ plan }: StitchPreviewProps) {
     const tx = (x: number) => x * scale + offsetX;
     const ty = (y: number) => y * scale + offsetY;
 
+    // Determine if this looks like a fill stitch (dense parallel lines)
+    // by checking average stitch spacing relative to design size
+    const avgStitchGap = plan.stitchCount > 1
+      ? Math.sqrt(designW * designH) / Math.sqrt(plan.stitchCount)
+      : 1;
+    // Scale line width: thicker for fill stitches to visually cover the area
+    const baseLineWidth = Math.max(1.2, Math.min(3.5, scale * avgStitchGap * 1.8));
+
     // Draw each block
     for (const block of plan.blocks) {
       if (block.stitches.length === 0) continue;
 
       ctx.strokeStyle = block.color;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = baseLineWidth;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
@@ -99,9 +107,9 @@ export default function StitchPreview({ plan }: StitchPreviewProps) {
       }
     }
 
-    // Draw stitch points as tiny dots
-    ctx.fillStyle = '#374151';
+    // Draw stitch points as tiny dots (use block color)
     for (const block of plan.blocks) {
+      ctx.fillStyle = block.color;
       for (const s of block.stitches) {
         if (s.cmd === STITCH) {
           ctx.beginPath();

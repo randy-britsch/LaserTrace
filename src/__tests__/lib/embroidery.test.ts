@@ -23,7 +23,10 @@ const BARE_SVG = `<svg xmlns="http://www.w3.org/2000/svg">
 
 describe('prepareEmbroiderySvg', () => {
   it('wraps traced paths as an Ink/Stitch handoff SVG', () => {
-    const result = prepareEmbroiderySvg(SIMPLE_SVG, DEFAULT_EMBROIDERY_SETTINGS, 'patch');
+    const result = prepareEmbroiderySvg(SIMPLE_SVG, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'running_stitch',
+    }, 'patch');
 
     expect(result.pathCount).toBe(2);
     expect(result.svg).toContain('data-workflow="inkstitch-handoff"');
@@ -92,6 +95,7 @@ describe('prepareEmbroiderySvg', () => {
   it('cycles colors across paths when fewer colors than paths', () => {
     const result = prepareEmbroiderySvg(SIMPLE_SVG, {
       ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'running_stitch',
       threadColors: ['#ff0000'],
     });
     expect(result.pathCount).toBe(2);
@@ -136,6 +140,7 @@ describe('prepareEmbroiderySvg', () => {
   it('sets running stitch length attribute', () => {
     const result = prepareEmbroiderySvg(SIMPLE_SVG, {
       ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'running_stitch',
       runningStitchLength: 3.5,
     });
     expect(result.svg).toContain('data-inkstitch-running-stitch-length="3.5"');

@@ -470,21 +470,23 @@ export default function Home() {
                         </button>
                         <span className="text-[10px] text-text-muted text-center leading-tight">Save for Inkscape,<br />LightBurn, etc.</span>
                       </div>
-                      <div className="flex flex-col items-center gap-1">
-                        <button
-                          onClick={() => {
-                            setShowEmbroidery(true);
-                            setTimeout(() => document.getElementById('embroidery-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
-                          }}
-                          className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:text-indigo-400 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 border border-indigo-300 dark:border-indigo-700 rounded-lg"
-                          aria-label="Open embroidery export"
-                        >
-                          Embroidery Export
-                        </button>
-                        <span className="text-[10px] text-text-muted text-center leading-tight">PES, DST &<br />Ink/Stitch</span>
-                      </div>
                     </>
                   )}
+
+                  <span className="hidden sm:block w-px h-6 bg-text-muted/30 mt-2" />
+                  <div className="flex flex-col items-center gap-1">
+                    <button
+                      onClick={() => {
+                        setShowEmbroidery(true);
+                        setTimeout(() => document.getElementById('embroidery-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+                      }}
+                      className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:text-indigo-400 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 border border-indigo-300 dark:border-indigo-700 rounded-lg"
+                      aria-label="Open embroidery export"
+                    >
+                      Embroidery Export
+                    </button>
+                    <span className="text-[10px] text-text-muted text-center leading-tight">PES, DST &<br />Ink/Stitch</span>
+                  </div>
 
                   {stats && (
                     <span className="ml-auto text-xs text-text-muted hidden sm:inline font-mono mt-2">
