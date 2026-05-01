@@ -41,22 +41,20 @@ function RealisticStitchCanvas({ plan }: { plan: StitchPlan }) {
     ctx.fillStyle = '#f5f0e8';
     ctx.fillRect(0, 0, displayWidth, displayHeight);
 
-    // Draw subtle woven texture
-    ctx.strokeStyle = 'rgba(0,0,0,0.04)';
+    // Subtle woven texture (batched)
+    ctx.strokeStyle = 'rgba(0,0,0,0.035)';
     ctx.lineWidth = 0.5;
     const weaveGap = 4;
+    ctx.beginPath();
     for (let x = 0; x < displayWidth; x += weaveGap) {
-      ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, displayHeight);
-      ctx.stroke();
     }
     for (let y = 0; y < displayHeight; y += weaveGap) {
-      ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(displayWidth, y);
-      ctx.stroke();
     }
+    ctx.stroke();
 
     // ── Compute bounds ──
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -82,11 +80,8 @@ function RealisticStitchCanvas({ plan }: { plan: StitchPlan }) {
     const tx = (x: number) => x * scale + offsetX;
     const ty = (y: number) => y * scale + offsetY;
 
-    // Thread width scales with the design density
-    const avgGap = plan.stitchCount > 1
-      ? Math.sqrt(designW * designH) / Math.sqrt(plan.stitchCount)
-      : 1;
-    const threadWidth = Math.max(1.5, Math.min(5, scale * avgGap * 2.2));
+    // Thread width: use a fixed physical thread look, clamped to scale
+    const threadWidth = Math.max(1.2, Math.min(3.5, scale * 0.8));
 
     // Helper: parse hex to RGB
     const hexToRgb = (hex: string): [number, number, number] => {
@@ -98,116 +93,53 @@ function RealisticStitchCanvas({ plan }: { plan: StitchPlan }) {
       ];
     };
 
-    // ── Pass 1: Shadow layer (dark offset behind each stitch) ──
-    for (const block of plan.blocks) {
-      if (block.stitches.length < 2) continue;
-
-      ctx.strokeStyle = 'rgba(0,0,0,0.15)';
-      ctx.lineWidth = threadWidth + 0.8;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
+    // Helper: build a batched path for all STITCH segments in a block
+    const buildBlockPath = (block: StitchPlan['blocks'][0], dx = 0, dy = 0) => {
+      ctx.beginPath();
       let lastX = block.stitches[0].x;
       let lastY = block.stitches[0].y;
-
       for (let i = 1; i < block.stitches.length; i++) {
         const s = block.stitches[i];
         if (s.cmd === STITCH) {
-          ctx.beginPath();
-          ctx.moveTo(tx(lastX) + 0.6, ty(lastY) + 0.8);
-          ctx.lineTo(tx(s.x) + 0.6, ty(s.y) + 0.8);
-          ctx.stroke();
+          ctx.moveTo(tx(lastX) + dx, ty(lastY) + dy);
+          ctx.lineTo(tx(s.x) + dx, ty(s.y) + dy);
         }
         lastX = s.x;
         lastY = s.y;
       }
-    }
+    };
 
-    // ── Pass 2: Main thread color ──
+    // ── Pass 1: Soft shadow (single batched path per block) ──
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+    ctx.lineWidth = threadWidth + 0.6;
     for (const block of plan.blocks) {
       if (block.stitches.length < 2) continue;
+      buildBlockPath(block, 0.5, 0.7);
+      ctx.stroke();
+    }
 
+    // ── Pass 2: Main thread color (batched) ──
+    ctx.lineWidth = threadWidth;
+    for (const block of plan.blocks) {
+      if (block.stitches.length < 2) continue;
       ctx.strokeStyle = block.color;
-      ctx.lineWidth = threadWidth;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      let lastX = block.stitches[0].x;
-      let lastY = block.stitches[0].y;
-
-      for (let i = 1; i < block.stitches.length; i++) {
-        const s = block.stitches[i];
-        if (s.cmd === STITCH) {
-          ctx.beginPath();
-          ctx.moveTo(tx(lastX), ty(lastY));
-          ctx.lineTo(tx(s.x), ty(s.y));
-          ctx.stroke();
-        }
-        lastX = s.x;
-        lastY = s.y;
-      }
+      buildBlockPath(block);
+      ctx.stroke();
     }
 
-    // ── Pass 3: Highlight (lighter stripe along each stitch) ──
+    // ── Pass 3: Highlight sheen (batched, thinner offset) ──
+    ctx.lineWidth = Math.max(0.4, threadWidth * 0.25);
     for (const block of plan.blocks) {
       if (block.stitches.length < 2) continue;
-
       const [r, g, b] = hexToRgb(block.color);
-      // Lighten the color for the highlight
-      const lr = Math.min(255, r + 70);
-      const lg = Math.min(255, g + 70);
-      const lb = Math.min(255, b + 70);
-      ctx.strokeStyle = `rgba(${lr},${lg},${lb},0.5)`;
-      ctx.lineWidth = Math.max(0.5, threadWidth * 0.3);
-      ctx.lineCap = 'round';
-
-      let lastX = block.stitches[0].x;
-      let lastY = block.stitches[0].y;
-
-      for (let i = 1; i < block.stitches.length; i++) {
-        const s = block.stitches[i];
-        if (s.cmd === STITCH) {
-          ctx.beginPath();
-          ctx.moveTo(tx(lastX) - 0.3, ty(lastY) - 0.4);
-          ctx.lineTo(tx(s.x) - 0.3, ty(s.y) - 0.4);
-          ctx.stroke();
-        }
-        lastX = s.x;
-        lastY = s.y;
-      }
-    }
-
-    // ── Pass 4: Outline / border stitches (dark edge for definition) ──
-    // Only for blocks with enough contrast against the fabric
-    for (const block of plan.blocks) {
-      if (block.stitches.length < 2) continue;
-
-      const [r, g, b] = hexToRgb(block.color);
-      // Skip dark outlines for very light colors (white/cream would look odd)
-      const brightness = r * 0.299 + g * 0.587 + b * 0.114;
-      if (brightness > 200) continue;
-
-      const dr = Math.max(0, r - 50);
-      const dg = Math.max(0, g - 50);
-      const db = Math.max(0, b - 50);
-      ctx.strokeStyle = `rgba(${dr},${dg},${db},0.25)`;
-      ctx.lineWidth = threadWidth + 0.4;
-      ctx.lineCap = 'round';
-
-      let lastX = block.stitches[0].x;
-      let lastY = block.stitches[0].y;
-
-      for (let i = 1; i < block.stitches.length; i++) {
-        const s = block.stitches[i];
-        if (s.cmd === STITCH) {
-          ctx.beginPath();
-          ctx.moveTo(tx(lastX), ty(lastY));
-          ctx.lineTo(tx(s.x), ty(s.y));
-          ctx.stroke();
-        }
-        lastX = s.x;
-        lastY = s.y;
-      }
+      const lr = Math.min(255, r + 80);
+      const lg = Math.min(255, g + 80);
+      const lb = Math.min(255, b + 80);
+      ctx.strokeStyle = `rgba(${lr},${lg},${lb},0.35)`;
+      buildBlockPath(block, -0.3, -0.3);
+      ctx.stroke();
     }
   }, [plan]);
 
