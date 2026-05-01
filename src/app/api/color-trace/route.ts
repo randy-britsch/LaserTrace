@@ -155,7 +155,7 @@ export async function POST(request: NextRequest) {
     const meta = await sharp(imageBuffer).metadata();
     const origW = meta.width ?? 400;
     const origH = meta.height ?? 400;
-    const maxDim = 800;
+    const maxDim = 1400;
     const scaleFactor = Math.min(1, maxDim / Math.max(origW, origH));
     const w = Math.round(origW * scaleFactor);
     const h = Math.round(origH * scaleFactor);
@@ -227,9 +227,9 @@ export async function POST(request: NextRequest) {
       // Trace with Potrace
       const svg: string = await new Promise((resolve, reject) => {
         potrace.trace(maskPng, {
-          turdSize: 15,  // suppress small speckles
-          alphaMax: 1.0,
-          optTolerance: 0.3,
+          turdSize: 4,   // keep fine details like pencil lines
+          alphaMax: 0.8, // better corner preservation
+          optTolerance: 0.15, // less curve smoothing
           threshold: 128,
           color: threadColors[c],
           background: 'transparent',
