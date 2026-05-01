@@ -7,6 +7,7 @@ interface PreviewPanelProps {
   svgContent: string | null;
   isProcessing: boolean;
   stats: ConversionResult | null;
+  embroideryPreview?: string | null;
 }
 
 export default function PreviewPanel({
@@ -14,6 +15,7 @@ export default function PreviewPanel({
   svgContent,
   isProcessing,
   stats,
+  embroideryPreview,
 }: PreviewPanelProps) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -44,7 +46,9 @@ export default function PreviewPanel({
       {/* SVG Preview */}
       <div className="border border-border-subtle rounded-xl overflow-hidden bg-surface shadow-sm">
         <div className="px-4 py-2 border-b border-border-subtle bg-background flex items-center justify-between">
-          <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>SVG Preview</h3>
+          <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>
+            {!svgContent && embroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
+          </h3>
           {stats && (
             <span className="text-[10px] text-text-muted font-mono">
               {stats.pathCount} paths &bull; {stats.nodeCount} nodes &bull; {stats.processingTimeMs}ms
@@ -68,6 +72,13 @@ export default function PreviewPanel({
             <div
               className="max-w-full max-h-[400px] overflow-auto animate-scale-in"
               dangerouslySetInnerHTML={{ __html: svgContent }}
+            />
+          ) : embroideryPreview ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={`data:image/svg+xml;base64,${btoa(embroideryPreview)}`}
+              alt="Embroidery color preview"
+              className="max-h-[400px] max-w-full object-contain animate-scale-in"
             />
           ) : (
             <div className="text-center">

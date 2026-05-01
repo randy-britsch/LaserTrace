@@ -25,6 +25,7 @@ export default function Home() {
   const [deepReliefLayerCount, setDeepReliefLayerCount] = useState(4);
   const [lastUsedTraceType, setLastUsedTraceType] = useState<ConversionSettings['traceType']>(DEFAULT_SETTINGS.traceType);
   const [lastUsedLayerCount, setLastUsedLayerCount] = useState(4);
+  const [embroideryPreview, setEmbroideryPreview] = useState<string | null>(null);
 
   const handleImageSelected = useCallback((dataUrl: string, file: File) => {
     setOriginalImage(dataUrl);
@@ -398,7 +399,7 @@ export default function Home() {
           <div className="space-y-6 animate-fade-in">
             {/* ── Basic Section ──────────────────────────────── */}
             <section>
-              <h2 className="text-xs font-bold text-text-muted uppercase tracking-[0.15em] mb-3" style={{ fontFamily: 'var(--font-display)' }}>Step 1 — Trace</h2>
+
 
               {/* Action Buttons */}
               <div className="bg-surface border border-border-subtle rounded-xl px-4 py-3 shadow-sm space-y-3">
@@ -510,6 +511,7 @@ export default function Home() {
                   svgContent={svgContent}
                   isProcessing={isProcessing}
                   stats={stats}
+                  embroideryPreview={embroideryPreview}
                 />
               </div>
 
@@ -639,7 +641,7 @@ export default function Home() {
 
             {/* ── Embroidery Export (top-level section) ──────── */}
             <section id="embroidery-section">
-              <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={fileName} defaultOpen={showEmbroidery} />
+              <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={fileName} defaultOpen={showEmbroidery} onColorSvgChange={setEmbroideryPreview} />
             </section>
           </div>
         )}

@@ -22,6 +22,7 @@ interface EmbroideryExportProps {
   imageData?: string | null;
   fileName?: string;
   defaultOpen?: boolean;
+  onColorSvgChange?: (svg: string | null) => void;
 }
 
 // Standard thread color names mapped to reference RGB values
@@ -114,14 +115,20 @@ const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: s
   },
 ];
 
-export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, onColorSvgChange }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
   const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpen);
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
-  const [colorSvg, setColorSvg] = useState<string | null>(null);
+  const [colorSvg, _setColorSvg] = useState<string | null>(null);
   const [isColorTracing, setIsColorTracing] = useState(false);
+
+  // Wrap setColorSvg to notify parent
+  const setColorSvg = (svg: string | null) => {
+    _setColorSvg(svg);
+    onColorSvgChange?.(svg);
+  };
   const userEditedColors = useRef(false);
   const traceCounter = useRef(0);
   // Serialize threadColors for stable dependency
