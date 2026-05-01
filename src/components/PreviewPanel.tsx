@@ -93,25 +93,28 @@ function EmbroideryTexturedPreview({ svgContent }: { svgContent: string }) {
       // ── Thread texture (source-atop = only on filled regions) ──
       tc.globalCompositeOperation = 'source-atop';
 
-      // Dark thread grooves — diagonal satin lines
-      const step = 2.2;
+      // Satin stitch grooves — tight diagonal lines
+      const step = 3;
       const diag = dw + dh;
-      tc.strokeStyle = 'rgba(0,0,0,0.12)';
-      tc.lineWidth = 0.5;
+      tc.lineCap = 'butt';
+
+      // Dark groove (shadow side of each thread)
+      tc.strokeStyle = 'rgba(0,0,0,0.28)';
+      tc.lineWidth = 1.0;
       tc.beginPath();
       for (let d = -diag; d < diag; d += step) {
         tc.moveTo(d, 0);
-        tc.lineTo(d + dh * 0.35, dh);
+        tc.lineTo(d + dh * 0.4, dh);
       }
       tc.stroke();
 
-      // Light highlight lines — offset from grooves for sheen
-      tc.strokeStyle = 'rgba(255,255,255,0.15)';
-      tc.lineWidth = 0.4;
+      // Bright highlight (light side of each thread)
+      tc.strokeStyle = 'rgba(255,255,255,0.35)';
+      tc.lineWidth = 1.2;
       tc.beginPath();
       for (let d = -diag; d < diag; d += step) {
-        tc.moveTo(d + 0.9, 0);
-        tc.lineTo(d + dh * 0.35 + 0.9, dh);
+        tc.moveTo(d + 1.5, 0);
+        tc.lineTo(d + dh * 0.4 + 1.5, dh);
       }
       tc.stroke();
 
