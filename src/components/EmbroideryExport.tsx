@@ -23,6 +23,7 @@ interface EmbroideryExportProps {
   fileName?: string;
   defaultOpen?: boolean;
   onColorSvgChange?: (svg: string | null) => void;
+  onStitchPlanChange?: (plan: import('@/lib/processing/stitch').StitchPlan | null) => void;
 }
 
 // Standard thread color names mapped to reference RGB values
@@ -115,7 +116,7 @@ const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: s
   },
 ];
 
-export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, onColorSvgChange }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, onColorSvgChange, onStitchPlanChange }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
@@ -198,6 +199,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     if (!svgForDigitize) return null;
     return digitize(svgForDigitize, settings);
   }, [colorSvg, svgContent, settings]);
+
+  // Notify parent when stitch plan changes
+  useEffect(() => {
+    onStitchPlanChange?.(stitchPlan);
+  }, [stitchPlan, onStitchPlanChange]);
 
   const update = <K extends keyof EmbroiderySettings>(
     key: K,

@@ -1,6 +1,9 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/lib/types';
+import type { StitchPlan } from '@/lib/processing/stitch';
+import { STITCH } from '@/lib/processing/stitch';
 
 interface PreviewPanelProps {
   originalImage: string | null;
@@ -8,6 +11,214 @@ interface PreviewPanelProps {
   isProcessing: boolean;
   stats: ConversionResult | null;
   embroideryPreview?: string | null;
+  embroideryStitchPlan?: StitchPlan | null;
+}
+
+/**
+ * Renders a realistic embroidery stitch preview on a canvas.
+ * Draws a subtle fabric texture background, then renders each stitch
+ * as a thread-like line with highlight and shadow for a 3D effect.
+ */
+function RealisticStitchCanvas({ plan }: { plan: StitchPlan }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || plan.blocks.length === 0) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const displayWidth = canvas.clientWidth;
+    const displayHeight = canvas.clientHeight;
+
+    canvas.width = displayWidth * dpr;
+    canvas.height = displayHeight * dpr;
+    ctx.scale(dpr, dpr);
+
+    // ── Fabric background ──
+    ctx.fillStyle = '#f5f0e8';
+    ctx.fillRect(0, 0, displayWidth, displayHeight);
+
+    // Draw subtle woven texture
+    ctx.strokeStyle = 'rgba(0,0,0,0.04)';
+    ctx.lineWidth = 0.5;
+    const weaveGap = 4;
+    for (let x = 0; x < displayWidth; x += weaveGap) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, displayHeight);
+      ctx.stroke();
+    }
+    for (let y = 0; y < displayHeight; y += weaveGap) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(displayWidth, y);
+      ctx.stroke();
+    }
+
+    // ── Compute bounds ──
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const block of plan.blocks) {
+      for (const s of block.stitches) {
+        if (s.x < minX) minX = s.x;
+        if (s.y < minY) minY = s.y;
+        if (s.x > maxX) maxX = s.x;
+        if (s.y > maxY) maxY = s.y;
+      }
+    }
+
+    const designW = (maxX - minX) || 1;
+    const designH = (maxY - minY) || 1;
+
+    const padding = 20;
+    const availW = displayWidth - padding * 2;
+    const availH = displayHeight - padding * 2;
+    const scale = Math.min(availW / designW, availH / designH);
+    const offsetX = padding + (availW - designW * scale) / 2 - minX * scale;
+    const offsetY = padding + (availH - designH * scale) / 2 - minY * scale;
+
+    const tx = (x: number) => x * scale + offsetX;
+    const ty = (y: number) => y * scale + offsetY;
+
+    // Thread width scales with the design density
+    const avgGap = plan.stitchCount > 1
+      ? Math.sqrt(designW * designH) / Math.sqrt(plan.stitchCount)
+      : 1;
+    const threadWidth = Math.max(1.5, Math.min(5, scale * avgGap * 2.2));
+
+    // Helper: parse hex to RGB
+    const hexToRgb = (hex: string): [number, number, number] => {
+      const h = hex.replace('#', '');
+      return [
+        parseInt(h.substring(0, 2), 16),
+        parseInt(h.substring(2, 4), 16),
+        parseInt(h.substring(4, 6), 16),
+      ];
+    };
+
+    // ── Pass 1: Shadow layer (dark offset behind each stitch) ──
+    for (const block of plan.blocks) {
+      if (block.stitches.length < 2) continue;
+
+      ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+      ctx.lineWidth = threadWidth + 0.8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      let lastX = block.stitches[0].x;
+      let lastY = block.stitches[0].y;
+
+      for (let i = 1; i < block.stitches.length; i++) {
+        const s = block.stitches[i];
+        if (s.cmd === STITCH) {
+          ctx.beginPath();
+          ctx.moveTo(tx(lastX) + 0.6, ty(lastY) + 0.8);
+          ctx.lineTo(tx(s.x) + 0.6, ty(s.y) + 0.8);
+          ctx.stroke();
+        }
+        lastX = s.x;
+        lastY = s.y;
+      }
+    }
+
+    // ── Pass 2: Main thread color ──
+    for (const block of plan.blocks) {
+      if (block.stitches.length < 2) continue;
+
+      ctx.strokeStyle = block.color;
+      ctx.lineWidth = threadWidth;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      let lastX = block.stitches[0].x;
+      let lastY = block.stitches[0].y;
+
+      for (let i = 1; i < block.stitches.length; i++) {
+        const s = block.stitches[i];
+        if (s.cmd === STITCH) {
+          ctx.beginPath();
+          ctx.moveTo(tx(lastX), ty(lastY));
+          ctx.lineTo(tx(s.x), ty(s.y));
+          ctx.stroke();
+        }
+        lastX = s.x;
+        lastY = s.y;
+      }
+    }
+
+    // ── Pass 3: Highlight (lighter stripe along each stitch) ──
+    for (const block of plan.blocks) {
+      if (block.stitches.length < 2) continue;
+
+      const [r, g, b] = hexToRgb(block.color);
+      // Lighten the color for the highlight
+      const lr = Math.min(255, r + 70);
+      const lg = Math.min(255, g + 70);
+      const lb = Math.min(255, b + 70);
+      ctx.strokeStyle = `rgba(${lr},${lg},${lb},0.5)`;
+      ctx.lineWidth = Math.max(0.5, threadWidth * 0.3);
+      ctx.lineCap = 'round';
+
+      let lastX = block.stitches[0].x;
+      let lastY = block.stitches[0].y;
+
+      for (let i = 1; i < block.stitches.length; i++) {
+        const s = block.stitches[i];
+        if (s.cmd === STITCH) {
+          ctx.beginPath();
+          ctx.moveTo(tx(lastX) - 0.3, ty(lastY) - 0.4);
+          ctx.lineTo(tx(s.x) - 0.3, ty(s.y) - 0.4);
+          ctx.stroke();
+        }
+        lastX = s.x;
+        lastY = s.y;
+      }
+    }
+
+    // ── Pass 4: Outline / border stitches (dark edge for definition) ──
+    // Only for blocks with enough contrast against the fabric
+    for (const block of plan.blocks) {
+      if (block.stitches.length < 2) continue;
+
+      const [r, g, b] = hexToRgb(block.color);
+      // Skip dark outlines for very light colors (white/cream would look odd)
+      const brightness = r * 0.299 + g * 0.587 + b * 0.114;
+      if (brightness > 200) continue;
+
+      const dr = Math.max(0, r - 50);
+      const dg = Math.max(0, g - 50);
+      const db = Math.max(0, b - 50);
+      ctx.strokeStyle = `rgba(${dr},${dg},${db},0.25)`;
+      ctx.lineWidth = threadWidth + 0.4;
+      ctx.lineCap = 'round';
+
+      let lastX = block.stitches[0].x;
+      let lastY = block.stitches[0].y;
+
+      for (let i = 1; i < block.stitches.length; i++) {
+        const s = block.stitches[i];
+        if (s.cmd === STITCH) {
+          ctx.beginPath();
+          ctx.moveTo(tx(lastX), ty(lastY));
+          ctx.lineTo(tx(s.x), ty(s.y));
+          ctx.stroke();
+        }
+        lastX = s.x;
+        lastY = s.y;
+      }
+    }
+  }, [plan]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="w-full animate-scale-in"
+      style={{ height: 400 }}
+      aria-label="Realistic embroidery stitch preview"
+    />
+  );
 }
 
 export default function PreviewPanel({
@@ -16,6 +227,7 @@ export default function PreviewPanel({
   isProcessing,
   stats,
   embroideryPreview,
+  embroideryStitchPlan,
 }: PreviewPanelProps) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -47,15 +259,20 @@ export default function PreviewPanel({
       <div className="border border-border-subtle rounded-xl overflow-hidden bg-surface shadow-sm">
         <div className="px-4 py-2 border-b border-border-subtle bg-background flex items-center justify-between">
           <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>
-            {!svgContent && embroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
+            {embroideryStitchPlan ? 'Embroidery Preview' : !svgContent && embroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
           </h3>
+          {embroideryStitchPlan && (
+            <span className="text-[10px] text-text-muted font-mono">
+              {embroideryStitchPlan.stitchCount.toLocaleString()} stitches &bull; {embroideryStitchPlan.colorChanges} colors
+            </span>
+          )}
           {stats && (
             <span className="text-[10px] text-text-muted font-mono">
               {stats.pathCount} paths &bull; {stats.nodeCount} nodes &bull; {stats.processingTimeMs}ms
             </span>
           )}
         </div>
-        <div className="p-4 flex items-center justify-center min-h-[300px] bg-white">
+        <div className={`p-4 flex items-center justify-center min-h-[300px] ${embroideryStitchPlan ? 'bg-[#f5f0e8]' : 'bg-white'}`}>
           {isProcessing ? (
             <div className="flex flex-col items-center gap-4">
               <div className="relative h-12 w-12">
@@ -73,6 +290,8 @@ export default function PreviewPanel({
               className="max-w-full max-h-[400px] overflow-auto animate-scale-in"
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
+          ) : embroideryStitchPlan ? (
+            <RealisticStitchCanvas plan={embroideryStitchPlan} />
           ) : embroideryPreview ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img

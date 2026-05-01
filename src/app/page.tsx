@@ -26,6 +26,7 @@ export default function Home() {
   const [lastUsedTraceType, setLastUsedTraceType] = useState<ConversionSettings['traceType']>(DEFAULT_SETTINGS.traceType);
   const [lastUsedLayerCount, setLastUsedLayerCount] = useState(4);
   const [embroideryPreview, setEmbroideryPreview] = useState<string | null>(null);
+  const [embroideryStitchPlan, setEmbroideryStitchPlan] = useState<import('@/lib/processing/stitch').StitchPlan | null>(null);
 
   const handleImageSelected = useCallback((dataUrl: string, file: File) => {
     setOriginalImage(dataUrl);
@@ -536,13 +537,14 @@ export default function Home() {
                   isProcessing={workflowMode === 'laser' && isProcessing}
                   stats={workflowMode === 'laser' ? stats : null}
                   embroideryPreview={workflowMode === 'embroidery' ? embroideryPreview : null}
+                  embroideryStitchPlan={workflowMode === 'embroidery' ? embroideryStitchPlan : null}
                 />
               </div>
 
               {/* ── Embroidery mode content ── */}
               {workflowMode === 'embroidery' && (
                 <div className="mt-4">
-                  <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={fileName} defaultOpen onColorSvgChange={setEmbroideryPreview} />
+                  <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={fileName} defaultOpen onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} />
                 </div>
               )}
 
