@@ -25,9 +25,9 @@ test.describe('Embroidery export', () => {
     await expect(page.getByText('Thread Colors')).toBeVisible();
   });
 
-  test('embroidery panel is hidden by default', async ({ page }) => {
-    // Embroidery should not be visible until the button is clicked
-    await expect(page.getByText('Embroidery Export (Ink/Stitch)')).not.toBeVisible();
+  test('embroidery panel is collapsed by default', async ({ page }) => {
+    // Header visible but content collapsed
+    await expect(page.getByText('Embroidery Export (Ink/Stitch)')).toBeVisible();
     await expect(page.getByText('Target Format')).not.toBeVisible();
   });
 

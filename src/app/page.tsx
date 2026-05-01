@@ -472,7 +472,10 @@ export default function Home() {
                       </div>
                       <div className="flex flex-col items-center gap-1">
                         <button
-                          onClick={() => setShowEmbroidery(!showEmbroidery)}
+                          onClick={() => {
+                            setShowEmbroidery(true);
+                            setTimeout(() => document.getElementById('embroidery-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+                          }}
                           className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:text-indigo-400 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 border border-indigo-300 dark:border-indigo-700 rounded-lg"
                           aria-label="Open embroidery export"
                         >
@@ -633,11 +636,9 @@ export default function Home() {
             </section>
 
             {/* ── Embroidery Export (top-level section) ──────── */}
-            {showEmbroidery && (
-              <section className="animate-slide-down">
-                <EmbroideryExport svgContent={svgContent} fileName={fileName} defaultOpen />
-              </section>
-            )}
+            <section id="embroidery-section">
+              <EmbroideryExport svgContent={svgContent} fileName={fileName} defaultOpen={showEmbroidery} />
+            </section>
           </div>
         )}
       </main>
