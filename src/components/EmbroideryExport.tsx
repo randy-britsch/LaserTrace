@@ -45,6 +45,32 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
   const [colorSvg, setColorSvg] = useState<string | null>(null);
   const [isColorTracing, setIsColorTracing] = useState(false);
+  const [colorsExtracted, setColorsExtracted] = useState(false);
+  const [prevImageData, setPrevImageData] = useState<string | null>(null);
+
+  // Auto-extract dominant colors when a new image is loaded
+  useEffect(() => {
+    if (!imageData || imageData === prevImageData) return;
+    setPrevImageData(imageData);
+
+    let cancelled = false;
+
+    fetch('/api/extract-colors', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageData, maxColors: 8 }),
+    })
+      .then(res => res.json())
+      .then(data => {
+        if (!cancelled && data.success && data.colors?.length > 0) {
+          setSettings(current => ({ ...current, threadColors: data.colors }));
+          setColorsExtracted(true);
+        }
+      })
+      .catch(() => { /* keep existing palette */ });
+
+    return () => { cancelled = true; };
+  }, [imageData, prevImageData]);
 
   // Fetch color-traced SVG when image data or thread colors change
   useEffect(() => {
