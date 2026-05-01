@@ -24,6 +24,83 @@ interface EmbroideryExportProps {
   defaultOpen?: boolean;
 }
 
+// Standard thread color names mapped to reference RGB values
+const THREAD_COLOR_NAMES: [string, number, number, number][] = [
+  // Neutrals
+  ['White', 255, 255, 255],
+  ['Off-White', 250, 249, 240],
+  ['Cream', 255, 253, 208],
+  ['Ecru', 194, 178, 128],
+  ['Beige', 210, 194, 160],
+  ['Khaki', 189, 183, 107],
+  ['Tan', 210, 180, 140],
+  ['Camel', 193, 154, 107],
+  ['Brown', 139, 90, 43],
+  ['Chocolate', 93, 55, 23],
+  // Grays & Black
+  ['Light Grey', 192, 192, 192],
+  ['Grey', 128, 128, 128],
+  ['Dark Grey', 80, 80, 80],
+  ['Charcoal', 54, 54, 54],
+  ['Black', 20, 20, 20],
+  ['Silver', 180, 180, 192],
+  // Blues
+  ['Light Blue', 173, 216, 230],
+  ['Baby Blue', 137, 207, 240],
+  ['Sky Blue', 100, 180, 235],
+  ['Royal Blue', 50, 90, 220],
+  ['Navy Blue', 20, 30, 100],
+  ['Midnight', 15, 15, 55],
+  ['Teal', 0, 128, 128],
+  // Reds / Pinks
+  ['Bright Red', 230, 30, 30],
+  ['Cardinal Red', 180, 20, 30],
+  ['Maroon', 110, 20, 30],
+  ['Burgundy', 128, 0, 32],
+  ['Salmon', 250, 128, 114],
+  ['Dusty Rose', 194, 134, 140],
+  ['Hot Pink', 255, 60, 140],
+  ['Light Pink', 255, 182, 193],
+  // Yellows / Oranges
+  ['Lemon Yellow', 255, 240, 50],
+  ['Gold', 218, 175, 32],
+  ['Old Gold', 185, 150, 50],
+  ['Orange', 250, 140, 20],
+  ['Burnt Orange', 200, 90, 15],
+  ['Rust', 170, 65, 10],
+  // Greens
+  ['Lime', 135, 215, 45],
+  ['Kelly Green', 0, 160, 50],
+  ['Forest Green', 34, 100, 34],
+  ['Sage', 145, 163, 115],
+  ['Olive', 110, 117, 50],
+  ['Emerald', 40, 180, 100],
+  // Purples
+  ['Lavender', 180, 150, 220],
+  ['Lilac', 200, 160, 210],
+  ['Purple', 128, 40, 160],
+  ['Deep Purple', 72, 20, 110],
+  ['Magenta', 200, 30, 130],
+];
+
+function hexToThreadName(hex: string): string {
+  const h = hex.replace('#', '');
+  const r = parseInt(h.substring(0, 2), 16);
+  const g = parseInt(h.substring(2, 4), 16);
+  const b = parseInt(h.substring(4, 6), 16);
+
+  let bestName = 'Custom';
+  let bestDist = Infinity;
+  for (const [name, cr, cg, cb] of THREAD_COLOR_NAMES) {
+    const dist = (r - cr) ** 2 + (g - cg) ** 2 + (b - cb) ** 2;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestName = name;
+    }
+  }
+  return bestName;
+}
+
 const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: string }[] = [
   {
     value: 'running_stitch',
@@ -279,7 +356,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   {settings.threadColors.map((color, index) => (
                     <div key={index} className="flex flex-col gap-1">
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-text-muted">Color {index + 1}</span>
+                        <span className="text-[10px] text-text-muted truncate" title={hexToThreadName(color)}>{hexToThreadName(color)}</span>
                         {settings.threadColors.length > 1 && (
                           <button
                             onClick={() => removeThreadColor(index)}
