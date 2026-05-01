@@ -65,23 +65,42 @@ function medianCut(pixels: number[][], depth: number): number[][] {
 }
 
 function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[] {
-  const colorPixels: number[][] = [];
+  // Separate pixels into chromatic (colored) and achromatic (gray) groups
+  // so small colored accents don't get overwhelmed by dominant grays
+  const chromaticPixels: number[][] = [];
+  const achromaticPixels: number[][] = [];
   let whiteCount = 0;
+
   for (let i = 0; i < totalPixels; i++) {
     const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
-    // Track near-white pixels separately
     if (r > 230 && g > 230 && b > 230) {
       whiteCount++;
       continue;
     }
-    colorPixels.push([r, g, b]);
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    const saturation = mx > 0 ? (mx - mn) / mx : 0;
+
+    if (saturation > 0.15) {
+      chromaticPixels.push([r, g, b]);
+    } else {
+      achromaticPixels.push([r, g, b]);
+    }
   }
-  if (colorPixels.length === 0) return ['#111827'];
 
-  // 2^4 = 16 initial buckets for fine granularity
-  const rawPalette = medianCut(colorPixels, 4);
+  if (chromaticPixels.length === 0 && achromaticPixels.length === 0) return ['#111827'];
 
-  // Deduplicate: merge colors within perceptual distance ~35 per channel
+  // Quantize each group separately so minority colors survive
+  const achroPalette = achromaticPixels.length >= 2
+    ? medianCut(achromaticPixels, 3) // up to 8 gray buckets
+    : achromaticPixels.length === 1 ? [achromaticPixels[0]] : [];
+  const chromaPalette = chromaticPixels.length >= 2
+    ? medianCut(chromaticPixels, 3)   // up to 8 color buckets
+    : chromaticPixels.length === 1 ? [chromaticPixels[0]] : [];
+
+  const rawPalette = [...achroPalette, ...chromaPalette];
+
+  // Deduplicate: merge colors within perceptual distance
   const MERGE_THRESHOLD = 1500;
   const merged: number[][] = [];
   for (const color of rawPalette) {
