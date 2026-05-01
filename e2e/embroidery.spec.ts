@@ -25,18 +25,14 @@ test.describe('Embroidery export', () => {
     await expect(page.getByText('Thread Colors')).toBeVisible();
   });
 
-  test('embroidery panel is collapsed by default in Fine-Tune', async ({ page }) => {
-    // Open Fine-Tune & Export without using the embroidery shortcut
-    await page.getByRole('button', { name: 'Fine-Tune & Export' }).click();
-
-    await expect(page.getByText('Embroidery Export (Ink/Stitch)')).toBeVisible();
-    // Panel content should be collapsed
+  test('embroidery panel is hidden by default', async ({ page }) => {
+    // Embroidery should not be visible until the button is clicked
+    await expect(page.getByText('Embroidery Export (Ink/Stitch)')).not.toBeVisible();
     await expect(page.getByText('Target Format')).not.toBeVisible();
   });
 
-  test('expands embroidery panel on click within Fine-Tune', async ({ page }) => {
-    await page.getByRole('button', { name: 'Fine-Tune & Export' }).click();
-    await page.getByText('Embroidery Export (Ink/Stitch)').click();
+  test('embroidery panel opens expanded via button', async ({ page }) => {
+    await page.getByRole('button', { name: 'Open embroidery export' }).click();
 
     await expect(page.getByText('Target Format')).toBeVisible();
     await expect(page.getByText('Stitch Plan')).toBeVisible();
