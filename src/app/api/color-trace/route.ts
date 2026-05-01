@@ -2,9 +2,9 @@
  * POST /api/color-trace
  *
  * Color-aware tracing for embroidery.
- * Quantizes the image to the provided thread colors, then traces each
- * color region separately with Potrace. Returns a multi-color SVG
- * where each path group has the corresponding thread color.
+ * Auto-detects dominant colors from the image via median-cut quantization,
+ * then traces each color region separately with Potrace.
+ * Returns a multi-color SVG plus the detected palette.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -14,15 +14,12 @@ export const maxDuration = 30;
 const MAX_BODY_SIZE = 10 * 1024 * 1024;
 
 interface ColorTraceRequest {
-  imageData: string;        // base64-encoded image
-  threadColors: string[];   // hex colors e.g. ['#dc2626', '#16a34a']
-  hoopWidth: number;        // mm
-  hoopHeight: number;       // mm
+  imageData: string;
+  threadColors?: string[];   // optional override — auto-detects if empty/absent
+  hoopWidth: number;
+  hoopHeight: number;
 }
 
-/**
- * Parse hex color to [r, g, b].
- */
 function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace('#', '');
   return [
@@ -32,10 +29,10 @@ function hexToRgb(hex: string): [number, number, number] {
   ];
 }
 
-/**
- * Squared Euclidean distance between two RGB colors.
- * Weighted by perceptual importance (red-mean approximation).
- */
+function rgbToHex(r: number, g: number, b: number): string {
+  return '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+}
+
 function colorDistanceSq(
   r1: number, g1: number, b1: number,
   r2: number, g2: number, b2: number,
@@ -44,8 +41,60 @@ function colorDistanceSq(
   const dr = r1 - r2;
   const dg = g1 - g2;
   const db = b1 - b2;
-  // Weighted Euclidean (redmean approximation)
   return (2 + rmean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rmean) / 256) * db * db;
+}
+
+// ─── Median-Cut Color Quantization ──────────────────────────────────────────
+
+function medianCut(pixels: number[][], depth: number): number[][] {
+  if (depth === 0 || pixels.length < 2) {
+    const avg = [0, 0, 0];
+    for (const p of pixels) { avg[0] += p[0]; avg[1] += p[1]; avg[2] += p[2]; }
+    const n = pixels.length || 1;
+    return [[Math.round(avg[0] / n), Math.round(avg[1] / n), Math.round(avg[2] / n)]];
+  }
+  let maxRange = 0, splitCh = 0;
+  for (let ch = 0; ch < 3; ch++) {
+    let lo = 255, hi = 0;
+    for (const p of pixels) { if (p[ch] < lo) lo = p[ch]; if (p[ch] > hi) hi = p[ch]; }
+    if (hi - lo > maxRange) { maxRange = hi - lo; splitCh = ch; }
+  }
+  pixels.sort((a, b) => a[splitCh] - b[splitCh]);
+  const mid = Math.floor(pixels.length / 2);
+  return [...medianCut(pixels.slice(0, mid), depth - 1), ...medianCut(pixels.slice(mid), depth - 1)];
+}
+
+function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[] {
+  const colorPixels: number[][] = [];
+  for (let i = 0; i < totalPixels; i++) {
+    const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
+    // Skip near-white background
+    if (r > 230 && g > 230 && b > 230) continue;
+    colorPixels.push([r, g, b]);
+  }
+  if (colorPixels.length === 0) return ['#111827'];
+
+  // 2^4 = 16 initial buckets for fine granularity
+  const rawPalette = medianCut(colorPixels, 4);
+
+  // Deduplicate: merge colors within perceptual distance ~35 per channel
+  const MERGE_THRESHOLD = 1500;
+  const merged: number[][] = [];
+  for (const color of rawPalette) {
+    let found = false;
+    for (const existing of merged) {
+      if (colorDistanceSq(color[0], color[1], color[2], existing[0], existing[1], existing[2]) < MERGE_THRESHOLD) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) merged.push(color);
+  }
+
+  // Sort by luminance (dark to light)
+  merged.sort((a, b) => (0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2]) - (0.299 * b[0] + 0.587 * b[1] + 0.114 * b[2]));
+
+  return merged.map(c => rgbToHex(c[0], c[1], c[2]));
 }
 
 export async function POST(request: NextRequest) {
@@ -59,11 +108,11 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json() as ColorTraceRequest;
-    const { imageData, threadColors, hoopWidth, hoopHeight } = body;
+    const { imageData, hoopWidth, hoopHeight } = body;
 
-    if (!imageData || !threadColors || threadColors.length === 0) {
+    if (!imageData) {
       return NextResponse.json(
-        { success: false, error: 'Missing imageData or threadColors.' },
+        { success: false, error: 'Missing imageData.' },
         { status: 400 },
       );
     }
@@ -71,11 +120,9 @@ export async function POST(request: NextRequest) {
     const sharp = (await import('sharp')).default;
     const potrace = await import('potrace');
 
-    // Decode and resize for manageable tracing
     const base64Data = imageData.replace(/^data:image\/\w+;base64,/, '');
     const imageBuffer = Buffer.from(base64Data, 'base64');
 
-    // Get original dimensions, resize long edge to max 800px for speed
     const meta = await sharp(imageBuffer).metadata();
     const origW = meta.width ?? 400;
     const origH = meta.height ?? 400;
@@ -84,7 +131,6 @@ export async function POST(request: NextRequest) {
     const w = Math.round(origW * scaleFactor);
     const h = Math.round(origH * scaleFactor);
 
-    // Get raw RGBA pixels
     const { data: rawData } = await sharp(imageBuffer)
       .resize(w, h, { fit: 'fill' })
       .removeAlpha()
@@ -92,12 +138,15 @@ export async function POST(request: NextRequest) {
       .toBuffer({ resolveWithObject: true });
 
     const pixels = new Uint8Array(rawData);
+
+    // Auto-detect colors from the image, or use provided override
+    const providedColors = body.threadColors?.filter(c => /^#[0-9a-f]{6}$/i.test(c));
+    const detectedColors = extractDominantColors(pixels, w * h);
+    const threadColors = (providedColors && providedColors.length >= 2) ? providedColors : detectedColors;
     const palette = threadColors.map(hexToRgb);
 
-    // For each thread color, create a binary mask of nearest-color pixels
-    const pathGroups: string[] = [];
-
     // Classify every pixel to its nearest thread color
+    const pathGroups: string[] = [];
     const assignment = new Uint8Array(w * h);
     for (let i = 0; i < w * h; i++) {
       const r = pixels[i * 3];
@@ -193,6 +242,7 @@ ${pathGroups.join('\n')}
       success: true,
       svg,
       colorCount: pathGroups.length,
+      detectedColors: threadColors,
     });
   } catch (error) {
     console.error('Color trace error:', error);

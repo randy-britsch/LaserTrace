@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { prepareEmbroiderySvg } from '@/lib/embroidery';
 import { digitize, type StitchPlan } from '@/lib/processing/stitch';
 import { encode } from '@/lib/processing/stitch-encoder';
@@ -45,64 +45,52 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
   const [colorSvg, setColorSvg] = useState<string | null>(null);
   const [isColorTracing, setIsColorTracing] = useState(false);
-  const [colorsExtracted, setColorsExtracted] = useState(false);
-  const [prevImageData, setPrevImageData] = useState<string | null>(null);
+  const userEditedColors = useRef(false);
+  const traceCounter = useRef(0);
+  // Serialize threadColors for stable dependency
+  const threadColorsKey = settings.threadColors.join(',');
 
-  // Auto-extract dominant colors when a new image is loaded
-  useEffect(() => {
-    if (!imageData || imageData === prevImageData) return;
-    setPrevImageData(imageData);
-
-    let cancelled = false;
-
-    fetch('/api/extract-colors', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ imageData, maxColors: 8 }),
-    })
-      .then(res => res.json())
-      .then(data => {
-        if (!cancelled && data.success && data.colors?.length > 0) {
-          setSettings(current => ({ ...current, threadColors: data.colors }));
-          setColorsExtracted(true);
-        }
-      })
-      .catch(() => { /* keep existing palette */ });
-
-    return () => { cancelled = true; };
-  }, [imageData, prevImageData]);
-
-  // Fetch color-traced SVG when image data or thread colors change
+  // Fetch color-traced SVG — auto-detects colors on first call for a new image
   useEffect(() => {
     if (!imageData || !isOpen) {
       setColorSvg(null);
       return;
     }
 
-    let cancelled = false;
+    const currentTrace = ++traceCounter.current;
     setIsColorTracing(true);
+
+    // Only send threadColors if user has manually adjusted them
+    const body: Record<string, unknown> = {
+      imageData,
+      hoopWidth: settings.hoopWidth,
+      hoopHeight: settings.hoopHeight,
+    };
+    if (userEditedColors.current) {
+      body.threadColors = settings.threadColors;
+    }
 
     fetch('/api/color-trace', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        imageData,
-        threadColors: settings.threadColors,
-        hoopWidth: settings.hoopWidth,
-        hoopHeight: settings.hoopHeight,
-      }),
+      body: JSON.stringify(body),
     })
       .then(res => res.json())
       .then(data => {
-        if (!cancelled && data.success) {
+        if (currentTrace !== traceCounter.current) return;
+        if (data.success) {
           setColorSvg(data.svg);
+          if (data.detectedColors?.length > 0 && !userEditedColors.current) {
+            setSettings(current => ({ ...current, threadColors: data.detectedColors }));
+          }
         }
       })
       .catch(() => { /* fall back to monochrome */ })
-      .finally(() => { if (!cancelled) setIsColorTracing(false); });
-
-    return () => { cancelled = true; };
-  }, [imageData, settings.threadColors, settings.hoopWidth, settings.hoopHeight, isOpen]);
+      .finally(() => {
+        if (currentTrace === traceCounter.current) setIsColorTracing(false);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, isOpen]);
 
   if (defaultOpen && !prevDefaultOpen) {
     setIsOpen(true);
@@ -135,6 +123,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   };
 
   const updateThreadColor = (index: number, color: string) => {
+    userEditedColors.current = true;
     setSettings((current) => ({
       ...current,
       threadColors: current.threadColors.map((threadColor, i) => (i === index ? color : threadColor)),
@@ -143,6 +132,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   };
 
   const addThreadColor = () => {
+    userEditedColors.current = true;
     setSettings((current) => ({
       ...current,
       threadColors: [...current.threadColors, '#6b7280'],
