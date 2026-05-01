@@ -15,7 +15,7 @@ test.describe('Image upload', () => {
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     // Editor state: basic actions and preview should appear
-    await expect(page.getByRole('heading', { name: 'Step 1 — Trace', level: 2 })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Laser Engraving/ })).toBeVisible();
     await expect(page.getByText('Original Image')).toBeVisible();
     await expect(page.getByText('SVG Preview')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Trace Image' })).toBeVisible();
@@ -57,7 +57,7 @@ test.describe('Image upload', () => {
     await page.getByLabel('Paste a public image URL').fill('https://example.com/checkerboard.png');
     await page.getByRole('button', { name: 'Use URL' }).click();
 
-    await expect(page.getByRole('heading', { name: 'Step 1 — Trace', level: 2 })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Laser Engraving/ })).toBeVisible();
     await expect(page.locator('img[alt="Original"]')).toHaveAttribute('src', /^data:image\/png;base64,/);
   });
 
@@ -76,7 +76,7 @@ test.describe('Image upload', () => {
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
-    await expect(page.getByRole('heading', { name: 'Step 1 — Trace', level: 2 })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Laser Engraving/ })).toBeVisible();
     await page.getByRole('link', { name: 'Reset to upload screen' }).click();
 
     await expect(page.getByText('Drop an image here or click to upload')).toBeVisible();

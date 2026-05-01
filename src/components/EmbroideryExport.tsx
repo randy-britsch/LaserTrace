@@ -187,9 +187,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     ?? STITCH_TYPE_OPTIONS[0];
 
   const previewResult = useMemo(() => {
-    if (!svgContent) return null;
-    return prepareEmbroiderySvg(svgContent, settings, fileName);
-  }, [fileName, settings, svgContent]);
+    const svg = colorSvg ?? svgContent;
+    if (!svg) return null;
+    return prepareEmbroiderySvg(svg, settings, fileName);
+  }, [fileName, settings, colorSvg, svgContent]);
 
   const stitchPlan: StitchPlan | null = useMemo(() => {
     // Prefer color-traced SVG for multi-color stitch preview
@@ -233,9 +234,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   };
 
   const downloadInkstitchSvg = () => {
-    if (!svgContent) return;
+    const svg = colorSvg ?? svgContent;
+    if (!svg) return;
 
-    const result = prepareEmbroiderySvg(svgContent, settings, fileName);
+    const result = prepareEmbroiderySvg(svg, settings, fileName);
     const blob = new Blob([result.svg], { type: 'image/svg+xml' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -532,7 +534,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             ) : (
               <button
                 onClick={downloadInkstitchSvg}
-                disabled={!svgContent}
+                disabled={!svgContent && !colorSvg}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 rounded-lg"
                 aria-label="Download Ink/Stitch SVG"
               >

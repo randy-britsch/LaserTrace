@@ -21,7 +21,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [showEmbroidery, setShowEmbroidery] = useState(false);
+  const [workflowMode, setWorkflowMode] = useState<'laser' | 'embroidery'>('laser');
   const [deepReliefLayerCount, setDeepReliefLayerCount] = useState(4);
   const [lastUsedTraceType, setLastUsedTraceType] = useState<ConversionSettings['traceType']>(DEFAULT_SETTINGS.traceType);
   const [lastUsedLayerCount, setLastUsedLayerCount] = useState(4);
@@ -399,106 +399,130 @@ export default function Home() {
           <div className="space-y-6 animate-fade-in">
             {/* ── Basic Section ──────────────────────────────── */}
             <section>
-
-
-              {/* Action Buttons */}
-              <div className="bg-surface border border-border-subtle rounded-xl px-4 py-3 shadow-sm space-y-3">
-                <div className="flex flex-wrap items-start gap-2 sm:gap-3">
-                  <div className="flex flex-col items-center gap-1">
-                    <button
-                      onClick={handleConvert}
-                      disabled={isProcessing}
-                      className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:bg-gray-400 rounded-lg"
-                      aria-label={isProcessing ? 'Converting image' : 'Trace Image'}
-                      title="Trace with the current Fine-Tune settings; default is single-pass brightness"
-                    >
-                      {isProcessing ? 'Converting...' : 'Trace Image'}
-                    </button>
-                    <span className="text-[10px] text-text-muted text-center leading-tight">Logos, text,<br />line art</span>
-                  </div>
-
-                  <div className="flex flex-col items-center gap-1">
-                    <button
-                      onClick={handleDeepRelief}
-                      disabled={isProcessing}
-                      className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg"
-                      aria-label={`Deep relief engraving with ${deepReliefLayerCount} layers`}
-                      title={`${deepReliefLayerCount} depth layers with power/speed presets`}
-                    >
-                      Deep Relief ({deepReliefLayerCount} layers)
-                    </button>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span className="text-[10px] text-text-muted">Fast</span>
-                      <input
-                        type="range"
-                        min={4}
-                        max={12}
-                        step={1}
-                        value={deepReliefLayerCount}
-                        onChange={(e) => setDeepReliefLayerCount(parseInt(e.target.value))}
-                        className="w-20 h-1 accent-rose-500"
-                        aria-label="Number of depth layers"
-                      />
-                      <span className="text-[10px] text-text-muted">Smooth</span>
-                    </div>
-                  </div>
-
-                  {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && lastUsedTraceType === 'brightness' && (
-                    <div className="flex flex-col items-center gap-1">
-                      <button
-                        onClick={handleOptimizeForLaser}
-                        disabled={isProcessing}
-                        className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-700 rounded-lg"
-                        aria-label="Optimize for laser engraving"
-                        title="Auto-simplify complex results — reduces nodes and paths for faster engraving"
-                      >
-                        Optimize for Laser
-                      </button>
-                      <span className="text-[10px] text-text-muted text-center leading-tight">Too complex?<br />Auto-simplify</span>
-                    </div>
-                  )}
-
-                  {svgContent && (
-                    <>
-                      <span className="hidden sm:block w-px h-6 bg-text-muted/30 mt-2" />
-                      <div className="flex flex-col items-center gap-1">
-                        <button
-                          onClick={handleDownloadSvg}
-                          className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
-                          aria-label="Download SVG file"
-                        >
-                          ⬇ Download SVG
-                        </button>
-                        <span className="text-[10px] text-text-muted text-center leading-tight">Save for Inkscape,<br />LightBurn, etc.</span>
-                      </div>
-                    </>
-                  )}
-
-                  <span className="hidden sm:block w-px h-6 bg-text-muted/30 mt-2" />
-                  <div className="flex flex-col items-center gap-1">
-                    <button
-                      onClick={() => {
-                        setShowEmbroidery(true);
-                        setTimeout(() => document.getElementById('embroidery-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
-                      }}
-                      className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:text-indigo-400 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 border border-indigo-300 dark:border-indigo-700 rounded-lg"
-                      aria-label="Open embroidery export"
-                    >
-                      Embroidery Export
-                    </button>
-                    <span className="text-[10px] text-text-muted text-center leading-tight">PES, DST &<br />Ink/Stitch</span>
-                  </div>
-
-                  {stats && (
-                    <span className="ml-auto text-xs text-text-muted hidden sm:inline font-mono mt-2">
-                      {stats.pathCount} paths &bull; {stats.nodeCount.toLocaleString()} nodes &bull; {stats.processingTimeMs}ms
-                    </span>
-                  )}
-                </div>
+              {/* ── Mode Selector Tabs ── */}
+              <div className="flex gap-1 mb-4 bg-surface border border-border-subtle rounded-xl p-1 shadow-sm">
+                <button
+                  onClick={() => setWorkflowMode('laser')}
+                  className={`flex-1 px-4 py-2.5 text-sm font-semibold rounded-lg transition-all ${
+                    workflowMode === 'laser'
+                      ? 'bg-accent text-white shadow-sm'
+                      : 'text-text-muted hover:text-foreground hover:bg-background'
+                  }`}
+                >
+                  <span className="flex items-center justify-center gap-2">
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                      <rect x="9" y="1" width="6" height="4" rx="1" fill="currentColor" stroke="none" opacity={0.85} />
+                      <path strokeLinecap="round" d="M10.5 5L12 12M13.5 5L12 12" strokeWidth={1.2} />
+                      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+                      <path strokeLinecap="round" d="M3 22h18" strokeWidth={1.8} />
+                    </svg>
+                    Laser Engraving
+                  </span>
+                </button>
+                <button
+                  onClick={() => setWorkflowMode('embroidery')}
+                  className={`flex-1 px-4 py-2.5 text-sm font-semibold rounded-lg transition-all ${
+                    workflowMode === 'embroidery'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-text-muted hover:text-foreground hover:bg-background'
+                  }`}
+                >
+                  <span className="flex items-center justify-center gap-2">
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                      <path strokeLinecap="round" d="M12 2v6M12 8c-3 2-5 4-7 8M12 8c3 2 5 4 7 8" />
+                      <path strokeLinecap="round" d="M5 16c2 2 4.5 4 7 4s5-2 7-4" />
+                      <circle cx="12" cy="2" r="1" fill="currentColor" stroke="none" />
+                    </svg>
+                    Embroidery
+                  </span>
+                </button>
               </div>
 
+              {/* ── Laser Engraving Options ── */}
+              {workflowMode === 'laser' && (
+                <div className="bg-surface border border-border-subtle rounded-xl px-4 py-3 shadow-sm space-y-3">
+                  <div className="flex flex-wrap items-start gap-2 sm:gap-3">
+                    <div className="flex flex-col items-center gap-1">
+                      <button
+                        onClick={handleConvert}
+                        disabled={isProcessing}
+                        className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:bg-gray-400 rounded-lg"
+                        aria-label={isProcessing ? 'Converting image' : 'Trace Image'}
+                        title="Trace with the current Fine-Tune settings; default is single-pass brightness"
+                      >
+                        {isProcessing ? 'Converting...' : 'Trace Image'}
+                      </button>
+                      <span className="text-[10px] text-text-muted text-center leading-tight">Logos, text,<br />line art</span>
+                    </div>
+
+                    <div className="flex flex-col items-center gap-1">
+                      <button
+                        onClick={handleDeepRelief}
+                        disabled={isProcessing}
+                        className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg"
+                        aria-label={`Deep relief engraving with ${deepReliefLayerCount} layers`}
+                        title={`${deepReliefLayerCount} depth layers with power/speed presets`}
+                      >
+                        Deep Relief ({deepReliefLayerCount} layers)
+                      </button>
+                      <div className="flex items-center gap-2 mt-0.5">
+                        <span className="text-[10px] text-text-muted">Fast</span>
+                        <input
+                          type="range"
+                          min={4}
+                          max={12}
+                          step={1}
+                          value={deepReliefLayerCount}
+                          onChange={(e) => setDeepReliefLayerCount(parseInt(e.target.value))}
+                          className="w-20 h-1 accent-rose-500"
+                          aria-label="Number of depth layers"
+                        />
+                        <span className="text-[10px] text-text-muted">Smooth</span>
+                      </div>
+                    </div>
+
+                    {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && lastUsedTraceType === 'brightness' && (
+                      <div className="flex flex-col items-center gap-1">
+                        <button
+                          onClick={handleOptimizeForLaser}
+                          disabled={isProcessing}
+                          className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-700 rounded-lg"
+                          aria-label="Optimize for laser engraving"
+                          title="Auto-simplify complex results — reduces nodes and paths for faster engraving"
+                        >
+                          Optimize for Laser
+                        </button>
+                        <span className="text-[10px] text-text-muted text-center leading-tight">Too complex?<br />Auto-simplify</span>
+                      </div>
+                    )}
+
+                    {svgContent && (
+                      <>
+                        <span className="hidden sm:block w-px h-6 bg-text-muted/30 mt-2" />
+                        <div className="flex flex-col items-center gap-1">
+                          <button
+                            onClick={handleDownloadSvg}
+                            className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
+                            aria-label="Download SVG file"
+                          >
+                            ⬇ Download SVG
+                          </button>
+                          <span className="text-[10px] text-text-muted text-center leading-tight">Save for Inkscape,<br />LightBurn, etc.</span>
+                        </div>
+                      </>
+                    )}
+
+                    {stats && (
+                      <span className="ml-auto text-xs text-text-muted hidden sm:inline font-mono mt-2">
+                        {stats.pathCount} paths &bull; {stats.nodeCount.toLocaleString()} nodes &bull; {stats.processingTimeMs}ms
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Error */}
-              {error && (
+              {error && workflowMode === 'laser' && (
                 <div className="mt-4 p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/50 rounded-xl">
                   <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
                 </div>
@@ -508,15 +532,25 @@ export default function Home() {
               <div className="mt-4">
                 <PreviewPanel
                   originalImage={originalImage}
-                  svgContent={svgContent}
-                  isProcessing={isProcessing}
-                  stats={stats}
-                  embroideryPreview={embroideryPreview}
+                  svgContent={workflowMode === 'laser' ? svgContent : null}
+                  isProcessing={workflowMode === 'laser' && isProcessing}
+                  stats={workflowMode === 'laser' ? stats : null}
+                  embroideryPreview={workflowMode === 'embroidery' ? embroideryPreview : null}
                 />
               </div>
 
-              {/* Deep Relief Layer Legend */}
-              {svgContent && lastUsedTraceType === 'deep_relief' && (
+              {/* ── Embroidery mode content ── */}
+              {workflowMode === 'embroidery' && (
+                <div className="mt-4">
+                  <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={fileName} defaultOpen onColorSvgChange={setEmbroideryPreview} />
+                </div>
+              )}
+
+              {/* ── Laser mode content ── */}
+              {workflowMode === 'laser' && (
+                <>
+                  {/* Deep Relief Layer Legend */}
+                  {svgContent && lastUsedTraceType === 'deep_relief' && (
                 <div className="mt-4 p-4 bg-surface border border-border-subtle rounded-xl animate-scale-in">
                   <h3 className="text-sm font-semibold text-foreground mb-3" style={{ fontFamily: 'var(--font-display)' }}>
                     Deep Relief Layers — Engrave in order 1 → {lastUsedLayerCount}
@@ -597,9 +631,12 @@ export default function Home() {
                   </ul>
                 </div>
               )}
+                </>
+              )}
             </section>
 
-            {/* ── Advanced Section (collapsible) ─────────────── */}
+            {/* ── Advanced Section (collapsible) — laser mode only ── */}
+            {workflowMode === 'laser' && (
             <section>
               <button
                 onClick={() => setShowAdvanced(!showAdvanced)}
@@ -638,11 +675,7 @@ export default function Home() {
                 </div>
               )}
             </section>
-
-            {/* ── Embroidery Export (top-level section) ──────── */}
-            <section id="embroidery-section">
-              <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={fileName} defaultOpen={showEmbroidery} onColorSvgChange={setEmbroideryPreview} />
-            </section>
+            )}
           </div>
         )}
       </main>

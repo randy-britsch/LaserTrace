@@ -9,30 +9,32 @@ test.describe('Embroidery export', () => {
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
-    // Convert first
-    await page.getByRole('button', { name: 'Trace Image' }).click();
-    await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });
+    // Wait for image to load
+    await expect(page.locator('img[alt="Original"]')).toBeVisible({ timeout: 10000 });
   });
 
-  test('Embroidery Export button opens the embroidery panel', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+  // Helper to switch to embroidery mode tab
+  async function switchToEmbroidery(page: import('@playwright/test').Page) {
+    await page.getByRole('button', { name: /Embroidery/ }).first().click();
+    await expect(page.getByText('Target Format')).toBeVisible({ timeout: 10000 });
+  }
 
-    // The Fine-Tune & Export section should now be visible
-    // and the Embroidery panel should be expanded
+  test('Embroidery tab shows the embroidery panel', async ({ page }) => {
+    await switchToEmbroidery(page);
+
     await expect(page.getByText('Target Format')).toBeVisible();
     await expect(page.getByText('Stitch Plan')).toBeVisible();
     await expect(page.getByText('Hoop Width (mm)')).toBeVisible();
     await expect(page.getByText('Thread Colors')).toBeVisible();
   });
 
-  test('embroidery panel is collapsed by default', async ({ page }) => {
-    // Header visible but content collapsed
-    await expect(page.getByText('Embroidery Export (Ink/Stitch)')).toBeVisible();
+  test('embroidery panel is hidden in laser mode', async ({ page }) => {
+    // In laser mode by default, embroidery content should not be visible
     await expect(page.getByText('Target Format')).not.toBeVisible();
   });
 
-  test('embroidery panel opens expanded via button', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+  test('embroidery panel opens when switching to embroidery tab', async ({ page }) => {
+    await switchToEmbroidery(page);
 
     await expect(page.getByText('Target Format')).toBeVisible();
     await expect(page.getByText('Stitch Plan')).toBeVisible();
@@ -40,7 +42,7 @@ test.describe('Embroidery export', () => {
   });
 
   test('downloads Ink/Stitch SVG in handoff mode', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+    await switchToEmbroidery(page);
 
     // Switch to handoff mode
     await page.getByText('Ink/Stitch Handoff').click();
@@ -53,7 +55,7 @@ test.describe('Embroidery export', () => {
   });
 
   test('shows path count after download', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+    await switchToEmbroidery(page);
     await page.getByText('Ink/Stitch Handoff').click();
     await page.getByRole('button', { name: 'Download Ink/Stitch SVG' }).click();
 
@@ -61,7 +63,7 @@ test.describe('Embroidery export', () => {
   });
 
   test('changes target format and shows machine hint', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+    await switchToEmbroidery(page);
 
     await page.getByLabel('Target embroidery format').selectOption('dst');
 
@@ -69,7 +71,7 @@ test.describe('Embroidery export', () => {
   });
 
   test('switches to auto-fill stitch plan', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+    await switchToEmbroidery(page);
 
     await page.getByLabel('Embroidery stitch plan').selectOption('auto_fill');
 
@@ -79,42 +81,39 @@ test.describe('Embroidery export', () => {
   });
 
   test('adds and removes thread colors', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+    await switchToEmbroidery(page);
 
-    // Default 4 colors
-    await expect(page.getByLabel('Add thread color')).toBeVisible();
-    const initialColors = await page.getByLabel(/Thread color \d+/).count();
-    expect(initialColors).toBe(4);
+    // Wait for color tracing to finish (colors auto-detected)
+    await expect(page.getByLabel('Add thread color')).toBeVisible({ timeout: 15000 });
 
     // Add a color
+    const initialColors = await page.getByLabel(/Thread color \d+/).count();
     await page.getByLabel('Add thread color').click();
     const afterAdd = await page.getByLabel(/Thread color \d+/).count();
-    expect(afterAdd).toBe(5);
+    expect(afterAdd).toBe(initialColors + 1);
 
     // Remove a color
     await page.getByLabel('Remove thread color 1').click();
     const afterRemove = await page.getByLabel(/Thread color \d+/).count();
-    expect(afterRemove).toBe(4);
+    expect(afterRemove).toBe(initialColors);
   });
 
   test('shows Ink/Stitch handoff instructions', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+    await switchToEmbroidery(page);
 
     await page.getByText('Ink/Stitch Handoff').click();
     await expect(page.getByText(/Open it in Inkscape with Ink\/Stitch installed/)).toBeVisible();
   });
 
-  test('shows stitch preview in direct mode', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+  test('shows embroidery preview in preview panel', async ({ page }) => {
+    await switchToEmbroidery(page);
 
-    // Direct export mode should be default
-    await expect(page.getByText('Direct Export')).toBeVisible();
-    // Embroidery preview heading should appear after color tracing
+    // Embroidery preview should appear in the PreviewPanel
     await expect(page.getByRole('heading', { name: 'Embroidery Preview' })).toBeVisible({ timeout: 15000 });
   });
 
   test('downloads PES file in direct mode', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+    await switchToEmbroidery(page);
 
     // Should be in direct mode by default
     const downloadPromise = page.waitForEvent('download');
@@ -125,7 +124,7 @@ test.describe('Embroidery export', () => {
   });
 
   test('downloads DST file when DST format selected', async ({ page }) => {
-    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+    await switchToEmbroidery(page);
 
     await page.getByLabel('Target embroidery format').selectOption('dst');
 
