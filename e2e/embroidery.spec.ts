@@ -109,8 +109,8 @@ test.describe('Embroidery export', () => {
 
     // Direct export mode should be default
     await expect(page.getByText('Direct Export')).toBeVisible();
-    // Stitch preview heading should appear
-    await expect(page.getByRole('heading', { name: 'Stitch Preview' })).toBeVisible({ timeout: 10000 });
+    // Embroidery preview heading should appear after color tracing
+    await expect(page.getByRole('heading', { name: 'Embroidery Preview' })).toBeVisible({ timeout: 15000 });
   });
 
   test('downloads PES file in direct mode', async ({ page }) => {
