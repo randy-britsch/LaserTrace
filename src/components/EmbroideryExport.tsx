@@ -491,34 +491,18 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
           {exportMode === 'direct' && (
             isColorTracing ? (
-              <div className="flex items-center justify-center h-[300px] rounded-lg border border-border-subtle bg-white">
+              <div className="flex items-center justify-center h-[60px] rounded-lg border border-border-subtle bg-white">
                 <p className="text-sm text-text-muted animate-pulse">Tracing colors…</p>
               </div>
             ) : colorSvg ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
-                    Embroidery Preview
-                  </h4>
-                  {stitchPlan && (
-                    <div className="flex gap-3 text-[10px] text-text-muted font-mono">
-                      <span>{stitchPlan.stitchCount.toLocaleString()} stitches</span>
-                      <span>{stitchPlan.colorChanges} color changes</span>
-                      <span>{stitchPlan.width.toFixed(1)} &times; {stitchPlan.height.toFixed(1)} mm</span>
-                    </div>
-                  )}
-                </div>
-                <div
-                  className="w-full rounded-lg border border-border-subtle bg-white p-4 flex items-center justify-center"
-                  style={{ minHeight: 300 }}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={`data:image/svg+xml;base64,${btoa(colorSvg)}`}
-                    alt="Embroidery color preview"
-                    className="max-h-[400px] max-w-full object-contain"
-                  />
-                </div>
+                {stitchPlan && (
+                  <div className="flex flex-wrap items-center gap-3 text-[10px] text-text-muted font-mono">
+                    <span>{stitchPlan.stitchCount.toLocaleString()} stitches</span>
+                    <span>{stitchPlan.colorChanges} color changes</span>
+                    <span>{stitchPlan.width.toFixed(1)} &times; {stitchPlan.height.toFixed(1)} mm</span>
+                  </div>
+                )}
                 {stitchPlan && (
                   <div className="flex flex-wrap gap-2 mt-1">
                     {stitchPlan.blocks.map((block, i) => (
