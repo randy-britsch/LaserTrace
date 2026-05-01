@@ -40,11 +40,14 @@ test.describe('Embroidery export', () => {
 
     await expect(page.getByText('Target Format')).toBeVisible();
     await expect(page.getByText('Stitch Plan')).toBeVisible();
-    await expect(page.getByText('Download Ink/Stitch SVG')).toBeVisible();
+    await expect(page.getByText('Direct Export')).toBeVisible();
   });
 
-  test('downloads Ink/Stitch SVG', async ({ page }) => {
+  test('downloads Ink/Stitch SVG in handoff mode', async ({ page }) => {
     await page.getByRole('button', { name: 'Open embroidery export' }).click();
+
+    // Switch to handoff mode
+    await page.getByText('Ink/Stitch Handoff').click();
 
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download Ink/Stitch SVG' }).click();
@@ -55,6 +58,7 @@ test.describe('Embroidery export', () => {
 
   test('shows path count after download', async ({ page }) => {
     await page.getByRole('button', { name: 'Open embroidery export' }).click();
+    await page.getByText('Ink/Stitch Handoff').click();
     await page.getByRole('button', { name: 'Download Ink/Stitch SVG' }).click();
 
     await expect(page.getByText(/Ink\/Stitch handoff SVG generated with \d+ paths/)).toBeVisible();
@@ -100,7 +104,39 @@ test.describe('Embroidery export', () => {
   test('shows Ink/Stitch handoff instructions', async ({ page }) => {
     await page.getByRole('button', { name: 'Open embroidery export' }).click();
 
-    await expect(page.getByText('Ink/Stitch handoff')).toBeVisible();
+    await page.getByText('Ink/Stitch Handoff').click();
     await expect(page.getByText(/Open it in Inkscape with Ink\/Stitch installed/)).toBeVisible();
+  });
+
+  test('shows stitch preview in direct mode', async ({ page }) => {
+    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+
+    // Direct export mode should be default
+    await expect(page.getByText('Direct Export')).toBeVisible();
+    // Stitch preview heading should appear
+    await expect(page.getByRole('heading', { name: 'Stitch Preview' })).toBeVisible({ timeout: 10000 });
+  });
+
+  test('downloads PES file in direct mode', async ({ page }) => {
+    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+
+    // Should be in direct mode by default
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download PES file' }).click();
+    const download = await downloadPromise;
+
+    expect(download.suggestedFilename()).toMatch(/\.pes$/);
+  });
+
+  test('downloads DST file when DST format selected', async ({ page }) => {
+    await page.getByRole('button', { name: 'Open embroidery export' }).click();
+
+    await page.getByLabel('Target embroidery format').selectOption('dst');
+
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download DST file' }).click();
+    const download = await downloadPromise;
+
+    expect(download.suggestedFilename()).toMatch(/\.dst$/);
   });
 });

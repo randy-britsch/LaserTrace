@@ -2,6 +2,11 @@
 
 import { useMemo, useState } from 'react';
 import { prepareEmbroiderySvg } from '@/lib/embroidery';
+import { digitize, type StitchPlan } from '@/lib/processing/stitch';
+import { encode } from '@/lib/processing/stitch-encoder';
+import { writePes } from '@/lib/processing/pes-writer';
+import { writeDst } from '@/lib/processing/dst-writer';
+import StitchPreview from './StitchPreview';
 import {
   DEFAULT_EMBROIDERY_SETTINGS,
   EMBROIDERY_FORMAT_OPTIONS,
@@ -36,6 +41,7 @@ export default function EmbroideryExport({ svgContent, fileName = 'design', defa
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
   const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpen);
+  const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
 
   if (defaultOpen && !prevDefaultOpen) {
     setIsOpen(true);
@@ -51,6 +57,11 @@ export default function EmbroideryExport({ svgContent, fileName = 'design', defa
     if (!svgContent) return null;
     return prepareEmbroiderySvg(svgContent, settings, fileName);
   }, [fileName, settings, svgContent]);
+
+  const stitchPlan: StitchPlan | null = useMemo(() => {
+    if (!svgContent) return null;
+    return digitize(svgContent, settings);
+  }, [svgContent, settings]);
 
   const update = <K extends keyof EmbroiderySettings>(
     key: K,
@@ -96,6 +107,34 @@ export default function EmbroideryExport({ svgContent, fileName = 'design', defa
     anchor.click();
     URL.revokeObjectURL(url);
     setLastResult(result);
+  };
+
+  const downloadMachineFile = () => {
+    if (!stitchPlan) return;
+
+    const encoded = encode(stitchPlan);
+    let data: Uint8Array;
+    let ext: string;
+    let mimeType: string;
+
+    if (settings.targetFormat === 'dst') {
+      data = writeDst(encoded);
+      ext = 'dst';
+      mimeType = 'application/octet-stream';
+    } else {
+      // Default to PES for all other formats (PES is the most universal home format)
+      data = writePes(encoded);
+      ext = 'pes';
+      mimeType = 'application/octet-stream';
+    }
+
+    const blob = new Blob([data.buffer as ArrayBuffer], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${safeFileName(fileName)}.${ext}`;
+    anchor.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -260,41 +299,81 @@ export default function EmbroideryExport({ svgContent, fileName = 'design', defa
           </div>
 
           <div className="rounded-lg border border-border-subtle bg-background p-3 text-xs text-text-secondary">
-            <p className="font-semibold text-foreground">Ink/Stitch handoff</p>
-            <ol className="mt-2 list-decimal list-inside space-y-1">
-              <li>Download the Ink/Stitch SVG from this panel.</li>
-              <li>Open it in Inkscape with Ink/Stitch installed.</li>
-              <li>Run Extensions &gt; Ink/Stitch &gt; Params, preview, then save a copy as .{settings.targetFormat}.</li>
-            </ol>
-            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-text-muted">
-              <a
-                href="https://github.com/inkstitch/inkstitch/releases/tag/v3.2.2"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:text-accent transition-colors"
+            <div className="flex items-center gap-3 mb-2">
+              <button
+                onClick={() => setExportMode('direct')}
+                className={`text-xs font-semibold px-2 py-1 rounded transition-colors ${exportMode === 'direct' ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300' : 'text-text-muted hover:text-foreground'}`}
               >
-                Ink/Stitch v3.2.2
-              </a>
-              <a
-                href="https://inkstitch.org/docs/file-formats/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:text-accent transition-colors"
+                Direct Export
+              </button>
+              <button
+                onClick={() => setExportMode('handoff')}
+                className={`text-xs font-semibold px-2 py-1 rounded transition-colors ${exportMode === 'handoff' ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300' : 'text-text-muted hover:text-foreground'}`}
               >
-                Supported formats
-              </a>
+                Ink/Stitch Handoff
+              </button>
             </div>
+            {exportMode === 'direct' ? (
+              <p className="text-text-muted">
+                Download a machine-ready .{settings.targetFormat === 'dst' ? 'dst' : 'pes'} file directly.
+                {settings.targetFormat !== 'pes' && settings.targetFormat !== 'dst' && (
+                  <span className="block mt-1 text-amber-600 dark:text-amber-400">
+                    Direct export currently supports PES and DST. For .{settings.targetFormat}, use Ink/Stitch Handoff mode or select PES/DST.
+                  </span>
+                )}
+              </p>
+            ) : (
+              <>
+                <p className="font-semibold text-foreground">Ink/Stitch handoff</p>
+                <ol className="mt-2 list-decimal list-inside space-y-1">
+                  <li>Download the Ink/Stitch SVG from this panel.</li>
+                  <li>Open it in Inkscape with Ink/Stitch installed.</li>
+                  <li>Run Extensions &gt; Ink/Stitch &gt; Params, preview, then save a copy as .{settings.targetFormat}.</li>
+                </ol>
+                <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-text-muted">
+                  <a
+                    href="https://github.com/inkstitch/inkstitch/releases/tag/v3.2.2"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-accent transition-colors"
+                  >
+                    Ink/Stitch v3.2.2
+                  </a>
+                  <a
+                    href="https://inkstitch.org/docs/file-formats/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-accent transition-colors"
+                  >
+                    Supported formats
+                  </a>
+                </div>
+              </>
+            )}
           </div>
 
+          {exportMode === 'direct' && <StitchPreview plan={stitchPlan} />}
+
           <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
-            <button
-              onClick={downloadInkstitchSvg}
-              disabled={!svgContent}
-              className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 rounded-lg"
-              aria-label="Download Ink/Stitch SVG"
-            >
-              Download Ink/Stitch SVG
-            </button>
+            {exportMode === 'direct' ? (
+              <button
+                onClick={downloadMachineFile}
+                disabled={!svgContent || !stitchPlan}
+                className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
+                aria-label={`Download ${settings.targetFormat === 'dst' ? 'DST' : 'PES'} file`}
+              >
+                Download .{settings.targetFormat === 'dst' ? 'dst' : 'pes'}
+              </button>
+            ) : (
+              <button
+                onClick={downloadInkstitchSvg}
+                disabled={!svgContent}
+                className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 rounded-lg"
+                aria-label="Download Ink/Stitch SVG"
+              >
+                Download Ink/Stitch SVG
+              </button>
+            )}
             {previewResult && (
               <span className="text-xs text-text-muted font-mono">
                 {previewResult.pathCount} embroidery paths &rarr; .{settings.targetFormat}

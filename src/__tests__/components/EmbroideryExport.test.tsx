@@ -44,13 +44,14 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Stitch Plan')).toBeInTheDocument();
     expect(screen.getByText('Hoop Width (mm)')).toBeInTheDocument();
     expect(screen.getByText('Thread Colors')).toBeInTheDocument();
-    expect(screen.getByText('Download Ink/Stitch SVG')).toBeInTheDocument();
+    expect(screen.getByText('Direct Export')).toBeInTheDocument();
   });
 
   it('disables download when no SVG exists', () => {
     render(<EmbroideryExport svgContent={null} />);
 
     fireEvent.click(screen.getByText('Embroidery Export (Ink/Stitch)'));
+    fireEvent.click(screen.getByText('Ink/Stitch Handoff'));
 
     expect(screen.getByText('Download Ink/Stitch SVG')).toBeDisabled();
   });
@@ -83,6 +84,7 @@ describe('EmbroideryExport', () => {
     render(<EmbroideryExport svgContent={SVG_CONTENT} fileName="sample-logo" />);
 
     fireEvent.click(screen.getByText('Embroidery Export (Ink/Stitch)'));
+    fireEvent.click(screen.getByText('Ink/Stitch Handoff'));
     fireEvent.click(screen.getByText('Download Ink/Stitch SVG'));
 
     expect(URL.createObjectURL).toHaveBeenCalled();

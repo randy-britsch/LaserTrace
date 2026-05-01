@@ -1,0 +1,370 @@
+/**
+ * Stitch Digitizer
+ *
+ * Converts SVG path data into stitch coordinates — the core engine
+ * that replaces the Ink/Stitch handoff approach with direct digitization.
+ *
+ * Supports:
+ * - Running stitch: walk along paths at configurable stitch length
+ * - Fill stitch: scanline fill of closed polygons with configurable row spacing & angle
+ *
+ * Output is a StitchPlan containing StitchBlocks, each with an array of
+ * [x, y] stitch coordinates in mm and a thread color.
+ */
+
+import type { EmbroiderySettings } from '../types';
+import { flattenPath, distance, pointsEqual, type Point } from './svg-path';
+
+// ─── Stitch Constants ───────────────────────────────────────────────────────
+
+export const STITCH = 0;
+export const JUMP = 1;
+export const TRIM = 2;
+export const COLOR_CHANGE = 3;
+export const STOP = 4;
+export const END = 5;
+
+export interface Stitch {
+  x: number;   // mm, absolute
+  y: number;   // mm, absolute
+  cmd: number; // STITCH, JUMP, TRIM, etc.
+}
+
+export interface StitchBlock {
+  stitches: Stitch[];
+  color: string; // hex color
+}
+
+export interface StitchPlan {
+  blocks: StitchBlock[];
+  width: number;   // mm
+  height: number;  // mm
+  stitchCount: number;
+  colorChanges: number;
+}
+
+// ─── SVG Geometry Parsing ───────────────────────────────────────────────────
+
+interface SvgGeometry {
+  viewBox: [number, number, number, number];
+  physWidth: number;  // mm
+  physHeight: number; // mm
+}
+
+function parseSvgGeometry(svg: string): SvgGeometry {
+  const rootMatch = svg.match(/<svg\b([^>]*)>/i);
+  const attrs = rootMatch?.[1] ?? '';
+
+  const vbMatch = attrs.match(/viewBox\s*=\s*"([^"]*)"/i);
+  const wMatch = attrs.match(/width\s*=\s*"([\d.]+)/i);
+  const hMatch = attrs.match(/height\s*=\s*"([\d.]+)/i);
+
+  let vbW = 100, vbH = 100, vbX = 0, vbY = 0;
+  if (vbMatch) {
+    const parts = vbMatch[1].trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
+      [vbX, vbY, vbW, vbH] = parts;
+    }
+  }
+
+  const physWidth = wMatch ? parseFloat(wMatch[1]) : vbW;
+  const physHeight = hMatch ? parseFloat(hMatch[1]) : vbH;
+
+  return {
+    viewBox: [vbX, vbY, vbW, vbH],
+    physWidth,
+    physHeight,
+  };
+}
+
+function extractPathsWithColors(svg: string): { d: string; color: string }[] {
+  const pathRegex = /<path\b([^>]*)>/gi;
+  const results: { d: string; color: string }[] = [];
+  let match;
+
+  while ((match = pathRegex.exec(svg)) !== null) {
+    const attrs = match[1];
+    const dMatch = attrs.match(/\bd\s*=\s*"([^"]*)"/i);
+    if (!dMatch || !dMatch[1].trim()) continue;
+
+    // Extract color from fill or stroke
+    const fillMatch = attrs.match(/fill\s*=\s*"([^"]*)"/i);
+    const strokeMatch = attrs.match(/stroke\s*=\s*"([^"]*)"/i);
+    const fill = fillMatch?.[1];
+    const stroke = strokeMatch?.[1];
+
+    let color = '#111827';
+    if (fill && fill !== 'none') color = fill;
+    else if (stroke && stroke !== 'none') color = stroke;
+
+    results.push({ d: dMatch[1], color });
+  }
+
+  return results;
+}
+
+// ─── Main Digitizer ─────────────────────────────────────────────────────────
+
+/**
+ * Digitize an SVG into a stitch plan.
+ * This is the core function that replaces the Ink/Stitch handoff —
+ * it converts SVG vector paths directly into embroidery stitch coordinates.
+ */
+export function digitize(svgContent: string, settings: EmbroiderySettings): StitchPlan {
+  const geometry = parseSvgGeometry(svgContent);
+  const paths = extractPathsWithColors(svgContent);
+  const palette = normalizePalette(settings.threadColors);
+
+  // Scale factor from viewBox units to mm
+  const scaleX = geometry.physWidth / geometry.viewBox[2];
+  const scaleY = geometry.physHeight / geometry.viewBox[3];
+  const offsetX = geometry.viewBox[0];
+  const offsetY = geometry.viewBox[1];
+
+  const blocks: StitchBlock[] = [];
+  let totalStitches = 0;
+
+  for (let i = 0; i < paths.length; i++) {
+    const { d, color: pathColor } = paths[i];
+    const color = palette[i % palette.length] || pathColor;
+
+    // Flatten SVG path to polylines
+    const polylines = flattenPath(d);
+    if (polylines.length === 0) continue;
+
+    // Transform to mm coordinates
+    const mmPolylines = polylines.map((pl) =>
+      pl.map((pt) => ({
+        x: (pt.x - offsetX) * scaleX,
+        y: (pt.y - offsetY) * scaleY,
+      })),
+    );
+
+    let stitches: Stitch[];
+
+    if (settings.stitchType === 'auto_fill') {
+      stitches = digitizeFill(mmPolylines, settings);
+    } else {
+      stitches = digitizeRunningStitch(mmPolylines, settings.runningStitchLength);
+    }
+
+    if (stitches.length > 0) {
+      blocks.push({ stitches, color });
+      totalStitches += stitches.length;
+    }
+  }
+
+  // Fit to hoop
+  const plan = fitToHoop(blocks, settings.hoopWidth, settings.hoopHeight);
+
+  return {
+    blocks: plan.blocks,
+    width: plan.width,
+    height: plan.height,
+    stitchCount: totalStitches,
+    colorChanges: Math.max(0, blocks.length - 1),
+  };
+}
+
+// ─── Running Stitch Digitizer ───────────────────────────────────────────────
+
+/**
+ * Walk along polylines at even intervals, producing stitch points.
+ * Inserts JUMP between disconnected subpaths.
+ */
+function digitizeRunningStitch(polylines: Point[][], stitchLength: number): Stitch[] {
+  const stitches: Stitch[] = [];
+  const len = Math.max(0.5, stitchLength);
+
+  for (let pi = 0; pi < polylines.length; pi++) {
+    const pl = polylines[pi];
+    if (pl.length < 2) continue;
+
+    // Jump to start of subpath (except first)
+    if (stitches.length > 0) {
+      stitches.push({ x: pl[0].x, y: pl[0].y, cmd: TRIM });
+      stitches.push({ x: pl[0].x, y: pl[0].y, cmd: JUMP });
+    }
+
+    // First stitch
+    stitches.push({ x: pl[0].x, y: pl[0].y, cmd: STITCH });
+
+    let remaining = 0;
+
+    for (let i = 1; i < pl.length; i++) {
+      const prev = pl[i - 1];
+      const curr = pl[i];
+      const segLen = distance(prev, curr);
+      if (segLen < 0.001) continue;
+
+      const dx = (curr.x - prev.x) / segLen;
+      const dy = (curr.y - prev.y) / segLen;
+
+      let walked = remaining > 0 ? len - remaining : 0;
+
+      // If remaining from last segment gets us past this segment, accumulate
+      if (remaining > 0 && remaining + segLen < len) {
+        remaining += segLen;
+        continue;
+      }
+
+      // Walk along segment at stitch intervals
+      while (walked <= segLen) {
+        if (walked > 0) {
+          const x = prev.x + dx * walked;
+          const y = prev.y + dy * walked;
+          stitches.push({ x, y, cmd: STITCH });
+        }
+        walked += len;
+      }
+
+      remaining = segLen - (walked - len);
+    }
+
+    // Always stitch the endpoint
+    const last = pl[pl.length - 1];
+    const prevStitch = stitches[stitches.length - 1];
+    if (!prevStitch || distance(prevStitch, last) > 0.1) {
+      stitches.push({ x: last.x, y: last.y, cmd: STITCH });
+    }
+  }
+
+  return stitches;
+}
+
+// ─── Fill Stitch Digitizer ──────────────────────────────────────────────────
+
+/**
+ * Scanline fill of closed polygons.
+ * Casts horizontal scan lines at row-spacing intervals, finds intersections
+ * with polygon edges, and generates stitch rows with alternating direction.
+ */
+function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitch[] {
+  const stitches: Stitch[] = [];
+  const rowSpacing = Math.max(0.1, settings.rowSpacing);
+  const stitchLen = Math.max(0.5, settings.fillStitchLength);
+  const pullComp = settings.pullCompensation;
+
+  for (const polygon of polylines) {
+    if (polygon.length < 3) continue;
+
+    // Ensure closed
+    const closed = [...polygon];
+    if (!pointsEqual(closed[0], closed[closed.length - 1])) {
+      closed.push(closed[0]);
+    }
+
+    // Bounding box
+    let minY = Infinity, maxY = -Infinity;
+    for (const pt of closed) {
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+
+    let rowDir = 1; // alternating left-to-right / right-to-left
+
+    for (let y = minY + rowSpacing / 2; y < maxY; y += rowSpacing) {
+      // Find intersections with polygon edges
+      const intersections: number[] = [];
+
+      for (let i = 0; i < closed.length - 1; i++) {
+        const a = closed[i];
+        const b = closed[i + 1];
+
+        // Edge crosses this scanline?
+        if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+          const t = (y - a.y) / (b.y - a.y);
+          intersections.push(a.x + t * (b.x - a.x));
+        }
+      }
+
+      intersections.sort((a, b) => a - b);
+
+      // Fill between pairs of intersections
+      for (let i = 0; i + 1 < intersections.length; i += 2) {
+        let xStart = intersections[i] - pullComp;
+        let xEnd = intersections[i + 1] + pullComp;
+
+        if (rowDir < 0) [xStart, xEnd] = [xEnd, xStart];
+
+        // Jump to row start
+        if (stitches.length > 0) {
+          stitches.push({ x: xStart, y, cmd: JUMP });
+        }
+
+        // Walk the row at stitch intervals
+        const rowLen = Math.abs(xEnd - xStart);
+        const dir = xEnd > xStart ? 1 : -1;
+        const steps = Math.max(1, Math.floor(rowLen / stitchLen));
+
+        for (let s = 0; s <= steps; s++) {
+          const x = s === steps ? xEnd : xStart + dir * s * stitchLen;
+          stitches.push({ x, y, cmd: STITCH });
+        }
+      }
+
+      rowDir *= -1; // alternate direction
+    }
+  }
+
+  return stitches;
+}
+
+// ─── Hoop Fitting ───────────────────────────────────────────────────────────
+
+function fitToHoop(
+  blocks: StitchBlock[],
+  hoopWidth: number,
+  hoopHeight: number,
+): { blocks: StitchBlock[]; width: number; height: number } {
+  if (blocks.length === 0) return { blocks, width: 0, height: 0 };
+
+  // Find bounding box of all stitches
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const block of blocks) {
+    for (const s of block.stitches) {
+      if (s.x < minX) minX = s.x;
+      if (s.y < minY) minY = s.y;
+      if (s.x > maxX) maxX = s.x;
+      if (s.y > maxY) maxY = s.y;
+    }
+  }
+
+  const designW = maxX - minX || 1;
+  const designH = maxY - minY || 1;
+  const safeHoopW = clamp(hoopWidth, 10, 400);
+  const safeHoopH = clamp(hoopHeight, 10, 400);
+
+  // Scale to fit hoop while preserving aspect ratio
+  const scale = Math.min(safeHoopW / designW, safeHoopH / designH, 1);
+  const finalW = designW * scale;
+  const finalH = designH * scale;
+
+  // Center in hoop
+  const offsetX = (safeHoopW - finalW) / 2 - minX * scale;
+  const offsetY = (safeHoopH - finalH) / 2 - minY * scale;
+
+  const fitted = blocks.map((block) => ({
+    ...block,
+    stitches: block.stitches.map((s) => ({
+      x: s.x * scale + offsetX,
+      y: s.y * scale + offsetY,
+      cmd: s.cmd,
+    })),
+  }));
+
+  return { blocks: fitted, width: finalW, height: finalH };
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+
+function normalizePalette(colors: string[]): string[] {
+  const valid = colors.filter((c) => HEX_RE.test(c.trim()));
+  return valid.length > 0 ? valid : ['#111827'];
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
