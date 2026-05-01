@@ -126,7 +126,9 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
   for (let i = 0; i < paths.length; i++) {
     const { d, color: pathColor } = paths[i];
-    const color = palette[i % palette.length] || pathColor;
+    // Use the path's own color if it's a valid hex color from the palette;
+    // otherwise fall back to cycling through the palette
+    const color = palette.includes(pathColor) ? pathColor : (palette[i % palette.length] || pathColor);
 
     // Flatten SVG path to polylines
     const polylines = flattenPath(d);

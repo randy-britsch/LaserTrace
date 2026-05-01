@@ -637,7 +637,7 @@ export default function Home() {
 
             {/* ── Embroidery Export (top-level section) ──────── */}
             <section id="embroidery-section">
-              <EmbroideryExport svgContent={svgContent} fileName={fileName} defaultOpen={showEmbroidery} />
+              <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={fileName} defaultOpen={showEmbroidery} />
             </section>
           </div>
         )}

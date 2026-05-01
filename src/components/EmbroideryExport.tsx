@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { prepareEmbroiderySvg } from '@/lib/embroidery';
 import { digitize, type StitchPlan } from '@/lib/processing/stitch';
 import { encode } from '@/lib/processing/stitch-encoder';
@@ -19,6 +19,7 @@ import type {
 
 interface EmbroideryExportProps {
   svgContent: string | null;
+  imageData?: string | null;
   fileName?: string;
   defaultOpen?: boolean;
 }
@@ -36,12 +37,46 @@ const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: s
   },
 ];
 
-export default function EmbroideryExport({ svgContent, fileName = 'design', defaultOpen = false }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
   const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpen);
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
+  const [colorSvg, setColorSvg] = useState<string | null>(null);
+  const [isColorTracing, setIsColorTracing] = useState(false);
+
+  // Fetch color-traced SVG when image data or thread colors change
+  useEffect(() => {
+    if (!imageData || !isOpen) {
+      setColorSvg(null);
+      return;
+    }
+
+    let cancelled = false;
+    setIsColorTracing(true);
+
+    fetch('/api/color-trace', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        imageData,
+        threadColors: settings.threadColors,
+        hoopWidth: settings.hoopWidth,
+        hoopHeight: settings.hoopHeight,
+      }),
+    })
+      .then(res => res.json())
+      .then(data => {
+        if (!cancelled && data.success) {
+          setColorSvg(data.svg);
+        }
+      })
+      .catch(() => { /* fall back to monochrome */ })
+      .finally(() => { if (!cancelled) setIsColorTracing(false); });
+
+    return () => { cancelled = true; };
+  }, [imageData, settings.threadColors, settings.hoopWidth, settings.hoopHeight, isOpen]);
 
   if (defaultOpen && !prevDefaultOpen) {
     setIsOpen(true);
@@ -59,9 +94,11 @@ export default function EmbroideryExport({ svgContent, fileName = 'design', defa
   }, [fileName, settings, svgContent]);
 
   const stitchPlan: StitchPlan | null = useMemo(() => {
-    if (!svgContent) return null;
-    return digitize(svgContent, settings);
-  }, [svgContent, settings]);
+    // Prefer color-traced SVG for multi-color stitch preview
+    const svgForDigitize = colorSvg ?? svgContent;
+    if (!svgForDigitize) return null;
+    return digitize(svgForDigitize, settings);
+  }, [colorSvg, svgContent, settings]);
 
   const update = <K extends keyof EmbroiderySettings>(
     key: K,
@@ -352,7 +389,15 @@ export default function EmbroideryExport({ svgContent, fileName = 'design', defa
             )}
           </div>
 
-          {exportMode === 'direct' && <StitchPreview plan={stitchPlan} />}
+          {exportMode === 'direct' && (
+            isColorTracing ? (
+              <div className="flex items-center justify-center h-[240px] rounded-lg border border-border-subtle bg-white">
+                <p className="text-sm text-text-muted animate-pulse">Tracing colors…</p>
+              </div>
+            ) : (
+              <StitchPreview plan={stitchPlan} />
+            )
+          )}
 
           <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
             {exportMode === 'direct' ? (
