@@ -22,7 +22,10 @@ export async function preprocessImage(
   settings: ConversionSettings,
 ): Promise<PreprocessResult> {
   // Step 1: Decode and convert to single-channel grayscale
+  // Flatten transparency onto white so transparent areas become white (background)
+  // instead of black (which would be traced as dark content)
   let pipeline = sharp(imageBuffer)
+    .flatten({ background: { r: 255, g: 255, b: 255 } })
     .grayscale()
     .removeAlpha();
 
