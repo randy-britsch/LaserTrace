@@ -412,6 +412,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [showPaletteSelector, setShowPaletteSelector] = useState(false);
   const [showAnimated, setShowAnimated] = useState(false);
   const [letteringBlocks, setLetteringBlocks] = useState<import('@/lib/processing/stitch').StitchBlock[]>([]);
+  const [letteringSvgPaths, setLetteringSvgPaths] = useState<{ path: string; color: string }[]>([]);
   const [importedPlan, setImportedPlan] = useState<StitchPlan | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
 
@@ -421,10 +422,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     onProcessingChange?.(v);
   };
 
-  // Wrap setColorSvg to notify parent
+  // Wrap setColorSvg to store raw value (preview injection happens in useEffect)
   const setColorSvg = (svg: string | null) => {
     _setColorSvg(svg);
-    onColorSvgChange?.(svg);
   };
   const userEditedColors = useRef(false);
   const traceCounter = useRef(0);
@@ -526,6 +526,27 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     onStitchPlanChange?.(stitchPlan);
   }, [stitchPlan, onStitchPlanChange]);
 
+  // Inject lettering SVG paths into the color SVG and send to parent preview
+  useEffect(() => {
+    const baseSvg = colorSvg;
+    if (!baseSvg) {
+      onColorSvgChange?.(null);
+      return;
+    }
+    if (letteringSvgPaths.length === 0) {
+      onColorSvgChange?.(baseSvg);
+      return;
+    }
+    // Build SVG path elements for each lettering entry
+    const pathEls = letteringSvgPaths.map((lp, i) =>
+      `<path d="${lp.path}" fill="none" stroke="${lp.color}" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round" data-lettering="${i}" />`
+    ).join('\n');
+    // Inject before </svg>
+    const combined = baseSvg.replace(/<\/svg>\s*$/i, `${pathEls}\n</svg>`);
+    onColorSvgChange?.(combined);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colorSvg, letteringSvgPaths]);
+
   const update = <K extends keyof EmbroiderySettings>(
     key: K,
     value: EmbroiderySettings[K],
@@ -597,11 +618,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     e.target.value = '';
   };
 
-  const handleLetteringStitches = (stitches: import('@/lib/processing/stitch').Stitch[], _svgPath: string) => {
+  const handleLetteringStitches = (stitches: import('@/lib/processing/stitch').Stitch[], svgPath: string) => {
     if (stitches.length === 0) return;
     // Add lettering as a new block with the first thread color
     const color = settings.threadColors[0] || '#000000';
     setLetteringBlocks(prev => [...prev, { stitches, color }]);
+    setLetteringSvgPaths(prev => [...prev, { path: svgPath, color }]);
   };
 
   const downloadInkstitchSvg = () => {
@@ -991,7 +1013,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 {letteringBlocks.length} lettering block(s) added ({letteringBlocks.reduce((s, b) => s + b.stitches.length, 0).toLocaleString()} stitches)
               </span>
               <button
-                onClick={() => setLetteringBlocks([])}
+                onClick={() => { setLetteringBlocks([]); setLetteringSvgPaths([]); }}
                 className="text-[10px] text-red-500 hover:text-red-700 transition-colors"
               >
                 Clear lettering
