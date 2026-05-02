@@ -417,6 +417,16 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [importedPlan, setImportedPlan] = useState<StitchPlan | null>(initialPlan ?? null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
 
+  // Sync thread colors from imported plan into settings
+  useEffect(() => {
+    if (importedPlan) {
+      const uniqueColors = [...new Set(importedPlan.blocks.map(b => b.color))];
+      if (uniqueColors.length > 0) {
+        setSettings(current => ({ ...current, threadColors: uniqueColors }));
+      }
+    }
+  }, [importedPlan]);
+
   // Wrap setIsColorTracing to notify parent
   const setIsColorTracing = (v: boolean) => {
     _setIsColorTracing(v);
