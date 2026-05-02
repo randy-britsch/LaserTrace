@@ -412,6 +412,19 @@ export function stitchPlanToSvg(plan: StitchPlan): string {
   const vw = (maxX - minX) + pad * 2;
   const vh = (maxY - minY) + pad * 2;
 
+  // Scale pixel dimensions up so the SVG rasterizes at good resolution
+  // (viewBox is in mm — without this, a 50mm design would rasterize at 50px)
+  const targetLong = 800;
+  const pixelScale = targetLong / Math.max(vw, vh);
+  const pxW = Math.round(vw * pixelScale);
+  const pxH = Math.round(vh * pixelScale);
+
+  // Adaptive stroke width based on stitch density
+  const area = vw * vh || 1;
+  const density = plan.stitchCount / area;
+  // Denser stitches → thicker strokes so fill areas look solid
+  const sw = density > 2 ? 0.4 : density > 0.5 ? 0.3 : 0.25;
+
   const paths = plan.blocks.map((block) => {
     const segments: string[] = [];
     let penDown = false;
@@ -424,8 +437,8 @@ export function stitchPlanToSvg(plan: StitchPlan): string {
       }
     }
     if (segments.length === 0) return '';
-    return `<path d="${segments.join(' ')}" fill="none" stroke="${block.color}" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+    return `<path d="${segments.join(' ')}" fill="none" stroke="${block.color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`;
   }).filter(Boolean);
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}">${paths.join('\n')}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${pxW}" height="${pxH}">${paths.join('\n')}</svg>`;
 }
