@@ -411,6 +411,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [isColorTracing, _setIsColorTracing] = useState(false);
   const [showPaletteSelector, setShowPaletteSelector] = useState(false);
   const [showAnimated, setShowAnimated] = useState(false);
+  const [letteringBlocks, setLetteringBlocks] = useState<import('@/lib/processing/stitch').StitchBlock[]>([]);
+  const [importedPlan, setImportedPlan] = useState<StitchPlan | null>(null);
+  const [importStatus, setImportStatus] = useState<string | null>(null);
 
   // Wrap setIsColorTracing to notify parent
   const setIsColorTracing = (v: boolean) => {
@@ -486,12 +489,37 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     return prepareEmbroiderySvg(svg, settings, fileName);
   }, [fileName, settings, colorSvg, svgContent]);
 
-  const stitchPlan: StitchPlan | null = useMemo(() => {
+  const basePlan: StitchPlan | null = useMemo(() => {
+    if (importedPlan) return importedPlan;
     // Prefer color-traced SVG for multi-color stitch preview
     const svgForDigitize = colorSvg ?? svgContent;
     if (!svgForDigitize) return null;
     return digitize(svgForDigitize, settings);
-  }, [colorSvg, svgContent, settings]);
+  }, [colorSvg, svgContent, settings, importedPlan]);
+
+  // Merge lettering blocks into the stitch plan
+  const stitchPlan: StitchPlan | null = useMemo(() => {
+    if (!basePlan && letteringBlocks.length === 0) return null;
+    if (letteringBlocks.length === 0) return basePlan;
+    const allBlocks = [...(basePlan?.blocks ?? []), ...letteringBlocks];
+    const totalStitches = allBlocks.reduce((sum, b) => sum + b.stitches.length, 0);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const block of allBlocks) {
+      for (const s of block.stitches) {
+        if (s.x < minX) minX = s.x;
+        if (s.y < minY) minY = s.y;
+        if (s.x > maxX) maxX = s.x;
+        if (s.y > maxY) maxY = s.y;
+      }
+    }
+    return {
+      blocks: allBlocks,
+      width: maxX > minX ? maxX - minX : basePlan?.width ?? 0,
+      height: maxY > minY ? maxY - minY : basePlan?.height ?? 0,
+      stitchCount: totalStitches,
+      colorChanges: Math.max(0, allBlocks.length - 1),
+    };
+  }, [basePlan, letteringBlocks]);
 
   // Notify parent when stitch plan changes
   useEffect(() => {
@@ -544,6 +572,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setImportStatus(null);
     const buffer = await file.arrayBuffer();
     const data = new Uint8Array(buffer);
     const ext = file.name.split('.').pop()?.toLowerCase();
@@ -556,19 +585,23 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         imported = readDst(data);
       }
       if (imported) {
-        onStitchPlanChange?.(imported);
+        setImportedPlan(imported);
+        setImportStatus(`Imported ${file.name}: ${imported.stitchCount.toLocaleString()} stitches, ${imported.blocks.length} color(s)`);
+      } else {
+        setImportStatus('Unsupported file format.');
       }
     } catch {
-      // Silently ignore malformed files
+      setImportStatus('Failed to read file — it may be corrupted or in an unsupported format.');
     }
     // Reset so re-uploading the same file works
     e.target.value = '';
   };
 
-  const handleLetteringStitches = (_stitches: import('@/lib/processing/stitch').Stitch[], _svgPath: string) => {
-    // For now the lettering stitches are generated — a full integration
-    // would merge these into the active stitch plan. The lettering panel
-    // already gives a preview; the user can see the stitch count.
+  const handleLetteringStitches = (stitches: import('@/lib/processing/stitch').Stitch[], _svgPath: string) => {
+    if (stitches.length === 0) return;
+    // Add lettering as a new block with the first thread color
+    const color = settings.threadColors[0] || '#000000';
+    setLetteringBlocks(prev => [...prev, { stitches, color }]);
   };
 
   const downloadInkstitchSvg = () => {
@@ -883,6 +916,17 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                     ))}
                   </div>
                 )}
+                {stitchPlan && (
+                  <div className="mt-2">
+                    <button
+                      onClick={() => setShowAnimated(!showAnimated)}
+                      className="text-xs text-accent hover:text-accent-hover transition-colors"
+                    >
+                      {showAnimated ? 'Hide' : 'Show'} Animated Preview
+                    </button>
+                    {showAnimated && <AnimatedStitchPreview plan={stitchPlan} />}
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -941,18 +985,46 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             hoopWidth={settings.hoopWidth}
             hoopHeight={settings.hoopHeight}
           />
+          {letteringBlocks.length > 0 && (
+            <div className="flex items-center justify-between mt-1 px-1">
+              <span className="text-[10px] text-emerald-600 font-mono">
+                {letteringBlocks.length} lettering block(s) added ({letteringBlocks.reduce((s, b) => s + b.stitches.length, 0).toLocaleString()} stitches)
+              </span>
+              <button
+                onClick={() => setLetteringBlocks([])}
+                className="text-[10px] text-red-500 hover:text-red-700 transition-colors"
+              >
+                Clear lettering
+              </button>
+            </div>
+          )}
 
           {/* Import PES/DST file */}
           <div className="mt-4 pt-4 border-t border-border-subtle">
             <label className="text-xs font-medium text-text-secondary block mb-2">Import Embroidery File</label>
-            <input
-              type="file"
-              accept=".pes,.dst"
-              onChange={handleImportFile}
-              className="text-xs text-text-muted file:mr-2 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-surface file:text-foreground hover:file:bg-surface-hover"
-              aria-label="Import PES or DST file"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                type="file"
+                accept=".pes,.dst"
+                onChange={handleImportFile}
+                className="text-xs text-text-muted file:mr-2 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-surface file:text-foreground hover:file:bg-surface-hover"
+                aria-label="Import PES or DST file"
+              />
+              {importedPlan && (
+                <button
+                  onClick={() => { setImportedPlan(null); setImportStatus(null); }}
+                  className="text-[10px] text-red-500 hover:text-red-700 transition-colors whitespace-nowrap"
+                >
+                  Clear import
+                </button>
+              )}
+            </div>
             <p className="text-[10px] text-text-muted mt-1">Supported: .pes, .dst</p>
+            {importStatus && (
+              <p className={`text-[10px] mt-1 ${importStatus.startsWith('Failed') || importStatus.startsWith('Unsupported') ? 'text-red-500' : 'text-emerald-600'}`}>
+                {importStatus}
+              </p>
+            )}
           </div>
         </div>
       )}
