@@ -24,6 +24,7 @@ interface EmbroideryExportProps {
   defaultOpen?: boolean;
   onColorSvgChange?: (svg: string | null) => void;
   onStitchPlanChange?: (plan: import('@/lib/processing/stitch').StitchPlan | null) => void;
+  onProcessingChange?: (processing: boolean) => void;
 }
 
 // Comprehensive thread color names sourced from Brother Embroidery and Madeira Rayon palettes
@@ -362,14 +363,20 @@ const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: s
   },
 ];
 
-export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, onColorSvgChange, onStitchPlanChange }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, onColorSvgChange, onStitchPlanChange, onProcessingChange }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
   const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpen);
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
   const [colorSvg, _setColorSvg] = useState<string | null>(null);
-  const [isColorTracing, setIsColorTracing] = useState(false);
+  const [isColorTracing, _setIsColorTracing] = useState(false);
+
+  // Wrap setIsColorTracing to notify parent
+  const setIsColorTracing = (v: boolean) => {
+    _setIsColorTracing(v);
+    onProcessingChange?.(v);
+  };
 
   // Wrap setColorSvg to notify parent
   const setColorSvg = (svg: string | null) => {

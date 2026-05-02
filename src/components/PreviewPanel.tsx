@@ -153,6 +153,8 @@ export default function PreviewPanel({
   embroideryPreview,
   embroideryStitchPlan,
 }: PreviewPanelProps) {
+  const isEmbroideryMode = embroideryPreview !== undefined;
+  
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* Original Image */}
@@ -196,17 +198,27 @@ export default function PreviewPanel({
             </span>
           )}
         </div>
-        <div className={`p-4 flex items-center justify-center min-h-[300px] ${embroideryPreview ? 'bg-[#ede8df]' : 'bg-white'}`}>
+        <div className={`p-4 flex items-center justify-center min-h-[300px] ${embroideryPreview || (isProcessing && isEmbroideryMode) ? 'bg-[#ede8df]' : 'bg-white'}`}>
           {isProcessing ? (
             <div className="flex flex-col items-center gap-4">
               <div className="relative h-12 w-12">
-                <div className="absolute inset-0 rounded-full border-2 border-accent/20" />
-                <div className="absolute inset-0 rounded-full border-2 border-accent border-t-transparent animate-spin" />
-                <div className="absolute inset-2 rounded-full border-2 border-rose-400 border-b-transparent animate-spin" style={{ animationDirection: 'reverse', animationDuration: '0.8s' }} />
+                {isEmbroideryMode ? (
+                  <>
+                    <div className="absolute inset-0 rounded-full border-2 border-indigo-400/20" />
+                    <div className="absolute inset-0 rounded-full border-2 border-indigo-500 border-t-transparent animate-spin" />
+                    <div className="absolute inset-2 rounded-full border-2 border-purple-400 border-b-transparent animate-spin" style={{ animationDirection: 'reverse', animationDuration: '0.8s' }} />
+                  </>
+                ) : (
+                  <>
+                    <div className="absolute inset-0 rounded-full border-2 border-accent/20" />
+                    <div className="absolute inset-0 rounded-full border-2 border-accent border-t-transparent animate-spin" />
+                    <div className="absolute inset-2 rounded-full border-2 border-rose-400 border-b-transparent animate-spin" style={{ animationDirection: 'reverse', animationDuration: '0.8s' }} />
+                  </>
+                )}
               </div>
               <div className="text-center">
-                <p className="text-sm font-semibold text-foreground">Converting...</p>
-                <p className="text-xs text-text-muted mt-0.5">Analyzing image quality and tracing vector paths</p>
+                <p className="text-sm font-semibold text-foreground">{isEmbroideryMode ? 'Processing...' : 'Converting...'}</p>
+                <p className="text-xs text-text-muted mt-0.5">{isEmbroideryMode ? 'Detecting colors and tracing embroidery regions' : 'Analyzing image quality and tracing vector paths'}</p>
               </div>
             </div>
           ) : svgContent ? (

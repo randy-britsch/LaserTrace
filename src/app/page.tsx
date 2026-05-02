@@ -27,6 +27,7 @@ export default function Home() {
   const [lastUsedLayerCount, setLastUsedLayerCount] = useState(4);
   const [embroideryPreview, setEmbroideryPreview] = useState<string | null>(null);
   const [embroideryStitchPlan, setEmbroideryStitchPlan] = useState<import('@/lib/processing/stitch').StitchPlan | null>(null);
+  const [embroideryProcessing, setEmbroideryProcessing] = useState(false);
 
   const handleImageSelected = useCallback((dataUrl: string, file: File) => {
     setOriginalImage(dataUrl);
@@ -534,7 +535,7 @@ export default function Home() {
                 <PreviewPanel
                   originalImage={originalImage}
                   svgContent={workflowMode === 'laser' ? svgContent : null}
-                  isProcessing={workflowMode === 'laser' && isProcessing}
+                  isProcessing={workflowMode === 'laser' ? isProcessing : embroideryProcessing}
                   stats={workflowMode === 'laser' ? stats : null}
                   embroideryPreview={workflowMode === 'embroidery' ? embroideryPreview : null}
                   embroideryStitchPlan={workflowMode === 'embroidery' ? embroideryStitchPlan : null}
@@ -544,7 +545,7 @@ export default function Home() {
               {/* ── Embroidery mode content ── */}
               {workflowMode === 'embroidery' && (
                 <div className="mt-4">
-                  <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={fileName} defaultOpen onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} />
+                  <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={fileName} defaultOpen onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} onProcessingChange={setEmbroideryProcessing} />
                 </div>
               )}
 
