@@ -104,8 +104,8 @@ function extractDominantColors(pixels: Uint8Array, totalPixels: number, alphaMas
   const rawPalette = [...achroPalette, ...chromaPalette];
 
   // Deduplicate: merge colors within perceptual distance
-  // Very aggressive threshold — embroidery thread colors should be clearly distinct
-  const MERGE_THRESHOLD = 8000;
+  // Very aggressive — anti-aliased edges create shade variants that should be one thread color
+  const MERGE_THRESHOLD = 15000;
   const merged: number[][] = [];
   for (const color of rawPalette) {
     let found = false;
