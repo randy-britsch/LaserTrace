@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { digitizeText, textToSvgPath, DEFAULT_LETTERING_SETTINGS, type LetteringSettings, type EmbroideryFont } from '@/lib/processing/lettering';
 import type { Stitch } from '@/lib/processing/stitch';
 
@@ -121,35 +121,19 @@ export default function LetteringPanel({ onStitchesGenerated, hoopWidth, hoopHei
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            {/* Position X */}
-            <div>
-              <label className="text-[10px] font-medium text-text-secondary block mb-1">Position X (mm)</label>
-              <input
-                type="number"
-                value={settings.x}
-                min={0}
-                max={hoopWidth}
-                step={1}
-                onChange={(e) => setSettings(s => ({ ...s, x: parseFloat(e.target.value) || 0 }))}
-                className="w-full text-xs border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground"
-                aria-label="Text X position"
-              />
-            </div>
-            {/* Position Y */}
-            <div>
-              <label className="text-[10px] font-medium text-text-secondary block mb-1">Position Y (mm)</label>
-              <input
-                type="number"
-                value={settings.y}
-                min={0}
-                max={hoopHeight}
-                step={1}
-                onChange={(e) => setSettings(s => ({ ...s, y: parseFloat(e.target.value) || 0 }))}
-                className="w-full text-xs border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground"
-                aria-label="Text Y position"
-              />
-            </div>
+          {/* Interactive position picker */}
+          <div>
+            <label className="text-[10px] font-medium text-text-secondary block mb-1">
+              Position — drag text or click to place ({Math.round(settings.x)}, {Math.round(settings.y)}) mm
+            </label>
+            <PositionPicker
+              svgPath={preview.svgPath}
+              hoopWidth={hoopWidth}
+              hoopHeight={hoopHeight}
+              x={settings.x}
+              y={settings.y}
+              onPositionChange={(x, y) => setSettings(s => ({ ...s, x, y }))}
+            />
           </div>
 
           {/* Bean stitch toggle */}
@@ -165,21 +149,8 @@ export default function LetteringPanel({ onStitchesGenerated, hoopWidth, hoopHei
 
           {/* Preview info */}
           {settings.text.trim() && (
-            <div className="flex items-center justify-between text-[10px] text-text-muted font-mono">
+            <div className="text-[10px] text-text-muted font-mono">
               <span>{preview.stitchCount.toLocaleString()} stitches</span>
-              {preview.svgPath && (
-                <svg
-                  viewBox={`0 0 ${hoopWidth} ${hoopHeight}`}
-                  className="w-20 h-12 border border-border-subtle rounded bg-white"
-                >
-                  <path
-                    d={preview.svgPath}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="0.5"
-                  />
-                </svg>
-              )}
             </div>
           )}
 
@@ -192,6 +163,102 @@ export default function LetteringPanel({ onStitchesGenerated, hoopWidth, hoopHei
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Interactive drag-to-position mini preview showing the hoop and text. */
+function PositionPicker({
+  svgPath,
+  hoopWidth,
+  hoopHeight,
+  x,
+  y,
+  onPositionChange,
+}: {
+  svgPath: string;
+  hoopWidth: number;
+  hoopHeight: number;
+  x: number;
+  y: number;
+  onPositionChange: (x: number, y: number) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
+
+  const toMm = useCallback(
+    (clientX: number, clientY: number) => {
+      const el = containerRef.current;
+      if (!el) return { mx: x, my: y };
+      const rect = el.getBoundingClientRect();
+      const px = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const py = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+      return { mx: Math.round(px * hoopWidth), my: Math.round(py * hoopHeight) };
+    },
+    [hoopWidth, hoopHeight, x, y],
+  );
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      dragging.current = true;
+      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+      const { mx, my } = toMm(e.clientX, e.clientY);
+      onPositionChange(mx, my);
+    },
+    [toMm, onPositionChange],
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent) => {
+      if (!dragging.current) return;
+      const { mx, my } = toMm(e.clientX, e.clientY);
+      onPositionChange(mx, my);
+    },
+    [toMm, onPositionChange],
+  );
+
+  const handlePointerUp = useCallback(() => {
+    dragging.current = false;
+  }, []);
+
+  // Crosshair position as percentage
+  const pctX = hoopWidth > 0 ? (x / hoopWidth) * 100 : 0;
+  const pctY = hoopHeight > 0 ? (y / hoopHeight) * 100 : 0;
+
+  return (
+    <div
+      ref={containerRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      className="relative w-full border border-border-subtle rounded-lg overflow-hidden bg-white select-none touch-none"
+      style={{ aspectRatio: `${hoopWidth} / ${hoopHeight}`, cursor: 'crosshair' }}
+      role="application"
+      aria-label="Drag to position lettering on the hoop"
+    >
+      {/* Hoop outline */}
+      <svg
+        viewBox={`0 0 ${hoopWidth} ${hoopHeight}`}
+        className="absolute inset-0 w-full h-full"
+        preserveAspectRatio="none"
+      >
+        {/* Grid lines */}
+        <line x1={hoopWidth / 2} y1="0" x2={hoopWidth / 2} y2={hoopHeight} stroke="#e5e7eb" strokeWidth="0.3" strokeDasharray="2,2" />
+        <line x1="0" y1={hoopHeight / 2} x2={hoopWidth} y2={hoopHeight / 2} stroke="#e5e7eb" strokeWidth="0.3" strokeDasharray="2,2" />
+        {/* Text path preview */}
+        {svgPath && (
+          <path d={svgPath} fill="none" stroke="#4f46e5" strokeWidth="0.8" strokeLinecap="round" strokeLinejoin="round" />
+        )}
+      </svg>
+      {/* Crosshair indicator */}
+      <div
+        className="absolute w-4 h-4 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+        style={{ left: `${pctX}%`, top: `${pctY}%` }}
+      >
+        <div className="absolute inset-0 rounded-full border-2 border-indigo-500 opacity-60" />
+        <div className="absolute left-1/2 top-0 bottom-0 w-px bg-indigo-500 -translate-x-1/2 opacity-40" />
+        <div className="absolute top-1/2 left-0 right-0 h-px bg-indigo-500 -translate-y-1/2 opacity-40" />
+      </div>
     </div>
   );
 }
