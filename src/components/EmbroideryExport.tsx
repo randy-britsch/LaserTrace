@@ -508,9 +508,13 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   // Send color SVG to parent preview
   useEffect(() => {
-    onColorSvgChange?.(colorSvg ?? null);
+    if (importedPlan) {
+      onColorSvgChange?.(stitchPlanToSvg(importedPlan));
+    } else {
+      onColorSvgChange?.(colorSvg ?? null);
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colorSvg]);
+  }, [colorSvg, importedPlan]);
 
   // Notify parent when fabric color changes
   useEffect(() => {

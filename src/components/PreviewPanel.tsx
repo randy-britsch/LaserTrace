@@ -180,6 +180,11 @@ export default function PreviewPanel({
               alt="Original"
               className="max-w-full max-h-[400px] object-contain animate-scale-in"
             />
+          ) : embroideryPreview ? (
+            <div className="text-center">
+              <p className="text-sm text-text-muted">Imported embroidery file</p>
+              <p className="text-xs text-text-muted mt-1">No source image — previewing stitch data directly</p>
+            </div>
           ) : (
             <p className="text-sm text-text-muted">No image loaded</p>
           )}
