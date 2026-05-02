@@ -24,5 +24,3 @@ export { contourFill, circularFill, meanderFill } from './advanced-fills';
 export { ALL_PALETTES, findNearestThread, findNearestThreadGlobal, getPaletteOptions } from './thread-palettes';
 export type { ThreadColor, ThreadPalette } from './thread-palettes';
 export { readPes, readDst } from './embroidery-reader';
-export { digitizeText, textToSvgPath, DEFAULT_LETTERING_SETTINGS, FONTS } from './lettering';
-export type { EmbroideryFont, LetteringSettings } from './lettering';
