@@ -7,6 +7,9 @@ import SettingsPanel from '@/components/SettingsPanel';
 import PreviewPanel from '@/components/PreviewPanel';
 import GcodeExport from '@/components/GcodeExport';
 import EmbroideryExport from '@/components/EmbroideryExport';
+import { readPes, readDst } from '@/lib/processing/embroidery-reader';
+import { stitchPlanToSvg } from '@/lib/processing/stitch';
+import type { StitchPlan } from '@/lib/processing/stitch';
 import type { ConversionResult } from '@/lib/types';
 import { DEFAULT_SETTINGS, generateDeepReliefLayers } from '@/lib/types';
 import type { ConversionSettings } from '@/lib/types';
@@ -26,9 +29,36 @@ export default function Home() {
   const [lastUsedTraceType, setLastUsedTraceType] = useState<ConversionSettings['traceType']>(DEFAULT_SETTINGS.traceType);
   const [lastUsedLayerCount, setLastUsedLayerCount] = useState(4);
   const [embroideryPreview, setEmbroideryPreview] = useState<string | null>(null);
-  const [embroideryStitchPlan, setEmbroideryStitchPlan] = useState<import('@/lib/processing/stitch').StitchPlan | null>(null);
+  const [embroideryStitchPlan, setEmbroideryStitchPlan] = useState<StitchPlan | null>(null);
   const [embroideryProcessing, setEmbroideryProcessing] = useState(false);
   const [embroideryFabricColor, setEmbroideryFabricColor] = useState('#ede8df');
+  const [directImportPlan, setDirectImportPlan] = useState<StitchPlan | null>(null);
+  const [directImportName, setDirectImportName] = useState<string>('');
+
+  /** Handle embroidery file import from the upload page (no image required). */
+  const handleEmbroideryImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    const reader = new FileReader();
+    reader.onload = () => {
+      const data = new Uint8Array(reader.result as ArrayBuffer);
+      try {
+        let plan: StitchPlan | null = null;
+        if (ext === 'pes') plan = readPes(data);
+        else if (ext === 'dst') plan = readDst(data);
+        if (plan) {
+          setDirectImportPlan(plan);
+          setDirectImportName(file.name.replace(/\.[^.]+$/, ''));
+          setEmbroideryPreview(stitchPlanToSvg(plan));
+          setEmbroideryStitchPlan(plan);
+          setWorkflowMode('embroidery');
+        }
+      } catch { /* ignore */ }
+    };
+    reader.readAsArrayBuffer(file);
+    e.target.value = '';
+  }, []);
 
   const handleImageSelected = useCallback((dataUrl: string, file: File) => {
     setOriginalImage(dataUrl);
@@ -99,6 +129,10 @@ export default function Home() {
     setStats(null);
     setError(null);
     setSettings(DEFAULT_SETTINGS);
+    setDirectImportPlan(null);
+    setDirectImportName('');
+    setEmbroideryPreview(null);
+    setEmbroideryStitchPlan(null);
   };
 
   const handleOptimizeForLaser = async () => {
@@ -249,7 +283,7 @@ export default function Home() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 py-6">
-        {!originalImage ? (
+        {!originalImage && !directImportPlan ? (
           /* ── Upload State ──────────────────────────────────── */
           <div className="max-w-xl mx-auto mt-8 sm:mt-16 px-2 sm:px-0">
             <div className="animate-fade-up">
@@ -286,6 +320,17 @@ export default function Home() {
                 ))}
               </div>
             </div>
+
+            {/* Direct embroidery file import */}
+            <div className="mt-4 text-center animate-fade-up delay-1">
+              <p className="text-xs text-text-muted mb-2">Have an embroidery file? Import it directly:</p>
+              <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-border-subtle bg-surface hover:border-accent/50 cursor-pointer transition-colors card-hover">
+                <svg className="w-4 h-4 text-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                <span className="text-xs text-text-muted">Import .pes or .dst</span>
+                <input type="file" accept=".pes,.dst" onChange={handleEmbroideryImport} className="hidden" />
+              </label>
+            </div>
+
             <div className="mt-8 p-4 bg-accent-soft rounded-xl border border-accent/10 animate-fade-up delay-2">
               <h3 className="text-sm font-semibold text-accent mb-2" style={{ fontFamily: 'var(--font-display)' }}>
                 How it works
@@ -547,7 +592,7 @@ export default function Home() {
               {/* ── Embroidery mode content ── */}
               {workflowMode === 'embroidery' && (
                 <div className="mt-4">
-                  <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={fileName} defaultOpen onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} />
+                  <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={directImportName || fileName} defaultOpen initialPlan={directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} />
                 </div>
               )}
 

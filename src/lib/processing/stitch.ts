@@ -395,3 +395,37 @@ function normalizePalette(colors: string[]): string[] {
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
+
+/** Convert a StitchPlan into a simple SVG for preview rendering. */
+export function stitchPlanToSvg(plan: StitchPlan): string {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const block of plan.blocks) {
+    for (const s of block.stitches) {
+      if (s.x < minX) minX = s.x;
+      if (s.y < minY) minY = s.y;
+      if (s.x > maxX) maxX = s.x;
+      if (s.y > maxY) maxY = s.y;
+    }
+  }
+  const pad = 2;
+  const vx = minX - pad, vy = minY - pad;
+  const vw = (maxX - minX) + pad * 2;
+  const vh = (maxY - minY) + pad * 2;
+
+  const paths = plan.blocks.map((block) => {
+    const segments: string[] = [];
+    let penDown = false;
+    for (const s of block.stitches) {
+      if (s.cmd === STITCH) {
+        segments.push(penDown ? `L${s.x.toFixed(2)},${s.y.toFixed(2)}` : `M${s.x.toFixed(2)},${s.y.toFixed(2)}`);
+        penDown = true;
+      } else {
+        penDown = false;
+      }
+    }
+    if (segments.length === 0) return '';
+    return `<path d="${segments.join(' ')}" fill="none" stroke="${block.color}" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }).filter(Boolean);
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}">${paths.join('\n')}</svg>`;
+}
