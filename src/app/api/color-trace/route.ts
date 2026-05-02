@@ -92,7 +92,7 @@ function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[
 
   // Quantize each group separately so minority colors survive
   const achroPalette = achromaticPixels.length >= 2
-    ? medianCut(achromaticPixels, 3) // up to 8 gray buckets
+    ? medianCut(achromaticPixels, 2) // up to 4 gray buckets (black, dark gray, light gray, near-white)
     : achromaticPixels.length === 1 ? [achromaticPixels[0]] : [];
   const chromaPalette = chromaticPixels.length >= 2
     ? medianCut(chromaticPixels, 3)   // up to 8 color buckets
@@ -101,8 +101,8 @@ function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[
   const rawPalette = [...achroPalette, ...chromaPalette];
 
   // Deduplicate: merge colors within perceptual distance
-  // Aggressive threshold to collapse subtle shade variations into single thread colors
-  const MERGE_THRESHOLD = 4000;
+  // Very aggressive threshold — embroidery thread colors should be clearly distinct
+  const MERGE_THRESHOLD = 8000;
   const merged: number[][] = [];
   for (const color of rawPalette) {
     let found = false;
