@@ -42,7 +42,7 @@ describe('EmbroideryExport', () => {
 
     expect(screen.getByText('Target Format')).toBeInTheDocument();
     expect(screen.getByText('Stitch Plan')).toBeInTheDocument();
-    expect(screen.getByText('Hoop Width (mm)')).toBeInTheDocument();
+    expect(screen.getByText('Hoop Size')).toBeInTheDocument();
     expect(screen.getByText('Thread Colors')).toBeInTheDocument();
     expect(screen.getByText('Direct Export')).toBeInTheDocument();
   });

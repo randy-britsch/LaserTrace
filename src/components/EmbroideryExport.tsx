@@ -599,21 +599,21 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 <p className="text-[10px] text-text-muted mt-0.5">{selectedStitchType.hint}</p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <NumberField
-                  label="Hoop Width (mm)"
-                  value={settings.hoopWidth}
-                  min={10}
-                  max={400}
-                  onChange={(value) => update('hoopWidth', value)}
-                />
-                <NumberField
-                  label="Hoop Height (mm)"
-                  value={settings.hoopHeight}
-                  min={10}
-                  max={400}
-                  onChange={(value) => update('hoopHeight', value)}
-                />
+              <div>
+                <label className="text-xs font-medium text-text-secondary block mb-1">Hoop Size</label>
+                <select
+                  value={`${settings.hoopWidth}x${settings.hoopHeight}`}
+                  onChange={(e) => {
+                    const [w, h] = e.target.value.split('x').map(Number);
+                    setSettings(current => ({ ...current, hoopWidth: w, hoopHeight: h }));
+                    setLastResult(null);
+                  }}
+                  className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
+                >
+                  <option value="100x100">100 × 100 mm — Small (bernette b70 default)</option>
+                  <option value="130x180">130 × 180 mm — Medium</option>
+                  <option value="200x200">200 × 200 mm — Large</option>
+                </select>
               </div>
             </div>
 
