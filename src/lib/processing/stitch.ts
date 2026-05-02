@@ -14,6 +14,8 @@
 
 import type { EmbroiderySettings } from '../types';
 import { flattenPath, distance, pointsEqual, type Point } from './svg-path';
+import { digitizeSatinColumn, digitizeBeanStitch, digitizeZigzag } from './stitch-types';
+import { contourFill, circularFill, meanderFill } from './advanced-fills';
 
 // ─── Stitch Constants ───────────────────────────────────────────────────────
 
@@ -144,10 +146,33 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
     let stitches: Stitch[];
 
-    if (settings.stitchType === 'auto_fill') {
-      stitches = digitizeFill(mmPolylines, settings);
-    } else {
-      stitches = digitizeRunningStitch(mmPolylines, settings.runningStitchLength);
+    switch (settings.stitchType) {
+      case 'auto_fill':
+        stitches = digitizeFill(mmPolylines, settings);
+        break;
+      case 'satin_column':
+        stitches = digitizeSatinColumn(mmPolylines, 3.0, settings.rowSpacing);
+        break;
+      case 'bean_stitch':
+        stitches = digitizeBeanStitch(mmPolylines, settings.runningStitchLength, 1);
+        break;
+      case 'zigzag':
+        stitches = digitizeZigzag(mmPolylines, 2.0, settings.runningStitchLength);
+        break;
+      case 'contour_fill':
+        // contourFill takes a single polygon; use first polyline of each path
+        stitches = mmPolylines.length > 0 ? contourFill(mmPolylines[0], settings.rowSpacing, settings.fillStitchLength) : [];
+        break;
+      case 'circular_fill':
+        stitches = mmPolylines.length > 0 ? circularFill(mmPolylines[0], settings.rowSpacing, settings.fillStitchLength) : [];
+        break;
+      case 'meander_fill':
+        stitches = mmPolylines.length > 0 ? meanderFill(mmPolylines[0], settings.rowSpacing, settings.fillStitchLength) : [];
+        break;
+      case 'running_stitch':
+      default:
+        stitches = digitizeRunningStitch(mmPolylines, settings.runningStitchLength);
+        break;
     }
 
     if (stitches.length > 0) {

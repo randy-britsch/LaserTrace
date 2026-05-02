@@ -9,7 +9,12 @@ import { writeDst } from '@/lib/processing/dst-writer';
 import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
 import { writeExp } from '@/lib/processing/exp-writer';
+import { readPes, readDst } from '@/lib/processing/embroidery-reader';
 import StitchPreview from './StitchPreview';
+import AnimatedStitchPreview from './AnimatedStitchPreview';
+import ThreadPaletteSelector from './ThreadPaletteSelector';
+import LetteringPanel from './LetteringPanel';
+import type { ThreadColor } from '@/lib/processing/thread-palettes';
 import {
   DEFAULT_EMBROIDERY_SETTINGS,
   EMBROIDERY_FORMAT_OPTIONS,
@@ -404,6 +409,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
   const [colorSvg, _setColorSvg] = useState<string | null>(null);
   const [isColorTracing, _setIsColorTracing] = useState(false);
+  const [showPaletteSelector, setShowPaletteSelector] = useState(false);
+  const [showAnimated, setShowAnimated] = useState(false);
 
   // Wrap setIsColorTracing to notify parent
   const setIsColorTracing = (v: boolean) => {
@@ -523,6 +530,45 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       threadColors: current.threadColors.filter((_, i) => i !== index),
     }));
     setLastResult(null);
+  };
+
+  const handlePaletteColorSelect = (index: number, hex: string, _thread: ThreadColor) => {
+    userEditedColors.current = true;
+    setSettings((current) => ({
+      ...current,
+      threadColors: current.threadColors.map((c, i) => (i === index ? hex : c)),
+    }));
+    setLastResult(null);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const buffer = await file.arrayBuffer();
+    const data = new Uint8Array(buffer);
+    const ext = file.name.split('.').pop()?.toLowerCase();
+
+    try {
+      let imported: StitchPlan | null = null;
+      if (ext === 'pes') {
+        imported = readPes(data);
+      } else if (ext === 'dst') {
+        imported = readDst(data);
+      }
+      if (imported) {
+        onStitchPlanChange?.(imported);
+      }
+    } catch {
+      // Silently ignore malformed files
+    }
+    // Reset so re-uploading the same file works
+    e.target.value = '';
+  };
+
+  const handleLetteringStitches = (_stitches: import('@/lib/processing/stitch').Stitch[], _svgPath: string) => {
+    // For now the lettering stitches are generated — a full integration
+    // would merge these into the active stitch plan. The lettering panel
+    // already gives a preview; the user can see the stitch count.
   };
 
   const downloadInkstitchSvg = () => {
@@ -710,6 +756,13 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                     + Add color
                   </button>
                 )}
+                <button
+                  onClick={() => setShowPaletteSelector(true)}
+                  className="mt-2 ml-3 text-xs text-accent hover:text-accent-hover transition-colors"
+                  aria-label="Open thread palette"
+                >
+                  🎨 Thread Palette
+                </button>
               </div>
 
               {settings.stitchType === 'running_stitch' ? (
@@ -832,7 +885,20 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 )}
               </div>
             ) : (
-              <StitchPreview plan={stitchPlan} />
+              <>
+                <StitchPreview plan={stitchPlan} />
+                {stitchPlan && (
+                  <div className="mt-2">
+                    <button
+                      onClick={() => setShowAnimated(!showAnimated)}
+                      className="text-xs text-accent hover:text-accent-hover transition-colors"
+                    >
+                      {showAnimated ? 'Hide' : 'Show'} Animated Preview
+                    </button>
+                    {showAnimated && <AnimatedStitchPreview plan={stitchPlan} />}
+                  </div>
+                )}
+              </>
             )
           )}
 
@@ -868,7 +934,36 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               Ink/Stitch handoff SVG generated with {lastResult.pathCount} paths.
             </p>
           )}
+
+          {/* Lettering Panel */}
+          <LetteringPanel
+            onStitchesGenerated={handleLetteringStitches}
+            hoopWidth={settings.hoopWidth}
+            hoopHeight={settings.hoopHeight}
+          />
+
+          {/* Import PES/DST file */}
+          <div className="mt-4 pt-4 border-t border-border-subtle">
+            <label className="text-xs font-medium text-text-secondary block mb-2">Import Embroidery File</label>
+            <input
+              type="file"
+              accept=".pes,.dst"
+              onChange={handleImportFile}
+              className="text-xs text-text-muted file:mr-2 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-surface file:text-foreground hover:file:bg-surface-hover"
+              aria-label="Import PES or DST file"
+            />
+            <p className="text-[10px] text-text-muted mt-1">Supported: .pes, .dst</p>
+          </div>
         </div>
+      )}
+
+      {/* Thread Palette Selector Modal */}
+      {showPaletteSelector && (
+        <ThreadPaletteSelector
+          currentColors={settings.threadColors}
+          onColorSelect={handlePaletteColorSelect}
+          onClose={() => setShowPaletteSelector(false)}
+        />
       )}
     </div>
   );
