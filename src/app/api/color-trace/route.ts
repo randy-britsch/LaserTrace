@@ -64,7 +64,7 @@ function medianCut(pixels: number[][], depth: number): number[][] {
   return [...medianCut(pixels.slice(0, mid), depth - 1), ...medianCut(pixels.slice(mid), depth - 1)];
 }
 
-function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[] {
+function extractDominantColors(pixels: Uint8Array, totalPixels: number, alphaMask?: Uint8Array): string[] {
   // Separate pixels into chromatic (colored) and achromatic (gray) groups
   // so small colored accents don't get overwhelmed by dominant grays
   const chromaticPixels: number[][] = [];
@@ -72,6 +72,9 @@ function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[
   let whiteCount = 0;
 
   for (let i = 0; i < totalPixels; i++) {
+    // Skip transparent pixels entirely
+    if (alphaMask && alphaMask[i] < 128) continue;
+
     const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
     if (r > 230 && g > 230 && b > 230) {
       whiteCount++;
@@ -118,8 +121,9 @@ function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[
   // Sort by luminance (dark to light)
   merged.sort((a, b) => (0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2]) - (0.299 * b[0] + 0.587 * b[1] + 0.114 * b[2]));
 
-  // If white/near-white pixels are a significant portion (>5%), add white as a thread color
-  if (whiteCount / totalPixels > 0.05) {
+  // If white/near-white pixels are a significant portion (>5%) of opaque pixels, add white as a thread color
+  const opaquePixels = chromaticPixels.length + achromaticPixels.length + whiteCount;
+  if (opaquePixels > 0 && whiteCount / opaquePixels > 0.05) {
     merged.push([255, 255, 255]);
   }
 
@@ -170,23 +174,54 @@ export async function POST(request: NextRequest) {
     const meta = await sharp(imageBuffer).metadata();
     const origW = meta.width ?? 400;
     const origH = meta.height ?? 400;
+    const hasAlpha = meta.channels === 4 || meta.hasAlpha;
     const maxDim = 1400;
     const scaleFactor = Math.min(1, maxDim / Math.max(origW, origH));
     const w = Math.round(origW * scaleFactor);
     const h = Math.round(origH * scaleFactor);
 
-    const { data: rawData } = await sharp(imageBuffer)
+    // Get RGBA data to preserve transparency info
+    const { data: rgbaData } = await sharp(imageBuffer)
       .resize(w, h, { fit: 'fill' })
-      .flatten({ background: { r: 255, g: 255, b: 255 } })
-      .removeAlpha()
+      .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
 
-    const pixels = new Uint8Array(rawData);
+    const rgbaPixels = new Uint8Array(rgbaData);
+
+    // Build an alpha mask and an RGB-only buffer (flattened onto white for opaque pixels)
+    const alphaMask = new Uint8Array(w * h);
+    const pixels = new Uint8Array(w * h * 3);
+    const ALPHA_THRESHOLD = 128; // pixels below this are considered transparent
+
+    for (let i = 0; i < w * h; i++) {
+      const a = rgbaPixels[i * 4 + 3];
+      alphaMask[i] = a;
+      if (a < ALPHA_THRESHOLD) {
+        // Transparent — set to white (will be skipped as background)
+        pixels[i * 3] = 255;
+        pixels[i * 3 + 1] = 255;
+        pixels[i * 3 + 2] = 255;
+      } else {
+        // Alpha-blend onto white background for color detection
+        const af = a / 255;
+        pixels[i * 3]     = Math.round(rgbaPixels[i * 4]     * af + 255 * (1 - af));
+        pixels[i * 3 + 1] = Math.round(rgbaPixels[i * 4 + 1] * af + 255 * (1 - af));
+        pixels[i * 3 + 2] = Math.round(rgbaPixels[i * 4 + 2] * af + 255 * (1 - af));
+      }
+    }
+
+    // Count transparent pixels
+    let transparentCount = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (alphaMask[i] < ALPHA_THRESHOLD) transparentCount++;
+    }
+    const hasSignificantTransparency = hasAlpha && transparentCount / (w * h) > 0.01;
 
     // Auto-detect colors from the image, or use provided override
+    // Pass alpha mask so transparent pixels are excluded from color detection
     const providedColors = body.threadColors?.filter(c => /^#[0-9a-f]{6}$/i.test(c));
-    const detectedColors = extractDominantColors(pixels, w * h);
+    const detectedColors = extractDominantColors(pixels, w * h, hasSignificantTransparency ? alphaMask : undefined);
     const threadColors = (providedColors && providedColors.length >= 2) ? providedColors : detectedColors;
     const palette = threadColors.map(hexToRgb);
 
@@ -197,6 +232,12 @@ export async function POST(request: NextRequest) {
     const pathGroups: string[] = [];
     const assignment = new Uint8Array(w * h);
     for (let i = 0; i < w * h; i++) {
+      // Transparent pixels are always background (unstitched)
+      if (hasSignificantTransparency && alphaMask[i] < ALPHA_THRESHOLD) {
+        assignment[i] = 255;
+        continue;
+      }
+
       const r = pixels[i * 3];
       const g = pixels[i * 3 + 1];
       const b = pixels[i * 3 + 2];
