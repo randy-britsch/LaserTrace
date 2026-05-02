@@ -16,39 +16,73 @@ import type { EncodedPattern } from './stitch-encoder';
 // ─── PEC Thread Color Palette (Brother) ─────────────────────────────────────
 // Subset of the standard PEC palette (64 colors). Index used in PEC color table.
 
+// Standard Brother PEC thread palette (64 colors)
+// Index 1-64 as defined in the PEC specification
 const PEC_COLORS: [number, number, number][] = [
-  [0, 0, 0],       // 1 - Black
-  [0, 0, 255],     // 2 - Blue
-  [0, 127, 0],     // 3 - Green
-  [255, 0, 0],     // 4 - Red
-  [128, 0, 128],   // 5 - Purple
-  [255, 165, 0],   // 6 - Orange
-  [255, 255, 0],   // 7 - Yellow
-  [0, 128, 0],     // 8 - Lime Green
-  [0, 255, 255],   // 9 - Teal
-  [0, 191, 255],   // 10 - Aqua
-  [255, 127, 80],  // 11 - Salmon
-  [255, 20, 147],  // 12 - Pink
-  [139, 69, 19],   // 13 - Brown
-  [255, 255, 255], // 14 - White
-  [128, 128, 128], // 15 - Grey
-  [192, 192, 192], // 16 - Silver
-  [255, 215, 0],   // 17 - Gold
-  [70, 130, 180],  // 18 - Steel Blue
-  [127, 255, 0],   // 19 - Chartreuse
-  [220, 20, 60],   // 20 - Crimson
-  [75, 0, 130],    // 21 - Indigo
-  [0, 100, 0],     // 22 - Dark Green
-  [139, 0, 0],     // 23 - Dark Red
-  [0, 0, 139],     // 24 - Dark Blue
-  [85, 107, 47],   // 25 - Dark Olive
-  [148, 103, 189], // 26 - Medium Purple
-  [255, 99, 71],   // 27 - Tomato
-  [0, 206, 209],   // 28 - Dark Turquoise
-  [186, 85, 211],  // 29 - Medium Orchid
-  [244, 164, 96],  // 30 - Sandy Brown
-  [32, 178, 170],  // 31 - Light Sea Green
-  [176, 196, 222], // 32 - Light Steel Blue
+  [14, 31, 124],     // 1 - Prussian Blue
+  [10, 85, 163],     // 2 - Blue
+  [0, 135, 119],     // 3 - Teal Green
+  [75, 107, 175],    // 4 - Cornflower Blue
+  [237, 23, 31],     // 5 - Red
+  [209, 92, 0],      // 6 - Reddish Brown
+  [145, 54, 151],    // 7 - Magenta
+  [228, 154, 203],   // 8 - Light Lilac
+  [145, 95, 172],    // 9 - Lilac
+  [158, 214, 125],   // 10 - Mint Green
+  [232, 169, 0],     // 11 - Deep Gold
+  [254, 186, 53],    // 12 - Orange
+  [255, 255, 0],     // 13 - Yellow
+  [112, 188, 31],    // 14 - Lime Green
+  [186, 152, 0],     // 15 - Brass
+  [168, 168, 168],   // 16 - Silver
+  [125, 111, 0],     // 17 - Russet Brown
+  [255, 255, 179],   // 18 - Cream Brown
+  [79, 85, 86],      // 19 - Pewter
+  [0, 0, 0],         // 20 - Black
+  [11, 61, 145],     // 21 - Ultramarine
+  [119, 1, 118],     // 22 - Royal Purple
+  [41, 49, 51],      // 23 - Dark Gray
+  [42, 19, 1],       // 24 - Dark Brown
+  [246, 74, 138],    // 25 - Deep Rose
+  [178, 118, 36],    // 26 - Light Brown
+  [252, 187, 197],   // 27 - Salmon Pink
+  [254, 55, 15],     // 28 - Vermillion
+  [240, 240, 240],   // 29 - White
+  [106, 28, 138],    // 30 - Violet
+  [168, 221, 196],   // 31 - Seacrest
+  [37, 132, 187],    // 32 - Sky Blue
+  [254, 179, 67],    // 33 - Pumpkin
+  [255, 243, 107],   // 34 - Cream Yellow
+  [208, 166, 96],    // 35 - Khaki
+  [209, 84, 0],      // 36 - Clay Brown
+  [102, 186, 73],    // 37 - Leaf Green
+  [19, 74, 70],      // 38 - Peacock Blue
+  [135, 135, 135],   // 39 - Gray
+  [216, 204, 198],   // 40 - Warm Gray
+  [67, 86, 7],       // 41 - Dark Olive
+  [253, 217, 222],   // 42 - Flesh Pink
+  [249, 147, 188],   // 43 - Pink
+  [0, 56, 34],       // 44 - Deep Green
+  [178, 175, 212],   // 45 - Lavender
+  [104, 106, 176],   // 46 - Wisteria Blue
+  [239, 227, 185],   // 47 - Beige
+  [247, 56, 102],    // 48 - Carmine
+  [181, 75, 100],    // 49 - Amber Red
+  [19, 43, 26],      // 50 - Olive Green
+  [199, 1, 86],      // 51 - Dark Fuchsia
+  [254, 158, 50],    // 52 - Tangerine
+  [168, 222, 235],   // 53 - Light Blue
+  [0, 103, 62],      // 54 - Emerald Green
+  [78, 41, 144],     // 55 - Purple
+  [47, 126, 32],     // 56 - Moss Green
+  [255, 204, 204],   // 57 - Flesh Pink (lt)
+  [255, 217, 17],    // 58 - Harvest Gold
+  [9, 91, 166],      // 59 - Electric Blue
+  [240, 249, 112],   // 60 - Lemon Yellow
+  [227, 243, 91],    // 61 - Fresh Green
+  [255, 153, 0],     // 62 - Applique Material
+  [255, 240, 141],   // 63 - Applique Position
+  [255, 200, 200],   // 64 - Applique
 ];
 
 // ─── Public API ─────────────────────────────────────────────────────────────
@@ -90,9 +124,18 @@ function writePec(buf: GrowableBuffer, pattern: EncodedPattern): void {
 }
 
 function writePecHeader(buf: GrowableBuffer, pattern: EncodedPattern): void {
-  // Label
+  // Label: 20 bytes total ("LA:" + 16-char name + "\r")
   const name = 'LaserTrace'.padEnd(16, ' ').slice(0, 16);
   buf.writeString(`LA:${name}\r`);
+
+  // 12 bytes padding
+  buf.writeBytes(new Uint8Array(12).fill(0x20));
+
+  // Thumbnail metadata (required for 512-byte header alignment)
+  buf.writeUint8(0xFF);
+  buf.writeUint8(0x00);
+  buf.writeUint8(0x06);  // thumbnail width in bytes (6 × 8 = 48 pixels)
+  buf.writeUint8(0x26);  // thumbnail height (38 pixels)
 
   // 12 bytes padding
   buf.writeBytes(new Uint8Array(12).fill(0x20));
@@ -102,9 +145,6 @@ function writePecHeader(buf: GrowableBuffer, pattern: EncodedPattern): void {
   if (colorChangeCount > 255) {
     throw new Error(`Too many color changes: ${colorChangeCount}`);
   }
-
-  // PEC color list
-  buf.writeBytes(new Uint8Array(12).fill(0x20));
   buf.writeUint8(colorChangeCount);
 
   // Map each thread color to nearest PEC palette index
@@ -113,7 +153,7 @@ function writePecHeader(buf: GrowableBuffer, pattern: EncodedPattern): void {
     buf.writeUint8(idx);
   }
 
-  // Pad to 463 total color slots
+  // Pad color table to 463 bytes (total header = 512 bytes)
   const remaining = 463 - pecIndices.length;
   for (let i = 0; i < remaining; i++) {
     buf.writeUint8(0x20);
@@ -128,13 +168,14 @@ function writePecBlock(buf: GrowableBuffer, pattern: EncodedPattern): void {
   const blockStartPos = buf.position;
 
   // PEC block header
-  buf.writeUint16LE(0); // placeholder
-  buf.writeUint24LE(0); // placeholder for block length
+  buf.writeUint16LE(0); // thumbnail image offset (placeholder)
+  buf.writeUint24LE(0); // placeholder for block byte count
   buf.writeBytes(new Uint8Array([0x31, 0xFF, 0xF0]));
   buf.writeUint16LE(Math.round(width));
   buf.writeUint16LE(Math.round(height));
-  buf.writeUint16LE(0x1E0);
-  buf.writeUint16LE(0x1B0);
+  // Design center offsets (half-width/height + 350 standard needle offset)
+  buf.writeUint16LE(Math.round(width / 2) + 0x9C);
+  buf.writeUint16LE(Math.round(height / 2) + 0x9C);
 
   // Initial jump to offset from origin
   writePecJump(buf, -Math.round(bounds.minX), -Math.round(bounds.minY));
@@ -221,7 +262,7 @@ const JUMP_CODE = 0b00010000;
 const TRIM_CODE = 0b00100000;
 
 function writePecValue(buf: GrowableBuffer, value: number, forceLong: boolean, flag: number): void {
-  if (!forceLong && value > -64 && value < 63) {
+  if (!forceLong && value >= -64 && value <= 63) {
     buf.writeUint8(value & MASK_07_BIT);
   } else {
     let v = value & 0b0000111111111111;
