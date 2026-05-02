@@ -610,9 +610,15 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   }}
                   className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
                 >
-                  <option value="100x100">100 × 100 mm — Small (bernette b70 default)</option>
-                  <option value="130x180">130 × 180 mm — Medium</option>
-                  <option value="200x200">200 × 200 mm — Large</option>
+                  <option value="100x100">4 × 4 in — 100 × 100 mm</option>
+                  <option value="130x130">5 × 5 in — 130 × 130 mm</option>
+                  <option value="130x180">5 × 7 in — 130 × 180 mm</option>
+                  <option value="160x260">6 × 10 in — 160 × 260 mm</option>
+                  <option value="200x200">8 × 8 in — 200 × 200 mm</option>
+                  <option value="200x300">8 × 12 in — 200 × 300 mm</option>
+                  <option value="200x360">8 × 14 in — 200 × 360 mm</option>
+                  <option value="240x360">9.5 × 14 in — 240 × 360 mm</option>
+                  <option value="280x400">10⅝ × 16 in — 280 × 400 mm</option>
                 </select>
               </div>
             </div>
