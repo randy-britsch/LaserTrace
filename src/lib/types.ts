@@ -280,6 +280,7 @@ export interface EmbroiderySettings {
   fillStitchLength: number;    // mm
   rowSpacing: number;          // mm
   pullCompensation: number;    // mm
+  fabricColor: string;         // Hex color for preview fabric background
 }
 
 export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
@@ -292,6 +293,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   fillStitchLength: 3.0,
   rowSpacing: 0.4,
   pullCompensation: 0.2,
+  fabricColor: '#ede8df',
 };
 
 // ─── API Types ──────────────────────────────────────────────────────────────

@@ -11,6 +11,8 @@ interface PreviewPanelProps {
   stats: ConversionResult | null;
   embroideryPreview?: string | null;
   embroideryStitchPlan?: StitchPlan | null;
+  /** Fabric background color for embroidery preview (hex). */
+  fabricColor?: string;
 }
 
 /**
@@ -18,7 +20,7 @@ interface PreviewPanelProps {
  * thread-texture overlay (source-atop compositing) so filled regions
  * look like real satin-stitch embroidery.
  */
-function EmbroideryTexturedPreview({ svgContent }: { svgContent: string }) {
+function EmbroideryTexturedPreview({ svgContent, fabricColor = '#ede8df' }: { svgContent: string; fabricColor?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -35,12 +37,17 @@ function EmbroideryTexturedPreview({ svgContent }: { svgContent: string }) {
     ctx.scale(dpr, dpr);
 
     // ── 1. Fabric background ──
-    ctx.fillStyle = '#ede8df';
+    ctx.fillStyle = fabricColor;
     ctx.fillRect(0, 0, dw, dh);
 
-    // Woven crosshatch
+    // Woven crosshatch — adapt opacity to fabric lightness
+    const r = parseInt(fabricColor.slice(1, 3), 16);
+    const g = parseInt(fabricColor.slice(3, 5), 16);
+    const b = parseInt(fabricColor.slice(5, 7), 16);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const weaveColor = lum > 0.5 ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.06)';
     ctx.beginPath();
-    ctx.strokeStyle = 'rgba(0,0,0,0.03)';
+    ctx.strokeStyle = weaveColor;
     ctx.lineWidth = 0.5;
     for (let i = 0; i < Math.max(dw, dh); i += 4) {
       if (i < dw) { ctx.moveTo(i, 0); ctx.lineTo(i, dh); }
@@ -133,7 +140,7 @@ function EmbroideryTexturedPreview({ svgContent }: { svgContent: string }) {
 
     img.src = url;
     return () => { cancelled = true; URL.revokeObjectURL(url); };
-  }, [svgContent]);
+  }, [svgContent, fabricColor]);
 
   return (
     <canvas
@@ -152,6 +159,7 @@ export default function PreviewPanel({
   stats,
   embroideryPreview,
   embroideryStitchPlan,
+  fabricColor,
 }: PreviewPanelProps) {
   const isEmbroideryMode = embroideryPreview !== undefined;
   
@@ -227,7 +235,7 @@ export default function PreviewPanel({
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
           ) : embroideryPreview ? (
-            <EmbroideryTexturedPreview svgContent={embroideryPreview} />
+            <EmbroideryTexturedPreview svgContent={embroideryPreview} fabricColor={fabricColor} />
           ) : (
             <div className="text-center">
               <p className="text-sm text-text-muted">

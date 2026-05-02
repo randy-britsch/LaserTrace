@@ -33,6 +33,7 @@ interface EmbroideryExportProps {
   onColorSvgChange?: (svg: string | null) => void;
   onStitchPlanChange?: (plan: import('@/lib/processing/stitch').StitchPlan | null) => void;
   onProcessingChange?: (processing: boolean) => void;
+  onFabricColorChange?: (color: string) => void;
 
 }
 
@@ -402,7 +403,7 @@ const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: s
   },
 ];
 
-export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, onColorSvgChange, onStitchPlanChange, onProcessingChange }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
@@ -509,6 +510,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     onColorSvgChange?.(colorSvg ?? null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [colorSvg]);
+
+  // Notify parent when fabric color changes
+  useEffect(() => {
+    onFabricColorChange?.(settings.fabricColor);
+  }, [settings.fabricColor, onFabricColorChange]);
 
   const update = <K extends keyof EmbroiderySettings>(
     key: K,
@@ -773,6 +779,42 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 >
                   🎨 Thread Palette
                 </button>
+              </div>
+
+              {/* Fabric Color — preview background */}
+              <div>
+                <span className="text-xs font-medium text-text-secondary block mb-1">Fabric Color</span>
+                <p className="text-[10px] text-text-muted mb-2">Set to match your fabric so the preview is accurate (e.g. dark for white-on-white embroidery)</p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={settings.fabricColor}
+                    onChange={(e) => update('fabricColor', e.target.value)}
+                    className="h-8 w-12 rounded-lg border border-border-subtle bg-surface p-0.5"
+                    aria-label="Fabric color"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { color: '#ede8df', label: 'Natural' },
+                      { color: '#ffffff', label: 'White' },
+                      { color: '#1e293b', label: 'Navy' },
+                      { color: '#111827', label: 'Black' },
+                      { color: '#991b1b', label: 'Burgundy' },
+                      { color: '#f5f5dc', label: 'Cream' },
+                      { color: '#d4c5a9', label: 'Khaki' },
+                      { color: '#6b7280', label: 'Gray' },
+                    ].map(({ color, label }) => (
+                      <button
+                        key={color}
+                        onClick={() => update('fabricColor', color)}
+                        className={`w-6 h-6 rounded-full border-2 transition-all ${settings.fabricColor === color ? 'border-accent scale-110' : 'border-border-subtle hover:border-accent/50'}`}
+                        style={{ backgroundColor: color }}
+                        title={label}
+                        aria-label={`${label} fabric`}
+                      />
+                    ))}
+                  </div>
+                </div>
               </div>
 
               {settings.stitchType === 'running_stitch' ? (
