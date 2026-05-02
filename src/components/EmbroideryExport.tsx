@@ -508,8 +508,29 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     return digitize(svgForDigitize, settings);
   }, [colorSvg, svgContent, settings, importedPlan]);
 
-  // The stitch plan is just the base plan (no lettering merge needed)
-  const stitchPlan: StitchPlan | null = basePlan;
+  // Apply user-edited thread colors to the plan's blocks
+  const stitchPlan: StitchPlan | null = useMemo(() => {
+    if (!basePlan) return null;
+    // Map each unique block color to a settings.threadColors entry by index
+    const uniqueColors = [...new Set(basePlan.blocks.map(b => b.color))];
+    const colorMap = new Map<string, string>();
+    uniqueColors.forEach((c, i) => {
+      if (i < settings.threadColors.length) {
+        colorMap.set(c, settings.threadColors[i]);
+      }
+    });
+    // If no remapping needed, return as-is
+    if (uniqueColors.every((c, i) => i >= settings.threadColors.length || c === settings.threadColors[i])) {
+      return basePlan;
+    }
+    return {
+      ...basePlan,
+      blocks: basePlan.blocks.map(block => ({
+        ...block,
+        color: colorMap.get(block.color) ?? block.color,
+      })),
+    };
+  }, [basePlan, settings.threadColors]);
 
   // Notify parent when stitch plan changes
   useEffect(() => {
@@ -518,13 +539,13 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   // Send color SVG to parent preview
   useEffect(() => {
-    if (importedPlan) {
-      onColorSvgChange?.(stitchPlanToSvg(importedPlan));
+    if (stitchPlan) {
+      onColorSvgChange?.(stitchPlanToSvg(stitchPlan));
     } else {
       onColorSvgChange?.(colorSvg ?? null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colorSvg, importedPlan]);
+  }, [colorSvg, stitchPlan]);
 
   // Notify parent when fabric color changes
   useEffect(() => {
