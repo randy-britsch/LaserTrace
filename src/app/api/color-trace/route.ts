@@ -177,6 +177,7 @@ export async function POST(request: NextRequest) {
 
     const { data: rawData } = await sharp(imageBuffer)
       .resize(w, h, { fit: 'fill' })
+      .flatten({ background: { r: 255, g: 255, b: 255 } })
       .removeAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
