@@ -92,17 +92,17 @@ function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[
 
   // Quantize each group separately so minority colors survive
   const achroPalette = achromaticPixels.length >= 2
-    ? medianCut(achromaticPixels, 4) // up to 16 gray buckets for finer detail
+    ? medianCut(achromaticPixels, 3) // up to 8 gray buckets
     : achromaticPixels.length === 1 ? [achromaticPixels[0]] : [];
   const chromaPalette = chromaticPixels.length >= 2
-    ? medianCut(chromaticPixels, 4)   // up to 16 color buckets for finer detail
+    ? medianCut(chromaticPixels, 3)   // up to 8 color buckets
     : chromaticPixels.length === 1 ? [chromaticPixels[0]] : [];
 
   const rawPalette = [...achroPalette, ...chromaPalette];
 
   // Deduplicate: merge colors within perceptual distance
-  // Higher threshold prevents near-identical colors (e.g. three "Grey" shades)
-  const MERGE_THRESHOLD = 2500;
+  // Aggressive threshold to collapse subtle shade variations into single thread colors
+  const MERGE_THRESHOLD = 4000;
   const merged: number[][] = [];
   for (const color of rawPalette) {
     let found = false;
@@ -121,6 +121,21 @@ function extractDominantColors(pixels: Uint8Array, totalPixels: number): string[
   // If white/near-white pixels are a significant portion (>5%), add white as a thread color
   if (whiteCount / totalPixels > 0.05) {
     merged.push([255, 255, 255]);
+  }
+
+  // Cap at 12 colors max — real embroidery designs rarely exceed this
+  // Keep the most distinct colors by removing the closest pair iteratively
+  while (merged.length > 12) {
+    let minDist = Infinity;
+    let mergeA = 0, mergeB = 1;
+    for (let i = 0; i < merged.length; i++) {
+      for (let j = i + 1; j < merged.length; j++) {
+        const d = colorDistanceSq(merged[i][0], merged[i][1], merged[i][2], merged[j][0], merged[j][1], merged[j][2]);
+        if (d < minDist) { minDist = d; mergeA = i; mergeB = j; }
+      }
+    }
+    // Remove the less luminant of the pair (keep the other)
+    merged.splice(mergeB, 1);
   }
 
   return merged.map(c => rgbToHex(c[0], c[1], c[2]));
