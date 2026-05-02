@@ -242,7 +242,15 @@ export type EmbroideryFormat =
   | 'u01'
   | 'tbf';
 
-export type EmbroideryStitchType = 'running_stitch' | 'auto_fill';
+export type EmbroideryStitchType =
+  | 'running_stitch'
+  | 'auto_fill'
+  | 'satin_column'
+  | 'bean_stitch'
+  | 'zigzag'
+  | 'contour_fill'
+  | 'circular_fill'
+  | 'meander_fill';
 
 export interface EmbroideryFormatOption {
   value: EmbroideryFormat;

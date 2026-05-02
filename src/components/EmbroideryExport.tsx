@@ -6,6 +6,9 @@ import { digitize, type StitchPlan } from '@/lib/processing/stitch';
 import { encode } from '@/lib/processing/stitch-encoder';
 import { writePes } from '@/lib/processing/pes-writer';
 import { writeDst } from '@/lib/processing/dst-writer';
+import { writeJef } from '@/lib/processing/jef-writer';
+import { writeVp3 } from '@/lib/processing/vp3-writer';
+import { writeExp } from '@/lib/processing/exp-writer';
 import StitchPreview from './StitchPreview';
 import {
   DEFAULT_EMBROIDERY_SETTINGS,
@@ -361,6 +364,36 @@ const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: s
     label: 'Auto-fill shapes',
     hint: 'Best for closed logo shapes and filled patches after tracing in Filled mode.',
   },
+  {
+    value: 'satin_column',
+    label: 'Satin column',
+    hint: 'Dense zigzag stitch for borders, letters, and narrow shapes.',
+  },
+  {
+    value: 'bean_stitch',
+    label: 'Bean stitch (triple)',
+    hint: 'Triple-run for bold outlines — each stitch is sewn forward, back, and forward.',
+  },
+  {
+    value: 'zigzag',
+    label: 'Zigzag',
+    hint: 'Simple zigzag stitch for appliqué edges or decorative fills.',
+  },
+  {
+    value: 'contour_fill',
+    label: 'Contour fill',
+    hint: 'Fill that follows the shape outline inward (spiral offset).',
+  },
+  {
+    value: 'circular_fill',
+    label: 'Circular fill',
+    hint: 'Concentric circles from the center outward — great for round shapes.',
+  },
+  {
+    value: 'meander_fill',
+    label: 'Meander fill',
+    hint: 'Organic serpentine fill — good for texture and quilting-style patterns.',
+  },
 ];
 
 export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, onColorSvgChange, onStitchPlanChange, onProcessingChange }: EmbroideryExportProps) {
@@ -515,15 +548,32 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     let ext: string;
     let mimeType: string;
 
-    if (settings.targetFormat === 'dst') {
-      data = writeDst(encoded);
-      ext = 'dst';
-      mimeType = 'application/octet-stream';
-    } else {
-      // Default to PES for all other formats (PES is the most universal home format)
-      data = writePes(encoded);
-      ext = 'pes';
-      mimeType = 'application/octet-stream';
+    switch (settings.targetFormat) {
+      case 'dst':
+        data = writeDst(encoded);
+        ext = 'dst';
+        mimeType = 'application/octet-stream';
+        break;
+      case 'jef':
+        data = writeJef(encoded);
+        ext = 'jef';
+        mimeType = 'application/octet-stream';
+        break;
+      case 'vp3':
+        data = writeVp3(encoded);
+        ext = 'vp3';
+        mimeType = 'application/octet-stream';
+        break;
+      case 'exp':
+        data = writeExp(encoded);
+        ext = 'exp';
+        mimeType = 'application/octet-stream';
+        break;
+      default:
+        data = writePes(encoded);
+        ext = 'pes';
+        mimeType = 'application/octet-stream';
+        break;
     }
 
     const blob = new Blob([data.buffer as ArrayBuffer], { type: mimeType });
@@ -719,10 +769,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             </div>
             {exportMode === 'direct' ? (
               <p className="text-text-muted">
-                Download a machine-ready .{settings.targetFormat === 'dst' ? 'dst' : 'pes'} file directly.
-                {settings.targetFormat !== 'pes' && settings.targetFormat !== 'dst' && (
+                Download a machine-ready .{settings.targetFormat} file directly.
+                {!['pes', 'dst', 'jef', 'vp3', 'exp'].includes(settings.targetFormat) && (
                   <span className="block mt-1 text-amber-600 dark:text-amber-400">
-                    Direct export currently supports PES and DST. For .{settings.targetFormat}, use Ink/Stitch Handoff mode or select PES/DST.
+                    Direct export supports PES, DST, JEF, VP3, and EXP. For .{settings.targetFormat}, use Ink/Stitch Handoff mode.
                   </span>
                 )}
               </p>
@@ -792,9 +842,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 onClick={downloadMachineFile}
                 disabled={!stitchPlan}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
-                aria-label={`Download ${settings.targetFormat === 'dst' ? 'DST' : 'PES'} file`}
+                aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
               >
-                Download .{settings.targetFormat === 'dst' ? 'dst' : 'pes'}
+                Download .{['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat : 'pes'}
               </button>
             ) : (
               <button
