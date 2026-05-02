@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { prepareEmbroiderySvg } from '@/lib/embroidery';
-import { digitize, type StitchPlan } from '@/lib/processing/stitch';
+import { digitize, STITCH, type StitchPlan } from '@/lib/processing/stitch';
 import { encode } from '@/lib/processing/stitch-encoder';
 import { writePes } from '@/lib/processing/pes-writer';
 import { writeDst } from '@/lib/processing/dst-writer';
@@ -403,6 +403,42 @@ const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: s
   },
 ];
 
+/** Convert a StitchPlan into a simple SVG for the embroidery preview canvas. */
+function stitchPlanToSvg(plan: StitchPlan): string {
+  // Find bounding box
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const block of plan.blocks) {
+    for (const s of block.stitches) {
+      if (s.x < minX) minX = s.x;
+      if (s.y < minY) minY = s.y;
+      if (s.x > maxX) maxX = s.x;
+      if (s.y > maxY) maxY = s.y;
+    }
+  }
+  const pad = 2;
+  const vx = minX - pad, vy = minY - pad;
+  const vw = (maxX - minX) + pad * 2;
+  const vh = (maxY - minY) + pad * 2;
+
+  const paths = plan.blocks.map((block) => {
+    const segments: string[] = [];
+    let penDown = false;
+    for (const s of block.stitches) {
+      if (s.cmd === STITCH) {
+        segments.push(penDown ? `L${s.x.toFixed(2)},${s.y.toFixed(2)}` : `M${s.x.toFixed(2)},${s.y.toFixed(2)}`);
+        penDown = true;
+      } else {
+        // JUMP/TRIM/COLOR_CHANGE — lift pen
+        penDown = false;
+      }
+    }
+    if (segments.length === 0) return '';
+    return `<path d="${segments.join(' ')}" fill="none" stroke="${block.color}" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }).filter(Boolean);
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}">${paths.join('\n')}</svg>`;
+}
+
 export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
@@ -577,6 +613,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       if (imported) {
         setImportedPlan(imported);
         setImportStatus(`Imported ${file.name}: ${imported.stitchCount.toLocaleString()} stitches, ${imported.blocks.length} color(s)`);
+        // Generate SVG from stitch data for the embroidery preview canvas
+        onColorSvgChange?.(stitchPlanToSvg(imported));
       } else {
         setImportStatus('Unsupported file format.');
       }
@@ -1011,7 +1049,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               />
               {importedPlan && (
                 <button
-                  onClick={() => { setImportedPlan(null); setImportStatus(null); }}
+                  onClick={() => { setImportedPlan(null); setImportStatus(null); onColorSvgChange?.(colorSvg ?? null); }}
                   className="text-[10px] text-red-500 hover:text-red-700 transition-colors whitespace-nowrap"
                 >
                   Clear import
