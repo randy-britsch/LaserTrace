@@ -23,8 +23,8 @@ const FONT_OPTIONS: { value: EmbroideryFont; label: string }[] = [
 export default function LetteringPanel({ onStitchesGenerated, hoopWidth, hoopHeight }: LetteringPanelProps) {
   const [settings, setSettings] = useState<LetteringSettings>({
     ...DEFAULT_LETTERING_SETTINGS,
-    x: 5,
-    y: 5,
+    x: 10,
+    y: 40,
   });
   const [isOpen, setIsOpen] = useState(false);
 

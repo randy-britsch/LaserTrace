@@ -30,7 +30,7 @@ export interface LetteringSettings {
 export const DEFAULT_LETTERING_SETTINGS: LetteringSettings = {
   text: '',
   font: 'block',
-  heightMm: 10,
+  heightMm: 25,
   letterSpacing: 1.0,
   lineSpacing: 1.3,
   x: 0,
