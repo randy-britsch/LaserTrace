@@ -414,16 +414,19 @@ export function stitchPlanToSvg(plan: StitchPlan): string {
 
   // Scale pixel dimensions up so the SVG rasterizes at good resolution
   // (viewBox is in mm — without this, a 50mm design would rasterize at 50px)
-  const targetLong = 800;
+  const targetLong = 1200;
   const pixelScale = targetLong / Math.max(vw, vh);
   const pxW = Math.round(vw * pixelScale);
   const pxH = Math.round(vh * pixelScale);
 
-  // Adaptive stroke width based on stitch density
-  const area = vw * vh || 1;
-  const density = plan.stitchCount / area;
-  // Denser stitches → thicker strokes so fill areas look solid
-  const sw = density > 2 ? 0.4 : density > 0.5 ? 0.3 : 0.25;
+  // Adaptive stroke width matching StitchPreview's canvas formula:
+  // avgStitchGap = sqrt(area) / sqrt(stitchCount), then * 1.8
+  const designW = (maxX - minX) || 1;
+  const designH = (maxY - minY) || 1;
+  const avgStitchGap = plan.stitchCount > 1
+    ? Math.sqrt(designW * designH) / Math.sqrt(plan.stitchCount)
+    : 1;
+  const sw = Math.max(0.3, Math.min(1.5, avgStitchGap * 1.8));
 
   const paths = plan.blocks.map((block) => {
     const segments: string[] = [];
