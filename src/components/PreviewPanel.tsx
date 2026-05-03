@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/lib/types';
 import type { StitchPlan } from '@/lib/processing/stitch';
-import { STITCH, JUMP } from '@/lib/processing/stitch';
+import { fitPlanToCanvas, renderStitches } from '@/lib/stitch-renderer';
 
 interface PreviewPanelProps {
   originalImage: string | null;
@@ -56,75 +56,24 @@ function EmbroideryTexturedPreview({ plan, fabricColor = '#ede8df' }: { plan: St
     }
     ctx.stroke();
 
-    // ── 2. Compute stitch bounds and fit to canvas ──
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const block of plan.blocks) {
-      for (const s of block.stitches) {
-        if (s.x < minX) minX = s.x;
-        if (s.y < minY) minY = s.y;
-        if (s.x > maxX) maxX = s.x;
-        if (s.y > maxY) maxY = s.y;
-      }
-    }
+    // ── 2. Draw stitches onto temp canvas for texture compositing ──
+    const layout = fitPlanToCanvas(plan, dw, dh, 24);
 
-    const designW = (maxX - minX) || 1;
-    const designH = (maxY - minY) || 1;
-    const padding = 24;
-    const availW = dw - padding * 2;
-    const availH = dh - padding * 2;
-    const scale = Math.min(availW / designW, availH / designH);
-    const offsetX = padding + (availW - designW * scale) / 2 - minX * scale;
-    const offsetY = padding + (availH - designH * scale) / 2 - minY * scale;
-
-    const tx = (x: number) => x * scale + offsetX;
-    const ty = (y: number) => y * scale + offsetY;
-
-    // Adaptive line width (same formula as StitchPreview)
-    const avgStitchGap = plan.stitchCount > 1
-      ? Math.sqrt(designW * designH) / Math.sqrt(plan.stitchCount)
-      : 1;
-    const baseLineWidth = Math.max(1.2, Math.min(3.5, scale * avgStitchGap * 1.8));
-
-    // ── 3. Draw stitches onto temp canvas for texture compositing ──
     const tmp = document.createElement('canvas');
     tmp.width = canvas.width;
     tmp.height = canvas.height;
     const tc = tmp.getContext('2d')!;
     tc.scale(dpr, dpr);
 
-    // Draw each stitch block
-    for (const block of plan.blocks) {
-      if (block.stitches.length === 0) continue;
+    renderStitches(tc, plan, layout);
 
-      tc.strokeStyle = block.color;
-      tc.lineWidth = baseLineWidth;
-      tc.lineCap = 'round';
-      tc.lineJoin = 'round';
-
-      let lastX = block.stitches[0].x;
-      let lastY = block.stitches[0].y;
-
-      for (let i = 1; i < block.stitches.length; i++) {
-        const s = block.stitches[i];
-        if (s.cmd === STITCH) {
-          tc.beginPath();
-          tc.moveTo(tx(lastX), ty(lastY));
-          tc.lineTo(tx(s.x), ty(s.y));
-          tc.stroke();
-        }
-        lastX = s.x;
-        lastY = s.y;
-      }
-    }
-
-    // ── 4. Thread texture (source-atop = only on stitched regions) ──
+    // ── 3. Thread texture (source-atop = only on stitched regions) ──
     tc.globalCompositeOperation = 'source-atop';
 
     const step = 3;
     const diag = dw + dh;
     tc.lineCap = 'butt';
 
-    // Dark groove (shadow side of each thread)
     tc.strokeStyle = 'rgba(0,0,0,0.28)';
     tc.lineWidth = 1.0;
     tc.beginPath();
@@ -134,7 +83,6 @@ function EmbroideryTexturedPreview({ plan, fabricColor = '#ede8df' }: { plan: St
     }
     tc.stroke();
 
-    // Bright highlight (light side of each thread)
     tc.strokeStyle = 'rgba(255,255,255,0.35)';
     tc.lineWidth = 1.2;
     tc.beginPath();
@@ -146,7 +94,7 @@ function EmbroideryTexturedPreview({ plan, fabricColor = '#ede8df' }: { plan: St
 
     tc.globalCompositeOperation = 'source-over';
 
-    // ── 5. Composite onto main canvas with drop shadow ──
+    // ── 4. Composite onto main canvas with drop shadow ──
     ctx.shadowColor = 'rgba(0,0,0,0.18)';
     ctx.shadowBlur = 8;
     ctx.shadowOffsetX = 2;

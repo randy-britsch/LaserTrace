@@ -1,0 +1,125 @@
+import type { StitchPlan } from '@/lib/processing/stitch';
+import { STITCH, JUMP } from '@/lib/processing/stitch';
+
+/** Layout info returned after fitting a stitch plan to a canvas. */
+export interface StitchLayout {
+  /** Transform design X coordinate to canvas pixel X. */
+  tx: (x: number) => number;
+  /** Transform design Y coordinate to canvas pixel Y. */
+  ty: (y: number) => number;
+  /** Adaptive line width in canvas pixels. */
+  lineWidth: number;
+  /** Scale factor (design mm → canvas pixels). */
+  scale: number;
+}
+
+/**
+ * Compute bounds of a stitch plan and fit it to a canvas area.
+ * Returns transform functions and adaptive line width.
+ */
+export function fitPlanToCanvas(
+  plan: StitchPlan,
+  canvasWidth: number,
+  canvasHeight: number,
+  padding = 16,
+): StitchLayout {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const block of plan.blocks) {
+    for (const s of block.stitches) {
+      if (s.x < minX) minX = s.x;
+      if (s.y < minY) minY = s.y;
+      if (s.x > maxX) maxX = s.x;
+      if (s.y > maxY) maxY = s.y;
+    }
+  }
+
+  const designW = (maxX - minX) || 1;
+  const designH = (maxY - minY) || 1;
+  const availW = canvasWidth - padding * 2;
+  const availH = canvasHeight - padding * 2;
+  const scale = Math.min(availW / designW, availH / designH);
+  const offsetX = padding + (availW - designW * scale) / 2 - minX * scale;
+  const offsetY = padding + (availH - designH * scale) / 2 - minY * scale;
+
+  const avgStitchGap = plan.stitchCount > 1
+    ? Math.sqrt(designW * designH) / Math.sqrt(plan.stitchCount)
+    : 1;
+  const lineWidth = Math.max(1.2, Math.min(3.5, scale * avgStitchGap * 1.8));
+
+  return {
+    tx: (x: number) => x * scale + offsetX,
+    ty: (y: number) => y * scale + offsetY,
+    lineWidth,
+    scale,
+  };
+}
+
+export interface RenderStitchesOptions {
+  /** Show jump stitches as dashed lines. */
+  showJumps?: boolean;
+  /** Draw tiny dots at each stitch point. */
+  showDots?: boolean;
+}
+
+/**
+ * Render stitch plan blocks onto a 2D canvas context.
+ * Shared by StitchPreview and EmbroideryTexturedPreview.
+ */
+export function renderStitches(
+  ctx: CanvasRenderingContext2D,
+  plan: StitchPlan,
+  layout: StitchLayout,
+  options: RenderStitchesOptions = {},
+): void {
+  const { tx, ty, lineWidth } = layout;
+  const { showJumps = false, showDots = false } = options;
+
+  for (const block of plan.blocks) {
+    if (block.stitches.length === 0) continue;
+
+    ctx.strokeStyle = block.color;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    let lastX = block.stitches[0].x;
+    let lastY = block.stitches[0].y;
+
+    for (let i = 1; i < block.stitches.length; i++) {
+      const s = block.stitches[i];
+
+      if (s.cmd === JUMP && showJumps) {
+        ctx.save();
+        ctx.strokeStyle = '#d1d5db';
+        ctx.setLineDash([2, 3]);
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(tx(lastX), ty(lastY));
+        ctx.lineTo(tx(s.x), ty(s.y));
+        ctx.stroke();
+        ctx.restore();
+      } else if (s.cmd === STITCH) {
+        ctx.beginPath();
+        ctx.moveTo(tx(lastX), ty(lastY));
+        ctx.lineTo(tx(s.x), ty(s.y));
+        ctx.stroke();
+      }
+
+      lastX = s.x;
+      lastY = s.y;
+    }
+  }
+
+  if (showDots) {
+    for (const block of plan.blocks) {
+      ctx.fillStyle = block.color;
+      for (const s of block.stitches) {
+        if (s.cmd === STITCH) {
+          ctx.beginPath();
+          ctx.arc(tx(s.x), ty(s.y), 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+}
