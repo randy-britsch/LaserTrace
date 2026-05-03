@@ -104,7 +104,7 @@ export default function PreviewPanel({
             />
           ) : embroideryPreview ? (
             <div
-              className="max-w-full max-h-[400px] overflow-auto animate-scale-in"
+              className="w-full max-h-[400px] animate-scale-in [&>svg]:w-full [&>svg]:h-auto [&>svg]:max-h-[400px]"
               dangerouslySetInnerHTML={{ __html: embroideryPreview }}
             />
           ) : embroideryStitchPlan ? (
