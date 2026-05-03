@@ -78,6 +78,8 @@ export default function StitchPreview({
 
       // ── Draw stitches onto temp canvas for texture compositing ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
+      // Thin the lines so individual stitch paths remain visible
+      layout.lineWidth = Math.max(0.6, layout.lineWidth * 0.4);
       const tmp = document.createElement('canvas');
       tmp.width = canvas.width;
       tmp.height = canvas.height;
