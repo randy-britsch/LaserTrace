@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/lib/types';
 import type { StitchPlan } from '@/lib/processing/stitch';
+import { STITCH, JUMP } from '@/lib/processing/stitch';
 
 interface PreviewPanelProps {
   originalImage: string | null;
@@ -16,16 +17,16 @@ interface PreviewPanelProps {
 }
 
 /**
- * Renders the color-traced SVG on a fabric background with a diagonal
- * thread-texture overlay (source-atop compositing) so filled regions
- * look like real satin-stitch embroidery.
+ * Canvas-based embroidery preview that renders each stitch directly
+ * (matching StitchPreview's detail) on a fabric background with
+ * thread texture overlay.
  */
-function EmbroideryTexturedPreview({ svgContent, fabricColor = '#ede8df' }: { svgContent: string; fabricColor?: string }) {
+function EmbroideryTexturedPreview({ plan, fabricColor = '#ede8df' }: { plan: StitchPlan; fabricColor?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || !plan || plan.blocks.length === 0) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -55,92 +56,104 @@ function EmbroideryTexturedPreview({ svgContent, fabricColor = '#ede8df' }: { sv
     }
     ctx.stroke();
 
-    // ── 2. Parse viewBox for correct sizing ──
-    const vbMatch = svgContent.match(/viewBox\s*=\s*"([^"]*)"/i);
-    let svgW = 400, svgH = 400;
-    if (vbMatch) {
-      const parts = vbMatch[1].trim().split(/[\s,]+/).map(Number);
-      if (parts.length >= 4) { svgW = parts[2]; svgH = parts[3]; }
+    // ── 2. Compute stitch bounds and fit to canvas ──
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const block of plan.blocks) {
+      for (const s of block.stitches) {
+        if (s.x < minX) minX = s.x;
+        if (s.y < minY) minY = s.y;
+        if (s.x > maxX) maxX = s.x;
+        if (s.y > maxY) maxY = s.y;
+      }
     }
 
-    // Ensure explicit width/height so the Image rasterises correctly
-    let svgForRender = svgContent;
-    if (!svgContent.match(/\bwidth\s*=/i)) {
-      svgForRender = svgContent.replace(/<svg\b/, `<svg width="${svgW}" height="${svgH}" `);
+    const designW = (maxX - minX) || 1;
+    const designH = (maxY - minY) || 1;
+    const padding = 24;
+    const availW = dw - padding * 2;
+    const availH = dh - padding * 2;
+    const scale = Math.min(availW / designW, availH / designH);
+    const offsetX = padding + (availW - designW * scale) / 2 - minX * scale;
+    const offsetY = padding + (availH - designH * scale) / 2 - minY * scale;
+
+    const tx = (x: number) => x * scale + offsetX;
+    const ty = (y: number) => y * scale + offsetY;
+
+    // Adaptive line width (same formula as StitchPreview)
+    const avgStitchGap = plan.stitchCount > 1
+      ? Math.sqrt(designW * designH) / Math.sqrt(plan.stitchCount)
+      : 1;
+    const baseLineWidth = Math.max(1.2, Math.min(3.5, scale * avgStitchGap * 1.8));
+
+    // ── 3. Draw stitches onto temp canvas for texture compositing ──
+    const tmp = document.createElement('canvas');
+    tmp.width = canvas.width;
+    tmp.height = canvas.height;
+    const tc = tmp.getContext('2d')!;
+    tc.scale(dpr, dpr);
+
+    // Draw each stitch block
+    for (const block of plan.blocks) {
+      if (block.stitches.length === 0) continue;
+
+      tc.strokeStyle = block.color;
+      tc.lineWidth = baseLineWidth;
+      tc.lineCap = 'round';
+      tc.lineJoin = 'round';
+
+      let lastX = block.stitches[0].x;
+      let lastY = block.stitches[0].y;
+
+      for (let i = 1; i < block.stitches.length; i++) {
+        const s = block.stitches[i];
+        if (s.cmd === STITCH) {
+          tc.beginPath();
+          tc.moveTo(tx(lastX), ty(lastY));
+          tc.lineTo(tx(s.x), ty(s.y));
+          tc.stroke();
+        }
+        lastX = s.x;
+        lastY = s.y;
+      }
     }
 
-    // ── 3. Load SVG as Image ──
-    const img = new Image();
-    let cancelled = false;
-    const blob = new Blob([svgForRender], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+    // ── 4. Thread texture (source-atop = only on stitched regions) ──
+    tc.globalCompositeOperation = 'source-atop';
 
-    img.onload = () => {
-      if (cancelled) return;
+    const step = 3;
+    const diag = dw + dh;
+    tc.lineCap = 'butt';
 
-      const iw = img.naturalWidth || svgW;
-      const ih = img.naturalHeight || svgH;
-      const pad = 24;
-      const scale = Math.min((dw - pad * 2) / iw, (dh - pad * 2) / ih);
-      const w = iw * scale;
-      const h = ih * scale;
-      const x = (dw - w) / 2;
-      const y = (dh - h) / 2;
+    // Dark groove (shadow side of each thread)
+    tc.strokeStyle = 'rgba(0,0,0,0.28)';
+    tc.lineWidth = 1.0;
+    tc.beginPath();
+    for (let d = -diag; d < diag; d += step) {
+      tc.moveTo(d, 0);
+      tc.lineTo(d + dh * 0.4, dh);
+    }
+    tc.stroke();
 
-      // ── Temp canvas: SVG + thread texture ──
-      const tmp = document.createElement('canvas');
-      tmp.width = canvas.width;
-      tmp.height = canvas.height;
-      const tc = tmp.getContext('2d')!;
-      tc.scale(dpr, dpr);
+    // Bright highlight (light side of each thread)
+    tc.strokeStyle = 'rgba(255,255,255,0.35)';
+    tc.lineWidth = 1.2;
+    tc.beginPath();
+    for (let d = -diag; d < diag; d += step) {
+      tc.moveTo(d + 1.5, 0);
+      tc.lineTo(d + dh * 0.4 + 1.5, dh);
+    }
+    tc.stroke();
 
-      // Draw the flat color SVG
-      tc.drawImage(img, x, y, w, h);
+    tc.globalCompositeOperation = 'source-over';
 
-      // ── Thread texture (source-atop = only on filled regions) ──
-      tc.globalCompositeOperation = 'source-atop';
-
-      // Satin stitch grooves — tight diagonal lines
-      const step = 3;
-      const diag = dw + dh;
-      tc.lineCap = 'butt';
-
-      // Dark groove (shadow side of each thread)
-      tc.strokeStyle = 'rgba(0,0,0,0.28)';
-      tc.lineWidth = 1.0;
-      tc.beginPath();
-      for (let d = -diag; d < diag; d += step) {
-        tc.moveTo(d, 0);
-        tc.lineTo(d + dh * 0.4, dh);
-      }
-      tc.stroke();
-
-      // Bright highlight (light side of each thread)
-      tc.strokeStyle = 'rgba(255,255,255,0.35)';
-      tc.lineWidth = 1.2;
-      tc.beginPath();
-      for (let d = -diag; d < diag; d += step) {
-        tc.moveTo(d + 1.5, 0);
-        tc.lineTo(d + dh * 0.4 + 1.5, dh);
-      }
-      tc.stroke();
-
-      tc.globalCompositeOperation = 'source-over';
-
-      // ── Composite onto main canvas with drop shadow ──
-      ctx.shadowColor = 'rgba(0,0,0,0.18)';
-      ctx.shadowBlur = 8;
-      ctx.shadowOffsetX = 2;
-      ctx.shadowOffsetY = 3;
-      ctx.drawImage(tmp, 0, 0, dw, dh);
-      ctx.shadowColor = 'transparent';
-
-      URL.revokeObjectURL(url);
-    };
-
-    img.src = url;
-    return () => { cancelled = true; URL.revokeObjectURL(url); };
-  }, [svgContent, fabricColor]);
+    // ── 5. Composite onto main canvas with drop shadow ──
+    ctx.shadowColor = 'rgba(0,0,0,0.18)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetX = 2;
+    ctx.shadowOffsetY = 3;
+    ctx.drawImage(tmp, 0, 0, dw, dh);
+    ctx.shadowColor = 'transparent';
+  }, [plan, fabricColor]);
 
   return (
     <canvas
@@ -161,7 +174,7 @@ export default function PreviewPanel({
   embroideryStitchPlan,
   fabricColor,
 }: PreviewPanelProps) {
-  const isEmbroideryMode = embroideryPreview !== undefined;
+  const isEmbroideryMode = embroideryStitchPlan !== undefined && embroideryStitchPlan !== null;
   
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -239,8 +252,8 @@ export default function PreviewPanel({
               className="max-w-full max-h-[400px] overflow-auto animate-scale-in"
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
-          ) : embroideryPreview ? (
-            <EmbroideryTexturedPreview svgContent={embroideryPreview} fabricColor={fabricColor} />
+          ) : embroideryStitchPlan ? (
+            <EmbroideryTexturedPreview plan={embroideryStitchPlan} fabricColor={fabricColor} />
           ) : (
             <div className="text-center">
               <p className="text-sm text-text-muted">
