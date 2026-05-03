@@ -74,7 +74,7 @@ export default function PreviewPanel({
             </span>
           )}
         </div>
-        <div className={`p-4 flex items-center justify-center min-h-[300px] ${embroideryPreview || (isProcessing && isEmbroideryMode) ? 'bg-[#ede8df]' : 'bg-white'}`}>
+        <div className={`p-4 flex items-center justify-center min-h-[300px] ${(isProcessing && isEmbroideryMode) ? 'bg-[#ede8df]' : 'bg-white'}`}>
           {isProcessing ? (
             <div className="flex flex-col items-center gap-4">
               <div className="relative h-12 w-12">
@@ -103,7 +103,7 @@ export default function PreviewPanel({
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
           ) : embroideryStitchPlan ? (
-            <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor ?? '#ede8df'} height={400} hideHeader />
+            <StitchPreview plan={embroideryStitchPlan} height={400} hideHeader />
           ) : (
             <div className="text-center">
               <p className="text-sm text-text-muted">
