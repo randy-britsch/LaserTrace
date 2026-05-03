@@ -10,7 +10,6 @@ import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
 import { writeExp } from '@/lib/processing/exp-writer';
 import { readPes, readDst } from '@/lib/processing/embroidery-reader';
-import StitchPreview from './StitchPreview';
 import AnimatedStitchPreview from './AnimatedStitchPreview';
 import ThreadPaletteSelector from './ThreadPaletteSelector';
 
@@ -987,7 +986,6 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               </div>
             ) : (
               <>
-                <StitchPreview plan={stitchPlan} />
                 {stitchPlan && (
                   <div className="mt-2">
                     <button
