@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
 import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/lib/types';
 import type { StitchPlan } from '@/lib/processing/stitch';
-import { fitPlanToCanvas, renderStitches } from '@/lib/stitch-renderer';
+import StitchPreview from './StitchPreview';
 
 interface PreviewPanelProps {
   originalImage: string | null;
@@ -14,103 +13,6 @@ interface PreviewPanelProps {
   embroideryStitchPlan?: StitchPlan | null;
   /** Fabric background color for embroidery preview (hex). */
   fabricColor?: string;
-}
-
-/**
- * Canvas-based embroidery preview that renders each stitch directly
- * (matching StitchPreview's detail) on a fabric background with
- * thread texture overlay.
- */
-function EmbroideryTexturedPreview({ plan, fabricColor = '#ede8df' }: { plan: StitchPlan; fabricColor?: string }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !plan || plan.blocks.length === 0) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const dpr = window.devicePixelRatio || 1;
-    const dw = canvas.clientWidth;
-    const dh = canvas.clientHeight;
-    canvas.width = dw * dpr;
-    canvas.height = dh * dpr;
-    ctx.scale(dpr, dpr);
-
-    // ── 1. Fabric background ──
-    ctx.fillStyle = fabricColor;
-    ctx.fillRect(0, 0, dw, dh);
-
-    // Woven crosshatch — adapt opacity to fabric lightness
-    const r = parseInt(fabricColor.slice(1, 3), 16);
-    const g = parseInt(fabricColor.slice(3, 5), 16);
-    const b = parseInt(fabricColor.slice(5, 7), 16);
-    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    const weaveColor = lum > 0.5 ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.06)';
-    ctx.beginPath();
-    ctx.strokeStyle = weaveColor;
-    ctx.lineWidth = 0.5;
-    for (let i = 0; i < Math.max(dw, dh); i += 4) {
-      if (i < dw) { ctx.moveTo(i, 0); ctx.lineTo(i, dh); }
-      if (i < dh) { ctx.moveTo(0, i); ctx.lineTo(dw, i); }
-    }
-    ctx.stroke();
-
-    // ── 2. Draw stitches onto temp canvas for texture compositing ──
-    const layout = fitPlanToCanvas(plan, dw, dh, 24);
-
-    const tmp = document.createElement('canvas');
-    tmp.width = canvas.width;
-    tmp.height = canvas.height;
-    const tc = tmp.getContext('2d')!;
-    tc.scale(dpr, dpr);
-
-    renderStitches(tc, plan, layout);
-
-    // ── 3. Thread texture (source-atop = only on stitched regions) ──
-    tc.globalCompositeOperation = 'source-atop';
-
-    const step = 3;
-    const diag = dw + dh;
-    tc.lineCap = 'butt';
-
-    tc.strokeStyle = 'rgba(0,0,0,0.28)';
-    tc.lineWidth = 1.0;
-    tc.beginPath();
-    for (let d = -diag; d < diag; d += step) {
-      tc.moveTo(d, 0);
-      tc.lineTo(d + dh * 0.4, dh);
-    }
-    tc.stroke();
-
-    tc.strokeStyle = 'rgba(255,255,255,0.35)';
-    tc.lineWidth = 1.2;
-    tc.beginPath();
-    for (let d = -diag; d < diag; d += step) {
-      tc.moveTo(d + 1.5, 0);
-      tc.lineTo(d + dh * 0.4 + 1.5, dh);
-    }
-    tc.stroke();
-
-    tc.globalCompositeOperation = 'source-over';
-
-    // ── 4. Composite onto main canvas with drop shadow ──
-    ctx.shadowColor = 'rgba(0,0,0,0.18)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetX = 2;
-    ctx.shadowOffsetY = 3;
-    ctx.drawImage(tmp, 0, 0, dw, dh);
-    ctx.shadowColor = 'transparent';
-  }, [plan, fabricColor]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className="w-full animate-scale-in"
-      style={{ height: 400 }}
-      aria-label="Embroidery preview with thread texture"
-    />
-  );
 }
 
 export default function PreviewPanel({
@@ -201,7 +103,7 @@ export default function PreviewPanel({
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
           ) : embroideryStitchPlan ? (
-            <EmbroideryTexturedPreview plan={embroideryStitchPlan} fabricColor={fabricColor} />
+            <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor ?? '#ede8df'} height={400} hideHeader />
           ) : (
             <div className="text-center">
               <p className="text-sm text-text-muted">

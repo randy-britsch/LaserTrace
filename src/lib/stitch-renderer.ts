@@ -63,7 +63,7 @@ export interface RenderStitchesOptions {
 
 /**
  * Render stitch plan blocks onto a 2D canvas context.
- * Shared by StitchPreview and EmbroideryTexturedPreview.
+ * Shared by StitchPreview (plain and fabric modes).
  */
 export function renderStitches(
   ctx: CanvasRenderingContext2D,
