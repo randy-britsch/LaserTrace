@@ -117,7 +117,7 @@ export default function StitchPreview({
         ctx.drawImage(offscreen, 0, 0);
         ctx.restore();
       } else {
-        layout.lineWidth = Math.min(0.6, Math.max(0.3, layout.lineWidth * 0.18));
+        layout.lineWidth = Math.min(1.6, Math.max(0.4, layout.lineWidth * 0.28));
         renderStitches(ctx, plan, layout, { showJumps: jumps, showDots: dots });
       }
     } else {
