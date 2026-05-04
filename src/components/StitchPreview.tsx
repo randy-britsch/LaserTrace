@@ -78,7 +78,7 @@ export default function StitchPreview({
 
       // ── Draw stitches directly on the fabric background ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      layout.lineWidth = Math.max(1.8, layout.lineWidth * 1.1);
+      layout.lineWidth = Math.max(0.6, layout.lineWidth * 0.4);
       const tmp = document.createElement('canvas');
       tmp.width = canvas.width;
       tmp.height = canvas.height;
