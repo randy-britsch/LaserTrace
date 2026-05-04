@@ -103,7 +103,7 @@ export default function PreviewPanel({
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
           ) : embroideryStitchPlan ? (
-            <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor} height={400} hideHeader />
+            <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor} height={480} hideHeader />
           ) : embroideryPreview ? (
             <div
               className="w-full max-h-[400px] animate-scale-in [&>svg]:w-full [&>svg]:h-auto [&>svg]:max-h-[400px]"

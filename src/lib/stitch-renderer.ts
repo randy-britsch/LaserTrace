@@ -44,7 +44,7 @@ export function fitPlanToCanvas(
   const avgStitchGap = plan.stitchCount > 1
     ? Math.sqrt(designW * designH) / Math.sqrt(plan.stitchCount)
     : 1;
-  const lineWidth = Math.max(1.2, Math.min(3.5, scale * avgStitchGap * 1.8));
+  const lineWidth = Math.max(1.5, Math.min(5, scale * avgStitchGap * 2.2));
 
   return {
     tx: (x: number) => x * scale + offsetX,
