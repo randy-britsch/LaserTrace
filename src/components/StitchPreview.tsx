@@ -76,9 +76,8 @@ export default function StitchPreview({
       }
       ctx.stroke();
 
-      // ── Draw stitches onto temp canvas for texture compositing ──
+      // ── Draw stitches directly on the fabric background ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      // Use full thread width for proper fill coverage (real embroidery is dense)
       layout.lineWidth = Math.max(1.8, layout.lineWidth * 1.1);
       const tmp = document.createElement('canvas');
       tmp.width = canvas.width;
@@ -86,7 +85,6 @@ export default function StitchPreview({
       const tc = tmp.getContext('2d')!;
       tc.scale(dpr, dpr);
 
-      // ── Base shadow layer for depth ──
       const shadowLayout = { ...layout, lineWidth: layout.lineWidth + 0.8 };
       const shadowTmp = document.createElement('canvas');
       shadowTmp.width = canvas.width;
@@ -99,16 +97,13 @@ export default function StitchPreview({
       sc.globalAlpha = 1;
       ctx.drawImage(shadowTmp, 0, 0, dw, dh);
 
-      // ── Main stitch layer ──
       renderStitches(tc, plan, layout, { showJumps: jumps, showDots: dots });
 
-      // ── Thread texture (source-atop = only on stitched regions) ──
       tc.globalCompositeOperation = 'source-atop';
       const step = 1.8;
       const diag = dw + dh;
       tc.lineCap = 'butt';
 
-      // Dark thread groove
       tc.strokeStyle = 'rgba(0,0,0,0.18)';
       tc.lineWidth = 0.6;
       tc.beginPath();
@@ -118,7 +113,6 @@ export default function StitchPreview({
       }
       tc.stroke();
 
-      // Bright thread highlight
       tc.strokeStyle = 'rgba(255,255,255,0.25)';
       tc.lineWidth = 0.7;
       tc.beginPath();
@@ -129,7 +123,6 @@ export default function StitchPreview({
       tc.stroke();
       tc.globalCompositeOperation = 'source-over';
 
-      // ── Composite onto main canvas with drop shadow ──
       ctx.shadowColor = 'rgba(0,0,0,0.22)';
       ctx.shadowBlur = 10;
       ctx.shadowOffsetX = 1.5;

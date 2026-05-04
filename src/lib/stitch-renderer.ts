@@ -64,6 +64,7 @@ export interface RenderStitchesOptions {
 /**
  * Render stitch plan blocks onto a 2D canvas context.
  * Shared by StitchPreview (plain and fabric modes).
+ * Batches draw calls per block for performance with large plans.
  */
 export function renderStitches(
   ctx: CanvasRenderingContext2D,
@@ -77,6 +78,8 @@ export function renderStitches(
   for (const block of plan.blocks) {
     if (block.stitches.length === 0) continue;
 
+    // Batch stitches but flush every N segments to avoid browser path limits
+    const BATCH_SIZE = 5000;
     ctx.strokeStyle = block.color;
     ctx.lineWidth = lineWidth;
     ctx.lineCap = 'round';
@@ -84,29 +87,64 @@ export function renderStitches(
 
     let lastX = block.stitches[0].x;
     let lastY = block.stitches[0].y;
+    let segCount = 0;
+    let pathOpen = false;
 
     for (let i = 1; i < block.stitches.length; i++) {
       const s = block.stitches[i];
 
-      if (s.cmd === JUMP && showJumps) {
-        ctx.save();
-        ctx.strokeStyle = '#d1d5db';
-        ctx.setLineDash([2, 3]);
-        ctx.lineWidth = 0.5;
-        ctx.beginPath();
-        ctx.moveTo(tx(lastX), ty(lastY));
+      if (s.cmd === STITCH) {
+        if (!pathOpen) {
+          ctx.beginPath();
+          ctx.moveTo(tx(lastX), ty(lastY));
+          pathOpen = true;
+          segCount = 0;
+        }
         ctx.lineTo(tx(s.x), ty(s.y));
-        ctx.stroke();
-        ctx.restore();
-      } else if (s.cmd === STITCH) {
-        ctx.beginPath();
-        ctx.moveTo(tx(lastX), ty(lastY));
-        ctx.lineTo(tx(s.x), ty(s.y));
-        ctx.stroke();
+        segCount++;
+
+        if (segCount >= BATCH_SIZE) {
+          ctx.stroke();
+          // Start new path from current point
+          ctx.beginPath();
+          ctx.moveTo(tx(s.x), ty(s.y));
+          segCount = 0;
+        }
+      } else {
+        if (pathOpen) {
+          ctx.stroke();
+          pathOpen = false;
+        }
       }
 
       lastX = s.x;
       lastY = s.y;
+    }
+    if (pathOpen) {
+      ctx.stroke();
+    }
+
+    // Draw jump lines separately if requested
+    if (showJumps) {
+      ctx.save();
+      ctx.strokeStyle = '#d1d5db';
+      ctx.setLineDash([2, 3]);
+      ctx.lineWidth = 0.5;
+      ctx.beginPath();
+
+      lastX = block.stitches[0].x;
+      lastY = block.stitches[0].y;
+      for (let i = 1; i < block.stitches.length; i++) {
+        const s = block.stitches[i];
+        if (s.cmd === JUMP) {
+          ctx.moveTo(tx(lastX), ty(lastY));
+          ctx.lineTo(tx(s.x), ty(s.y));
+        }
+        lastX = s.x;
+        lastY = s.y;
+      }
+      ctx.stroke();
+      ctx.restore();
     }
   }
 

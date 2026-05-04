@@ -97,17 +97,12 @@ export default function PreviewPanel({
                 <p className="text-xs text-text-muted mt-0.5">{isEmbroideryMode ? 'Detecting colors and tracing embroidery regions' : 'Analyzing image quality and tracing vector paths'}</p>
               </div>
             </div>
+          ) : embroideryStitchPlan ? (
+            <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor ?? '#ede8df'} height={400} hideHeader />
           ) : svgContent ? (
             <div
               className="max-w-full max-h-[400px] overflow-auto animate-scale-in"
               dangerouslySetInnerHTML={{ __html: svgContent }}
-            />
-          ) : embroideryStitchPlan ? (
-            <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor} height={480} hideHeader />
-          ) : embroideryPreview ? (
-            <div
-              className="w-full max-h-[400px] animate-scale-in [&>svg]:w-full [&>svg]:h-auto [&>svg]:max-h-[400px]"
-              dangerouslySetInnerHTML={{ __html: embroideryPreview }}
             />
           ) : (
             <div className="text-center">
