@@ -142,7 +142,8 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
   for (let i = 0; i < paths.length; i++) {
     const { d, color: pathColor } = paths[i];
-    const color = palette.includes(pathColor) ? pathColor : (palette[i % palette.length] || pathColor);
+    const pathColorLower = pathColor.toLowerCase();
+    const color = palette.find(c => c.toLowerCase() === pathColorLower) ?? pathColor;
 
     const polylines = flattenPath(d);
     if (polylines.length === 0) continue;
