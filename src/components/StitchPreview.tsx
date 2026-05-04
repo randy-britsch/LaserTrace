@@ -78,15 +78,19 @@ export default function StitchPreview({
 
       // ── Draw stitches directly on the fabric background ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      // Adapt line width to stitch density:
-      // - PES imports (~30K stitches): thin lines show individual stitch detail
-      // - Image conversions (~1M+ stitches): thicker lines reveal fill pattern texture
       const dense = plan.stitchCount > 100000;
-      const mult = dense ? 0.35 : 0.18;
-      const lwMin = dense ? 0.5 : 0.3;
-      const lwMax = dense ? 1.2 : 0.6;
-      layout.lineWidth = Math.min(lwMax, Math.max(lwMin, layout.lineWidth * mult));
+      if (dense) {
+        // High-density (image conversion): show visible stitch texture
+        // with thicker lines and dashes for individual stitch segments
+        layout.lineWidth = Math.min(1.5, Math.max(0.8, layout.lineWidth * 0.5));
+        const dashLen = Math.max(4, layout.scale * 2.5);
+        ctx.setLineDash([dashLen, dashLen * 0.2]);
+      } else {
+        // PES imports: thin lines for individual stitch detail
+        layout.lineWidth = Math.min(0.6, Math.max(0.3, layout.lineWidth * 0.18));
+      }
       renderStitches(ctx, plan, layout, { showJumps: jumps, showDots: dots });
+      ctx.setLineDash([]);
     } else {
       // ── Plain white background ──
       ctx.fillStyle = '#fafafa';
