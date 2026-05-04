@@ -59,6 +59,9 @@ export interface RenderStitchesOptions {
   showJumps?: boolean;
   /** Draw tiny dots at each stitch point. */
   showDots?: boolean;
+  /** Only render every Nth fill row (stitch run between JUMPs).
+   *  1 = render all rows. Values > 1 create visible gaps for dense designs. */
+  rowSkip?: number;
 }
 
 /**
@@ -73,48 +76,62 @@ export function renderStitches(
   options: RenderStitchesOptions = {},
 ): void {
   const { tx, ty, lineWidth } = layout;
-  const { showJumps = false, showDots = false } = options;
+  const { showJumps = false, showDots = false, rowSkip = 1 } = options;
 
   for (const block of plan.blocks) {
     if (block.stitches.length === 0) continue;
 
-    // Batch stitches but flush every N segments to avoid browser path limits
     const BATCH_SIZE = 5000;
     ctx.strokeStyle = block.color;
     ctx.lineWidth = lineWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
+    // Only subsample fill-heavy blocks (many runs); outlines render fully
+    let effectiveSkip = 1;
+    if (rowSkip > 1) {
+      let nonStitchCount = 0;
+      for (const s of block.stitches) {
+        if (s.cmd !== STITCH) nonStitchCount++;
+      }
+      effectiveSkip = nonStitchCount > 20 ? rowSkip : 1;
+    }
+
     let lastX = block.stitches[0].x;
     let lastY = block.stitches[0].y;
     let segCount = 0;
     let pathOpen = false;
+    let runIndex = 0;
+    let rendering = true;
 
     for (let i = 1; i < block.stitches.length; i++) {
       const s = block.stitches[i];
 
       if (s.cmd === STITCH) {
-        if (!pathOpen) {
-          ctx.beginPath();
-          ctx.moveTo(tx(lastX), ty(lastY));
-          pathOpen = true;
-          segCount = 0;
-        }
-        ctx.lineTo(tx(s.x), ty(s.y));
-        segCount++;
+        if (rendering) {
+          if (!pathOpen) {
+            ctx.beginPath();
+            ctx.moveTo(tx(lastX), ty(lastY));
+            pathOpen = true;
+            segCount = 0;
+          }
+          ctx.lineTo(tx(s.x), ty(s.y));
+          segCount++;
 
-        if (segCount >= BATCH_SIZE) {
-          ctx.stroke();
-          // Start new path from current point
-          ctx.beginPath();
-          ctx.moveTo(tx(s.x), ty(s.y));
-          segCount = 0;
+          if (segCount >= BATCH_SIZE) {
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(tx(s.x), ty(s.y));
+            segCount = 0;
+          }
         }
       } else {
         if (pathOpen) {
           ctx.stroke();
           pathOpen = false;
         }
+        runIndex++;
+        rendering = (runIndex % effectiveSkip === 0);
       }
 
       lastX = s.x;

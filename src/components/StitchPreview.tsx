@@ -80,17 +80,46 @@ export default function StitchPreview({
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
       const dense = plan.stitchCount > 100000;
       if (dense) {
-        // High-density (image conversion): show visible stitch texture
-        // with thicker lines and dashes for individual stitch segments
-        layout.lineWidth = Math.min(1.5, Math.max(0.8, layout.lineWidth * 0.5));
-        const dashLen = Math.max(4, layout.scale * 2.5);
-        ctx.setLineDash([dashLen, dashLen * 0.2]);
+        // Render solid color fills on offscreen canvas, then apply thread texture
+        const offscreen = document.createElement('canvas');
+        offscreen.width = canvas.width;
+        offscreen.height = canvas.height;
+        const octx = offscreen.getContext('2d')!;
+        octx.scale(dpr, dpr);
+
+        // Solid fill pass: skip every other row with wider lines for perf
+        const rowSpacingPx = 0.4 * layout.scale;
+        const fillSkip = rowSpacingPx < 2 ? 2 : 1;
+        const fillLayout = { ...layout, lineWidth: Math.max(layout.lineWidth, rowSpacingPx * fillSkip * 1.1) };
+        renderStitches(octx, plan, fillLayout, { showJumps: false, showDots: false, rowSkip: fillSkip });
+
+        // Thread texture overlay (source-atop restricts to stitch regions only)
+        octx.globalCompositeOperation = 'source-atop';
+        const threadGap = 3;
+        octx.strokeStyle = 'rgba(255,255,255,0.15)';
+        octx.lineWidth = 1.5;
+        octx.beginPath();
+        for (let y = 0; y < dh; y += threadGap) {
+          octx.moveTo(0, y); octx.lineTo(dw, y);
+        }
+        octx.stroke();
+        octx.strokeStyle = 'rgba(0,0,0,0.10)';
+        octx.lineWidth = 0.5;
+        octx.beginPath();
+        for (let y = threadGap * 0.6; y < dh; y += threadGap) {
+          octx.moveTo(0, y); octx.lineTo(dw, y);
+        }
+        octx.stroke();
+
+        // Composite textured stitches onto fabric background
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(offscreen, 0, 0);
+        ctx.restore();
       } else {
-        // PES imports: thin lines for individual stitch detail
         layout.lineWidth = Math.min(0.6, Math.max(0.3, layout.lineWidth * 0.18));
+        renderStitches(ctx, plan, layout, { showJumps: jumps, showDots: dots });
       }
-      renderStitches(ctx, plan, layout, { showJumps: jumps, showDots: dots });
-      ctx.setLineDash([]);
     } else {
       // ── Plain white background ──
       ctx.fillStyle = '#fafafa';

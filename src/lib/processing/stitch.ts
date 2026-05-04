@@ -123,20 +123,30 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
   const offsetX = geometry.viewBox[0];
   const offsetY = geometry.viewBox[1];
 
+  // SVG pixel dimensions are treated as mm, but fitToHoop will scale the
+  // design down to the hoop. Pre-adjust stitch parameters so rowSpacing,
+  // stitch length, etc. produce correct physical density after hoop fitting.
+  const designW = geometry.physWidth;
+  const designH = geometry.physHeight;
+  const hoopScale = Math.min(settings.hoopWidth / designW, settings.hoopHeight / designH, 1);
+  const eff: EmbroiderySettings = hoopScale < 1 ? {
+    ...settings,
+    rowSpacing: settings.rowSpacing / hoopScale,
+    fillStitchLength: settings.fillStitchLength / hoopScale,
+    runningStitchLength: settings.runningStitchLength / hoopScale,
+    pullCompensation: settings.pullCompensation / hoopScale,
+  } : settings;
+
   const blocks: StitchBlock[] = [];
   let totalStitches = 0;
 
   for (let i = 0; i < paths.length; i++) {
     const { d, color: pathColor } = paths[i];
-    // Use the path's own color if it's a valid hex color from the palette;
-    // otherwise fall back to cycling through the palette
     const color = palette.includes(pathColor) ? pathColor : (palette[i % palette.length] || pathColor);
 
-    // Flatten SVG path to polylines
     const polylines = flattenPath(d);
     if (polylines.length === 0) continue;
 
-    // Transform to mm coordinates
     const mmPolylines = polylines.map((pl) =>
       pl.map((pt) => ({
         x: (pt.x - offsetX) * scaleX,
@@ -146,32 +156,31 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
     let stitches: Stitch[];
 
-    switch (settings.stitchType) {
+    switch (eff.stitchType) {
       case 'auto_fill':
-        stitches = digitizeFill(mmPolylines, settings);
+        stitches = digitizeFill(mmPolylines, eff);
         break;
       case 'satin_column':
-        stitches = digitizeSatinColumn(mmPolylines, 3.0, settings.rowSpacing);
+        stitches = digitizeSatinColumn(mmPolylines, 3.0, eff.rowSpacing);
         break;
       case 'bean_stitch':
-        stitches = digitizeBeanStitch(mmPolylines, settings.runningStitchLength, 1);
+        stitches = digitizeBeanStitch(mmPolylines, eff.runningStitchLength, 1);
         break;
       case 'zigzag':
-        stitches = digitizeZigzag(mmPolylines, 2.0, settings.runningStitchLength);
+        stitches = digitizeZigzag(mmPolylines, 2.0, eff.runningStitchLength);
         break;
       case 'contour_fill':
-        // contourFill takes a single polygon; use first polyline of each path
-        stitches = mmPolylines.length > 0 ? contourFill(mmPolylines[0], settings.rowSpacing, settings.fillStitchLength) : [];
+        stitches = mmPolylines.length > 0 ? contourFill(mmPolylines[0], eff.rowSpacing, eff.fillStitchLength) : [];
         break;
       case 'circular_fill':
-        stitches = mmPolylines.length > 0 ? circularFill(mmPolylines[0], settings.rowSpacing, settings.fillStitchLength) : [];
+        stitches = mmPolylines.length > 0 ? circularFill(mmPolylines[0], eff.rowSpacing, eff.fillStitchLength) : [];
         break;
       case 'meander_fill':
-        stitches = mmPolylines.length > 0 ? meanderFill(mmPolylines[0], settings.rowSpacing, settings.fillStitchLength) : [];
+        stitches = mmPolylines.length > 0 ? meanderFill(mmPolylines[0], eff.rowSpacing, eff.fillStitchLength) : [];
         break;
       case 'running_stitch':
       default:
-        stitches = digitizeRunningStitch(mmPolylines, settings.runningStitchLength);
+        stitches = digitizeRunningStitch(mmPolylines, eff.runningStitchLength);
         break;
     }
 
@@ -181,7 +190,6 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     }
   }
 
-  // Fit to hoop
   const plan = fitToHoop(blocks, settings.hoopWidth, settings.hoopHeight);
 
   return {
