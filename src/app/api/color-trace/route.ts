@@ -20,6 +20,49 @@ interface ColorTraceRequest {
   hoopHeight: number;
 }
 
+/**
+ * Flood-fill from image edges to detect contiguous white/near-white background.
+ * Returns a mask where 1 = background pixel (connected to edge).
+ * Interior white regions (e.g. white gloves on a character) are untouched.
+ */
+function detectEdgeBackground(pixels: Uint8Array, w: number, h: number, threshold = 230): Uint8Array {
+  const bg = new Uint8Array(w * h);
+  const queue: number[] = [];
+
+  const seed = (x: number, y: number) => {
+    const i = y * w + x;
+    if (bg[i]) return;
+    const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
+    if (r > threshold && g > threshold && b > threshold) {
+      bg[i] = 1;
+      queue.push(i);
+    }
+  };
+
+  for (let x = 0; x < w; x++) { seed(x, 0); seed(x, h - 1); }
+  for (let y = 1; y < h - 1; y++) { seed(0, y); seed(w - 1, y); }
+
+  let head = 0;
+  while (head < queue.length) {
+    const idx = queue[head++];
+    const x = idx % w;
+    const y = (idx - x) / w;
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+      const ni = ny * w + nx;
+      if (bg[ni]) continue;
+      const r = pixels[ni * 3], g = pixels[ni * 3 + 1], b = pixels[ni * 3 + 2];
+      if (r > threshold && g > threshold && b > threshold) {
+        bg[ni] = 1;
+        queue.push(ni);
+      }
+    }
+  }
+
+  return bg;
+}
+
 function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace('#', '');
   return [
@@ -211,12 +254,23 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Count transparent pixels
+    // Detect white background via edge flood-fill (only if image lacks alpha transparency)
     let transparentCount = 0;
     for (let i = 0; i < w * h; i++) {
       if (alphaMask[i] < ALPHA_THRESHOLD) transparentCount++;
     }
-    const hasSignificantTransparency = hasAlpha && transparentCount / (w * h) > 0.01;
+    const hasNativeTransparency = hasAlpha && transparentCount / (w * h) > 0.01;
+
+    if (!hasNativeTransparency) {
+      const bgMask = detectEdgeBackground(pixels, w, h);
+      for (let i = 0; i < w * h; i++) {
+        if (bgMask[i]) {
+          alphaMask[i] = 0; // mark as transparent so pipeline skips it
+          transparentCount++;
+        }
+      }
+    }
+    const hasSignificantTransparency = hasNativeTransparency || transparentCount / (w * h) > 0.01;
 
     // Auto-detect colors from the image, or use provided override
     // Pass alpha mask so transparent pixels are excluded from color detection
