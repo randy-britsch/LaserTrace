@@ -78,46 +78,62 @@ export default function StitchPreview({
 
       // ── Draw stitches onto temp canvas for texture compositing ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      // Thin the lines so individual stitch paths remain visible
-      layout.lineWidth = Math.max(0.6, layout.lineWidth * 0.4);
+      // Use full thread width for proper fill coverage (real embroidery is dense)
+      layout.lineWidth = Math.max(1.8, layout.lineWidth * 1.1);
       const tmp = document.createElement('canvas');
       tmp.width = canvas.width;
       tmp.height = canvas.height;
       const tc = tmp.getContext('2d')!;
       tc.scale(dpr, dpr);
 
+      // ── Base shadow layer for depth ──
+      const shadowLayout = { ...layout, lineWidth: layout.lineWidth + 0.8 };
+      const shadowTmp = document.createElement('canvas');
+      shadowTmp.width = canvas.width;
+      shadowTmp.height = canvas.height;
+      const sc = shadowTmp.getContext('2d')!;
+      sc.scale(dpr, dpr);
+      sc.globalAlpha = 0.15;
+      sc.translate(0.5, 0.8);
+      renderStitches(sc, plan, shadowLayout, { showJumps: false, showDots: false });
+      sc.globalAlpha = 1;
+      ctx.drawImage(shadowTmp, 0, 0, dw, dh);
+
+      // ── Main stitch layer ──
       renderStitches(tc, plan, layout, { showJumps: jumps, showDots: dots });
 
       // ── Thread texture (source-atop = only on stitched regions) ──
       tc.globalCompositeOperation = 'source-atop';
-      const step = 3;
+      const step = 1.8;
       const diag = dw + dh;
       tc.lineCap = 'butt';
 
-      tc.strokeStyle = 'rgba(0,0,0,0.28)';
-      tc.lineWidth = 1.0;
+      // Dark thread groove
+      tc.strokeStyle = 'rgba(0,0,0,0.18)';
+      tc.lineWidth = 0.6;
       tc.beginPath();
       for (let d = -diag; d < diag; d += step) {
         tc.moveTo(d, 0);
-        tc.lineTo(d + dh * 0.4, dh);
+        tc.lineTo(d + dh * 0.35, dh);
       }
       tc.stroke();
 
-      tc.strokeStyle = 'rgba(255,255,255,0.35)';
-      tc.lineWidth = 1.2;
+      // Bright thread highlight
+      tc.strokeStyle = 'rgba(255,255,255,0.25)';
+      tc.lineWidth = 0.7;
       tc.beginPath();
       for (let d = -diag; d < diag; d += step) {
-        tc.moveTo(d + 1.5, 0);
-        tc.lineTo(d + dh * 0.4 + 1.5, dh);
+        tc.moveTo(d + 0.9, 0);
+        tc.lineTo(d + dh * 0.35 + 0.9, dh);
       }
       tc.stroke();
       tc.globalCompositeOperation = 'source-over';
 
       // ── Composite onto main canvas with drop shadow ──
-      ctx.shadowColor = 'rgba(0,0,0,0.18)';
-      ctx.shadowBlur = 8;
-      ctx.shadowOffsetX = 2;
-      ctx.shadowOffsetY = 3;
+      ctx.shadowColor = 'rgba(0,0,0,0.22)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetX = 1.5;
+      ctx.shadowOffsetY = 2.5;
       ctx.drawImage(tmp, 0, 0, dw, dh);
       ctx.shadowColor = 'transparent';
     } else {
