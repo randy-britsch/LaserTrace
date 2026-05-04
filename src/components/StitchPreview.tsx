@@ -78,7 +78,14 @@ export default function StitchPreview({
 
       // ── Draw stitches directly on the fabric background ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      layout.lineWidth = Math.min(0.6, Math.max(0.3, layout.lineWidth * 0.18));
+      // Adapt line width to stitch density:
+      // - PES imports (~30K stitches): thin lines show individual stitch detail
+      // - Image conversions (~1M+ stitches): thicker lines reveal fill pattern texture
+      const dense = plan.stitchCount > 100000;
+      const mult = dense ? 0.35 : 0.18;
+      const lwMin = dense ? 0.5 : 0.3;
+      const lwMax = dense ? 1.2 : 0.6;
+      layout.lineWidth = Math.min(lwMax, Math.max(lwMin, layout.lineWidth * mult));
       renderStitches(ctx, plan, layout, { showJumps: jumps, showDots: dots });
     } else {
       // ── Plain white background ──

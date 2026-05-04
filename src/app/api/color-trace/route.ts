@@ -338,9 +338,9 @@ export async function POST(request: NextRequest) {
       // Trace with Potrace
       const svg: string = await new Promise((resolve, reject) => {
         potrace.trace(maskPng, {
-          turdSize: 4,   // keep fine details like pencil lines
-          alphaMax: 0.8, // better corner preservation
-          optTolerance: 0.15, // less curve smoothing
+          turdSize: 2,   // preserve thin features (smiles, outlines)
+          alphaMax: 0.7, // tighter corner preservation
+          optTolerance: 0.1, // less curve smoothing for detail
           threshold: 128,
           color: threadColors[c],
           background: 'transparent',
