@@ -78,14 +78,14 @@ export default function StitchPreview({
 
       // ── Draw stitches directly on the fabric background ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      layout.lineWidth = Math.max(0.6, layout.lineWidth * 0.4);
+      layout.lineWidth = Math.min(1.0, Math.max(0.4, layout.lineWidth * 0.4));
       const tmp = document.createElement('canvas');
       tmp.width = canvas.width;
       tmp.height = canvas.height;
       const tc = tmp.getContext('2d')!;
       tc.scale(dpr, dpr);
 
-      const shadowLayout = { ...layout, lineWidth: layout.lineWidth + 0.8 };
+      const shadowLayout = { ...layout, lineWidth: layout.lineWidth + 0.3 };
       const shadowTmp = document.createElement('canvas');
       shadowTmp.width = canvas.width;
       shadowTmp.height = canvas.height;
@@ -123,10 +123,11 @@ export default function StitchPreview({
       tc.stroke();
       tc.globalCompositeOperation = 'source-over';
 
-      ctx.shadowColor = 'rgba(0,0,0,0.22)';
-      ctx.shadowBlur = 10;
-      ctx.shadowOffsetX = 1.5;
-      ctx.shadowOffsetY = 2.5;
+      const lw = layout.lineWidth;
+      ctx.shadowColor = 'rgba(0,0,0,0.18)';
+      ctx.shadowBlur = Math.max(1, lw * 2);
+      ctx.shadowOffsetX = Math.max(0.3, lw * 0.5);
+      ctx.shadowOffsetY = Math.max(0.5, lw * 0.8);
       ctx.drawImage(tmp, 0, 0, dw, dh);
       ctx.shadowColor = 'transparent';
     } else {
