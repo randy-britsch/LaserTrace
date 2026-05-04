@@ -61,7 +61,7 @@ export default function PreviewPanel({
       <div className="border border-border-subtle rounded-xl overflow-hidden bg-surface shadow-sm">
         <div className="px-4 py-2 border-b border-border-subtle bg-background flex items-center justify-between">
           <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>
-            {embroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
+            {embroideryStitchPlan || embroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
           </h3>
           {embroideryStitchPlan && (
             <span className="text-[10px] text-text-muted font-mono">
@@ -74,7 +74,7 @@ export default function PreviewPanel({
             </span>
           )}
         </div>
-        <div className={`p-4 flex items-center justify-center min-h-[300px] ${embroideryPreview || (isProcessing && isEmbroideryMode) ? 'bg-[#ede8df]' : 'bg-white'}`}>
+        <div className={`p-4 flex items-center justify-center min-h-[300px] ${embroideryStitchPlan || embroideryPreview || (isProcessing && isEmbroideryMode) ? '' : 'bg-white'}`}>
           {isProcessing ? (
             <div className="flex flex-col items-center gap-4">
               <div className="relative h-12 w-12">
@@ -102,13 +102,13 @@ export default function PreviewPanel({
               className="max-w-full max-h-[400px] overflow-auto animate-scale-in"
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
+          ) : embroideryStitchPlan ? (
+            <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor} height={400} hideHeader />
           ) : embroideryPreview ? (
             <div
               className="w-full max-h-[400px] animate-scale-in [&>svg]:w-full [&>svg]:h-auto [&>svg]:max-h-[400px]"
               dangerouslySetInnerHTML={{ __html: embroideryPreview }}
             />
-          ) : embroideryStitchPlan ? (
-            <StitchPreview plan={embroideryStitchPlan} height={400} hideHeader />
           ) : (
             <div className="text-center">
               <p className="text-sm text-text-muted">
