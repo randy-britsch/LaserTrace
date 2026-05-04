@@ -78,58 +78,8 @@ export default function StitchPreview({
 
       // ── Draw stitches directly on the fabric background ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      layout.lineWidth = Math.min(0.8, Math.max(0.4, layout.lineWidth * 0.25));
-      const tmp = document.createElement('canvas');
-      tmp.width = canvas.width;
-      tmp.height = canvas.height;
-      const tc = tmp.getContext('2d')!;
-      tc.scale(dpr, dpr);
-
-      const shadowLayout = { ...layout, lineWidth: layout.lineWidth + 0.2 };
-      const shadowTmp = document.createElement('canvas');
-      shadowTmp.width = canvas.width;
-      shadowTmp.height = canvas.height;
-      const sc = shadowTmp.getContext('2d')!;
-      sc.scale(dpr, dpr);
-      sc.globalAlpha = 0.15;
-      sc.translate(0.5, 0.8);
-      renderStitches(sc, plan, shadowLayout, { showJumps: false, showDots: false });
-      sc.globalAlpha = 1;
-      ctx.drawImage(shadowTmp, 0, 0, dw, dh);
-
-      renderStitches(tc, plan, layout, { showJumps: jumps, showDots: dots });
-
-      tc.globalCompositeOperation = 'source-atop';
-      const step = 1.8;
-      const diag = dw + dh;
-      tc.lineCap = 'butt';
-
-      tc.strokeStyle = 'rgba(0,0,0,0.18)';
-      tc.lineWidth = 0.6;
-      tc.beginPath();
-      for (let d = -diag; d < diag; d += step) {
-        tc.moveTo(d, 0);
-        tc.lineTo(d + dh * 0.35, dh);
-      }
-      tc.stroke();
-
-      tc.strokeStyle = 'rgba(255,255,255,0.25)';
-      tc.lineWidth = 0.7;
-      tc.beginPath();
-      for (let d = -diag; d < diag; d += step) {
-        tc.moveTo(d + 0.9, 0);
-        tc.lineTo(d + dh * 0.35 + 0.9, dh);
-      }
-      tc.stroke();
-      tc.globalCompositeOperation = 'source-over';
-
-      const lw = layout.lineWidth;
-      ctx.shadowColor = 'rgba(0,0,0,0.15)';
-      ctx.shadowBlur = Math.max(0.8, lw * 1.8);
-      ctx.shadowOffsetX = Math.max(0.3, lw * 0.5);
-      ctx.shadowOffsetY = Math.max(0.4, lw * 0.7);
-      ctx.drawImage(tmp, 0, 0, dw, dh);
-      ctx.shadowColor = 'transparent';
+      layout.lineWidth = Math.min(0.6, Math.max(0.3, layout.lineWidth * 0.18));
+      renderStitches(ctx, plan, layout, { showJumps: jumps, showDots: dots });
     } else {
       // ── Plain white background ──
       ctx.fillStyle = '#fafafa';
