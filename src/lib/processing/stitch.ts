@@ -507,8 +507,11 @@ function digitizeFillWithOutline(polylines: Point[][], settings: EmbroiderySetti
 
   const satinWidth = Math.max(1.0, settings.rowSpacing * 4);
   const satinSpacing = Math.max(0.2, settings.rowSpacing * 0.6);
+  const minPerimeter = satinWidth * 6;
+  const minArea = settings.rowSpacing * settings.rowSpacing * 8;
 
-  const outlineStitches: Stitch[] = [];
+  // Collect candidate shapes with their perimeters for size-based filtering
+  const candidates: { closed: Point[]; perimeter: number; area: number }[] = [];
 
   for (const polygon of polylines) {
     if (polygon.length < 3) continue;
@@ -522,8 +525,29 @@ function digitizeFillWithOutline(polylines: Point[][], settings: EmbroiderySetti
     for (let i = 1; i < closed.length; i++) {
       perimeter += distance(closed[i - 1], closed[i]);
     }
-    if (perimeter < satinWidth * 3) continue;
+    if (perimeter < minPerimeter) continue;
 
+    let mnX = Infinity, mxX = -Infinity, mnY = Infinity, mxY = -Infinity;
+    for (const pt of closed) {
+      if (pt.x < mnX) mnX = pt.x;
+      if (pt.x > mxX) mxX = pt.x;
+      if (pt.y < mnY) mnY = pt.y;
+      if (pt.y > mxY) mxY = pt.y;
+    }
+    const area = (mxX - mnX) * (mxY - mnY);
+    if (area < minArea) continue;
+
+    candidates.push({ closed, perimeter, area });
+  }
+
+  // Sort by area descending and cap at 80 shapes to bound computation time
+  candidates.sort((a, b) => b.area - a.area);
+  const maxOutlines = 80;
+  const selected = candidates.slice(0, maxOutlines);
+
+  const outlineStitches: Stitch[] = [];
+
+  for (const { closed } of selected) {
     if (outlineStitches.length > 0 || fillStitches.length > 0) {
       outlineStitches.push({ x: closed[0].x, y: closed[0].y, cmd: TRIM });
       outlineStitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });

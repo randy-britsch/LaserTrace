@@ -608,13 +608,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setLastResult(null);
   };
 
-  const applyPreset = (preset: { threadColor: string; fabricColor: string; stitchType: EmbroideryStitchType }) => {
+  const applyPreset = (preset: { threadColor: string; fabricColor: string; stitchType: EmbroideryStitchType; rowSpacing?: number }) => {
     userEditedColors.current = true;
     setSettings((current) => ({
       ...current,
       threadColors: current.threadColors.map(() => preset.threadColor),
       fabricColor: preset.fabricColor,
       stitchType: preset.stitchType,
+      ...(preset.rowSpacing != null && { rowSpacing: preset.rowSpacing }),
     }));
     setLastResult(null);
   };
@@ -735,10 +736,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Presets</span>
             {[
-              { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType },
-              { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'auto_fill_outline' as EmbroideryStitchType },
-              { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType },
-              { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType },
+              { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.25 },
+              { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.25 },
+              { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.25 },
+              { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.30 },
             ].map(({ label, ...preset }) => (
               <button
                 key={label}

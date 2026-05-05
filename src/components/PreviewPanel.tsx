@@ -65,7 +65,7 @@ export default function PreviewPanel({
           </h3>
           {embroideryStitchPlan && (
             <span className="text-[10px] text-text-muted font-mono">
-              {embroideryStitchPlan.stitchCount.toLocaleString()} stitches &bull; {embroideryStitchPlan.colorChanges} colors
+              {embroideryStitchPlan.stitchCount.toLocaleString()} stitches &bull; {new Set(embroideryStitchPlan.blocks.map(b => b.color)).size} {new Set(embroideryStitchPlan.blocks.map(b => b.color)).size === 1 ? 'color' : 'colors'}
             </span>
           )}
           {stats && (
