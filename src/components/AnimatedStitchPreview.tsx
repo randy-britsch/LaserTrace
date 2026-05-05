@@ -28,15 +28,12 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
   useEffect(() => {
     if (!plan) { flatStitches.current = []; return; }
     const flat: { x: number; y: number; cmd: number; color: string }[] = [];
-    const cursors = plan.blocks.map(() => 0);
-    const total = plan.blocks.reduce((s, b) => s + b.stitches.length, 0);
-    while (flat.length < total) {
-      for (let bi = 0; bi < plan.blocks.length; bi++) {
-        const block = plan.blocks[bi];
-        if (cursors[bi] < block.stitches.length) {
-          const s = block.stitches[cursors[bi]++];
-          flat.push({ x: s.x, y: s.y, cmd: s.cmd, color: block.color });
-        }
+    // Reverse block order: smallest/foreground blocks first, largest/background last.
+    // Matches real embroidery: fill colors first, outline/background last.
+    const ordered = [...plan.blocks].reverse();
+    for (const block of ordered) {
+      for (const s of block.stitches) {
+        flat.push({ x: s.x, y: s.y, cmd: s.cmd, color: block.color });
       }
     }
     flatStitches.current = flat;
@@ -88,49 +85,46 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
     const tx = (x: number) => x * scale + offsetX;
     const ty = (y: number) => y * scale + offsetY;
 
-    // Draw stitches up to current index
     const drawUpTo = currentStitchRef.current;
+
+    // Draw on offscreen canvas with destination-over so foreground colors
+    // (drawn first) take priority over background colors (drawn last).
+    const offscreen = document.createElement('canvas');
+    offscreen.width = canvas.width;
+    offscreen.height = canvas.height;
+    const octx = offscreen.getContext('2d')!;
+    octx.scale(dpr, dpr);
+    octx.lineCap = 'round';
+    octx.lineJoin = 'round';
 
     let lastX = all[0].x;
     let lastY = all[0].y;
-    let lastColor = all[0].color;
-
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
 
     for (let i = 1; i <= drawUpTo && i < all.length; i++) {
       const s = all[i];
 
-      if (s.color !== lastColor) {
-        lastColor = s.color;
-      }
-
-      if (s.cmd === JUMP) {
-        // Light dashed jump line
-        ctx.save();
-        ctx.strokeStyle = '#e5e7eb';
-        ctx.setLineDash([2, 3]);
-        ctx.lineWidth = 0.5;
-        ctx.beginPath();
-        ctx.moveTo(tx(lastX), ty(lastY));
-        ctx.lineTo(tx(s.x), ty(s.y));
-        ctx.stroke();
-        ctx.restore();
-      } else if (s.cmd === STITCH) {
-        ctx.strokeStyle = s.color;
-        ctx.lineWidth = Math.max(1.0, Math.min(2.5, 0.4 * scale));
-        ctx.setLineDash([]);
-        ctx.beginPath();
-        ctx.moveTo(tx(lastX), ty(lastY));
-        ctx.lineTo(tx(s.x), ty(s.y));
-        ctx.stroke();
+      if (s.cmd === STITCH) {
+        if (i > 1) octx.globalCompositeOperation = 'destination-over';
+        octx.strokeStyle = s.color;
+        octx.lineWidth = Math.max(1.0, Math.min(2.5, 0.4 * scale));
+        octx.setLineDash([]);
+        octx.beginPath();
+        octx.moveTo(tx(lastX), ty(lastY));
+        octx.lineTo(tx(s.x), ty(s.y));
+        octx.stroke();
       }
 
       lastX = s.x;
       lastY = s.y;
     }
 
-    // Draw current needle position
+    // Composite stitches onto main canvas
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(offscreen, 0, 0);
+    ctx.restore();
+
+    // Draw current needle position on top
     if (drawUpTo > 0 && drawUpTo < all.length) {
       const needle = all[drawUpTo];
       ctx.fillStyle = '#ef4444';
