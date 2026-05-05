@@ -28,9 +28,15 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
   useEffect(() => {
     if (!plan) { flatStitches.current = []; return; }
     const flat: { x: number; y: number; cmd: number; color: string }[] = [];
-    for (const block of plan.blocks) {
-      for (const s of block.stitches) {
-        flat.push({ x: s.x, y: s.y, cmd: s.cmd, color: block.color });
+    const cursors = plan.blocks.map(() => 0);
+    const total = plan.blocks.reduce((s, b) => s + b.stitches.length, 0);
+    while (flat.length < total) {
+      for (let bi = 0; bi < plan.blocks.length; bi++) {
+        const block = plan.blocks[bi];
+        if (cursors[bi] < block.stitches.length) {
+          const s = block.stitches[cursors[bi]++];
+          flat.push({ x: s.x, y: s.y, cmd: s.cmd, color: block.color });
+        }
       }
     }
     flatStitches.current = flat;
