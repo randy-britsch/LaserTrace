@@ -505,13 +505,14 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
 function digitizeFillWithOutline(polylines: Point[][], settings: EmbroiderySettings): Stitch[] {
   const fillStitches = digitizeFill(polylines, settings);
 
-  const satinWidth = Math.max(1.0, settings.rowSpacing * 4);
-  const satinSpacing = Math.max(0.2, settings.rowSpacing * 0.6);
-  const minPerimeter = satinWidth * 6;
-  const minArea = settings.rowSpacing * settings.rowSpacing * 8;
+  // Fixed satin parameters — standard embroidery border values, not derived
+  // from fill rowSpacing (which would produce insanely dense outlines)
+  const satinWidth = 2.0;    // mm — standard satin column border width
+  const satinSpacing = 0.4;  // mm — standard satin density
+  const minPerimeter = 8.0;  // mm — skip tiny shapes
+  const minArea = 4.0;       // mm² — skip shapes smaller than ~2x2mm
 
-  // Collect candidate shapes with their perimeters for size-based filtering
-  const candidates: { closed: Point[]; perimeter: number; area: number }[] = [];
+  const candidates: { closed: Point[]; area: number }[] = [];
 
   for (const polygon of polylines) {
     if (polygon.length < 3) continue;
@@ -537,13 +538,11 @@ function digitizeFillWithOutline(polylines: Point[][], settings: EmbroiderySetti
     const area = (mxX - mnX) * (mxY - mnY);
     if (area < minArea) continue;
 
-    candidates.push({ closed, perimeter, area });
+    candidates.push({ closed, area });
   }
 
-  // Sort by area descending and cap at 80 shapes to bound computation time
   candidates.sort((a, b) => b.area - a.area);
-  const maxOutlines = 80;
-  const selected = candidates.slice(0, maxOutlines);
+  const selected = candidates.slice(0, 50);
 
   const outlineStitches: Stitch[] = [];
 
@@ -553,7 +552,7 @@ function digitizeFillWithOutline(polylines: Point[][], settings: EmbroiderySetti
       outlineStitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });
     }
 
-    const satin = digitizeSatinColumn([closed], satinWidth, satinSpacing, true);
+    const satin = digitizeSatinColumn([closed], satinWidth, satinSpacing, false);
     outlineStitches.push(...satin);
   }
 
