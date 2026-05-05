@@ -76,50 +76,59 @@ export default function StitchPreview({
       }
       ctx.stroke();
 
-      // ── Draw stitches directly on the fabric background ──
+      // ── Draw stitches with thread texture ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      const dense = plan.stitchCount > 100000;
-      if (dense) {
-        // Render solid color fills on offscreen canvas, then apply thread texture
-        const offscreen = document.createElement('canvas');
-        offscreen.width = canvas.width;
-        offscreen.height = canvas.height;
-        const octx = offscreen.getContext('2d')!;
-        octx.scale(dpr, dpr);
+      const rowSpacingPx = 0.4 * layout.scale;
 
-        // Solid fill pass: skip every other row with wider lines for perf
-        const rowSpacingPx = 0.4 * layout.scale;
-        const fillSkip = rowSpacingPx < 2 ? 2 : 1;
-        const fillLayout = { ...layout, lineWidth: Math.max(layout.lineWidth, rowSpacingPx * fillSkip * 1.1) };
-        renderStitches(octx, plan, fillLayout, { showJumps: false, showDots: false, rowSkip: fillSkip });
+      // Thread width: cover row spacing with overlap for solid fill
+      layout.lineWidth = Math.max(1.5, rowSpacingPx * 1.3);
 
-        // Thread texture overlay (source-atop restricts to stitch regions only)
-        octx.globalCompositeOperation = 'source-atop';
-        const threadGap = 3;
-        octx.strokeStyle = 'rgba(255,255,255,0.15)';
-        octx.lineWidth = 1.5;
-        octx.beginPath();
-        for (let y = 0; y < dh; y += threadGap) {
-          octx.moveTo(0, y); octx.lineTo(dw, y);
-        }
-        octx.stroke();
-        octx.strokeStyle = 'rgba(0,0,0,0.10)';
-        octx.lineWidth = 0.5;
-        octx.beginPath();
-        for (let y = threadGap * 0.6; y < dh; y += threadGap) {
-          octx.moveTo(0, y); octx.lineTo(dw, y);
-        }
-        octx.stroke();
-
-        // Composite textured stitches onto fabric background
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(offscreen, 0, 0);
-        ctx.restore();
-      } else {
-        layout.lineWidth = Math.min(1.6, Math.max(0.4, layout.lineWidth * 0.28));
-        renderStitches(ctx, plan, layout, { showJumps: jumps, showDots: dots });
+      // Dense designs: subsample rows for performance
+      let fillSkip = 1;
+      if (plan.stitchCount > 100000 && rowSpacingPx < 2) {
+        fillSkip = 2;
+        layout.lineWidth = Math.max(layout.lineWidth, rowSpacingPx * fillSkip * 1.15);
       }
+
+      // Offscreen canvas for texture compositing
+      const offscreen = document.createElement('canvas');
+      offscreen.width = canvas.width;
+      offscreen.height = canvas.height;
+      const octx = offscreen.getContext('2d')!;
+      octx.scale(dpr, dpr);
+
+      renderStitches(octx, plan, layout, { showJumps: false, showDots: false, rowSkip: fillSkip });
+
+      // Thread texture overlay (source-atop restricts to stitch regions)
+      octx.globalCompositeOperation = 'source-atop';
+      const threadGap = Math.max(2.5, layout.lineWidth * 0.75);
+
+      // Highlight stripe (top of thread)
+      octx.strokeStyle = 'rgba(255,255,255,0.25)';
+      octx.lineWidth = Math.max(0.6, threadGap * 0.3);
+      octx.beginPath();
+      for (let y = 0; y < dh; y += threadGap) {
+        octx.moveTo(0, y); octx.lineTo(dw, y);
+      }
+      octx.stroke();
+
+      // Shadow stripe (bottom of thread)
+      octx.strokeStyle = 'rgba(0,0,0,0.10)';
+      octx.lineWidth = Math.max(0.4, threadGap * 0.18);
+      octx.beginPath();
+      for (let y = threadGap * 0.6; y < dh; y += threadGap) {
+        octx.moveTo(0, y); octx.lineTo(dw, y);
+      }
+      octx.stroke();
+
+      // Composite textured stitches onto fabric with drop shadow
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.shadowColor = 'rgba(0,0,0,0.15)';
+      ctx.shadowBlur = 2 * dpr;
+      ctx.shadowOffsetY = 1 * dpr;
+      ctx.drawImage(offscreen, 0, 0);
+      ctx.restore();
     } else {
       // ── Plain white background ──
       ctx.fillStyle = '#fafafa';
