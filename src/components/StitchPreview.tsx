@@ -138,37 +138,7 @@ export default function StitchPreview({
         }
       }
 
-      // Cut gap lines between stitch rows so fabric shows through
-      const threadGap = Math.max(6, rowSpacingPx * 1.1);
-      const gapWidth = Math.max(2, threadGap * 0.4);
-      octx.globalCompositeOperation = 'destination-out';
-      octx.fillStyle = 'rgba(0,0,0,1)';
-      for (let y = gapWidth; y < dh; y += threadGap) {
-        octx.fillRect(0, y - gapWidth / 2, dw, gapWidth);
-      }
-
-      // Thread texture overlay (source-atop restricts to stitch regions)
-      octx.globalCompositeOperation = 'source-atop';
-
-      // Highlight stripe (top of thread)
-      octx.strokeStyle = 'rgba(255,255,255,0.22)';
-      octx.lineWidth = Math.max(0.5, threadGap * 0.25);
-      octx.beginPath();
-      for (let y = 0; y < dh; y += threadGap) {
-        octx.moveTo(0, y); octx.lineTo(dw, y);
-      }
-      octx.stroke();
-
-      // Shadow stripe (bottom of thread)
-      octx.strokeStyle = 'rgba(0,0,0,0.08)';
-      octx.lineWidth = Math.max(0.4, threadGap * 0.15);
-      octx.beginPath();
-      for (let y = threadGap * 0.6; y < dh; y += threadGap) {
-        octx.moveTo(0, y); octx.lineTo(dw, y);
-      }
-      octx.stroke();
-
-      // Composite textured stitches onto fabric
+      // Composite stitches onto fabric
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(offscreen, 0, 0);
