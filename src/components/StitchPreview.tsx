@@ -114,19 +114,22 @@ export default function StitchPreview({
         const contrast = Math.abs(threadLum - fabricLum);
         const lowContrast = contrast < 0.2;
 
-        // Low-contrast (e.g. white-on-white): amplify shading and add shadow
-        // to simulate the raised-thread texture visible in real embroidery
-        const dark = shadeHex(block.color, lowContrast ? -120 : -60);
-        const light = shadeHex(block.color, lowContrast ? 20 : 60);
+        // Low-contrast (e.g. white-on-white): amplify shading and add strong
+        // shadow to simulate raised-thread texture visible in real embroidery.
+        // Fill stitch lines are thin, so the shadow must be prominent enough
+        // to make each individual row visible against a same-color fabric.
+        const dark = shadeHex(block.color, lowContrast ? -150 : -60);
+        const light = shadeHex(block.color, lowContrast ? 15 : 60);
 
         if (lowContrast) {
-          const shadowStrength = 0.35 * (1 - contrast / 0.2);
+          const t = 1 - contrast / 0.2; // 1.0 at zero contrast, 0.0 at threshold
+          const shadowStrength = 0.25 + 0.35 * t;
           octx.shadowColor = fabricLum > 0.5
             ? `rgba(0, 0, 0, ${shadowStrength})`
             : `rgba(255, 255, 255, ${shadowStrength})`;
-          octx.shadowBlur = threadW * 0.8;
-          octx.shadowOffsetX = threadW * 0.35;
-          octx.shadowOffsetY = threadW * 0.35;
+          octx.shadowBlur = threadW * 2.0;
+          octx.shadowOffsetX = threadW * 0.6;
+          octx.shadowOffsetY = threadW * 0.6;
         } else {
           octx.shadowColor = 'transparent';
           octx.shadowBlur = 0;
