@@ -275,7 +275,7 @@ export async function POST(request: NextRequest) {
     // Auto-detect colors from the image, or use provided override
     // Pass alpha mask so transparent pixels are excluded from color detection
     const providedColors = body.threadColors?.filter(c => /^#[0-9a-f]{6}$/i.test(c));
-    const detectedColors = extractDominantColors(pixels, w * h, hasSignificantTransparency ? alphaMask : undefined);
+    const detectedColors = extractDominantColors(pixels, w * h, alphaMask);
     const threadColors = (providedColors && providedColors.length >= 2) ? providedColors : detectedColors;
     const palette = threadColors.map(hexToRgb);
 

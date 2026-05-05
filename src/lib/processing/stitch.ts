@@ -187,7 +187,7 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
     if (stitches.length > 0) {
       blocks.push({ stitches, color });
-      totalStitches += stitches.length;
+      totalStitches += stitches.filter(s => s.cmd === STITCH).length;
     }
   }
 
@@ -284,16 +284,18 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
   const stitchLen = Math.max(0.5, settings.fillStitchLength);
   const pullComp = settings.pullCompensation;
 
+  // Close all polygons and separate into fillable vs thin outlines
+  const closedPolygons: Point[][] = [];
+  const thinPaths: Point[][] = [];
+
   for (const polygon of polylines) {
     if (polygon.length < 3) continue;
 
-    // Ensure closed
     const closed = [...polygon];
     if (!pointsEqual(closed[0], closed[closed.length - 1])) {
       closed.push(closed[0]);
     }
 
-    // Bounding box
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const pt of closed) {
       if (pt.x < minX) minX = pt.x;
@@ -302,86 +304,97 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
       if (pt.y > maxY) maxY = pt.y;
     }
 
-    // Thin path fallback: if too narrow for even one fill row, use running stitch
     if ((maxY - minY) < rowSpacing * 1.0 || (maxX - minX) < rowSpacing * 1.0) {
-      if (stitches.length > 0) {
-        stitches.push({ x: closed[0].x, y: closed[0].y, cmd: TRIM });
-        stitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });
-      }
-      stitches.push({ x: closed[0].x, y: closed[0].y, cmd: STITCH });
-      for (let i = 1; i < closed.length; i++) {
-        const prev = closed[i - 1];
-        const curr = closed[i];
-        const segLen = distance(prev, curr);
-        if (segLen < 0.001) continue;
-        const dx = (curr.x - prev.x) / segLen;
-        const dy = (curr.y - prev.y) / segLen;
-        let walked = stitchLen;
-        while (walked < segLen) {
-          stitches.push({ x: prev.x + dx * walked, y: prev.y + dy * walked, cmd: STITCH });
-          walked += stitchLen;
-        }
-        const lastS = stitches[stitches.length - 1];
-        if (distance(lastS, curr) > 0.1) {
-          stitches.push({ x: curr.x, y: curr.y, cmd: STITCH });
-        }
-      }
-      continue;
+      thinPaths.push(closed);
+    } else {
+      closedPolygons.push(closed);
     }
+  }
 
-    let rowDir = 1; // alternating left-to-right / right-to-left
+  // Thin path fallback: running stitch along the outline
+  for (const closed of thinPaths) {
+    if (stitches.length > 0) {
+      stitches.push({ x: closed[0].x, y: closed[0].y, cmd: TRIM });
+      stitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });
+    }
+    stitches.push({ x: closed[0].x, y: closed[0].y, cmd: STITCH });
+    for (let i = 1; i < closed.length; i++) {
+      const prev = closed[i - 1];
+      const curr = closed[i];
+      const segLen = distance(prev, curr);
+      if (segLen < 0.001) continue;
+      const dx = (curr.x - prev.x) / segLen;
+      const dy = (curr.y - prev.y) / segLen;
+      let walked = stitchLen;
+      while (walked < segLen) {
+        stitches.push({ x: prev.x + dx * walked, y: prev.y + dy * walked, cmd: STITCH });
+        walked += stitchLen;
+      }
+      const lastS = stitches[stitches.length - 1];
+      if (distance(lastS, curr) > 0.1) {
+        stitches.push({ x: curr.x, y: curr.y, cmd: STITCH });
+      }
+    }
+  }
 
-    // Align to a global grid so overlapping Potrace regions produce
-    // rows at the same y-coordinates (painter's algorithm covers cleanly)
-    const startY = Math.ceil(minY / rowSpacing) * rowSpacing;
-    for (let y = startY; y < maxY; y += rowSpacing) {
-      // Find intersections with polygon edges
-      const intersections: number[] = [];
+  if (closedPolygons.length === 0) return stitches;
 
+  // Combined bounding box across ALL subpaths
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const closed of closedPolygons) {
+    for (const pt of closed) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+  }
+
+  // Scanline fill using even-odd rule across ALL subpaths together.
+  // This correctly handles holes: inner contours create extra intersection
+  // pairs that split the fill spans, leaving holes unfilled.
+  let rowDir = 1;
+  const startY = Math.ceil(minY / rowSpacing) * rowSpacing;
+
+  for (let y = startY; y < maxY; y += rowSpacing) {
+    const intersections: number[] = [];
+
+    for (const closed of closedPolygons) {
       for (let i = 0; i < closed.length - 1; i++) {
         const a = closed[i];
         const b = closed[i + 1];
-
-        // Edge crosses this scanline?
         if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
           const t = (y - a.y) / (b.y - a.y);
           intersections.push(a.x + t * (b.x - a.x));
         }
       }
-
-      intersections.sort((a, b) => a - b);
-
-      // Fill between pairs of intersections
-      for (let i = 0; i + 1 < intersections.length; i += 2) {
-        let xStart = intersections[i] - pullComp;
-        let xEnd = intersections[i + 1] + pullComp;
-
-        // Skip tiny slivers from overlapping Potrace boundaries
-        const rowLen = Math.abs(xEnd - xStart);
-        if (rowLen < rowSpacing * 2) continue;
-
-        if (rowDir < 0) [xStart, xEnd] = [xEnd, xStart];
-
-        // Jump to row start
-        if (stitches.length > 0) {
-          stitches.push({ x: xStart, y, cmd: JUMP });
-        }
-
-        // Walk the row at stitch intervals
-        const dir = xEnd > xStart ? 1 : -1;
-        const steps = Math.max(1, Math.floor(rowLen / stitchLen));
-
-        for (let s = 0; s <= steps; s++) {
-          const x = s === steps ? xEnd : xStart + dir * s * stitchLen;
-          stitches.push({ x, y, cmd: STITCH });
-        }
-      }
-
-      rowDir *= -1; // alternate direction
     }
 
-    // Outline stitches omitted — with Potrace's overlapping regions,
-    // boundary outlines leak through other blocks and create speckle artifacts.
+    intersections.sort((a, b) => a - b);
+
+    for (let i = 0; i + 1 < intersections.length; i += 2) {
+      let xStart = intersections[i] - pullComp;
+      let xEnd = intersections[i + 1] + pullComp;
+
+      const rowLen = Math.abs(xEnd - xStart);
+      if (rowLen < rowSpacing * 2) continue;
+
+      if (rowDir < 0) [xStart, xEnd] = [xEnd, xStart];
+
+      if (stitches.length > 0) {
+        stitches.push({ x: xStart, y, cmd: JUMP });
+      }
+
+      const dir = xEnd > xStart ? 1 : -1;
+      const steps = Math.max(1, Math.floor(rowLen / stitchLen));
+
+      for (let s = 0; s <= steps; s++) {
+        const x = s === steps ? xEnd : xStart + dir * s * stitchLen;
+        stitches.push({ x, y, cmd: STITCH });
+      }
+    }
+
+    rowDir *= -1;
   }
 
   return stitches;
