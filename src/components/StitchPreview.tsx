@@ -114,15 +114,13 @@ export default function StitchPreview({
         const contrast = Math.abs(threadLum - fabricLum);
         const lowContrast = contrast < 0.2;
 
-        // Low-contrast (e.g. white-on-white): amplify shading and add strong
-        // shadow to simulate raised-thread texture visible in real embroidery.
-        // Fill stitch lines are thin, so the shadow must be prominent enough
-        // to make each individual row visible against a same-color fabric.
         const dark = shadeHex(block.color, lowContrast ? -150 : -60);
         const light = shadeHex(block.color, lowContrast ? 15 : 60);
 
         if (lowContrast) {
-          const t = 1 - contrast / 0.2; // 1.0 at zero contrast, 0.0 at threshold
+          // Batched rendering: single draw call with shadow for the whole
+          // block instead of per-stitch gradient+shadow (19k draw calls → 1).
+          const t = 1 - contrast / 0.2;
           const shadowStrength = 0.25 + 0.35 * t;
           octx.shadowColor = fabricLum > 0.5
             ? `rgba(0, 0, 0, ${shadowStrength})`
@@ -130,12 +128,61 @@ export default function StitchPreview({
           octx.shadowBlur = threadW * 2.0;
           octx.shadowOffsetX = threadW * 0.6;
           octx.shadowOffsetY = threadW * 0.6;
-        } else {
+          octx.strokeStyle = dark;
+          octx.beginPath();
+
+          let bx = layout.tx(sts[0].x);
+          let by = layout.ty(sts[0].y);
+          for (let i = 1; i < sts.length; i++) {
+            const s = sts[i];
+            if (s.cmd === STITCH) {
+              const sx = layout.tx(s.x);
+              const sy = layout.ty(s.y);
+              octx.moveTo(bx, by);
+              octx.lineTo(sx, sy);
+              bx = sx;
+              by = sy;
+            } else {
+              bx = layout.tx(s.x);
+              by = layout.ty(s.y);
+            }
+          }
+          octx.stroke();
+
+          // Second pass: thread color on top without shadow
           octx.shadowColor = 'transparent';
           octx.shadowBlur = 0;
           octx.shadowOffsetX = 0;
           octx.shadowOffsetY = 0;
+          octx.strokeStyle = block.color;
+          octx.lineWidth = threadW * 0.7;
+          octx.beginPath();
+
+          bx = layout.tx(sts[0].x);
+          by = layout.ty(sts[0].y);
+          for (let i = 1; i < sts.length; i++) {
+            const s = sts[i];
+            if (s.cmd === STITCH) {
+              const sx = layout.tx(s.x);
+              const sy = layout.ty(s.y);
+              octx.moveTo(bx, by);
+              octx.lineTo(sx, sy);
+              bx = sx;
+              by = sy;
+            } else {
+              bx = layout.tx(s.x);
+              by = layout.ty(s.y);
+            }
+          }
+          octx.stroke();
+          octx.lineWidth = threadW;
+          continue;
         }
+
+        octx.shadowColor = 'transparent';
+        octx.shadowBlur = 0;
+        octx.shadowOffsetX = 0;
+        octx.shadowOffsetY = 0;
 
         let lastX = layout.tx(sts[0].x);
         let lastY = layout.ty(sts[0].y);
