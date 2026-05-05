@@ -139,8 +139,8 @@ export default function StitchPreview({
       }
 
       // Cut gap lines between stitch rows so fabric shows through
-      const threadGap = Math.max(2.5, rowSpacingPx * 0.9);
-      const gapWidth = Math.max(0.5, threadGap * 0.2);
+      const threadGap = Math.max(6, rowSpacingPx * 1.1);
+      const gapWidth = Math.max(2, threadGap * 0.4);
       octx.globalCompositeOperation = 'destination-out';
       octx.fillStyle = 'rgba(0,0,0,1)';
       for (let y = gapWidth; y < dh; y += threadGap) {
