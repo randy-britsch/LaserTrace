@@ -112,7 +112,7 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
         ctx.restore();
       } else if (s.cmd === STITCH) {
         ctx.strokeStyle = s.color;
-        ctx.lineWidth = Math.max(1.2, Math.min(3, scale * 0.8));
+        ctx.lineWidth = Math.max(1.0, Math.min(2.5, 0.4 * scale));
         ctx.setLineDash([]);
         ctx.beginPath();
         ctx.moveTo(tx(lastX), ty(lastY));

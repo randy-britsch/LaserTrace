@@ -299,8 +299,8 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
       if (pt.y > maxY) maxY = pt.y;
     }
 
-    // Thin path fallback: if too narrow for fill, use running stitch outline
-    if ((maxY - minY) < rowSpacing * 1.5 || (maxX - minX) < rowSpacing * 1.5) {
+    // Thin path fallback: if too narrow for even one fill row, use running stitch
+    if ((maxY - minY) < rowSpacing * 1.0 || (maxX - minX) < rowSpacing * 1.0) {
       if (stitches.length > 0) {
         stitches.push({ x: closed[0].x, y: closed[0].y, cmd: TRIM });
         stitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });
@@ -369,6 +369,28 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
       }
 
       rowDir *= -1; // alternate direction
+    }
+
+    // Outline stitches for clean edges around the filled region
+    const outlineLen = Math.max(0.5, settings.runningStitchLength);
+    stitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });
+    stitches.push({ x: closed[0].x, y: closed[0].y, cmd: STITCH });
+    for (let i = 1; i < closed.length; i++) {
+      const prev = closed[i - 1];
+      const curr = closed[i];
+      const segLen = distance(prev, curr);
+      if (segLen < 0.001) continue;
+      const dx = (curr.x - prev.x) / segLen;
+      const dy = (curr.y - prev.y) / segLen;
+      let walked = outlineLen;
+      while (walked < segLen) {
+        stitches.push({ x: prev.x + dx * walked, y: prev.y + dy * walked, cmd: STITCH });
+        walked += outlineLen;
+      }
+      const lastS = stitches[stitches.length - 1];
+      if (distance(lastS, curr) > 0.1) {
+        stitches.push({ x: curr.x, y: curr.y, cmd: STITCH });
+      }
     }
   }
 
