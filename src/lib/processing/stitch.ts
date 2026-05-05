@@ -191,13 +191,6 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     }
   }
 
-  // Remove near-white blocks (fabric shows through on light fabric)
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    if (hexLuminance(blocks[i].color) > 240) {
-      totalStitches -= blocks[i].stitches.length;
-      blocks.splice(i, 1);
-    }
-  }
   // Keep SVG document order — Potrace emits paths back-to-front.
   // StitchPreview reverses + uses destination-over so foreground wins.
 
