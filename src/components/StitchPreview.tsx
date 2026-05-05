@@ -77,65 +77,57 @@ export default function StitchPreview({
       }
       ctx.stroke();
 
-      // ── Draw stitches as solid filled regions ──
+      // ── Draw stitches as individual thread lines ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      const rowSpacingPx = Math.max(1, 0.15 * layout.scale);
+      const threadWidth = Math.max(1.2, Math.min(3.5, layout.lineWidth * 0.7));
 
       const offscreen = document.createElement('canvas');
       offscreen.width = canvas.width;
       offscreen.height = canvas.height;
       const octx = offscreen.getContext('2d')!;
       octx.scale(dpr, dpr);
+      octx.lineCap = 'round';
+      octx.lineJoin = 'round';
 
-      // Draw blocks smallest-first with destination-over compositing.
-      // Each block can only fill transparent areas, so the most specific
-      // (smallest) block wins everywhere it has coverage.
+      const BATCH = 5000;
       const blocksReversed = [...plan.blocks].reverse();
       for (let bi = 0; bi < blocksReversed.length; bi++) {
         const block = blocksReversed[bi];
         if (bi > 0) octx.globalCompositeOperation = 'destination-over';
-        octx.fillStyle = block.color;
+        octx.strokeStyle = block.color;
+        octx.lineWidth = threadWidth;
         const sts = block.stitches;
-        let rowMinX = Infinity, rowMaxX = -Infinity;
-        let rowY = -1e9;
-        const halfRow = rowSpacingPx / 2;
+        if (sts.length === 0) continue;
 
-        for (let i = 0; i < sts.length; i++) {
+        let lastX = sts[0].x;
+        let lastY = sts[0].y;
+        let pathOpen = false;
+        let segCount = 0;
+
+        for (let i = 1; i < sts.length; i++) {
           const s = sts[i];
           if (s.cmd === STITCH) {
-            if (Math.abs(s.y - rowY) < 0.01) {
-              // Same row — extend X range
-              const sx = layout.tx(s.x);
-              if (sx < rowMinX) rowMinX = sx;
-              if (sx > rowMaxX) rowMaxX = sx;
-            } else {
-              // Flush previous row
-              if (rowMinX < rowMaxX) {
-                const py = layout.ty(rowY);
-                octx.fillRect(rowMinX, py - halfRow, rowMaxX - rowMinX, rowSpacingPx);
-              }
-              // Start new row
-              rowY = s.y;
-              const sx = layout.tx(s.x);
-              rowMinX = sx;
-              rowMaxX = sx;
+            if (!pathOpen) {
+              octx.beginPath();
+              octx.moveTo(layout.tx(lastX), layout.ty(lastY));
+              pathOpen = true;
+              segCount = 0;
             }
-          } else if (s.cmd === JUMP) {
-            // Flush row before jump
-            if (rowMinX < rowMaxX) {
-              const py = layout.ty(rowY);
-              octx.fillRect(rowMinX, py - halfRow, rowMaxX - rowMinX, rowSpacingPx);
+            octx.lineTo(layout.tx(s.x), layout.ty(s.y));
+            segCount++;
+            if (segCount >= BATCH) {
+              octx.stroke();
+              octx.beginPath();
+              octx.moveTo(layout.tx(s.x), layout.ty(s.y));
+              segCount = 0;
             }
-            rowMinX = Infinity;
-            rowMaxX = -Infinity;
-            rowY = -1e9;
+          } else {
+            if (pathOpen) { octx.stroke(); pathOpen = false; }
           }
+          lastX = s.x;
+          lastY = s.y;
         }
-        // Flush final row
-        if (rowMinX < rowMaxX) {
-          const py = layout.ty(rowY);
-          octx.fillRect(rowMinX, py - halfRow, rowMaxX - rowMinX, rowSpacingPx);
-        }
+        if (pathOpen) octx.stroke();
       }
 
       // Composite stitches onto fabric
