@@ -287,7 +287,7 @@ export async function POST(request: NextRequest) {
     const assignment = new Uint8Array(w * h);
     for (let i = 0; i < w * h; i++) {
       // Transparent pixels are always background (unstitched)
-      if (hasSignificantTransparency && alphaMask[i] < ALPHA_THRESHOLD) {
+      if (alphaMask[i] < ALPHA_THRESHOLD) {
         assignment[i] = 255;
         continue;
       }
