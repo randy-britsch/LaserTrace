@@ -77,89 +77,73 @@ export default function StitchPreview({
       }
       ctx.stroke();
 
-      // ── Draw stitches as individual thread lines ──
+      // ── Draw stitches with per-stitch radial gradient (embroidery-viewer technique) ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      const threadWidth = Math.max(1.2, Math.min(3.5, layout.lineWidth * 0.7));
+      const threadW = Math.max(2, Math.min(4, 0.5 * layout.scale));
+
+      const shadeHex = (hex: string, pct: number): string => {
+        const num = parseInt(hex.slice(1), 16);
+        const amt = Math.round(2.55 * pct);
+        const R = Math.max(0, Math.min(255, (num >> 16) + amt));
+        const G = Math.max(0, Math.min(255, ((num >> 8) & 0xff) + amt));
+        const B = Math.max(0, Math.min(255, (num & 0xff) + amt));
+        return '#' + ((1 << 24) + (R << 16) + (G << 8) + B).toString(16).slice(1);
+      };
 
       const offscreen = document.createElement('canvas');
       offscreen.width = canvas.width;
       offscreen.height = canvas.height;
       const octx = offscreen.getContext('2d')!;
       octx.scale(dpr, dpr);
-      octx.lineCap = 'round';
+      octx.lineWidth = threadW;
       octx.lineJoin = 'round';
+      octx.lineCap = 'round';
 
-      const BATCH = 5000;
-      const blocksReversed = [...plan.blocks].reverse();
-      for (let bi = 0; bi < blocksReversed.length; bi++) {
-        const block = blocksReversed[bi];
-        if (bi > 0) octx.globalCompositeOperation = 'destination-over';
-        octx.strokeStyle = block.color;
-        octx.lineWidth = threadWidth;
+      // Draw blocks in stitch order (bottom first, top last) with source-over
+      for (const block of plan.blocks) {
         const sts = block.stitches;
         if (sts.length === 0) continue;
 
-        let lastX = sts[0].x;
-        let lastY = sts[0].y;
-        let pathOpen = false;
-        let segCount = 0;
+        const dark = shadeHex(block.color, -60);
+        const light = shadeHex(block.color, 60);
+
+        let lastX = layout.tx(sts[0].x);
+        let lastY = layout.ty(sts[0].y);
 
         for (let i = 1; i < sts.length; i++) {
           const s = sts[i];
           if (s.cmd === STITCH) {
-            if (!pathOpen) {
+            const sx = layout.tx(s.x);
+            const sy = layout.ty(s.y);
+            const dx = sx - lastX;
+            const dy = sy - lastY;
+            const gLen = Math.sqrt(dx * dx + dy * dy);
+
+            if (gLen > 0.5) {
+              const grad = octx.createRadialGradient(
+                lastX, lastY, 0,
+                lastX, lastY, gLen * 1.4
+              );
+              grad.addColorStop(0, dark);
+              grad.addColorStop(0.05, block.color);
+              grad.addColorStop(0.5, light);
+              grad.addColorStop(0.9, block.color);
+              grad.addColorStop(1.0, dark);
+
+              octx.strokeStyle = grad;
               octx.beginPath();
-              octx.moveTo(layout.tx(lastX), layout.ty(lastY));
-              pathOpen = true;
-              segCount = 0;
-            }
-            octx.lineTo(layout.tx(s.x), layout.ty(s.y));
-            segCount++;
-            if (segCount >= BATCH) {
+              octx.moveTo(lastX, lastY);
+              octx.lineTo(sx, sy);
               octx.stroke();
-              octx.beginPath();
-              octx.moveTo(layout.tx(s.x), layout.ty(s.y));
-              segCount = 0;
             }
+            lastX = sx;
+            lastY = sy;
           } else {
-            if (pathOpen) { octx.stroke(); pathOpen = false; }
+            lastX = layout.tx(s.x);
+            lastY = layout.ty(s.y);
           }
-          lastX = s.x;
-          lastY = s.y;
         }
-        if (pathOpen) octx.stroke();
       }
-
-      // Stitch texture overlay — fabric-colored lines simulate visible row gaps
-      octx.save();
-      octx.globalCompositeOperation = 'source-atop';
-      const texGap = Math.max(3, Math.min(5, threadWidth * 2.5));
-      octx.strokeStyle = `rgba(${r},${g},${b},0.2)`;
-      octx.lineWidth = Math.max(0.5, texGap * 0.25);
-      octx.beginPath();
-      for (let y = 0; y < dh; y += texGap) {
-        octx.moveTo(0, y);
-        octx.lineTo(dw, y);
-      }
-      octx.stroke();
-      // Diagonal cross-hatch for thread texture
-      octx.strokeStyle = 'rgba(0,0,0,0.05)';
-      octx.lineWidth = 0.5;
-      octx.beginPath();
-      const diagStep = texGap * 3;
-      for (let x = -dh; x < dw + dh; x += diagStep) {
-        octx.moveTo(x, 0);
-        octx.lineTo(x + dh * 0.6, dh);
-      }
-      octx.stroke();
-      octx.restore();
-
-      // Thread shadow — offset darkened copy underneath stitches
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalAlpha = 0.1;
-      ctx.drawImage(offscreen, 0.7, 0.7);
-      ctx.restore();
 
       // Composite stitches onto fabric
       ctx.save();
