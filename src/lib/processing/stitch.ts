@@ -191,8 +191,15 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     }
   }
 
-  // Sort blocks: light colors first, dark outlines last (embroidery convention)
-  blocks.sort((a, b) => hexLuminance(b.color) - hexLuminance(a.color));
+  // Remove near-white blocks (fabric shows through on light fabric)
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (hexLuminance(blocks[i].color) > 240) {
+      totalStitches -= blocks[i].stitches.length;
+      blocks.splice(i, 1);
+    }
+  }
+  // Keep SVG document order — Potrace emits paths back-to-front.
+  // StitchPreview reverses + uses destination-over so foreground wins.
 
   const plan = fitToHoop(blocks, settings.hoopWidth, settings.hoopHeight);
 
@@ -331,7 +338,10 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
 
     let rowDir = 1; // alternating left-to-right / right-to-left
 
-    for (let y = minY + rowSpacing / 2; y < maxY; y += rowSpacing) {
+    // Align to a global grid so overlapping Potrace regions produce
+    // rows at the same y-coordinates (painter's algorithm covers cleanly)
+    const startY = Math.ceil(minY / rowSpacing) * rowSpacing;
+    for (let y = startY; y < maxY; y += rowSpacing) {
       // Find intersections with polygon edges
       const intersections: number[] = [];
 
@@ -353,6 +363,10 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
         let xStart = intersections[i] - pullComp;
         let xEnd = intersections[i + 1] + pullComp;
 
+        // Skip tiny slivers from overlapping Potrace boundaries
+        const rowLen = Math.abs(xEnd - xStart);
+        if (rowLen < rowSpacing * 2) continue;
+
         if (rowDir < 0) [xStart, xEnd] = [xEnd, xStart];
 
         // Jump to row start
@@ -361,7 +375,6 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
         }
 
         // Walk the row at stitch intervals
-        const rowLen = Math.abs(xEnd - xStart);
         const dir = xEnd > xStart ? 1 : -1;
         const steps = Math.max(1, Math.floor(rowLen / stitchLen));
 
@@ -374,27 +387,8 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
       rowDir *= -1; // alternate direction
     }
 
-    // Outline stitches for clean edges around the filled region
-    const outlineLen = Math.max(0.5, settings.runningStitchLength);
-    stitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });
-    stitches.push({ x: closed[0].x, y: closed[0].y, cmd: STITCH });
-    for (let i = 1; i < closed.length; i++) {
-      const prev = closed[i - 1];
-      const curr = closed[i];
-      const segLen = distance(prev, curr);
-      if (segLen < 0.001) continue;
-      const dx = (curr.x - prev.x) / segLen;
-      const dy = (curr.y - prev.y) / segLen;
-      let walked = outlineLen;
-      while (walked < segLen) {
-        stitches.push({ x: prev.x + dx * walked, y: prev.y + dy * walked, cmd: STITCH });
-        walked += outlineLen;
-      }
-      const lastS = stitches[stitches.length - 1];
-      if (distance(lastS, curr) > 0.1) {
-        stitches.push({ x: curr.x, y: curr.y, cmd: STITCH });
-      }
-    }
+    // Outline stitches omitted — with Potrace's overlapping regions,
+    // boundary outlines leak through other blocks and create speckle artifacts.
   }
 
   return stitches;

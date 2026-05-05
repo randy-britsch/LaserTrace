@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { StitchPlan } from '@/lib/processing/stitch';
+import { STITCH, JUMP } from '@/lib/processing/stitch';
 import { fitPlanToCanvas, renderStitches } from '@/lib/stitch-renderer';
 
 interface StitchPreviewProps {
@@ -76,36 +77,82 @@ export default function StitchPreview({
       }
       ctx.stroke();
 
-      // ── Draw stitches with thread texture ──
+      // ── Draw stitches as solid filled regions ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      const rowSpacingPx = 0.4 * layout.scale;
+      const rowSpacingPx = Math.max(1, 0.4 * layout.scale);
 
-      // Thread width: cover row spacing with overlap for solid fill
-      layout.lineWidth = Math.max(1.5, rowSpacingPx * 1.3);
-
-      // Dense designs: subsample rows for performance
-      let fillSkip = 1;
-      if (plan.stitchCount > 100000 && rowSpacingPx < 2) {
-        fillSkip = 2;
-        layout.lineWidth = Math.max(layout.lineWidth, rowSpacingPx * fillSkip * 1.15);
-      }
-
-      // Offscreen canvas for texture compositing
       const offscreen = document.createElement('canvas');
       offscreen.width = canvas.width;
       offscreen.height = canvas.height;
       const octx = offscreen.getContext('2d')!;
       octx.scale(dpr, dpr);
 
-      renderStitches(octx, plan, layout, { showJumps: false, showDots: false, rowSkip: fillSkip });
+      // Draw blocks smallest-first with destination-over compositing.
+      // Each block can only fill transparent areas, so the most specific
+      // (smallest) block wins everywhere it has coverage.
+      const blocksReversed = [...plan.blocks].reverse();
+      for (let bi = 0; bi < blocksReversed.length; bi++) {
+        const block = blocksReversed[bi];
+        if (bi > 0) octx.globalCompositeOperation = 'destination-over';
+        octx.fillStyle = block.color;
+        const sts = block.stitches;
+        let rowMinX = Infinity, rowMaxX = -Infinity;
+        let rowY = -1e9;
+        const halfRow = rowSpacingPx / 2;
+
+        for (let i = 0; i < sts.length; i++) {
+          const s = sts[i];
+          if (s.cmd === STITCH) {
+            if (Math.abs(s.y - rowY) < 0.01) {
+              // Same row — extend X range
+              const sx = layout.tx(s.x);
+              if (sx < rowMinX) rowMinX = sx;
+              if (sx > rowMaxX) rowMaxX = sx;
+            } else {
+              // Flush previous row
+              if (rowMinX < rowMaxX) {
+                const py = layout.ty(rowY);
+                octx.fillRect(rowMinX, py - halfRow, rowMaxX - rowMinX, rowSpacingPx);
+              }
+              // Start new row
+              rowY = s.y;
+              const sx = layout.tx(s.x);
+              rowMinX = sx;
+              rowMaxX = sx;
+            }
+          } else if (s.cmd === JUMP) {
+            // Flush row before jump
+            if (rowMinX < rowMaxX) {
+              const py = layout.ty(rowY);
+              octx.fillRect(rowMinX, py - halfRow, rowMaxX - rowMinX, rowSpacingPx);
+            }
+            rowMinX = Infinity;
+            rowMaxX = -Infinity;
+            rowY = -1e9;
+          }
+        }
+        // Flush final row
+        if (rowMinX < rowMaxX) {
+          const py = layout.ty(rowY);
+          octx.fillRect(rowMinX, py - halfRow, rowMaxX - rowMinX, rowSpacingPx);
+        }
+      }
+
+      // Cut gap lines between stitch rows so fabric shows through
+      const threadGap = Math.max(2.5, rowSpacingPx * 0.9);
+      const gapWidth = Math.max(0.5, threadGap * 0.2);
+      octx.globalCompositeOperation = 'destination-out';
+      octx.fillStyle = 'rgba(0,0,0,1)';
+      for (let y = gapWidth; y < dh; y += threadGap) {
+        octx.fillRect(0, y - gapWidth / 2, dw, gapWidth);
+      }
 
       // Thread texture overlay (source-atop restricts to stitch regions)
       octx.globalCompositeOperation = 'source-atop';
-      const threadGap = Math.max(2.5, layout.lineWidth * 0.75);
 
       // Highlight stripe (top of thread)
-      octx.strokeStyle = 'rgba(255,255,255,0.25)';
-      octx.lineWidth = Math.max(0.6, threadGap * 0.3);
+      octx.strokeStyle = 'rgba(255,255,255,0.22)';
+      octx.lineWidth = Math.max(0.5, threadGap * 0.25);
       octx.beginPath();
       for (let y = 0; y < dh; y += threadGap) {
         octx.moveTo(0, y); octx.lineTo(dw, y);
@@ -113,20 +160,17 @@ export default function StitchPreview({
       octx.stroke();
 
       // Shadow stripe (bottom of thread)
-      octx.strokeStyle = 'rgba(0,0,0,0.10)';
-      octx.lineWidth = Math.max(0.4, threadGap * 0.18);
+      octx.strokeStyle = 'rgba(0,0,0,0.08)';
+      octx.lineWidth = Math.max(0.4, threadGap * 0.15);
       octx.beginPath();
       for (let y = threadGap * 0.6; y < dh; y += threadGap) {
         octx.moveTo(0, y); octx.lineTo(dw, y);
       }
       octx.stroke();
 
-      // Composite textured stitches onto fabric with drop shadow
+      // Composite textured stitches onto fabric
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.shadowColor = 'rgba(0,0,0,0.15)';
-      ctx.shadowBlur = 2 * dpr;
-      ctx.shadowOffsetY = 1 * dpr;
       ctx.drawImage(offscreen, 0, 0);
       ctx.restore();
     } else {
