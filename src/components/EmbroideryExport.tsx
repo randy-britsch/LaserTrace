@@ -372,6 +372,11 @@ const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: s
     hint: 'Best for closed logo shapes and filled patches after tracing in Filled mode.',
   },
   {
+    value: 'auto_fill_outline',
+    label: 'Fill + satin outline',
+    hint: 'Auto-fill with raised satin borders — ideal for white-on-white and tone-on-tone embroidery.',
+  },
+  {
     value: 'satin_column',
     label: 'Satin column',
     hint: 'Dense zigzag stitch for borders, letters, and narrow shapes.',
@@ -594,6 +599,26 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setLastResult(null);
   };
 
+  const setAllThreadColors = (color: string) => {
+    userEditedColors.current = true;
+    setSettings((current) => ({
+      ...current,
+      threadColors: current.threadColors.map(() => color),
+    }));
+    setLastResult(null);
+  };
+
+  const applyPreset = (preset: { threadColor: string; fabricColor: string; stitchType: EmbroideryStitchType }) => {
+    userEditedColors.current = true;
+    setSettings((current) => ({
+      ...current,
+      threadColors: current.threadColors.map(() => preset.threadColor),
+      fabricColor: preset.fabricColor,
+      stitchType: preset.stitchType,
+    }));
+    setLastResult(null);
+  };
+
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -706,6 +731,25 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
       {isOpen && (
         <div className="p-4 space-y-4 animate-slide-down">
+          {/* Quick Presets */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Presets</span>
+            {[
+              { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType },
+              { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'auto_fill_outline' as EmbroideryStitchType },
+              { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType },
+              { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType },
+            ].map(({ label, ...preset }) => (
+              <button
+                key={label}
+                onClick={() => applyPreset(preset)}
+                className="px-2.5 py-1 text-[10px] font-medium rounded-full border border-border-subtle hover:border-accent/50 hover:bg-accent-soft/20 text-text-secondary transition-all"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr] gap-4">
             <div className="space-y-3">
               <div>
@@ -816,6 +860,32 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 >
                   🎨 Thread Palette
                 </button>
+
+                <div className="mt-3 flex items-center gap-2">
+                  <span className="text-[10px] text-text-muted whitespace-nowrap">Set all to</span>
+                  <input
+                    type="color"
+                    value={settings.threadColors[0] ?? '#ffffff'}
+                    onChange={(e) => setAllThreadColors(e.target.value)}
+                    className="h-6 w-8 rounded border border-border-subtle bg-surface p-0.5 cursor-pointer"
+                    aria-label="Set all thread colors"
+                  />
+                  {[
+                    { color: '#ffffff', label: 'White' },
+                    { color: '#f5f0e6', label: 'Ivory' },
+                    { color: '#111827', label: 'Black' },
+                    { color: '#c9b77d', label: 'Gold' },
+                  ].map(({ color, label }) => (
+                    <button
+                      key={color}
+                      onClick={() => setAllThreadColors(color)}
+                      className="w-5 h-5 rounded-full border-2 border-border-subtle hover:border-accent/50 transition-all"
+                      style={{ backgroundColor: color }}
+                      title={`All ${label}`}
+                      aria-label={`Set all threads to ${label}`}
+                    />
+                  ))}
+                </div>
               </div>
 
               {/* Fabric Color — preview background */}

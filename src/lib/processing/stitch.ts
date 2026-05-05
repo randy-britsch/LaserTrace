@@ -161,6 +161,9 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
       case 'auto_fill':
         stitches = digitizeFill(mmPolylines, eff);
         break;
+      case 'auto_fill_outline':
+        stitches = digitizeFillWithOutline(mmPolylines, eff);
+        break;
       case 'satin_column':
         stitches = digitizeSatinColumn(mmPolylines, 3.0, eff.rowSpacing);
         break;
@@ -278,19 +281,96 @@ function digitizeRunningStitch(polylines: Point[][], stitchLength: number): Stit
  * Casts horizontal scan lines at row-spacing intervals, finds intersections
  * with polygon edges, and generates stitch rows with alternating direction.
  */
+function runningStitchOutline(closed: Point[], stitchLen: number): Stitch[] {
+  const out: Stitch[] = [];
+  out.push({ x: closed[0].x, y: closed[0].y, cmd: STITCH });
+  for (let i = 1; i < closed.length; i++) {
+    const prev = closed[i - 1];
+    const curr = closed[i];
+    const segLen = distance(prev, curr);
+    if (segLen < 0.001) continue;
+    const dx = (curr.x - prev.x) / segLen;
+    const dy = (curr.y - prev.y) / segLen;
+    let walked = stitchLen;
+    while (walked < segLen) {
+      out.push({ x: prev.x + dx * walked, y: prev.y + dy * walked, cmd: STITCH });
+      walked += stitchLen;
+    }
+    const lastS = out[out.length - 1];
+    if (distance(lastS, curr) > 0.1) {
+      out.push({ x: curr.x, y: curr.y, cmd: STITCH });
+    }
+  }
+  return out;
+}
+
+function scanlineFill(closed: Point[], rowSpacing: number, stitchLen: number, pullComp: number): Stitch[] {
+  const stitches: Stitch[] = [];
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const pt of closed) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+
+  let rowDir = 1;
+  const startY = Math.ceil(minY / rowSpacing) * rowSpacing;
+  const minRowLen = rowSpacing;
+
+  for (let y = startY; y < maxY; y += rowSpacing) {
+    const intersections: number[] = [];
+    for (let i = 0; i < closed.length - 1; i++) {
+      const a = closed[i];
+      const b = closed[i + 1];
+      if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+        const t = (y - a.y) / (b.y - a.y);
+        intersections.push(a.x + t * (b.x - a.x));
+      }
+    }
+    intersections.sort((a, b) => a - b);
+
+    for (let i = 0; i + 1 < intersections.length; i += 2) {
+      let xStart = intersections[i] - pullComp;
+      let xEnd = intersections[i + 1] + pullComp;
+      const rowLen = Math.abs(xEnd - xStart);
+      if (rowLen < minRowLen) continue;
+
+      if (rowDir < 0) [xStart, xEnd] = [xEnd, xStart];
+
+      if (stitches.length > 0) {
+        stitches.push({ x: xStart, y, cmd: JUMP });
+      }
+
+      const dir = xEnd > xStart ? 1 : -1;
+      const steps = Math.max(1, Math.floor(rowLen / stitchLen));
+      for (let s = 0; s <= steps; s++) {
+        const x = s === steps ? xEnd : xStart + dir * s * stitchLen;
+        stitches.push({ x, y, cmd: STITCH });
+      }
+    }
+    rowDir *= -1;
+  }
+  return stitches;
+}
+
 function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitch[] {
   const stitches: Stitch[] = [];
   const rowSpacing = Math.max(0.1, settings.rowSpacing);
   const stitchLen = Math.max(0.5, settings.fillStitchLength);
   const pullComp = settings.pullCompensation;
 
-  // Close all polygons and separate into fillable vs thin outlines
-  const closedPolygons: Point[][] = [];
-  const thinPaths: Point[][] = [];
+  // Thresholds scaled to rowSpacing so they work in design coordinate space
+  // regardless of hoop scaling. rowSpacing is already adjusted for hoopScale.
+  const minArea = rowSpacing * rowSpacing * 2;
+  const minRowLen = rowSpacing * 1.5;
+
+  const allClosed: Point[][] = [];
+  const scanlineShapes: Point[][] = [];
 
   for (const polygon of polylines) {
     if (polygon.length < 3) continue;
-
     const closed = [...polygon];
     if (!pointsEqual(closed[0], closed[closed.length - 1])) {
       closed.push(closed[0]);
@@ -304,62 +384,33 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
       if (pt.y > maxY) maxY = pt.y;
     }
 
-    if ((maxY - minY) < rowSpacing * 1.0 || (maxX - minX) < rowSpacing * 1.0) {
-      thinPaths.push(closed);
-    } else {
-      closedPolygons.push(closed);
+    allClosed.push(closed);
+    if ((maxX - minX) * (maxY - minY) >= minArea) {
+      scanlineShapes.push(closed);
     }
   }
 
-  // Thin path fallback: running stitch along the outline
-  for (const closed of thinPaths) {
-    if (stitches.length > 0) {
-      stitches.push({ x: closed[0].x, y: closed[0].y, cmd: TRIM });
-      stitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });
-    }
-    stitches.push({ x: closed[0].x, y: closed[0].y, cmd: STITCH });
-    for (let i = 1; i < closed.length; i++) {
-      const prev = closed[i - 1];
-      const curr = closed[i];
-      const segLen = distance(prev, curr);
-      if (segLen < 0.001) continue;
-      const dx = (curr.x - prev.x) / segLen;
-      const dy = (curr.y - prev.y) / segLen;
-      let walked = stitchLen;
-      while (walked < segLen) {
-        stitches.push({ x: prev.x + dx * walked, y: prev.y + dy * walked, cmd: STITCH });
-        walked += stitchLen;
-      }
-      const lastS = stitches[stitches.length - 1];
-      if (distance(lastS, curr) > 0.1) {
-        stitches.push({ x: curr.x, y: curr.y, cmd: STITCH });
-      }
-    }
-  }
+  if (scanlineShapes.length === 0) return stitches;
 
-  if (closedPolygons.length === 0) return stitches;
-
-  // Combined bounding box across ALL subpaths
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const closed of closedPolygons) {
+  // Combined scanline fill across filtered subpaths (even-odd rule preserves holes).
+  let gMinX = Infinity, gMaxX = -Infinity, gMinY = Infinity, gMaxY = -Infinity;
+  for (const closed of scanlineShapes) {
     for (const pt of closed) {
-      if (pt.x < minX) minX = pt.x;
-      if (pt.x > maxX) maxX = pt.x;
-      if (pt.y < minY) minY = pt.y;
-      if (pt.y > maxY) maxY = pt.y;
+      if (pt.x < gMinX) gMinX = pt.x;
+      if (pt.x > gMaxX) gMaxX = pt.x;
+      if (pt.y < gMinY) gMinY = pt.y;
+      if (pt.y > gMaxY) gMaxY = pt.y;
     }
   }
 
-  // Scanline fill using even-odd rule across ALL subpaths together.
-  // This correctly handles holes: inner contours create extra intersection
-  // pairs that split the fill spans, leaving holes unfilled.
   let rowDir = 1;
-  const startY = Math.ceil(minY / rowSpacing) * rowSpacing;
+  const startY = Math.ceil(gMinY / rowSpacing) * rowSpacing;
+  const filledShapes = new Set<number>();
 
-  for (let y = startY; y < maxY; y += rowSpacing) {
+  for (let y = startY; y < gMaxY; y += rowSpacing) {
     const intersections: number[] = [];
 
-    for (const closed of closedPolygons) {
+    for (const closed of scanlineShapes) {
       for (let i = 0; i < closed.length - 1; i++) {
         const a = closed[i];
         const b = closed[i + 1];
@@ -375,9 +426,8 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
     for (let i = 0; i + 1 < intersections.length; i += 2) {
       let xStart = intersections[i] - pullComp;
       let xEnd = intersections[i + 1] + pullComp;
-
       const rowLen = Math.abs(xEnd - xStart);
-      if (rowLen < rowSpacing * 2) continue;
+      if (rowLen < minRowLen) continue;
 
       if (rowDir < 0) [xStart, xEnd] = [xEnd, xStart];
 
@@ -387,17 +437,103 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
 
       const dir = xEnd > xStart ? 1 : -1;
       const steps = Math.max(1, Math.floor(rowLen / stitchLen));
-
       for (let s = 0; s <= steps; s++) {
         const x = s === steps ? xEnd : xStart + dir * s * stitchLen;
         stitches.push({ x, y, cmd: STITCH });
       }
-    }
 
+      const rowMidX = (intersections[i] + intersections[i + 1]) / 2;
+      for (let si = 0; si < allClosed.length; si++) {
+        if (filledShapes.has(si)) continue;
+        const c = allClosed[si];
+        let cMinX = Infinity, cMaxX = -Infinity, cMinY = Infinity, cMaxY = -Infinity;
+        for (const pt of c) {
+          if (pt.x < cMinX) cMinX = pt.x;
+          if (pt.x > cMaxX) cMaxX = pt.x;
+          if (pt.y < cMinY) cMinY = pt.y;
+          if (pt.y > cMaxY) cMaxY = pt.y;
+        }
+        if (y >= cMinY && y <= cMaxY && rowMidX >= cMinX && rowMidX <= cMaxX) {
+          filledShapes.add(si);
+        }
+      }
+    }
     rowDir *= -1;
   }
 
+  // Fallback: unfilled shapes that pass scaled thresholds get running stitch.
+  const minFallbackArea = rowSpacing * rowSpacing * 1.5;
+  const minFallbackPerimeter = rowSpacing * 4;
+  for (let si = 0; si < allClosed.length; si++) {
+    if (filledShapes.has(si)) continue;
+    const closed = allClosed[si];
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const pt of closed) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    if ((maxX - minX) * (maxY - minY) < minFallbackArea) continue;
+
+    let perimeter = 0;
+    for (let i = 1; i < closed.length; i++) {
+      perimeter += distance(closed[i - 1], closed[i]);
+    }
+    if (perimeter < minFallbackPerimeter) continue;
+
+    if (stitches.length > 0) {
+      stitches.push({ x: closed[0].x, y: closed[0].y, cmd: TRIM });
+      stitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });
+    }
+    const outline = runningStitchOutline(closed, stitchLen);
+    stitches.push(...outline);
+  }
+
   return stitches;
+}
+
+// ─── Fill + Satin Outline Digitizer ────────────────────────────────────────
+
+/**
+ * Auto-fill interior areas, then overlay satin column outlines on each
+ * shape boundary. The raised satin border creates visible texture contrast
+ * against the flat fill — essential for tone-on-tone (e.g. white-on-white)
+ * embroidery where color alone doesn't distinguish the design.
+ */
+function digitizeFillWithOutline(polylines: Point[][], settings: EmbroiderySettings): Stitch[] {
+  const fillStitches = digitizeFill(polylines, settings);
+
+  const satinWidth = Math.max(1.0, settings.rowSpacing * 4);
+  const satinSpacing = Math.max(0.2, settings.rowSpacing * 0.6);
+
+  const outlineStitches: Stitch[] = [];
+
+  for (const polygon of polylines) {
+    if (polygon.length < 3) continue;
+
+    const closed = [...polygon];
+    if (!pointsEqual(closed[0], closed[closed.length - 1])) {
+      closed.push(closed[0]);
+    }
+
+    let perimeter = 0;
+    for (let i = 1; i < closed.length; i++) {
+      perimeter += distance(closed[i - 1], closed[i]);
+    }
+    if (perimeter < satinWidth * 3) continue;
+
+    if (outlineStitches.length > 0 || fillStitches.length > 0) {
+      outlineStitches.push({ x: closed[0].x, y: closed[0].y, cmd: TRIM });
+      outlineStitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });
+    }
+
+    const satin = digitizeSatinColumn([closed], satinWidth, satinSpacing, true);
+    outlineStitches.push(...satin);
+  }
+
+  return [...fillStitches, ...outlineStitches];
 }
 
 // ─── Hoop Fitting ───────────────────────────────────────────────────────────

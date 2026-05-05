@@ -245,6 +245,7 @@ export type EmbroideryFormat =
 export type EmbroideryStitchType =
   | 'running_stitch'
   | 'auto_fill'
+  | 'auto_fill_outline'
   | 'satin_column'
   | 'bean_stitch'
   | 'zigzag'
@@ -291,7 +292,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   threadColors: ['#111827', '#dc2626', '#2563eb', '#16a34a'],
   runningStitchLength: 2.5,
   fillStitchLength: 3.0,
-  rowSpacing: 0.15,
+  rowSpacing: 0.45,
   pullCompensation: 0.2,
   fabricColor: '#ede8df',
 };

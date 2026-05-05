@@ -90,6 +90,12 @@ export default function StitchPreview({
         return '#' + ((1 << 24) + (R << 16) + (G << 8) + B).toString(16).slice(1);
       };
 
+      const hexLum = (hex: string): number => {
+        const num = parseInt(hex.slice(1), 16);
+        return (0.299 * ((num >> 16) & 0xff) + 0.587 * ((num >> 8) & 0xff) + 0.114 * (num & 0xff)) / 255;
+      };
+      const fabricLum = hexLum(fabricColor);
+
       const offscreen = document.createElement('canvas');
       offscreen.width = canvas.width;
       offscreen.height = canvas.height;
@@ -104,8 +110,29 @@ export default function StitchPreview({
         const sts = block.stitches;
         if (sts.length === 0) continue;
 
-        const dark = shadeHex(block.color, -60);
-        const light = shadeHex(block.color, 60);
+        const threadLum = hexLum(block.color);
+        const contrast = Math.abs(threadLum - fabricLum);
+        const lowContrast = contrast < 0.2;
+
+        // Low-contrast (e.g. white-on-white): amplify shading and add shadow
+        // to simulate the raised-thread texture visible in real embroidery
+        const dark = shadeHex(block.color, lowContrast ? -120 : -60);
+        const light = shadeHex(block.color, lowContrast ? 20 : 60);
+
+        if (lowContrast) {
+          const shadowStrength = 0.35 * (1 - contrast / 0.2);
+          octx.shadowColor = fabricLum > 0.5
+            ? `rgba(0, 0, 0, ${shadowStrength})`
+            : `rgba(255, 255, 255, ${shadowStrength})`;
+          octx.shadowBlur = threadW * 0.8;
+          octx.shadowOffsetX = threadW * 0.35;
+          octx.shadowOffsetY = threadW * 0.35;
+        } else {
+          octx.shadowColor = 'transparent';
+          octx.shadowBlur = 0;
+          octx.shadowOffsetX = 0;
+          octx.shadowOffsetY = 0;
+        }
 
         let lastX = layout.tx(sts[0].x);
         let lastY = layout.ty(sts[0].y);
