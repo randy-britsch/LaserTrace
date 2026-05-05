@@ -79,7 +79,7 @@ export default function StitchPreview({
 
       // ── Draw stitches as solid filled regions ──
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      const rowSpacingPx = Math.max(1, 0.4 * layout.scale);
+      const rowSpacingPx = Math.max(1, 0.25 * layout.scale);
 
       const offscreen = document.createElement('canvas');
       offscreen.width = canvas.width;

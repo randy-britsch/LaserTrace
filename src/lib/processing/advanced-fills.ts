@@ -21,7 +21,7 @@ import { STITCH, JUMP, type Stitch } from './stitch';
  */
 export function contourFill(
   polygon: Point[],
-  rowSpacing: number = 0.4,
+  rowSpacing: number = 0.25,
   stitchLength: number = 3.0,
 ): Stitch[] {
   const stitches: Stitch[] = [];
@@ -85,7 +85,7 @@ export function contourFill(
  */
 export function circularFill(
   polygon: Point[],
-  rowSpacing: number = 0.4,
+  rowSpacing: number = 0.25,
   stitchLength: number = 3.0,
 ): Stitch[] {
   const stitches: Stitch[] = [];

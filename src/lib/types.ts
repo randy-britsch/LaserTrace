@@ -291,7 +291,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   threadColors: ['#111827', '#dc2626', '#2563eb', '#16a34a'],
   runningStitchLength: 2.5,
   fillStitchLength: 3.0,
-  rowSpacing: 0.4,
+  rowSpacing: 0.25,
   pullCompensation: 0.2,
   fabricColor: '#ede8df',
 };
