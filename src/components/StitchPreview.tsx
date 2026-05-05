@@ -118,19 +118,16 @@ export default function StitchPreview({
         const light = shadeHex(block.color, lowContrast ? 15 : 60);
 
         if (lowContrast) {
-          // Batched rendering: single draw call with shadow for the whole
-          // block instead of per-stitch gradient+shadow (19k draw calls → 1).
-          const t = 1 - contrast / 0.2;
-          const shadowStrength = 0.25 + 0.35 * t;
-          octx.shadowColor = fabricLum > 0.5
-            ? `rgba(0, 0, 0, ${shadowStrength})`
-            : `rgba(255, 255, 255, ${shadowStrength})`;
-          octx.shadowBlur = threadW * 2.0;
-          octx.shadowOffsetX = threadW * 0.6;
-          octx.shadowOffsetY = threadW * 0.6;
-          octx.strokeStyle = dark;
-          octx.beginPath();
+          // Batched two-pass rendering without canvas shadow blur.
+          // Shadow blur merges adjacent fill rows into uniform gray wash.
+          // Instead: wider dark-shade stroke + narrower thread-color stroke
+          // gives each stitch line a crisp visible edge.
+          const shade = shadeHex(block.color, -70);
 
+          // Pass 1: dark shade at wider width (visible "shadow" edges)
+          octx.strokeStyle = shade;
+          octx.lineWidth = threadW * 1.4;
+          octx.beginPath();
           let bx = layout.tx(sts[0].x);
           let by = layout.ty(sts[0].y);
           for (let i = 1; i < sts.length; i++) {
@@ -149,15 +146,10 @@ export default function StitchPreview({
           }
           octx.stroke();
 
-          // Second pass: thread color on top without shadow
-          octx.shadowColor = 'transparent';
-          octx.shadowBlur = 0;
-          octx.shadowOffsetX = 0;
-          octx.shadowOffsetY = 0;
+          // Pass 2: thread color at normal width on top
           octx.strokeStyle = block.color;
-          octx.lineWidth = threadW * 0.7;
+          octx.lineWidth = threadW * 0.8;
           octx.beginPath();
-
           bx = layout.tx(sts[0].x);
           by = layout.ty(sts[0].y);
           for (let i = 1; i < sts.length; i++) {
