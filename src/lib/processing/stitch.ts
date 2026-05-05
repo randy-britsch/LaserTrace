@@ -191,6 +191,9 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     }
   }
 
+  // Sort blocks: light colors first, dark outlines last (embroidery convention)
+  blocks.sort((a, b) => hexLuminance(b.color) - hexLuminance(a.color));
+
   const plan = fitToHoop(blocks, settings.hoopWidth, settings.hoopHeight);
 
   return {
@@ -454,6 +457,13 @@ function normalizePalette(colors: string[]): string[] {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+function hexLuminance(hex: string): number {
+  const r = parseInt(hex.slice(1, 3), 16) || 0;
+  const g = parseInt(hex.slice(3, 5), 16) || 0;
+  const b = parseInt(hex.slice(5, 7), 16) || 0;
+  return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 
 /** Convert a StitchPlan into a simple SVG for preview rendering. */
