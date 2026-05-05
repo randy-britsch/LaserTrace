@@ -130,6 +130,37 @@ export default function StitchPreview({
         if (pathOpen) octx.stroke();
       }
 
+      // Stitch texture overlay — fabric-colored lines simulate visible row gaps
+      octx.save();
+      octx.globalCompositeOperation = 'source-atop';
+      const texGap = Math.max(3, Math.min(5, threadWidth * 2.5));
+      octx.strokeStyle = `rgba(${r},${g},${b},0.2)`;
+      octx.lineWidth = Math.max(0.5, texGap * 0.25);
+      octx.beginPath();
+      for (let y = 0; y < dh; y += texGap) {
+        octx.moveTo(0, y);
+        octx.lineTo(dw, y);
+      }
+      octx.stroke();
+      // Diagonal cross-hatch for thread texture
+      octx.strokeStyle = 'rgba(0,0,0,0.05)';
+      octx.lineWidth = 0.5;
+      octx.beginPath();
+      const diagStep = texGap * 3;
+      for (let x = -dh; x < dw + dh; x += diagStep) {
+        octx.moveTo(x, 0);
+        octx.lineTo(x + dh * 0.6, dh);
+      }
+      octx.stroke();
+      octx.restore();
+
+      // Thread shadow — offset darkened copy underneath stitches
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 0.1;
+      ctx.drawImage(offscreen, 0.7, 0.7);
+      ctx.restore();
+
       // Composite stitches onto fabric
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
