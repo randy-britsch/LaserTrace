@@ -282,6 +282,7 @@ export interface EmbroiderySettings {
   rowSpacing: number;          // mm
   pullCompensation: number;    // mm
   fabricColor: string;         // Hex color for preview fabric background
+  outlineOnly?: boolean;       // Skip fill, satin outlines only (tone-on-tone embroidery)
 }
 
 export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {

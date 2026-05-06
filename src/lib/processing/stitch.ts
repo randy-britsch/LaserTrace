@@ -157,35 +157,40 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
     let stitches: Stitch[];
 
-    switch (eff.stitchType) {
-      case 'auto_fill':
-        stitches = digitizeFill(mmPolylines, eff);
-        break;
-      case 'auto_fill_outline':
-        stitches = digitizeFillWithOutline(mmPolylines, eff);
-        break;
-      case 'satin_column':
-        stitches = digitizeSatinColumn(mmPolylines, 3.0, eff.rowSpacing);
-        break;
-      case 'bean_stitch':
-        stitches = digitizeBeanStitch(mmPolylines, eff.runningStitchLength, 1);
-        break;
-      case 'zigzag':
-        stitches = digitizeZigzag(mmPolylines, 2.0, eff.runningStitchLength);
-        break;
-      case 'contour_fill':
-        stitches = mmPolylines.length > 0 ? contourFill(mmPolylines[0], eff.rowSpacing, eff.fillStitchLength) : [];
-        break;
-      case 'circular_fill':
-        stitches = mmPolylines.length > 0 ? circularFill(mmPolylines[0], eff.rowSpacing, eff.fillStitchLength) : [];
-        break;
-      case 'meander_fill':
-        stitches = mmPolylines.length > 0 ? meanderFill(mmPolylines[0], eff.rowSpacing, eff.fillStitchLength) : [];
-        break;
-      case 'running_stitch':
-      default:
-        stitches = digitizeRunningStitch(mmPolylines, eff.runningStitchLength);
-        break;
+    if (eff.outlineOnly) {
+      // Highlights only: running stitch outlines, skip all fill
+      stitches = digitizeFillWithOutline(mmPolylines, eff);
+    } else {
+      switch (eff.stitchType) {
+        case 'auto_fill':
+          stitches = digitizeFill(mmPolylines, eff);
+          break;
+        case 'auto_fill_outline':
+          stitches = digitizeFillWithOutline(mmPolylines, eff);
+          break;
+        case 'satin_column':
+          stitches = digitizeSatinColumn(mmPolylines, 3.0, eff.rowSpacing);
+          break;
+        case 'bean_stitch':
+          stitches = digitizeBeanStitch(mmPolylines, eff.runningStitchLength, 1);
+          break;
+        case 'zigzag':
+          stitches = digitizeZigzag(mmPolylines, 2.0, eff.runningStitchLength);
+          break;
+        case 'contour_fill':
+          stitches = mmPolylines.length > 0 ? contourFill(mmPolylines[0], eff.rowSpacing, eff.fillStitchLength) : [];
+          break;
+        case 'circular_fill':
+          stitches = mmPolylines.length > 0 ? circularFill(mmPolylines[0], eff.rowSpacing, eff.fillStitchLength) : [];
+          break;
+        case 'meander_fill':
+          stitches = mmPolylines.length > 0 ? meanderFill(mmPolylines[0], eff.rowSpacing, eff.fillStitchLength) : [];
+          break;
+        case 'running_stitch':
+        default:
+          stitches = digitizeRunningStitch(mmPolylines, eff.runningStitchLength);
+          break;
+      }
     }
 
     if (stitches.length > 0) {
@@ -503,7 +508,7 @@ function digitizeFill(polylines: Point[][], settings: EmbroiderySettings): Stitc
  * embroidery where color alone doesn't distinguish the design.
  */
 function digitizeFillWithOutline(polylines: Point[][], settings: EmbroiderySettings): Stitch[] {
-  const fillStitches = digitizeFill(polylines, settings);
+  const fillStitches = settings.outlineOnly ? [] : digitizeFill(polylines, settings);
 
   // Fixed satin parameters — standard embroidery border values, not derived
   // from fill rowSpacing (which would produce insanely dense outlines)
@@ -552,8 +557,13 @@ function digitizeFillWithOutline(polylines: Point[][], settings: EmbroiderySetti
       outlineStitches.push({ x: closed[0].x, y: closed[0].y, cmd: JUMP });
     }
 
-    const satin = digitizeSatinColumn([closed], satinWidth, satinSpacing, false);
-    outlineStitches.push(...satin);
+    if (settings.outlineOnly) {
+      const running = runningStitchOutline(closed, settings.runningStitchLength);
+      outlineStitches.push(...running);
+    } else {
+      const satin = digitizeSatinColumn([closed], satinWidth, satinSpacing, false);
+      outlineStitches.push(...satin);
+    }
   }
 
   return [...fillStitches, ...outlineStitches];

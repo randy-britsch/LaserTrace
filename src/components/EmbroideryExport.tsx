@@ -10,6 +10,8 @@ import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
 import { writeExp } from '@/lib/processing/exp-writer';
 import { readPes, readDst } from '@/lib/processing/embroidery-reader';
+import { generateEdgeStitches } from '@/lib/processing/edge-stitches';
+import { STITCH as STITCH_CMD, JUMP as JUMP_CMD, TRIM as TRIM_CMD } from '@/lib/processing/stitch';
 import AnimatedStitchPreview from './AnimatedStitchPreview';
 import ThreadPaletteSelector from './ThreadPaletteSelector';
 
@@ -420,6 +422,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [showAnimated, setShowAnimated] = useState(false);
   const [importedPlan, setImportedPlan] = useState<StitchPlan | null>(initialPlan ?? null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [edgeStitchData, setEdgeStitchData] = useState<{ stitches: { x: number; y: number; cmd: number }[]; width: number; height: number } | null>(null);
 
   // Sync thread colors from imported plan into settings
   useEffect(() => {
@@ -512,11 +515,58 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     return digitize(svgForDigitize, settings);
   }, [colorSvg, svgContent, settings, importedPlan]);
 
+  // Compute edge-based architectural stitches for outline-only mode
+  useEffect(() => {
+    if (!settings.outlineOnly || !imageData) {
+      setEdgeStitchData(null);
+      return;
+    }
+    generateEdgeStitches(imageData).then(setEdgeStitchData);
+  }, [settings.outlineOnly, imageData]);
+
+  // Merge edge stitches into the base plan (maps pixel coords → plan mm coords)
+  const enrichedPlan: StitchPlan | null = useMemo(() => {
+    if (!basePlan) return null;
+    if (!edgeStitchData || edgeStitchData.stitches.length === 0) return basePlan;
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const block of basePlan.blocks) {
+      for (const s of block.stitches) {
+        if (s.x < minX) minX = s.x;
+        if (s.y < minY) minY = s.y;
+        if (s.x > maxX) maxX = s.x;
+        if (s.y > maxY) maxY = s.y;
+      }
+    }
+    const planW = (maxX - minX) || 1;
+    const planH = (maxY - minY) || 1;
+    const scX = planW / (edgeStitchData.width || 1);
+    const scY = planH / (edgeStitchData.height || 1);
+
+    const mapped = edgeStitchData.stitches.map(s => ({
+      x: minX + s.x * scX,
+      y: minY + s.y * scY,
+      cmd: s.cmd,
+    }));
+
+    const edgeBlock = {
+      stitches: mapped,
+      color: basePlan.blocks[0]?.color ?? '#000000',
+    };
+    const edgeStitchCount = mapped.filter(s => s.cmd === STITCH_CMD).length;
+
+    return {
+      ...basePlan,
+      blocks: [...basePlan.blocks, edgeBlock],
+      stitchCount: basePlan.stitchCount + edgeStitchCount,
+    };
+  }, [basePlan, edgeStitchData]);
+
   // Apply user-edited thread colors to the plan's blocks
   const stitchPlan: StitchPlan | null = useMemo(() => {
-    if (!basePlan) return null;
+    if (!enrichedPlan) return null;
     // Map each unique block color to a settings.threadColors entry by index
-    const uniqueColors = [...new Set(basePlan.blocks.map(b => b.color))];
+    const uniqueColors = [...new Set(enrichedPlan.blocks.map(b => b.color))];
     const colorMap = new Map<string, string>();
     uniqueColors.forEach((c, i) => {
       if (i < settings.threadColors.length) {
@@ -525,16 +575,16 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     });
     // If no remapping needed, return as-is
     if (uniqueColors.every((c, i) => i >= settings.threadColors.length || c === settings.threadColors[i])) {
-      return basePlan;
+      return enrichedPlan;
     }
     return {
-      ...basePlan,
-      blocks: basePlan.blocks.map(block => ({
+      ...enrichedPlan,
+      blocks: enrichedPlan.blocks.map(block => ({
         ...block,
         color: colorMap.get(block.color) ?? block.color,
       })),
     };
-  }, [basePlan, settings.threadColors]);
+  }, [enrichedPlan, settings.threadColors]);
 
   // Notify parent when stitch plan changes
   useEffect(() => {
@@ -608,13 +658,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setLastResult(null);
   };
 
-  const applyPreset = (preset: { threadColor: string; fabricColor: string; stitchType: EmbroideryStitchType; rowSpacing?: number }) => {
+  const applyPreset = (preset: { threadColor: string; fabricColor: string; stitchType: EmbroideryStitchType; rowSpacing?: number; outlineOnly?: boolean }) => {
     userEditedColors.current = true;
     setSettings((current) => ({
       ...current,
       threadColors: current.threadColors.map(() => preset.threadColor),
       fabricColor: preset.fabricColor,
       stitchType: preset.stitchType,
+      outlineOnly: preset.outlineOnly ?? false,
       ...(preset.rowSpacing != null && { rowSpacing: preset.rowSpacing }),
     }));
     setLastResult(null);
@@ -736,7 +787,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Presets</span>
             {[
-              { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
+              { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35, outlineOnly: true },
               { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
               { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
               { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
@@ -791,6 +842,20 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   ))}
                 </select>
                 <p className="text-[10px] text-text-muted mt-0.5">{selectedStitchType.hint}</p>
+                <label className="flex items-center gap-2 mt-2 cursor-pointer group">
+                  <input
+                    type="checkbox"
+                    checked={settings.outlineOnly ?? false}
+                    onChange={(e) => update('outlineOnly', e.target.checked)}
+                    className="w-3.5 h-3.5 rounded border-border-subtle text-accent focus:ring-accent/40 accent-indigo-500"
+                  />
+                  <span className="text-xs font-medium text-text-secondary group-hover:text-foreground transition-colors">
+                    Highlights only
+                  </span>
+                </label>
+                <p className="text-[10px] text-text-muted mt-0.5 ml-[22px]">
+                  Stitch outlines and edges only — skip dense fill
+                </p>
               </div>
 
               <div>

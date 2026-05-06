@@ -10,6 +10,9 @@ interface StitchPreviewProps {
   /** Fabric background hex color. When set, enables embroidery mode with
    *  fabric weave background and satin-stitch thread texture. */
   fabricColor?: string;
+  /** Original source image URL (data URL). Used to modulate low-contrast
+   *  stitch rendering with architectural detail from the source. */
+  sourceImageUrl?: string;
   /** Canvas height in CSS pixels. Default 240. */
   height?: number;
   /** Padding around the design in pixels. Default 16 (24 for fabric mode). */
@@ -31,6 +34,7 @@ interface StitchPreviewProps {
 export default function StitchPreview({
   plan,
   fabricColor,
+  sourceImageUrl,
   height = 240,
   padding,
   showJumps,
@@ -106,6 +110,7 @@ export default function StitchPreview({
       octx.lineCap = 'round';
 
       // Draw blocks in stitch order (bottom first, top last) with source-over
+      let hasLowContrast = false;
       for (const block of plan.blocks) {
         const sts = block.stitches;
         if (sts.length === 0) continue;
@@ -118,6 +123,7 @@ export default function StitchPreview({
         const light = shadeHex(block.color, lowContrast ? 15 : 60);
 
         if (lowContrast) {
+          hasLowContrast = true;
           // White-on-white: mimic real embroidery where texture is visible
           // through shadow/depth, not color contrast. Draw fill stitches with
           // low-alpha dark strokes that accumulate density in stitched areas,
@@ -156,93 +162,69 @@ export default function StitchPreview({
 
           const hasSatinRuns = runs.some(r => r.isSatin);
 
+          // EZ-Stitch style: fine individual stitches, shape from accumulated density
+          const fillShadow = shadeHex(block.color, -6);
+          const fillBody = shadeHex(block.color, -3);
+          const satinShadow = shadeHex(block.color, -22);
+          const satinBody = shadeHex(block.color, -14);
+          const fillW = Math.max(0.25, threadW * 0.1);
+          const satinW = Math.max(0.8, threadW * 0.35);
+          const shadowOff = 0.4;
+
+          const drawRun = (start: number, end: number, isSatin: boolean) => {
+            const sw = isSatin ? satinW : fillW;
+            const sc = isSatin ? satinShadow : fillShadow;
+            const bc = isSatin ? satinBody : fillBody;
+            // Shadow pass — offset down-right
+            octx.strokeStyle = sc;
+            octx.lineWidth = sw * 1.15;
+            octx.beginPath();
+            let bx = layout.tx(sts[start].x);
+            let by = layout.ty(sts[start].y);
+            for (let i = start + 1; i < end; i++) {
+              const s = sts[i];
+              if (s.cmd === STITCH) {
+                const sx = layout.tx(s.x);
+                const sy = layout.ty(s.y);
+                octx.moveTo(bx + shadowOff, by + shadowOff);
+                octx.lineTo(sx + shadowOff, sy + shadowOff);
+                bx = sx; by = sy;
+              } else {
+                bx = layout.tx(s.x); by = layout.ty(s.y);
+              }
+            }
+            octx.stroke();
+            // Body pass — on top
+            octx.strokeStyle = bc;
+            octx.lineWidth = sw;
+            octx.beginPath();
+            bx = layout.tx(sts[start].x);
+            by = layout.ty(sts[start].y);
+            for (let i = start + 1; i < end; i++) {
+              const s = sts[i];
+              if (s.cmd === STITCH) {
+                const sx = layout.tx(s.x);
+                const sy = layout.ty(s.y);
+                octx.moveTo(bx, by);
+                octx.lineTo(sx, sy);
+                bx = sx; by = sy;
+              } else {
+                bx = layout.tx(s.x); by = layout.ty(s.y);
+              }
+            }
+            octx.stroke();
+          };
+
           if (hasSatinRuns) {
-            // Fill+satin stitch plan: smooth fill wash + visible satin outlines
-            const drawRuns = (satin: boolean) => {
-              octx.beginPath();
-              for (const run of runs) {
-                if (run.isSatin !== satin) continue;
-                let bx = layout.tx(sts[run.start].x);
-                let by = layout.ty(sts[run.start].y);
-                for (let i = run.start + 1; i < run.end; i++) {
-                  const s = sts[i];
-                  if (s.cmd === STITCH) {
-                    const sx = layout.tx(s.x);
-                    const sy = layout.ty(s.y);
-                    octx.moveTo(bx, by);
-                    octx.lineTo(sx, sy);
-                    bx = sx; by = sy;
-                  } else {
-                    bx = layout.tx(s.x);
-                    by = layout.ty(s.y);
-                  }
-                }
-              }
-              octx.stroke();
-            };
-
-            octx.save();
-            octx.strokeStyle = 'rgba(0,0,0,1)';
-            octx.globalAlpha = 0.18;
-            octx.lineWidth = threadW * 3.0;
-            drawRuns(false);
-            octx.globalAlpha = 0.06;
-            octx.lineWidth = threadW * 1.0;
-            drawRuns(false);
-            octx.restore();
-
-            octx.save();
-            octx.globalAlpha = 0.55;
-            octx.strokeStyle = 'rgba(0,0,0,1)';
-            octx.lineWidth = threadW * 3.0;
-            drawRuns(true);
-            octx.restore();
-            octx.strokeStyle = '#ffffff';
-            octx.lineWidth = threadW * 1.4;
-            drawRuns(true);
-            octx.lineWidth = threadW;
+            // Very faint fill for subtle shape, satin outlines on top
+            for (const run of runs) {
+              if (!run.isSatin) drawRun(run.start, run.end, false);
+            }
+            for (const run of runs) {
+              if (run.isSatin) drawRun(run.start, run.end, true);
+            }
           } else {
-            // Pure auto-fill (no satin): two-pass shade+color for per-stitch texture
-            const shade = shadeHex(block.color, -70);
-            octx.strokeStyle = shade;
-            octx.lineWidth = threadW * 1.4;
-            octx.beginPath();
-            let bx = layout.tx(sts[0].x);
-            let by = layout.ty(sts[0].y);
-            for (let i = 1; i < sts.length; i++) {
-              const s = sts[i];
-              if (s.cmd === STITCH) {
-                const sx = layout.tx(s.x);
-                const sy = layout.ty(s.y);
-                octx.moveTo(bx, by);
-                octx.lineTo(sx, sy);
-                bx = sx; by = sy;
-              } else {
-                bx = layout.tx(s.x);
-                by = layout.ty(s.y);
-              }
-            }
-            octx.stroke();
-
-            octx.strokeStyle = block.color;
-            octx.lineWidth = threadW * 0.8;
-            octx.beginPath();
-            bx = layout.tx(sts[0].x);
-            by = layout.ty(sts[0].y);
-            for (let i = 1; i < sts.length; i++) {
-              const s = sts[i];
-              if (s.cmd === STITCH) {
-                const sx = layout.tx(s.x);
-                const sy = layout.ty(s.y);
-                octx.moveTo(bx, by);
-                octx.lineTo(sx, sy);
-                bx = sx; by = sy;
-              } else {
-                bx = layout.tx(s.x);
-                by = layout.ty(s.y);
-              }
-            }
-            octx.stroke();
+            drawRun(0, sts.length, false);
           }
           continue;
         }
@@ -295,6 +277,92 @@ export default function StitchPreview({
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(offscreen, 0, 0);
       ctx.restore();
+
+      // Overlay source image detail on low-contrast (white-on-white) areas,
+      // masked to the stitch silhouette so windows/gaps become natural negative space
+      if (hasLowContrast && sourceImageUrl) {
+        let sMinX = Infinity, sMinY = Infinity, sMaxX = -Infinity, sMaxY = -Infinity;
+        for (const block of plan.blocks) {
+          for (const s of block.stitches) {
+            if (s.x < sMinX) sMinX = s.x;
+            if (s.y < sMinY) sMinY = s.y;
+            if (s.x > sMaxX) sMaxX = s.x;
+            if (s.y > sMaxY) sMaxY = s.y;
+          }
+        }
+        const imgX = layout.tx(sMinX);
+        const imgY = layout.ty(sMinY);
+        const imgW = (sMaxX - sMinX) * layout.scale;
+        const imgH = (sMaxY - sMinY) * layout.scale;
+
+        const currentCanvas = canvas;
+        const stitchMask = offscreen;
+        const sourceImg = new Image();
+        sourceImg.onload = () => {
+          if (canvasRef.current !== currentCanvas) return;
+          const c = currentCanvas.getContext('2d');
+          if (!c) return;
+
+          const maskCanvas = document.createElement('canvas');
+          maskCanvas.width = currentCanvas.width;
+          maskCanvas.height = currentCanvas.height;
+          const mctx = maskCanvas.getContext('2d')!;
+
+          // Pre-process: grayscale + contrast boost for cleaner edges
+          mctx.filter = 'grayscale(1) contrast(1.5)';
+          mctx.drawImage(sourceImg, imgX * dpr, imgY * dpr, imgW * dpr, imgH * dpr);
+          mctx.filter = 'none';
+
+          // Sobel edge detection → thin architectural outlines on white
+          const srcData = mctx.getImageData(0, 0, maskCanvas.width, maskCanvas.height);
+          const px = srcData.data;
+          const ew = maskCanvas.width;
+          const eh = maskCanvas.height;
+          const gray = new Float32Array(ew * eh);
+          for (let gi = 0; gi < ew * eh; gi++) {
+            const p = gi * 4;
+            gray[gi] = 0.299 * px[p] + 0.587 * px[p + 1] + 0.114 * px[p + 2];
+          }
+          const edgeOut = mctx.createImageData(ew, eh);
+          const ed = edgeOut.data;
+          for (let ei = 0; ei < ew * eh * 4; ei += 4) {
+            ed[ei] = 255; ed[ei + 1] = 255; ed[ei + 2] = 255; ed[ei + 3] = 255;
+          }
+          for (let ey = 1; ey < eh - 1; ey++) {
+            for (let ex = 1; ex < ew - 1; ex++) {
+              const tl = gray[(ey - 1) * ew + (ex - 1)], tc = gray[(ey - 1) * ew + ex], tr = gray[(ey - 1) * ew + (ex + 1)];
+              const ml = gray[ey * ew + (ex - 1)], mr = gray[ey * ew + (ex + 1)];
+              const bl = gray[(ey + 1) * ew + (ex - 1)], bc = gray[(ey + 1) * ew + ex], br = gray[(ey + 1) * ew + (ex + 1)];
+              const gx = -tl - 2 * ml - bl + tr + 2 * mr + br;
+              const gy2 = -tl - 2 * tc - tr + bl + 2 * bc + br;
+              const mag = Math.sqrt(gx * gx + gy2 * gy2);
+              const v = Math.max(0, Math.min(255, 255 - mag * 3.5));
+              const eidx = (ey * ew + ex) * 4;
+              ed[eidx] = v; ed[eidx + 1] = v; ed[eidx + 2] = v;
+            }
+          }
+          mctx.putImageData(edgeOut, 0, 0);
+
+          // Mask edges to source image silhouette (not stitch rendering,
+          // since outline-only plans have sparse stitch coverage)
+          const silCanvas = document.createElement('canvas');
+          silCanvas.width = currentCanvas.width;
+          silCanvas.height = currentCanvas.height;
+          const sctx2 = silCanvas.getContext('2d')!;
+          sctx2.drawImage(sourceImg, imgX * dpr, imgY * dpr, imgW * dpr, imgH * dpr);
+          mctx.globalCompositeOperation = 'destination-in';
+          mctx.drawImage(silCanvas, 0, 0);
+
+          // Overlay architectural outlines onto fabric
+          c.save();
+          c.setTransform(1, 0, 0, 1, 0, 0);
+          c.globalCompositeOperation = 'multiply';
+          c.globalAlpha = 0.8;
+          c.drawImage(maskCanvas, 0, 0);
+          c.restore();
+        };
+        sourceImg.src = sourceImageUrl;
+      }
     } else {
       // ── Plain white background ──
       ctx.fillStyle = '#fafafa';
@@ -303,7 +371,7 @@ export default function StitchPreview({
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
       renderStitches(ctx, plan, layout, { showJumps: jumps, showDots: dots });
     }
-  }, [plan, fabricColor, isFabricMode, padding, showJumps, showDots]);
+  }, [plan, fabricColor, isFabricMode, padding, showJumps, showDots, sourceImageUrl]);
 
   if (!plan || plan.blocks.length === 0) return null;
 
