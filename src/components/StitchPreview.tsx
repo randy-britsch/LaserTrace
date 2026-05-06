@@ -154,53 +154,96 @@ export default function StitchPreview({
             runs.push({ start: runStart, end: sts.length, isSatin: avgSeg < 1.5 });
           }
 
-          // Helper: batch-draw runs of a given type
-          const drawRuns = (satin: boolean) => {
-            octx.beginPath();
-            for (const run of runs) {
-              if (run.isSatin !== satin) continue;
-              let bx = layout.tx(sts[run.start].x);
-              let by = layout.ty(sts[run.start].y);
-              for (let i = run.start + 1; i < run.end; i++) {
-                const s = sts[i];
-                if (s.cmd === STITCH) {
-                  const sx = layout.tx(s.x);
-                  const sy = layout.ty(s.y);
-                  octx.moveTo(bx, by);
-                  octx.lineTo(sx, sy);
-                  bx = sx; by = sy;
-                } else {
-                  bx = layout.tx(s.x);
-                  by = layout.ty(s.y);
+          const hasSatinRuns = runs.some(r => r.isSatin);
+
+          if (hasSatinRuns) {
+            // Fill+satin stitch plan: smooth fill wash + visible satin outlines
+            const drawRuns = (satin: boolean) => {
+              octx.beginPath();
+              for (const run of runs) {
+                if (run.isSatin !== satin) continue;
+                let bx = layout.tx(sts[run.start].x);
+                let by = layout.ty(sts[run.start].y);
+                for (let i = run.start + 1; i < run.end; i++) {
+                  const s = sts[i];
+                  if (s.cmd === STITCH) {
+                    const sx = layout.tx(s.x);
+                    const sy = layout.ty(s.y);
+                    octx.moveTo(bx, by);
+                    octx.lineTo(sx, sy);
+                    bx = sx; by = sy;
+                  } else {
+                    bx = layout.tx(s.x);
+                    by = layout.ty(s.y);
+                  }
                 }
+              }
+              octx.stroke();
+            };
+
+            octx.save();
+            octx.strokeStyle = 'rgba(0,0,0,1)';
+            octx.globalAlpha = 0.18;
+            octx.lineWidth = threadW * 3.0;
+            drawRuns(false);
+            octx.globalAlpha = 0.06;
+            octx.lineWidth = threadW * 1.0;
+            drawRuns(false);
+            octx.restore();
+
+            octx.save();
+            octx.globalAlpha = 0.55;
+            octx.strokeStyle = 'rgba(0,0,0,1)';
+            octx.lineWidth = threadW * 3.0;
+            drawRuns(true);
+            octx.restore();
+            octx.strokeStyle = '#ffffff';
+            octx.lineWidth = threadW * 1.4;
+            drawRuns(true);
+            octx.lineWidth = threadW;
+          } else {
+            // Pure auto-fill (no satin): two-pass shade+color for per-stitch texture
+            const shade = shadeHex(block.color, -70);
+            octx.strokeStyle = shade;
+            octx.lineWidth = threadW * 1.4;
+            octx.beginPath();
+            let bx = layout.tx(sts[0].x);
+            let by = layout.ty(sts[0].y);
+            for (let i = 1; i < sts.length; i++) {
+              const s = sts[i];
+              if (s.cmd === STITCH) {
+                const sx = layout.tx(s.x);
+                const sy = layout.ty(s.y);
+                octx.moveTo(bx, by);
+                octx.lineTo(sx, sy);
+                bx = sx; by = sy;
+              } else {
+                bx = layout.tx(s.x);
+                by = layout.ty(s.y);
               }
             }
             octx.stroke();
-          };
 
-          // Fill stitches: smooth batched pass for even shading,
-          // plus narrow texture pass for subtle stitch-row visibility
-          octx.save();
-          octx.strokeStyle = 'rgba(0,0,0,1)';
-          octx.globalAlpha = 0.18;
-          octx.lineWidth = threadW * 3.0;
-          drawRuns(false);
-          octx.globalAlpha = 0.06;
-          octx.lineWidth = threadW * 1.0;
-          drawRuns(false);
-          octx.restore();
-
-          // Satin outlines: strong dark border + white raised highlight
-          octx.save();
-          octx.globalAlpha = 0.55;
-          octx.strokeStyle = 'rgba(0,0,0,1)';
-          octx.lineWidth = threadW * 3.0;
-          drawRuns(true);
-          octx.restore();
-          octx.strokeStyle = '#ffffff';
-          octx.lineWidth = threadW * 1.4;
-          drawRuns(true);
-          octx.lineWidth = threadW;
+            octx.strokeStyle = block.color;
+            octx.lineWidth = threadW * 0.8;
+            octx.beginPath();
+            bx = layout.tx(sts[0].x);
+            by = layout.ty(sts[0].y);
+            for (let i = 1; i < sts.length; i++) {
+              const s = sts[i];
+              if (s.cmd === STITCH) {
+                const sx = layout.tx(s.x);
+                const sy = layout.ty(s.y);
+                octx.moveTo(bx, by);
+                octx.lineTo(sx, sy);
+                bx = sx; by = sy;
+              } else {
+                bx = layout.tx(s.x);
+                by = layout.ty(s.y);
+              }
+            }
+            octx.stroke();
+          }
           continue;
         }
 
