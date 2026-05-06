@@ -199,8 +199,13 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     }
   }
 
-  // Keep SVG document order — Potrace emits paths back-to-front.
-  // StitchPreview reverses + uses destination-over so foreground wins.
+  // Sort blocks: lightest colors first, darkest last. This mirrors real
+  // embroidery stitch order (fills first, outlines last) and ensures dark
+  // outlines render on top in the preview, covering boundary imperfections
+  // caused by independent per-color Potrace tracing.
+  if (blocks.length > 1) {
+    blocks.sort((a, b) => hexLuminance(b.color) - hexLuminance(a.color));
+  }
 
   const plan = fitToHoop(blocks, settings.hoopWidth, settings.hoopHeight);
 

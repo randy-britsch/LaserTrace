@@ -162,14 +162,14 @@ export default function StitchPreview({
 
           const hasSatinRuns = runs.some(r => r.isSatin);
 
-          // EZ-Stitch style: fine individual stitches, shape from accumulated density
-          const fillShadow = shadeHex(block.color, -6);
-          const fillBody = shadeHex(block.color, -3);
-          const satinShadow = shadeHex(block.color, -22);
-          const satinBody = shadeHex(block.color, -14);
-          const fillW = Math.max(0.25, threadW * 0.1);
-          const satinW = Math.max(0.8, threadW * 0.35);
-          const shadowOff = 0.4;
+          // EZ-Stitch style: each stitch segment visible as a distinct line
+          const fillShadow = shadeHex(block.color, -28);
+          const fillBody = shadeHex(block.color, -16);
+          const satinShadow = shadeHex(block.color, -42);
+          const satinBody = shadeHex(block.color, -28);
+          const fillW = Math.max(0.7, threadW * 0.3);
+          const satinW = Math.max(1.3, threadW * 0.55);
+          const shadowOff = 0.6;
 
           const drawRun = (start: number, end: number, isSatin: boolean) => {
             const sw = isSatin ? satinW : fillW;
@@ -357,7 +357,7 @@ export default function StitchPreview({
           c.save();
           c.setTransform(1, 0, 0, 1, 0, 0);
           c.globalCompositeOperation = 'multiply';
-          c.globalAlpha = 0.8;
+          c.globalAlpha = 0.25;
           c.drawImage(maskCanvas, 0, 0);
           c.restore();
         };

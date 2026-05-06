@@ -562,10 +562,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     };
   }, [basePlan, edgeStitchData]);
 
-  // Apply user-edited thread colors to the plan's blocks
+  // Apply user-edited thread colors to the plan's blocks.
+  // When the user hasn't edited colors, skip remapping — the plan blocks already
+  // have correct colors from the color-traced SVG. The old index-based mapping
+  // broke when block colors (sorted by luminance) were in a different order than
+  // the API-detected threadColors.
   const stitchPlan: StitchPlan | null = useMemo(() => {
     if (!enrichedPlan) return null;
-    // Map each unique block color to a settings.threadColors entry by index
+    if (!userEditedColors.current) return enrichedPlan;
     const uniqueColors = [...new Set(enrichedPlan.blocks.map(b => b.color))];
     const colorMap = new Map<string, string>();
     uniqueColors.forEach((c, i) => {
