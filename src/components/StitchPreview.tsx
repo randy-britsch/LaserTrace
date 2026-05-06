@@ -118,55 +118,88 @@ export default function StitchPreview({
         const light = shadeHex(block.color, lowContrast ? 15 : 60);
 
         if (lowContrast) {
-          // Batched two-pass rendering without canvas shadow blur.
-          // Shadow blur merges adjacent fill rows into uniform gray wash.
-          // Instead: wider dark-shade stroke + narrower thread-color stroke
-          // gives each stitch line a crisp visible edge.
-          const shade = shadeHex(block.color, -70);
+          // White-on-white: mimic real embroidery where texture is visible
+          // through shadow/depth, not color contrast. Draw fill stitches with
+          // low-alpha dark strokes that accumulate density in stitched areas,
+          // then overlay satin outlines with higher contrast.
 
-          // Pass 1: dark shade at wider width (visible "shadow" edges)
-          octx.strokeStyle = shade;
+          // Classify runs: satin outlines (short zigzag) vs fill (long scanlines)
+          const runs: { start: number; end: number; isSatin: boolean }[] = [];
+          let runStart = 0;
+          for (let i = 1; i < sts.length; i++) {
+            if (sts[i].cmd !== STITCH) {
+              if (i > runStart + 1) {
+                const runLen = i - runStart;
+                let totalDist = 0;
+                for (let j = runStart + 1; j < i; j++) {
+                  const dx = sts[j].x - sts[j - 1].x;
+                  const dy = sts[j].y - sts[j - 1].y;
+                  totalDist += Math.sqrt(dx * dx + dy * dy);
+                }
+                const avgSeg = totalDist / runLen;
+                runs.push({ start: runStart, end: i, isSatin: avgSeg < 1.5 });
+              }
+              runStart = i;
+            }
+          }
+          if (sts.length > runStart + 1) {
+            const runLen = sts.length - runStart;
+            let totalDist = 0;
+            for (let j = runStart + 1; j < sts.length; j++) {
+              const dx = sts[j].x - sts[j - 1].x;
+              const dy = sts[j].y - sts[j - 1].y;
+              totalDist += Math.sqrt(dx * dx + dy * dy);
+            }
+            const avgSeg = totalDist / runLen;
+            runs.push({ start: runStart, end: sts.length, isSatin: avgSeg < 1.5 });
+          }
+
+          // Helper: batch-draw runs of a given type
+          const drawRuns = (satin: boolean) => {
+            octx.beginPath();
+            for (const run of runs) {
+              if (run.isSatin !== satin) continue;
+              let bx = layout.tx(sts[run.start].x);
+              let by = layout.ty(sts[run.start].y);
+              for (let i = run.start + 1; i < run.end; i++) {
+                const s = sts[i];
+                if (s.cmd === STITCH) {
+                  const sx = layout.tx(s.x);
+                  const sy = layout.ty(s.y);
+                  octx.moveTo(bx, by);
+                  octx.lineTo(sx, sy);
+                  bx = sx; by = sy;
+                } else {
+                  bx = layout.tx(s.x);
+                  by = layout.ty(s.y);
+                }
+              }
+            }
+            octx.stroke();
+          };
+
+          // Fill stitches: smooth batched pass for even shading,
+          // plus narrow texture pass for subtle stitch-row visibility
+          octx.save();
+          octx.strokeStyle = 'rgba(0,0,0,1)';
+          octx.globalAlpha = 0.18;
+          octx.lineWidth = threadW * 3.0;
+          drawRuns(false);
+          octx.globalAlpha = 0.06;
+          octx.lineWidth = threadW * 1.0;
+          drawRuns(false);
+          octx.restore();
+
+          // Satin outlines: strong dark border + white raised highlight
+          octx.save();
+          octx.globalAlpha = 0.55;
+          octx.strokeStyle = 'rgba(0,0,0,1)';
+          octx.lineWidth = threadW * 3.0;
+          drawRuns(true);
+          octx.restore();
+          octx.strokeStyle = '#ffffff';
           octx.lineWidth = threadW * 1.4;
-          octx.beginPath();
-          let bx = layout.tx(sts[0].x);
-          let by = layout.ty(sts[0].y);
-          for (let i = 1; i < sts.length; i++) {
-            const s = sts[i];
-            if (s.cmd === STITCH) {
-              const sx = layout.tx(s.x);
-              const sy = layout.ty(s.y);
-              octx.moveTo(bx, by);
-              octx.lineTo(sx, sy);
-              bx = sx;
-              by = sy;
-            } else {
-              bx = layout.tx(s.x);
-              by = layout.ty(s.y);
-            }
-          }
-          octx.stroke();
-
-          // Pass 2: thread color at normal width on top
-          octx.strokeStyle = block.color;
-          octx.lineWidth = threadW * 0.8;
-          octx.beginPath();
-          bx = layout.tx(sts[0].x);
-          by = layout.ty(sts[0].y);
-          for (let i = 1; i < sts.length; i++) {
-            const s = sts[i];
-            if (s.cmd === STITCH) {
-              const sx = layout.tx(s.x);
-              const sy = layout.ty(s.y);
-              octx.moveTo(bx, by);
-              octx.lineTo(sx, sy);
-              bx = sx;
-              by = sy;
-            } else {
-              bx = layout.tx(s.x);
-              by = layout.ty(s.y);
-            }
-          }
-          octx.stroke();
+          drawRuns(true);
           octx.lineWidth = threadW;
           continue;
         }
