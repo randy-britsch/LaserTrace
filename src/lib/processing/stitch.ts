@@ -158,8 +158,8 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     let stitches: Stitch[];
 
     if (eff.outlineOnly) {
-      // Highlights only: running stitch outlines, skip all fill
-      stitches = digitizeFillWithOutline(mmPolylines, eff);
+      // Highlights only: light running stitch along path outlines
+      stitches = digitizeRunningStitch(mmPolylines, eff.runningStitchLength);
     } else {
       switch (eff.stitchType) {
         case 'auto_fill':
