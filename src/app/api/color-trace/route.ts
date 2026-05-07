@@ -325,9 +325,10 @@ export async function POST(request: NextRequest) {
       const sat = mx > 0 ? (mx - mn) / mx : 0;
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       const chromaSpread = mx - mn;
-      // Low-chroma colors (R/G/B within 40 of each other) are visually grey
-      // regardless of what the saturation formula says — catches #5e626a, #c0c4cb
-      return (sat < 0.22 && lum > 25 && lum < 235) || chromaSpread < 40;
+      // Only mid-luminance achromatic colors are anti-alias artifacts.
+      // Black (lum<=25) and white (lum>=235) are real thread colors.
+      if (lum <= 25 || lum >= 235) return false;
+      return sat < 0.22 || chromaSpread < 40;
     });
 
     const isBlackIdx = palette.map(([r, g, b]) => {
@@ -478,6 +479,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Trace each color mask
+    const activeColorIndices: number[] = [];
     for (let c = 0; c < palette.length; c++) {
       // Build a grayscale mask: 0 (black) where this color, 255 (white) elsewhere
       const mask = Buffer.alloc(w * h);
@@ -536,8 +538,8 @@ export async function POST(request: NextRequest) {
       // Extract <path> elements from Potrace output
       const paths = svg.match(/<path[^>]*\/?\s*>/g) || [];
       if (paths.length > 0) {
+        activeColorIndices.push(c);
         const coloredPaths = paths.map(p => {
-          // Ensure fill is set to the thread color
           if (p.includes('fill=')) {
             return p.replace(/fill="[^"]*"/, `fill="${threadColors[c]}"`);
           }
@@ -563,11 +565,12 @@ export async function POST(request: NextRequest) {
 ${pathGroups.join('\n')}
 </svg>`;
 
+    const activeColors = activeColorIndices.map(i => threadColors[i]);
     return NextResponse.json({
       success: true,
       svg,
       colorCount: pathGroups.length,
-      detectedColors: threadColors,
+      detectedColors: activeColors,
     });
   } catch (error) {
     console.error('Color trace error:', error);
