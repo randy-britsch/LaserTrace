@@ -510,21 +510,24 @@ export async function POST(request: NextRequest) {
 
       if (!hasPixels) continue;
 
-      if (isBlackIdx[c]) {
-        // Erode black mask by 1px so outlines don't bleed into color fills
-        const eroded = Buffer.from(mask);
-        for (let y = 0; y < h; y++) {
-          for (let x = 0; x < w; x++) {
-            if (mask[y * w + x] !== 0) continue;
-            if ((y > 0 && mask[(y - 1) * w + x] === 255) ||
-                (y < h - 1 && mask[(y + 1) * w + x] === 255) ||
-                (x > 0 && mask[y * w + (x - 1)] === 255) ||
-                (x < w - 1 && mask[y * w + (x + 1)] === 255)) {
-              eroded[y * w + x] = 255;
+      const paletteLum = 0.299 * palette[c][0] + 0.587 * palette[c][1] + 0.114 * palette[c][2];
+      if (paletteLum < 50) {
+        // Erode dark/outline masks by 2px so outlines don't bleed into color fills
+        for (let pass = 0; pass < 2; pass++) {
+          const eroded = Buffer.from(mask);
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              if (mask[y * w + x] !== 0) continue;
+              if ((y > 0 && mask[(y - 1) * w + x] === 255) ||
+                  (y < h - 1 && mask[(y + 1) * w + x] === 255) ||
+                  (x > 0 && mask[y * w + (x - 1)] === 255) ||
+                  (x < w - 1 && mask[y * w + (x + 1)] === 255)) {
+                eroded[y * w + x] = 255;
+              }
             }
           }
+          for (let i = 0; i < w * h; i++) mask[i] = eroded[i];
         }
-        for (let i = 0; i < w * h; i++) mask[i] = eroded[i];
       } else {
         // Dilate non-black masks by 1px so adjacent color regions overlap
         const dilated = Buffer.from(mask);
