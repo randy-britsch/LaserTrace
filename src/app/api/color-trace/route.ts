@@ -314,6 +314,143 @@ export async function POST(request: NextRequest) {
       assignment[i] = bestIdx;
     }
 
+    // ── Grey anti-alias cleanup ────────────────────────────────────
+    // Anti-aliased edges produce intermediate grey pixels that get
+    // their own palette entry. Reassign them to neighboring chromatic
+    // colors so they don't trace as visible outline paths.
+
+    const isGreyIdx = palette.map(([r, g, b]) => {
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      const sat = mx > 0 ? (mx - mn) / mx : 0;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      return sat < 0.15 && lum > 30 && lum < 230;
+    });
+
+    const isBlackIdx = palette.map(([r, g, b]) => {
+      return (0.299 * r + 0.587 * g + 0.114 * b) < 30;
+    });
+
+    for (let pass = 0; pass < 8; pass++) {
+      let changed = 0;
+      const next = new Uint8Array(assignment);
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const idx = y * w + x;
+          if (assignment[idx] === 255 || !isGreyIdx[assignment[idx]]) continue;
+
+          const colorVotes: Record<number, number> = {};
+          for (let dy = -1; dy <= 1; dy++) {
+            const ny = y + dy;
+            if (ny < 0 || ny >= h) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = x + dx;
+              if (nx < 0 || nx >= w) continue;
+              const nColor = assignment[ny * w + nx];
+              if (nColor === 255 || isGreyIdx[nColor] || isBlackIdx[nColor]) continue;
+              colorVotes[nColor] = (colorVotes[nColor] || 0) + 1;
+            }
+          }
+
+          let bestColor = assignment[idx];
+          let bestCount = 0;
+          for (const [color, count] of Object.entries(colorVotes)) {
+            if (count > bestCount) {
+              bestCount = count;
+              bestColor = parseInt(color);
+            }
+          }
+          if (bestCount > 0) {
+            next[idx] = bestColor;
+            changed++;
+          }
+        }
+      }
+
+      for (let i = 0; i < w * h; i++) assignment[i] = next[i];
+      if (changed === 0) break;
+    }
+
+    for (let i = 0; i < w * h; i++) {
+      if (assignment[i] === 255) continue;
+      if (!isGreyIdx[assignment[i]]) continue;
+
+      const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
+      let bestIdx = assignment[i];
+      let bestDist = Infinity;
+      for (let c = 0; c < palette.length; c++) {
+        if (isGreyIdx[c]) continue;
+        const dist = colorDistanceSq(r, g, b, palette[c][0], palette[c][1], palette[c][2]);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = c;
+        }
+      }
+      assignment[i] = bestIdx;
+    }
+
+    // ── Boundary white cleanup ──────────────────────────────────
+    // White is a legitimate thread color (gloves, eyes) but thin
+    // strips of white at anti-aliased edges create visible outline
+    // paths. Absorb white pixels mostly surrounded by non-white.
+    const isWhiteIdx = palette.map(([r, g, b]) => r > 240 && g > 240 && b > 240);
+
+    if (isWhiteIdx.some(Boolean)) {
+      for (let pass = 0; pass < 4; pass++) {
+        let changed = 0;
+        const next = new Uint8Array(assignment);
+
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const idx = y * w + x;
+            if (assignment[idx] === 255 || !isWhiteIdx[assignment[idx]]) continue;
+
+            let whiteNeighbors = 0;
+            let totalNeighbors = 0;
+            const colorVotes: Record<number, number> = {};
+
+            for (let dy = -1; dy <= 1; dy++) {
+              const ny = y + dy;
+              if (ny < 0 || ny >= h) continue;
+              for (let dx = -1; dx <= 1; dx++) {
+                if (dx === 0 && dy === 0) continue;
+                const nx = x + dx;
+                if (nx < 0 || nx >= w) continue;
+                const nColor = assignment[ny * w + nx];
+                if (nColor === 255) continue;
+                totalNeighbors++;
+                if (isWhiteIdx[nColor]) {
+                  whiteNeighbors++;
+                } else if (!isBlackIdx[nColor]) {
+                  colorVotes[nColor] = (colorVotes[nColor] || 0) + 1;
+                }
+              }
+            }
+
+            if (totalNeighbors > 0 && whiteNeighbors < totalNeighbors * 0.4) {
+              let bestColor = assignment[idx];
+              let bestCount = 0;
+              for (const [color, count] of Object.entries(colorVotes)) {
+                if (count > bestCount) {
+                  bestCount = count;
+                  bestColor = parseInt(color);
+                }
+              }
+              if (bestCount > 0) {
+                next[idx] = bestColor;
+                changed++;
+              }
+            }
+          }
+        }
+
+        for (let i = 0; i < w * h; i++) assignment[i] = next[i];
+        if (changed === 0) break;
+      }
+    }
+
     // Trace each color mask
     for (let c = 0; c < palette.length; c++) {
       // Build a grayscale mask: 0 (black) where this color, 255 (white) elsewhere
@@ -329,6 +466,25 @@ export async function POST(request: NextRequest) {
       }
 
       if (!hasPixels) continue;
+
+      // Dilate non-black masks by 1px so adjacent color regions overlap
+      // and Potrace curve fitting doesn't leave gaps showing the fabric
+      if (!isBlackIdx[c]) {
+        const dilated = Buffer.from(mask);
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            if (mask[y * w + x] === 0) continue;
+            // Check if any 4-neighbor is traced (0)
+            if ((y > 0 && mask[(y - 1) * w + x] === 0) ||
+                (y < h - 1 && mask[(y + 1) * w + x] === 0) ||
+                (x > 0 && mask[y * w + (x - 1)] === 0) ||
+                (x < w - 1 && mask[y * w + (x + 1)] === 0)) {
+              dilated[y * w + x] = 0;
+            }
+          }
+        }
+        for (let i = 0; i < w * h; i++) mask[i] = dilated[i];
+      }
 
       // Convert mask to PNG for Potrace
       const maskPng = await sharp(mask, { raw: { width: w, height: h, channels: 1 } })
