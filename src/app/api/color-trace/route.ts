@@ -529,16 +529,19 @@ export async function POST(request: NextRequest) {
           for (let i = 0; i < w * h; i++) mask[i] = eroded[i];
         }
       } else {
-        // Dilate non-black masks by 1px so adjacent color regions overlap
+        // Dilate non-black masks by 1px, but only into background pixels —
+        // don't expand into pixels owned by another color region.
         const dilated = Buffer.from(mask);
         for (let y = 0; y < h; y++) {
           for (let x = 0; x < w; x++) {
-            if (mask[y * w + x] === 0) continue;
+            const idx = y * w + x;
+            if (mask[idx] === 0) continue; // already traced
+            if (assignment[idx] !== 255 && assignment[idx] !== c) continue; // belongs to another color
             if ((y > 0 && mask[(y - 1) * w + x] === 0) ||
                 (y < h - 1 && mask[(y + 1) * w + x] === 0) ||
                 (x > 0 && mask[y * w + (x - 1)] === 0) ||
                 (x < w - 1 && mask[y * w + (x + 1)] === 0)) {
-              dilated[y * w + x] = 0;
+              dilated[idx] = 0;
             }
           }
         }

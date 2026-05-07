@@ -115,46 +115,71 @@ export function renderFabricStitches(
 
     const dark = shadeHex(block.color, -60);
     const light = shadeHex(block.color, 60);
+    const isDark = threadLum < 0.2;
 
     octx.shadowColor = 'transparent';
     octx.shadowBlur = 0;
     octx.shadowOffsetX = 0;
     octx.shadowOffsetY = 0;
 
-    let lastX = layout.tx(sts[0].x);
-    let lastY = layout.ty(sts[0].y);
-
-    for (let i = 1; i < sts.length; i++) {
-      const s = sts[i];
-      if (s.cmd === STITCH) {
-        const sx = layout.tx(s.x);
-        const sy = layout.ty(s.y);
-        const dx = sx - lastX;
-        const dy = sy - lastY;
-        const gLen = Math.sqrt(dx * dx + dy * dy);
-
-        if (gLen > 0.5) {
-          const grad = octx.createRadialGradient(
-            lastX, lastY, 0,
-            lastX, lastY, gLen * 1.4,
-          );
-          grad.addColorStop(0, dark);
-          grad.addColorStop(0.05, block.color);
-          grad.addColorStop(0.5, light);
-          grad.addColorStop(0.9, block.color);
-          grad.addColorStop(1.0, dark);
-
-          octx.strokeStyle = grad;
-          octx.beginPath();
-          octx.moveTo(lastX, lastY);
+    if (isDark) {
+      octx.strokeStyle = block.color;
+      octx.lineWidth = threadW * 0.7;
+      octx.beginPath();
+      let bx = layout.tx(sts[0].x);
+      let by = layout.ty(sts[0].y);
+      for (let i = 1; i < sts.length; i++) {
+        const s = sts[i];
+        if (s.cmd === STITCH) {
+          const sx = layout.tx(s.x);
+          const sy = layout.ty(s.y);
+          octx.moveTo(bx, by);
           octx.lineTo(sx, sy);
-          octx.stroke();
+          bx = sx;
+          by = sy;
+        } else {
+          bx = layout.tx(s.x);
+          by = layout.ty(s.y);
         }
-        lastX = sx;
-        lastY = sy;
-      } else {
-        lastX = layout.tx(s.x);
-        lastY = layout.ty(s.y);
+      }
+      octx.stroke();
+      octx.lineWidth = threadW;
+    } else {
+      let lastX = layout.tx(sts[0].x);
+      let lastY = layout.ty(sts[0].y);
+
+      for (let i = 1; i < sts.length; i++) {
+        const s = sts[i];
+        if (s.cmd === STITCH) {
+          const sx = layout.tx(s.x);
+          const sy = layout.ty(s.y);
+          const dx = sx - lastX;
+          const dy = sy - lastY;
+          const gLen = Math.sqrt(dx * dx + dy * dy);
+
+          if (gLen > 0.5) {
+            const grad = octx.createRadialGradient(
+              lastX, lastY, 0,
+              lastX, lastY, gLen * 1.4,
+            );
+            grad.addColorStop(0, dark);
+            grad.addColorStop(0.05, block.color);
+            grad.addColorStop(0.5, light);
+            grad.addColorStop(0.9, block.color);
+            grad.addColorStop(1.0, dark);
+
+            octx.strokeStyle = grad;
+            octx.beginPath();
+            octx.moveTo(lastX, lastY);
+            octx.lineTo(sx, sy);
+            octx.stroke();
+          }
+          lastX = sx;
+          lastY = sy;
+        } else {
+          lastX = layout.tx(s.x);
+          lastY = layout.ty(s.y);
+        }
       }
     }
   }
