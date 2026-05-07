@@ -1,0 +1,169 @@
+import { digitize, stitchPlanToSvg, STITCH } from '@/lib/processing/stitch-pipeline/index';
+import type { EmbroiderySettings } from '@/lib/types';
+import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
+import type { StitchPlan } from '@/lib/processing/stitch-pipeline/types';
+
+// ---------------------------------------------------------------------------
+// Test SVGs
+// ---------------------------------------------------------------------------
+const SIMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="none" stroke="#ff0000"/>
+</svg>`;
+
+const FILLED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#0000ff" stroke="none"/>
+</svg>`;
+
+const TWO_COLOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path d="M 10 10 L 50 10 L 50 50 L 10 50 Z" fill="none" stroke="#ff0000"/>
+  <path d="M 60 60 L 90 60 L 90 90 L 60 90 Z" fill="none" stroke="#0000ff"/>
+</svg>`;
+
+const OUTLINE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#111111" stroke="none"/>
+</svg>`;
+
+const settings: EmbroiderySettings = {
+  ...DEFAULT_EMBROIDERY_SETTINGS,
+  stitchType: 'running_stitch',
+  runningStitchLength: 5,
+  hoopWidth: 100,
+  hoopHeight: 100,
+};
+
+// ---------------------------------------------------------------------------
+// digitize — integration tests
+// ---------------------------------------------------------------------------
+describe('digitize (integration)', () => {
+  it('produces a valid StitchPlan from a simple stroked path', () => {
+    const plan = digitize(SIMPLE_SVG, settings);
+
+    expect(plan.blocks.length).toBeGreaterThanOrEqual(1);
+    expect(plan.stitchCount).toBeGreaterThan(0);
+    expect(plan.width).toBeGreaterThan(0);
+    expect(plan.height).toBeGreaterThan(0);
+  });
+
+  it('produces stitches with all-finite coordinates', () => {
+    const plan = digitize(SIMPLE_SVG, settings);
+
+    for (const block of plan.blocks) {
+      for (const s of block.stitches) {
+        expect(Number.isFinite(s.x)).toBe(true);
+        expect(Number.isFinite(s.y)).toBe(true);
+      }
+    }
+  });
+
+  it('produces a valid plan from a filled path', () => {
+    const fillSettings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      hoopWidth: 100,
+      hoopHeight: 100,
+    };
+    const plan = digitize(FILLED_SVG, fillSettings);
+
+    expect(plan.blocks.length).toBeGreaterThanOrEqual(1);
+    expect(plan.stitchCount).toBeGreaterThan(0);
+  });
+
+  it('produces multiple blocks from a multi-color SVG', () => {
+    const plan = digitize(TWO_COLOR_SVG, {
+      ...settings,
+      threadColors: ['#ff0000', '#0000ff'],
+    });
+
+    expect(plan.blocks.length).toBe(2);
+    expect(plan.colorChanges).toBe(1);
+  });
+
+  it('outlineOnly mode produces stitches with all-finite coordinates (regression)', () => {
+    const outlineSettings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      outlineOnly: true,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      threadColors: ['#111111'],
+    };
+    const plan = digitize(OUTLINE_SVG, outlineSettings);
+
+    // Should produce at least some stitches for dark paths
+    expect(plan.blocks.length).toBeGreaterThanOrEqual(1);
+
+    // Bug #1 regression: all coordinates must be finite (not NaN)
+    for (const block of plan.blocks) {
+      for (const s of block.stitches) {
+        expect(Number.isFinite(s.x)).toBe(true);
+        expect(Number.isFinite(s.y)).toBe(true);
+      }
+    }
+  });
+
+  it('outlineOnly skips light-colored paths entirely', () => {
+    const lightSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+      <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#ffffff" stroke="none"/>
+    </svg>`;
+    const outlineSettings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      outlineOnly: true,
+      threadColors: ['#ffffff'],
+      hoopWidth: 100,
+      hoopHeight: 100,
+    };
+    const plan = digitize(lightSvg, outlineSettings);
+
+    expect(plan.stitchCount).toBe(0);
+    expect(plan.blocks).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// stitchPlanToSvg
+// ---------------------------------------------------------------------------
+describe('stitchPlanToSvg', () => {
+  it('returns a valid SVG string with path elements', () => {
+    const plan = digitize(SIMPLE_SVG, settings);
+    const svg = stitchPlanToSvg(plan);
+
+    expect(svg).toContain('<svg');
+    expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(svg).toContain('<path');
+    expect(svg).toContain('</svg>');
+  });
+
+  it('includes correct stroke colors in output paths', () => {
+    const plan = digitize(SIMPLE_SVG, settings);
+    const svg = stitchPlanToSvg(plan);
+
+    // The block color should appear as a stroke attribute
+    for (const block of plan.blocks) {
+      expect(svg).toContain(`stroke="${block.color}"`);
+    }
+  });
+
+  it('produces multiple path elements for multi-color plans', () => {
+    const plan = digitize(TWO_COLOR_SVG, {
+      ...settings,
+      threadColors: ['#ff0000', '#0000ff'],
+    });
+    const svg = stitchPlanToSvg(plan);
+
+    // Count path elements — should match number of blocks
+    const pathCount = (svg.match(/<path /g) || []).length;
+    expect(pathCount).toBe(plan.blocks.length);
+  });
+
+  it('handles a plan with a single stitch without crashing', () => {
+    const minimalPlan: StitchPlan = {
+      blocks: [{ color: '#ff0000', stitches: [{ x: 5, y: 5, cmd: STITCH }] }],
+      width: 10,
+      height: 10,
+      stitchCount: 1,
+      colorChanges: 0,
+    };
+    const svg = stitchPlanToSvg(minimalPlan);
+    expect(svg).toContain('<svg');
+  });
+});

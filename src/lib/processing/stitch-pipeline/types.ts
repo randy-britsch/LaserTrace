@@ -1,0 +1,57 @@
+import type { Point } from '../svg-path';
+import type { EmbroiderySettings } from '../../types';
+
+export const STITCH = 0;
+export const JUMP = 1;
+export const TRIM = 2;
+export const COLOR_CHANGE = 3;
+export const STOP = 4;
+export const END = 5;
+
+export interface Stitch {
+  x: number;
+  y: number;
+  cmd: number;
+}
+
+export interface StitchBlock {
+  stitches: Stitch[];
+  color: string;
+}
+
+export interface StitchPlan {
+  blocks: StitchBlock[];
+  width: number;
+  height: number;
+  stitchCount: number;
+  colorChanges: number;
+}
+
+export interface SvgGeometry {
+  viewBoxWidth: number;
+  viewBoxHeight: number;
+  physicalWidth: number;
+  physicalHeight: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface SvgPathData {
+  d: string;
+  color: string;
+}
+
+export interface ClassifiedContour {
+  points: Point[];
+  isOuter: boolean;
+  area: number;
+}
+
+export interface StitchElement {
+  type: string;
+  polylines: Point[][];
+  color: string;
+  digitize(settings: EmbroiderySettings): Stitch[];
+}
+
+export type { Point, EmbroiderySettings };

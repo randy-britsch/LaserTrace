@@ -324,14 +324,17 @@ export async function POST(request: NextRequest) {
       const mn = Math.min(r, g, b);
       const sat = mx > 0 ? (mx - mn) / mx : 0;
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      return sat < 0.15 && lum > 30 && lum < 230;
+      const chromaSpread = mx - mn;
+      // Low-chroma colors (R/G/B within 40 of each other) are visually grey
+      // regardless of what the saturation formula says — catches #5e626a, #c0c4cb
+      return (sat < 0.22 && lum > 25 && lum < 235) || chromaSpread < 40;
     });
 
     const isBlackIdx = palette.map(([r, g, b]) => {
       return (0.299 * r + 0.587 * g + 0.114 * b) < 30;
     });
 
-    for (let pass = 0; pass < 8; pass++) {
+    for (let pass = 0; pass < 12; pass++) {
       let changed = 0;
       const next = new Uint8Array(assignment);
 
@@ -377,14 +380,37 @@ export async function POST(request: NextRequest) {
       if (assignment[i] === 255) continue;
       if (!isGreyIdx[assignment[i]]) continue;
 
+      const px = i % w;
+      const py = (i - px) / w;
       const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
+
+      // Spatial proximity bias: count non-grey palette colors within 10px radius
+      const RADIUS = 10;
+      const nearbyVotes: Record<number, number> = {};
+      const x0 = Math.max(0, px - RADIUS), x1 = Math.min(w - 1, px + RADIUS);
+      const y0 = Math.max(0, py - RADIUS), y1 = Math.min(h - 1, py + RADIUS);
+      const r2 = RADIUS * RADIUS;
+      for (let ny = y0; ny <= y1; ny++) {
+        for (let nx = x0; nx <= x1; nx++) {
+          const dx = nx - px, dy = ny - py;
+          if (dx * dx + dy * dy > r2) continue;
+          const nc = assignment[ny * w + nx];
+          if (nc === 255 || isGreyIdx[nc]) continue;
+          nearbyVotes[nc] = (nearbyVotes[nc] || 0) + 1;
+        }
+      }
+
+      // Prefer spatially near colors; fall back to colorimetric nearest
       let bestIdx = assignment[i];
-      let bestDist = Infinity;
+      let bestScore = Infinity;
       for (let c = 0; c < palette.length; c++) {
         if (isGreyIdx[c]) continue;
-        const dist = colorDistanceSq(r, g, b, palette[c][0], palette[c][1], palette[c][2]);
-        if (dist < bestDist) {
-          bestDist = dist;
+        const colorDist = colorDistanceSq(r, g, b, palette[c][0], palette[c][1], palette[c][2]);
+        // Nearby colors get a proximity bonus (lower score = better)
+        const proximityBonus = nearbyVotes[c] ? nearbyVotes[c] * 500 : 0;
+        const score = colorDist - proximityBonus;
+        if (score < bestScore) {
+          bestScore = score;
           bestIdx = c;
         }
       }

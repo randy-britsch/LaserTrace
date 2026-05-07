@@ -1,0 +1,86 @@
+import type { StitchElement, StitchBlock, Stitch } from './types';
+import { STITCH, JUMP, TRIM, COLOR_CHANGE } from './types';
+import type { EmbroiderySettings } from '../../types';
+import { hexLuminance } from './element-factory';
+
+export function assemblePlan(
+  elements: StitchElement[],
+  settings: EmbroiderySettings,
+): StitchBlock[] {
+  const colorGroups = new Map<string, Stitch[][]>();
+
+  for (const element of elements) {
+    const stitches = element.digitize(settings);
+    if (stitches.length === 0) continue;
+
+    const colorKey = element.color.toLowerCase();
+    if (!colorGroups.has(colorKey)) {
+      colorGroups.set(colorKey, []);
+    }
+    colorGroups.get(colorKey)!.push(stitches);
+  }
+
+  const blocks: StitchBlock[] = [];
+
+  for (const [colorKey, groups] of colorGroups) {
+    const merged: Stitch[] = [];
+
+    for (let gi = 0; gi < groups.length; gi++) {
+      const group = groups[gi];
+      if (group.length === 0) continue;
+
+      // Insert JUMP between groups if gap > 3mm
+      if (merged.length > 0) {
+        const last = merged[merged.length - 1];
+        const first = group[0];
+        const dx = first.x - last.x;
+        const dy = first.y - last.y;
+        const gap = Math.sqrt(dx * dx + dy * dy);
+        if (gap > 3) {
+          merged.push({ x: first.x, y: first.y, cmd: JUMP });
+        }
+      }
+
+      merged.push(...group);
+    }
+
+    if (merged.length === 0) continue;
+
+    // Recover the original-case color from the first element that matches
+    const originalColor = elements.find(
+      e => e.color.toLowerCase() === colorKey,
+    )?.color ?? colorKey;
+
+    blocks.push({ stitches: merged, color: originalColor });
+  }
+
+  // Sort blocks: lightest colors first, darkest last (standard embroidery layering)
+  if (blocks.length > 1) {
+    blocks.sort((a, b) => hexLuminance(b.color) - hexLuminance(a.color));
+  }
+
+  // Add TRIM between color blocks
+  for (let i = 0; i < blocks.length - 1; i++) {
+    const lastStitch = blocks[i].stitches[blocks[i].stitches.length - 1];
+    if (lastStitch && lastStitch.cmd !== TRIM) {
+      blocks[i].stitches.push({ x: lastStitch.x, y: lastStitch.y, cmd: TRIM });
+    }
+  }
+
+  return blocks.filter(b => b.stitches.length > 0);
+}
+
+export function computePlanStats(
+  blocks: StitchBlock[],
+): { stitchCount: number; colorChanges: number } {
+  let stitchCount = 0;
+  for (const block of blocks) {
+    for (const s of block.stitches) {
+      if (s.cmd === STITCH) stitchCount++;
+    }
+  }
+  return {
+    stitchCount,
+    colorChanges: Math.max(0, blocks.length - 1),
+  };
+}

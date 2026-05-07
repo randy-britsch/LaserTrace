@@ -1,0 +1,227 @@
+import { assemblePlan, computePlanStats } from '@/lib/processing/stitch-pipeline/plan-assembler';
+import type { StitchElement, Stitch, StitchBlock } from '@/lib/processing/stitch-pipeline/types';
+import { STITCH, JUMP, TRIM } from '@/lib/processing/stitch-pipeline/types';
+import type { EmbroiderySettings } from '@/lib/types';
+import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
+
+// ---------------------------------------------------------------------------
+// Helper: create a mock StitchElement
+// ---------------------------------------------------------------------------
+function mockElement(stitches: Stitch[], color: string): StitchElement {
+  return {
+    type: 'test',
+    polylines: [],
+    color,
+    digitize: () => stitches,
+  };
+}
+
+const settings: EmbroiderySettings = {
+  ...DEFAULT_EMBROIDERY_SETTINGS,
+  stitchType: 'running_stitch',
+};
+
+// ---------------------------------------------------------------------------
+// assemblePlan
+// ---------------------------------------------------------------------------
+describe('assemblePlan', () => {
+  it('produces a single block from a single element', () => {
+    const stitches: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+      { x: 2, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan([mockElement(stitches, '#ff0000')], settings);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].color).toBe('#ff0000');
+    expect(blocks[0].stitches.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('merges multiple elements of the same color into one block', () => {
+    const s1: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const s2: Stitch[] = [
+      { x: 1, y: 1, cmd: STITCH },
+      { x: 2, y: 1, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [mockElement(s1, '#ff0000'), mockElement(s2, '#ff0000')],
+      settings,
+    );
+
+    expect(blocks).toHaveLength(1);
+    // All stitches merged into one block
+    const stitchCmds = blocks[0].stitches.filter(s => s.cmd === STITCH);
+    expect(stitchCmds).toHaveLength(4);
+  });
+
+  it('produces multiple blocks for different colors, sorted lightest-first', () => {
+    const dark: Stitch[] = [{ x: 0, y: 0, cmd: STITCH }, { x: 1, y: 0, cmd: STITCH }];
+    const light: Stitch[] = [{ x: 5, y: 5, cmd: STITCH }, { x: 6, y: 5, cmd: STITCH }];
+
+    const blocks = assemblePlan(
+      [
+        mockElement(dark, '#000000'),  // black — darkest
+        mockElement(light, '#ffffff'), // white — lightest
+      ],
+      settings,
+    );
+
+    expect(blocks).toHaveLength(2);
+    // Lightest first
+    expect(blocks[0].color).toBe('#ffffff');
+    expect(blocks[1].color).toBe('#000000');
+  });
+
+  it('inserts JUMP between groups of the same color when gap > 3mm', () => {
+    // Two groups 10mm apart — should get a JUMP
+    const g1: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const g2: Stitch[] = [
+      { x: 20, y: 0, cmd: STITCH },
+      { x: 21, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [mockElement(g1, '#ff0000'), mockElement(g2, '#ff0000')],
+      settings,
+    );
+
+    expect(blocks).toHaveLength(1);
+    const jumps = blocks[0].stitches.filter(s => s.cmd === JUMP);
+    expect(jumps).toHaveLength(1);
+    expect(jumps[0].x).toBeCloseTo(20, 1);
+  });
+
+  it('does NOT insert JUMP when groups are closer than 3mm', () => {
+    const g1: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const g2: Stitch[] = [
+      { x: 2, y: 0, cmd: STITCH },
+      { x: 3, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [mockElement(g1, '#ff0000'), mockElement(g2, '#ff0000')],
+      settings,
+    );
+
+    expect(blocks).toHaveLength(1);
+    const jumps = blocks[0].stitches.filter(s => s.cmd === JUMP);
+    expect(jumps).toHaveLength(0);
+  });
+
+  it('adds TRIM between color blocks', () => {
+    const red: Stitch[] = [{ x: 0, y: 0, cmd: STITCH }];
+    const blue: Stitch[] = [{ x: 5, y: 5, cmd: STITCH }];
+    const blocks = assemblePlan(
+      [mockElement(red, '#ff0000'), mockElement(blue, '#0000ff')],
+      settings,
+    );
+
+    expect(blocks).toHaveLength(2);
+    // The first block (lightest) should have a TRIM at the end
+    const firstBlock = blocks[0];
+    const lastCmd = firstBlock.stitches[firstBlock.stitches.length - 1].cmd;
+    expect(lastCmd).toBe(TRIM);
+
+    // The last block should NOT have a trailing TRIM
+    const secondBlock = blocks[1];
+    const secondLastCmd = secondBlock.stitches[secondBlock.stitches.length - 1].cmd;
+    expect(secondLastCmd).toBe(STITCH);
+  });
+
+  it('filters out elements that produce empty stitch arrays', () => {
+    const empty: Stitch[] = [];
+    const real: Stitch[] = [{ x: 0, y: 0, cmd: STITCH }];
+    const blocks = assemblePlan(
+      [mockElement(empty, '#ff0000'), mockElement(real, '#0000ff')],
+      settings,
+    );
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].color).toBe('#0000ff');
+  });
+
+  it('returns empty array when all elements are empty', () => {
+    const blocks = assemblePlan(
+      [mockElement([], '#ff0000'), mockElement([], '#0000ff')],
+      settings,
+    );
+    expect(blocks).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// computePlanStats
+// ---------------------------------------------------------------------------
+describe('computePlanStats', () => {
+  it('counts only STITCH commands (not JUMP/TRIM)', () => {
+    const blocks: StitchBlock[] = [
+      {
+        color: '#ff0000',
+        stitches: [
+          { x: 0, y: 0, cmd: STITCH },
+          { x: 1, y: 0, cmd: STITCH },
+          { x: 2, y: 0, cmd: JUMP },
+          { x: 5, y: 0, cmd: STITCH },
+          { x: 5, y: 0, cmd: TRIM },
+        ],
+      },
+    ];
+    const stats = computePlanStats(blocks);
+    expect(stats.stitchCount).toBe(3);
+  });
+
+  it('computes colorChanges as blocks.length - 1', () => {
+    const blocks: StitchBlock[] = [
+      { color: '#ff0000', stitches: [{ x: 0, y: 0, cmd: STITCH }] },
+      { color: '#0000ff', stitches: [{ x: 1, y: 1, cmd: STITCH }] },
+      { color: '#00ff00', stitches: [{ x: 2, y: 2, cmd: STITCH }] },
+    ];
+    const stats = computePlanStats(blocks);
+    expect(stats.colorChanges).toBe(2);
+  });
+
+  it('returns 0 colorChanges for a single block', () => {
+    const blocks: StitchBlock[] = [
+      { color: '#ff0000', stitches: [{ x: 0, y: 0, cmd: STITCH }] },
+    ];
+    const stats = computePlanStats(blocks);
+    expect(stats.colorChanges).toBe(0);
+  });
+
+  it('returns 0 stitchCount and 0 colorChanges for empty blocks', () => {
+    const stats = computePlanStats([]);
+    expect(stats.stitchCount).toBe(0);
+    expect(stats.colorChanges).toBe(0);
+  });
+
+  it('counts stitches across multiple blocks', () => {
+    const blocks: StitchBlock[] = [
+      {
+        color: '#ff0000',
+        stitches: [
+          { x: 0, y: 0, cmd: STITCH },
+          { x: 1, y: 0, cmd: STITCH },
+        ],
+      },
+      {
+        color: '#0000ff',
+        stitches: [
+          { x: 5, y: 5, cmd: STITCH },
+          { x: 6, y: 5, cmd: STITCH },
+          { x: 7, y: 5, cmd: STITCH },
+        ],
+      },
+    ];
+    const stats = computePlanStats(blocks);
+    expect(stats.stitchCount).toBe(5);
+    expect(stats.colorChanges).toBe(1);
+  });
+});

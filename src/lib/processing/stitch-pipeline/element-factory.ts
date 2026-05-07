@@ -1,0 +1,73 @@
+import { type Point } from '../svg-path';
+import type { StitchElement, SvgPathData } from './types';
+import type { EmbroiderySettings } from '../../types';
+import { RunningStitchElement } from './elements/running-stitch';
+import { FillStitchElement } from './elements/fill-stitch';
+import { SatinColumnElement } from './elements/satin-column';
+import { BeanStitchElement } from './elements/bean-stitch';
+import { OutlineOnlyElement } from './elements/outline-only';
+
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function hexLuminance(hex: string): number {
+  if (typeof hex !== 'string' || hex.length < 7 || hex[0] !== '#') return 128;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  if (isNaN(r) || isNaN(g) || isNaN(b)) return 128;
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+export function normalizePalette(colors: string[]): string[] {
+  return colors.filter(c => HEX_RE.test(c.trim()));
+}
+
+export function createElements(
+  paths: SvgPathData[],
+  polylinesByPath: Point[][][],
+  settings: EmbroiderySettings,
+  palette: string[],
+): StitchElement[] {
+  const elements: StitchElement[] = [];
+
+  for (let i = 0; i < paths.length; i++) {
+    const pathColor = paths[i].color;
+    const polylines = polylinesByPath[i];
+    if (!polylines || polylines.length === 0) continue;
+
+    const pathColorLower = pathColor.toLowerCase();
+    const color = palette.find(c => c.toLowerCase() === pathColorLower) ?? pathColor;
+
+    if (settings.outlineOnly) {
+      if (hexLuminance(color) > 60) continue;
+      elements.push(new OutlineOnlyElement(polylines, color));
+      continue;
+    }
+
+    const element = createElementForStitchType(settings.stitchType, polylines, color);
+    elements.push(element);
+  }
+
+  return elements;
+}
+
+function createElementForStitchType(
+  stitchType: string,
+  polylines: Point[][],
+  color: string,
+): StitchElement {
+  switch (stitchType) {
+    case 'running_stitch':
+      return new RunningStitchElement(polylines, color);
+    case 'auto_fill':
+      return new FillStitchElement(polylines, color);
+    case 'satin_column':
+      return new SatinColumnElement(polylines, color);
+    case 'bean_stitch':
+      return new BeanStitchElement(polylines, color);
+    case 'auto_fill_outline':
+      return new FillStitchElement(polylines, color);
+    default:
+      return new RunningStitchElement(polylines, color);
+  }
+}

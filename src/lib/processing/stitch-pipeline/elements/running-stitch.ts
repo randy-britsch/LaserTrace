@@ -1,0 +1,90 @@
+import type { Point } from '../../svg-path';
+import { distance } from '../../svg-path';
+import { STITCH, JUMP, TRIM } from '../types';
+import type { Stitch, StitchElement, EmbroiderySettings } from '../types';
+
+function isFinitePoint(p: Point): boolean {
+  return Number.isFinite(p.x) && Number.isFinite(p.y);
+}
+
+export class RunningStitchElement implements StitchElement {
+  type = 'running-stitch';
+
+  constructor(public polylines: Point[][], public color: string) {}
+
+  digitize(settings: EmbroiderySettings): Stitch[] {
+    const stitches: Stitch[] = [];
+    const len = Math.max(0.5, settings.runningStitchLength);
+
+    for (let pi = 0; pi < this.polylines.length; pi++) {
+      const pl = this.polylines[pi];
+      if (pl.length < 2) continue;
+
+      const start = pl[0];
+      if (!isFinitePoint(start)) continue;
+
+      if (stitches.length > 0) {
+        stitches.push({ x: start.x, y: start.y, cmd: TRIM });
+        stitches.push({ x: start.x, y: start.y, cmd: JUMP });
+      }
+
+      stitches.push({ x: start.x, y: start.y, cmd: STITCH });
+
+      // Compute total polyline length for even distribution
+      let totalLen = 0;
+      for (let i = 1; i < pl.length; i++) {
+        if (!isFinitePoint(pl[i]) || !isFinitePoint(pl[i - 1])) continue;
+        totalLen += distance(pl[i - 1], pl[i]);
+      }
+
+      if (totalLen < 0.001) continue;
+
+      // Ink/Stitch even distribution: divide total by ceil(total/stitchLength)
+      const numStitches = Math.ceil(totalLen / len);
+      const evenLen = totalLen / numStitches;
+
+      let accumulated = 0;
+      let nextThreshold = evenLen;
+
+      for (let i = 1; i < pl.length; i++) {
+        const prev = pl[i - 1];
+        const curr = pl[i];
+        if (!isFinitePoint(prev) || !isFinitePoint(curr)) continue;
+
+        const segLen = distance(prev, curr);
+        if (segLen < 0.001) continue;
+
+        const dx = (curr.x - prev.x) / segLen;
+        const dy = (curr.y - prev.y) / segLen;
+
+        const segStart = accumulated;
+
+        while (nextThreshold <= accumulated + segLen + 0.0001) {
+          const offset = nextThreshold - segStart;
+          // Clamp offset within segment bounds
+          if (offset > 0 && offset <= segLen) {
+            const x = prev.x + dx * offset;
+            const y = prev.y + dy * offset;
+            if (Number.isFinite(x) && Number.isFinite(y)) {
+              stitches.push({ x, y, cmd: STITCH });
+            }
+          }
+          nextThreshold += evenLen;
+        }
+
+        accumulated += segLen;
+      }
+
+      // Always stitch the endpoint
+      const last = pl[pl.length - 1];
+      if (isFinitePoint(last)) {
+        const prevStitch = stitches[stitches.length - 1];
+        if (!prevStitch || distance(prevStitch, last) > 0.1) {
+          stitches.push({ x: last.x, y: last.y, cmd: STITCH });
+        }
+      }
+    }
+
+    return stitches.filter(s => Number.isFinite(s.x) && Number.isFinite(s.y));
+  }
+}
