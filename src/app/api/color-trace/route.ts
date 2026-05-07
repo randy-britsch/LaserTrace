@@ -512,8 +512,8 @@ export async function POST(request: NextRequest) {
 
       const paletteLum = 0.299 * palette[c][0] + 0.587 * palette[c][1] + 0.114 * palette[c][2];
       if (paletteLum < 50) {
-        // Erode dark/outline masks by 4px so thin outlines don't produce fill stitches
-        for (let pass = 0; pass < 4; pass++) {
+        // Erode dark/outline masks — testing with 0 passes to verify effect
+        for (let pass = 0; pass < 0; pass++) {
           const eroded = Buffer.from(mask);
           for (let y = 0; y < h; y++) {
             for (let x = 0; x < w; x++) {
