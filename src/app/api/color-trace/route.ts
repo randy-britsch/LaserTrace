@@ -512,8 +512,8 @@ export async function POST(request: NextRequest) {
 
       const paletteLum = 0.299 * palette[c][0] + 0.587 * palette[c][1] + 0.114 * palette[c][2];
       if (paletteLum < 50) {
-        // Erode dark/outline masks — testing with 0 passes to verify effect
-        for (let pass = 0; pass < 0; pass++) {
+        // Erode dark/outline masks by 2px to keep outer boundary clean
+        for (let pass = 0; pass < 2; pass++) {
           const eroded = Buffer.from(mask);
           for (let y = 0; y < h; y++) {
             for (let x = 0; x < w; x++) {
@@ -529,14 +529,16 @@ export async function POST(request: NextRequest) {
           for (let i = 0; i < w * h; i++) mask[i] = eroded[i];
         }
       } else {
-        // Dilate non-black masks by 1px, but only into background pixels —
-        // don't expand into pixels owned by another color region.
+        // Dilate non-black masks by 1px into background and dark outline pixels,
+        // but not into other chromatic color regions (prevents green bleeding into grey, etc).
         const dilated = Buffer.from(mask);
         for (let y = 0; y < h; y++) {
           for (let x = 0; x < w; x++) {
             const idx = y * w + x;
             if (mask[idx] === 0) continue; // already traced
-            if (assignment[idx] !== 255 && assignment[idx] !== c) continue; // belongs to another color
+            const owner = assignment[idx];
+            // Allow dilation into: background, this color's pixels, or dark outline pixels
+            if (owner !== 255 && owner !== c && !isBlackIdx[owner]) continue;
             if ((y > 0 && mask[(y - 1) * w + x] === 0) ||
                 (y < h - 1 && mask[(y + 1) * w + x] === 0) ||
                 (x > 0 && mask[y * w + (x - 1)] === 0) ||
