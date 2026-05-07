@@ -158,7 +158,9 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     let stitches: Stitch[];
 
     if (eff.outlineOnly) {
-      // Highlights only: light running stitch along path outlines
+      // Highlights only: outline dark/black paths only — skip colored fill
+      // regions whose outlines create unwanted inner borders
+      if (hexLuminance(color) > 60) continue;
       stitches = digitizeRunningStitch(mmPolylines, eff.runningStitchLength);
     } else {
       switch (eff.stitchType) {
