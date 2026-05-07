@@ -39,49 +39,37 @@ describe('OutlineOnlyElement', () => {
     expect(stitchOnly.length).toBeGreaterThan(0);
   });
 
-  it('counterclockwise hole contour is SKIPPED (negative signed area)', () => {
-    // When there's a mix of CW and CCW, only CW (outer) should produce stitches.
-    // But when ALL contours have same winding, the fallback treats all as outer.
-    // So test the mixed case: CW outer + CCW hole
+  it('outer envelope with children is skipped; inner edge is kept', () => {
     const el = new OutlineOnlyElement([cwSquare, ccwInnerSquare], '#000');
     const stitches = el.digitize(settings);
 
-    // Should produce stitches for the CW outer, but not the CCW hole
     expect(stitches.length).toBeGreaterThan(0);
 
-    // Count stitches: only the outer contour (perimeter ~400mm at 2.5mm spacing ~ 160 stitches)
-    // The inner CCW hole should be filtered out
     const stitchOnly = stitches.filter(s => s.cmd === STITCH);
 
-    // A single 100x100 square has perimeter 400, at 2.5mm spacing ~ 160 stitches
-    // If the hole was also stitched, we'd have ~320 stitches
-    // Only outer should give ~160
-    expect(stitchOnly.length).toBeGreaterThan(50);
-    expect(stitchOnly.length).toBeLessThan(250);
+    // Inner square perimeter ~160mm at 2.5mm spacing → ~64 stitches
+    // Outer envelope is skipped because it has a child
+    expect(stitchOnly.length).toBeGreaterThan(20);
+    expect(stitchOnly.length).toBeLessThan(150);
   });
 
-  it('mix of outer + hole: only outer contours produce stitches', () => {
+  it('mix of outer + hole: inner edges stitched, outer envelope skipped', () => {
     const el = new OutlineOnlyElement([cwSquare, ccwInnerSquare], '#000');
     const stitches = el.digitize(settings);
 
     const stitchOnly = stitches.filter(s => s.cmd === STITCH);
     expect(stitchOnly.length).toBeGreaterThan(0);
 
-    // All stitch coordinates should be on the outer contour boundary, not inner hole
-    // Outer contour goes along edges of 0-100 range
-    // Inner hole edges are at x=30,70 and y=30,70
-    // Check that no stitches trace the inner hole path
-    const innerPathStitches = stitchOnly.filter(s => {
-      const onInnerX = (Math.abs(s.x - 30) < 1 || Math.abs(s.x - 70) < 1);
-      const onInnerY = (Math.abs(s.y - 30) < 1 || Math.abs(s.y - 70) < 1);
-      const inInnerRange = s.x >= 29 && s.x <= 71 && s.y >= 29 && s.y <= 71;
-      // A stitch is on the inner path if it's on an inner edge AND within inner range
-      return onInnerX && onInnerY && inInnerRange;
+    // Outer envelope (0-100) is skipped; inner edge (30-70) is kept
+    // All stitches should be on the inner contour boundary
+    const outerOnlyStitches = stitchOnly.filter(s => {
+      const onOuterEdge = (Math.abs(s.x) < 1 || Math.abs(s.x - 100) < 1 ||
+                           Math.abs(s.y) < 1 || Math.abs(s.y - 100) < 1);
+      const outsideInner = s.x < 29 || s.x > 71 || s.y < 29 || s.y > 71;
+      return onOuterEdge && outsideInner;
     });
 
-    // Most stitches should be along outer perimeter, not inner hole
-    // Inner path stitches should be 0 (hole is skipped)
-    expect(innerPathStitches.length).toBe(0);
+    expect(outerOnlyStitches.length).toBe(0);
   });
 
   it('ALL output coordinates are FINITE (not NaN, not Infinity) - Bug #1 fix', () => {

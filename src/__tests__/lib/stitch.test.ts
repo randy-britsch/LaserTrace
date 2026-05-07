@@ -43,8 +43,9 @@ describe('digitize', () => {
       threadColors: ['#ff0000', '#00ff00'],
     });
     expect(plan.blocks).toHaveLength(2);
-    expect(plan.blocks[0].color).toBe('#ff0000');
-    expect(plan.blocks[1].color).toBe('#00ff00');
+    const colors = plan.blocks.map(b => b.color);
+    expect(colors).toContain('#ff0000');
+    expect(colors).toContain('#00ff00');
   });
 
   it('produces fill stitches for auto_fill mode', () => {

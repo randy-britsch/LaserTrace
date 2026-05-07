@@ -16,6 +16,24 @@ function isFinitePoint(p: Point): boolean {
   return Number.isFinite(p.x) && Number.isFinite(p.y);
 }
 
+function contourCentroid(points: Point[]): Point {
+  let cx = 0, cy = 0;
+  for (const p of points) { cx += p.x; cy += p.y; }
+  const n = points.length || 1;
+  return { x: cx / n, y: cy / n };
+}
+
+function pointInContour(pt: Point, polygon: Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    if ((polygon[i].y > pt.y) !== (polygon[j].y > pt.y) &&
+        pt.x < (polygon[j].x - polygon[i].x) * (pt.y - polygon[i].y) / (polygon[j].y - polygon[i].y) + polygon[i].x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
 export class OutlineOnlyElement implements StitchElement {
   type = 'outline-only';
 
@@ -101,39 +119,56 @@ export class OutlineOnlyElement implements StitchElement {
   private classifyContours(): Point[][] {
     if (this.polylines.length === 0) return [];
 
-    // Polylines with < 3 points can't form a closed contour, treat as outer
     const openLines: Point[][] = [];
-    const closedContours: { points: Point[]; area: number }[] = [];
+    const closedContours: { points: Point[]; absArea: number }[] = [];
 
     for (const pl of this.polylines) {
       if (pl.length < 3) {
         if (pl.length >= 2) openLines.push(pl);
         continue;
       }
-
-      const area = signedArea(pl);
-      closedContours.push({ points: pl, area });
+      closedContours.push({ points: pl, absArea: Math.abs(signedArea(pl)) });
     }
 
     if (closedContours.length === 0) return openLines;
+    if (closedContours.length === 1) return [closedContours[0].points, ...openLines];
 
-    // Check if all areas have the same sign — Ink/Stitch fallback
-    const allPositive = closedContours.every(c => c.area >= 0);
-    const allNegative = closedContours.every(c => c.area <= 0);
+    // Use containment + even-odd depth to classify outers vs holes.
+    // Potrace doesn't guarantee consistent winding, so signed area alone
+    // can't distinguish them. A contour whose centroid is inside an odd
+    // number of larger contours is a hole.
+    closedContours.sort((a, b) => b.absArea - a.absArea);
 
-    let outers: Point[][];
-
-    if (allPositive || allNegative) {
-      // All same winding — largest absolute area is outer, rest are also outer
-      // (can't reliably distinguish holes when winding is uniform)
-      outers = closedContours.map(c => c.points);
-    } else {
-      // Mixed winding: positive (CW in Y-down) = outer, negative = hole
-      outers = closedContours
-        .filter(c => c.area >= 0)
-        .map(c => c.points);
+    const depths: number[] = [];
+    for (let i = 0; i < closedContours.length; i++) {
+      const center = contourCentroid(closedContours[i].points);
+      let depth = 0;
+      for (let j = 0; j < i; j++) {
+        if (pointInContour(center, closedContours[j].points)) {
+          depth++;
+        }
+      }
+      depths.push(depth);
     }
 
-    return [...outers, ...openLines];
+    const containsChild = new Array(closedContours.length).fill(false);
+    for (let i = 0; i < closedContours.length; i++) {
+      for (let j = i + 1; j < closedContours.length; j++) {
+        const center = contourCentroid(closedContours[j].points);
+        if (pointInContour(center, closedContours[i].points)) {
+          containsChild[i] = true;
+          break;
+        }
+      }
+    }
+
+    const result: Point[][] = [];
+    for (let i = 0; i < closedContours.length; i++) {
+      if (depths[i] % 2 === 1 || !containsChild[i]) {
+        result.push(closedContours[i].points);
+      }
+    }
+
+    return [...result, ...openLines];
   }
 }

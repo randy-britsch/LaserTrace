@@ -14,28 +14,47 @@ export function isOuterContour(points: Point[]): boolean {
   return signedArea(points) > 0;
 }
 
-export function classifyContours(polylines: Point[][]): ClassifiedContour[] {
-  const classified = polylines.map(points => {
-    const area = signedArea(points);
-    return {
-      points,
-      isOuter: area > 0,
-      area,
-    };
-  });
+function contourCentroid(points: Point[]): Point {
+  let cx = 0, cy = 0;
+  for (const p of points) { cx += p.x; cy += p.y; }
+  const n = points.length || 1;
+  return { x: cx / n, y: cy / n };
+}
 
-  // Ink/Stitch fallback: sort by absolute area descending, largest is always outer
-  classified.sort((a, b) => Math.abs(b.area) - Math.abs(a.area));
-  if (classified.length > 0) {
-    classified[0].isOuter = true;
-    for (let i = 1; i < classified.length; i++) {
-      if (classified[i].area === 0) {
-        classified[i].isOuter = false;
-      }
+function pointInPolygon(pt: Point, polygon: Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    if ((polygon[i].y > pt.y) !== (polygon[j].y > pt.y) &&
+        pt.x < (polygon[j].x - polygon[i].x) * (pt.y - polygon[i].y) / (polygon[j].y - polygon[i].y) + polygon[i].x) {
+      inside = !inside;
     }
   }
+  return inside;
+}
 
-  return classified;
+export function classifyContours(polylines: Point[][]): ClassifiedContour[] {
+  const withArea = polylines.map(points => ({
+    points,
+    absArea: Math.abs(signedArea(points)),
+    area: signedArea(points),
+  }));
+
+  withArea.sort((a, b) => b.absArea - a.absArea);
+
+  return withArea.map((entry, i) => {
+    const center = contourCentroid(entry.points);
+    let depth = 0;
+    for (let j = 0; j < i; j++) {
+      if (pointInPolygon(center, withArea[j].points)) {
+        depth++;
+      }
+    }
+    return {
+      points: entry.points,
+      isOuter: depth % 2 === 0,
+      area: entry.area,
+    };
+  });
 }
 
 export function getOuterContours(polylines: Point[][]): Point[][] {

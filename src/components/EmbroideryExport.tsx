@@ -515,13 +515,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     return digitize(svgForDigitize, settings);
   }, [colorSvg, svgContent, settings, importedPlan]);
 
-  // Compute edge-based architectural stitches for outline-only mode
+  // Edge stitches disabled — OutlineOnlyElement generates outlines directly
+  // from SVG paths. The Sobel overlay created a duplicate larger outline.
   useEffect(() => {
-    if (!settings.outlineOnly || !imageData) {
-      setEdgeStitchData(null);
-      return;
-    }
-    generateEdgeStitches(imageData).then(setEdgeStitchData);
+    setEdgeStitchData(null);
   }, [settings.outlineOnly, imageData]);
 
   // Merge edge stitches into the base plan (maps pixel coords → plan mm coords)
