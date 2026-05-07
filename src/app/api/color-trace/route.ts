@@ -87,39 +87,6 @@ function colorDistanceSq(
   return (2 + rmean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rmean) / 256) * db * db;
 }
 
-// ─── Mask Dilation ─────────────────────────────────────────────────────────
-
-/**
- * Dilate the traced region (0-valued pixels) in a grayscale mask by 1 pixel.
- * Any background pixel (255) that has at least one traced neighbor (0) in its
- * 3×3 neighborhood becomes traced.  This ensures adjacent color regions share
- * overlapping boundaries after independent Potrace tracing.
- */
-function dilateMask(mask: Buffer, w: number, h: number): void {
-  const expand: number[] = [];
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const idx = y * w + x;
-      if (mask[idx] !== 255) continue;
-      outer:
-      for (let dy = -1; dy <= 1; dy++) {
-        const ny = y + dy;
-        if (ny < 0 || ny >= h) continue;
-        for (let dx = -1; dx <= 1; dx++) {
-          if (dx === 0 && dy === 0) continue;
-          const nx = x + dx;
-          if (nx < 0 || nx >= w) continue;
-          if (mask[ny * w + nx] === 0) {
-            expand.push(idx);
-            break outer;
-          }
-        }
-      }
-    }
-  }
-  for (const idx of expand) mask[idx] = 0;
-}
-
 // ─── Median-Cut Color Quantization ──────────────────────────────────────────
 
 function medianCut(pixels: number[][], depth: number): number[][] {
@@ -347,123 +314,35 @@ export async function POST(request: NextRequest) {
       assignment[i] = bestIdx;
     }
 
-    // ── Anti-alias boundary cleanup ──────────────────────────────
-    // Anti-aliased edges between dark outlines and colored fills produce
-    // intermediate grey pixels that get their own palette entry.  Iteratively
-    // reassign these to the nearest chromatic fill color so the grey band
-    // doesn't bloat over fill regions in the stitch preview.
-
-    const isGreyIdx = palette.map(([r, g, b]) => {
-      const mx = Math.max(r, g, b);
-      const mn = Math.min(r, g, b);
-      const sat = mx > 0 ? (mx - mn) / mx : 0;
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      return sat < 0.15 && lum > 30 && lum < 230;
-    });
-
-    const isBlackIdx = palette.map(([r, g, b]) => {
-      return (0.299 * r + 0.587 * g + 0.114 * b) < 30;
-    });
-
-    for (let pass = 0; pass < 8; pass++) {
-      let changed = 0;
-      const next = new Uint8Array(assignment);
-
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const idx = y * w + x;
-          if (assignment[idx] === 255 || !isGreyIdx[assignment[idx]]) continue;
-
-          const colorVotes: Record<number, number> = {};
-          for (let dy = -1; dy <= 1; dy++) {
-            const ny = y + dy;
-            if (ny < 0 || ny >= h) continue;
-            for (let dx = -1; dx <= 1; dx++) {
-              if (dx === 0 && dy === 0) continue;
-              const nx = x + dx;
-              if (nx < 0 || nx >= w) continue;
-              const nColor = assignment[ny * w + nx];
-              if (nColor === 255 || isGreyIdx[nColor] || isBlackIdx[nColor]) continue;
-              colorVotes[nColor] = (colorVotes[nColor] || 0) + 1;
-            }
-          }
-
-          let bestColor = assignment[idx];
-          let bestCount = 0;
-          for (const [color, count] of Object.entries(colorVotes)) {
-            if (count > bestCount) {
-              bestCount = count;
-              bestColor = parseInt(color);
-            }
-          }
-          if (bestCount > 0) {
-            next[idx] = bestColor;
-            changed++;
-          }
-        }
-      }
-
-      for (let i = 0; i < w * h; i++) assignment[i] = next[i];
-      if (changed === 0) break;
-    }
-
-    // Remaining grey pixels (not absorbed by chromatic neighbors) → assign
-    // to nearest non-grey palette color based on the pixel's actual RGB.
-    // Light greys near white regions → White, dark greys near outlines → Black.
-    for (let i = 0; i < w * h; i++) {
-      if (assignment[i] === 255) continue;
-      if (!isGreyIdx[assignment[i]]) continue;
-
-      const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
-      let bestIdx = assignment[i];
-      let bestDist = Infinity;
-      for (let c = 0; c < palette.length; c++) {
-        if (isGreyIdx[c]) continue;
-        const dist = colorDistanceSq(r, g, b, palette[c][0], palette[c][1], palette[c][2]);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestIdx = c;
-        }
-      }
-      assignment[i] = bestIdx;
-    }
-
-    // ── Per-color tracing ──────────────────────────────────────────
-    // Each color is traced independently as a binary mask.
-    // Colors are sorted lightest-first (painter's algorithm) so darker
-    // layers cover boundary imperfections from independent Potrace runs.
-
-    const lumOf = ([r, g, b]: number[]) => (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    const sorted = palette
-      .map((rgb, idx) => ({ idx, lum: lumOf(rgb) }))
-      .sort((a, b) => b.lum - a.lum); // lightest first
-
-    for (const { idx: paletteIdx } of sorted) {
-      const color = threadColors[paletteIdx];
-
-      const mask = Buffer.alloc(w * h, 255);
+    // Trace each color mask
+    for (let c = 0; c < palette.length; c++) {
+      // Build a grayscale mask: 0 (black) where this color, 255 (white) elsewhere
+      const mask = Buffer.alloc(w * h);
+      let hasPixels = false;
       for (let i = 0; i < w * h; i++) {
-        if (assignment[i] === paletteIdx) {
-          mask[i] = 0;
+        if (assignment[i] === c) {
+          mask[i] = 0;   // traced region
+          hasPixels = true;
+        } else {
+          mask[i] = 255;  // background
         }
       }
 
-      // No dilation — tight Potrace params keep curves close to pixel
-      // boundaries, and painter's algorithm (darkest-on-top) covers any
-      // remaining hairline gaps. Dilation bleeds dark outline colors
-      // through the crosshatch gaps of lighter stitch layers.
+      if (!hasPixels) continue;
 
+      // Convert mask to PNG for Potrace
       const maskPng = await sharp(mask, { raw: { width: w, height: h, channels: 1 } })
         .png()
         .toBuffer();
 
+      // Trace with Potrace
       const svg: string = await new Promise((resolve, reject) => {
         potrace.trace(maskPng, {
-          turdSize: 2,
-          alphaMax: 0.5,
-          optTolerance: 0.1,
+          turdSize: 2,   // preserve thin features (smiles, outlines)
+          alphaMax: 0.7, // tighter corner preservation
+          optTolerance: 0.1, // less curve smoothing for detail
           threshold: 128,
-          color,
+          color: threadColors[c],
           background: 'transparent',
           turnPolicy: 'minority' as const,
         }, (err: Error | null, result: string) => {
@@ -472,16 +351,18 @@ export async function POST(request: NextRequest) {
         });
       });
 
+      // Extract <path> elements from Potrace output
       const paths = svg.match(/<path[^>]*\/?\s*>/g) || [];
       if (paths.length > 0) {
         const coloredPaths = paths.map(p => {
+          // Ensure fill is set to the thread color
           if (p.includes('fill=')) {
-            return p.replace(/fill="[^"]*"/, `fill="${color}"`);
+            return p.replace(/fill="[^"]*"/, `fill="${threadColors[c]}"`);
           }
-          return p.replace('<path', `<path fill="${color}"`);
+          return p.replace('<path', `<path fill="${threadColors[c]}"`);
         });
         pathGroups.push(
-          `  <g id="color-${paletteIdx}" data-thread-color="${color}">\n${coloredPaths.join('\n')}\n  </g>`
+          `  <g id="color-${c}" data-thread-color="${threadColors[c]}">\n${coloredPaths.join('\n')}\n  </g>`
         );
       }
     }
