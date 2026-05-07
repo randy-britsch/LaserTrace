@@ -335,6 +335,21 @@ export async function POST(request: NextRequest) {
       return (0.299 * r + 0.587 * g + 0.114 * b) < 30;
     });
 
+    // Grey entries with significant pixel coverage are real design colors
+    // (shoe heels, shadows), not anti-alias artifacts. Exempt them.
+    let totalOpaque = 0;
+    const greyPixelCounts = new Array(palette.length).fill(0);
+    for (let i = 0; i < w * h; i++) {
+      if (assignment[i] === 255) continue;
+      totalOpaque++;
+      if (isGreyIdx[assignment[i]]) greyPixelCounts[assignment[i]]++;
+    }
+    for (let c = 0; c < palette.length; c++) {
+      if (isGreyIdx[c] && totalOpaque > 0 && greyPixelCounts[c] / totalOpaque > 0.01) {
+        isGreyIdx[c] = false;
+      }
+    }
+
     for (let pass = 0; pass < 12; pass++) {
       let changed = 0;
       const next = new Uint8Array(assignment);
