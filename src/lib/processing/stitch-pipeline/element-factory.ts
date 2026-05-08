@@ -39,7 +39,6 @@ export function createElements(
     const color = palette.find(c => c.toLowerCase() === pathColorLower) ?? pathColor;
 
     if (settings.outlineOnly) {
-      if (hexLuminance(color) > 60) continue;
       elements.push(new OutlineOnlyElement(polylines, color));
       continue;
     }

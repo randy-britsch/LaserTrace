@@ -120,19 +120,19 @@ describe('createElements', () => {
     expect(elements[0].type).toBe('outline-only');
   });
 
-  it('skips light-colored paths when outlineOnly is true', () => {
+  it('includes all colors in outlineOnly mode regardless of luminance', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,
       outlineOnly: true,
     };
-    // White has luminance 255, well above threshold 60
     const lightPaths: SvgPathData[] = [
       { d: 'M0 0 L10 0', color: '#ffffff' },
     ];
     const lightPolylines: Point[][][] = [squarePolyline];
     const elements = createElements(lightPaths, lightPolylines, settings, ['#ffffff']);
 
-    expect(elements).toHaveLength(0);
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe('outline-only');
   });
 
   it('returns empty array for empty paths input', () => {

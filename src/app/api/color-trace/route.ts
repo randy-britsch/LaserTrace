@@ -276,7 +276,8 @@ export async function POST(request: NextRequest) {
     // Pass alpha mask so transparent pixels are excluded from color detection
     const providedColors = body.threadColors?.filter(c => /^#[0-9a-f]{6}$/i.test(c));
     const detectedColors = extractDominantColors(pixels, w * h, alphaMask);
-    const threadColors = (providedColors && providedColors.length >= 2) ? providedColors : detectedColors;
+    const usingProvidedColors = !!(providedColors && providedColors.length >= 2);
+    const threadColors = usingProvidedColors ? providedColors : detectedColors;
     const palette = threadColors.map(hexToRgb);
 
     // Check if white is in the palette (don't skip white pixels if so)
@@ -318,6 +319,8 @@ export async function POST(request: NextRequest) {
     // Anti-aliased edges produce intermediate grey pixels that get
     // their own palette entry. Reassign them to neighboring chromatic
     // colors so they don't trace as visible outline paths.
+    // Skip when user provided explicit thread colors — they chose grey
+    // deliberately, so respect their palette.
 
     const isGreyIdx = palette.map(([r, g, b]) => {
       const mx = Math.max(r, g, b);
@@ -334,6 +337,10 @@ export async function POST(request: NextRequest) {
     const isBlackIdx = palette.map(([r, g, b]) => {
       return (0.299 * r + 0.587 * g + 0.114 * b) < 30;
     });
+
+    if (usingProvidedColors) {
+      for (let c = 0; c < palette.length; c++) isGreyIdx[c] = false;
+    }
 
     // Grey entries with significant pixel coverage are real design colors
     // (shoe heels, shadows), not anti-alias artifacts. Exempt them.
