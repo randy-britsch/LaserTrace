@@ -56,10 +56,7 @@ export function renderFabricStitches(
 
   let hasLowContrast = false;
 
-  // Classify blocks into dark (outline) and non-dark (fill) for two-pass rendering.
-  // Pass 1: draw dark outlines extra-wide as an "undercoat" to fill gaps.
-  // Pass 2: draw fills normally (they paint over the undercoat interior).
-  // Pass 3: draw dark outlines at normal width on top.
+  // Classify blocks by luminance/contrast for rendering order.
   const darkBlocks: typeof plan.blocks = [];
   const fillBlocks: typeof plan.blocks = [];
   const lowContrastBlocks: typeof plan.blocks = [];
@@ -108,12 +105,7 @@ export function renderFabricStitches(
     target.stroke();
   }
 
-  // Pass 1: Dark undercoat on main offscreen
-  for (const block of darkBlocks) {
-    strokeBlockOn(octx, block, threadW * 6);
-  }
-
-  // Pass 2: Fill blocks on main offscreen
+  // Pass 1: Fill blocks on main offscreen
   for (const block of fillBlocks) {
     const dark = shadeHex(block.color, -60);
     const light = shadeHex(block.color, 60);
@@ -163,53 +155,31 @@ export function renderFabricStitches(
     }
   }
 
-  // Pass 3: Render dark outlines on a separate transparent canvas, then
-  // threshold alpha to eliminate anti-aliased semi-transparent edge pixels.
-  // Root cause: canvas strokes always anti-alias, creating grey blending
-  // between outline edges and fill colors. Thresholding gives hard edges
-  // so outlines either fully cover fills (opaque) or don't (transparent).
-  const outlineCanvas = document.createElement('canvas');
-  outlineCanvas.width = offscreen.width;
-  outlineCanvas.height = offscreen.height;
-  const olCtx = outlineCanvas.getContext('2d')!;
-  olCtx.scale(dpr * ssf, dpr * ssf);
-  olCtx.lineJoin = 'round';
-  olCtx.lineCap = 'round';
-
-  for (const block of darkBlocks) {
-    strokeBlockOn(olCtx, block, threadW * 3);
-  }
-
-  // Threshold: snap semi-transparent anti-aliased pixels to fully opaque or
-  // fully transparent. At 2x supersample, the resulting hard edges become
-  // smooth after downscaling — no jaggedness at display resolution.
-  const olData = olCtx.getImageData(0, 0, outlineCanvas.width, outlineCanvas.height);
-  const px = olData.data;
-  for (let i = 3; i < px.length; i += 4) {
-    px[i] = px[i] > 127 ? 255 : 0;
-  }
-  olCtx.putImageData(olData, 0, 0);
-
-  // Composite hard-edged outlines onto the fill canvas
-  octx.save();
-  octx.setTransform(1, 0, 0, 1, 0, 0);
-  octx.drawImage(outlineCanvas, 0, 0);
-  octx.restore();
-
-  // Low-contrast blocks rendered separately
+  // Low-contrast blocks on supersampled canvas (blends with fills)
   for (const block of lowContrastBlocks) {
     const shade = shadeHex(block.color, -70);
     strokeBlockOn(octx, block, threadW * 1.4, shade);
     strokeBlockOn(octx, block, threadW * 0.8);
   }
 
-  // Downscale supersampled canvas onto display canvas using nearest-neighbor
-  // to avoid bilinear interpolation creating new grey fringe at color boundaries.
+  // Downscale supersampled fills onto display canvas
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(offscreen, 0, 0, offscreen.width, offscreen.height,
     0, 0, canvasWidth * dpr, canvasHeight * dpr);
+  ctx.restore();
+
+  // Dark outlines drawn at display resolution AFTER the downscale.
+  // This avoids grey fringe from both supersampled anti-aliasing and
+  // downscale interpolation — the only fringe is natural 1-pixel AA.
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  for (const block of darkBlocks) {
+    strokeBlockOn(ctx, block, threadW * 0.7);
+  }
   ctx.restore();
 
   return { hasLowContrast };
