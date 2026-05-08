@@ -41,14 +41,15 @@ export function renderFabricStitches(
   const { r: fr, g: fg, b: fb } = hexToRgb(fabricColor);
   const fabricLum = rgbLuminance(fr, fg, fb);
 
+  // Supersample at 2x beyond DPR so anti-alias fringe becomes sub-pixel
+  const ssf = 2;
   const offscreen = document.createElement('canvas');
-  offscreen.width = canvasWidth * dpr;
-  offscreen.height = canvasHeight * dpr;
+  offscreen.width = canvasWidth * dpr * ssf;
+  offscreen.height = canvasHeight * dpr * ssf;
   const octx = offscreen.getContext('2d')!;
-  // Pre-fill with fabric color so antialiasing blends against fabric, not transparent black
   octx.fillStyle = fabricColor;
   octx.fillRect(0, 0, offscreen.width, offscreen.height);
-  octx.scale(dpr, dpr);
+  octx.scale(dpr * ssf, dpr * ssf);
   octx.lineWidth = threadW;
   octx.lineJoin = 'round';
   octx.lineCap = 'round';
@@ -106,20 +107,10 @@ export function renderFabricStitches(
     octx.stroke();
   }
 
-  // Debug: capture canvas state after each pass to find grey fringe root cause
-  const debugPasses: ImageData[] = [];
-  function capturePass() {
-    debugPasses.push(octx.getImageData(0, 0, offscreen.width, offscreen.height));
-  }
-
-  // Pass 0: just fabric (baseline)
-  capturePass();
-
   // Pass 1: Dark undercoat
   for (const block of darkBlocks) {
     strokeBlock(block, threadW * 6);
   }
-  capturePass();
 
   // Pass 2: Fill blocks
   for (const block of fillBlocks) {
@@ -170,13 +161,11 @@ export function renderFabricStitches(
       }
     }
   }
-  capturePass();
 
   // Pass 3: Dark outlines on top
   for (const block of darkBlocks) {
     strokeBlock(block, threadW * 3);
   }
-  capturePass();
 
   // Low-contrast blocks rendered separately
   for (const block of lowContrastBlocks) {
@@ -184,16 +173,13 @@ export function renderFabricStitches(
     strokeBlock(block, threadW * 1.4, shade);
     strokeBlock(block, threadW * 0.8);
   }
-  capturePass();
 
-  // Expose debug data for inspection
-  (window as unknown as Record<string, unknown>).__debugPasses = debugPasses;
-  (window as unknown as Record<string, unknown>).__debugCanvas = offscreen;
-
-  // Composite stitches onto fabric
+  // Downscale supersampled canvas onto display canvas — anti-alias fringe
+  // becomes sub-pixel and invisible after the 2x reduction.
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(offscreen, 0, 0);
+  ctx.drawImage(offscreen, 0, 0, offscreen.width, offscreen.height,
+    0, 0, canvasWidth * dpr, canvasHeight * dpr);
   ctx.restore();
 
   return { hasLowContrast };
