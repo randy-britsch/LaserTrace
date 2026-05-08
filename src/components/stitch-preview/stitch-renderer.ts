@@ -174,13 +174,13 @@ export function renderFabricStitches(
     strokeBlock(block, threadW * 0.8);
   }
 
-  // Post-process: snap anti-alias fringe pixels at dark/fill boundaries to nearest
-  // thread color, eliminating grey outlines from canvas anti-aliasing.
+  // Post-process: two-phase anti-alias fringe elimination.
   const pw = offscreen.width;
   const ph = offscreen.height;
   const imgData = octx.getImageData(0, 0, pw, ph);
   const px = imgData.data;
 
+  // Phase 1: snap non-palette pixels to nearest known color
   const knownColors: [number, number, number][] = [[fr, fg, fb]];
   const seen = new Set<string>();
   seen.add(`${fr},${fg},${fb}`);
@@ -203,7 +203,7 @@ export function renderFabricStitches(
       const d = (pr - cr) ** 2 + (pg - cg) ** 2 + (pb - cb) ** 2;
       if (d < minDist) minDist = d;
     }
-    if (minDist < 25) continue; // within tolerance of a known color
+    if (minDist < 25) continue;
 
     let bestR = pr, bestG = pg, bestB = pb;
     let bestD = Infinity;
@@ -214,6 +214,42 @@ export function renderFabricStitches(
     px[i] = bestR;
     px[i + 1] = bestG;
     px[i + 2] = bestB;
+  }
+
+  // Phase 2: boundary-aware grey absorption — any grey-ish pixel adjacent to
+  // black gets snapped to black. This catches fringe that Phase 1 misses when
+  // the fringe color matches a known shade variant (e.g. dark shoe shade).
+  // Run 2 iterations to erode a 2px fringe band.
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 1; y < ph - 1; y++) {
+      for (let x = 1; x < pw - 1; x++) {
+        const i = (y * pw + x) * 4;
+        const pr = px[i], pg = px[i + 1], pb = px[i + 2];
+        if (pr < 20 && pg < 20 && pb < 20) continue;
+        const maxC = Math.max(pr, pg, pb);
+        const minC = Math.min(pr, pg, pb);
+        if (maxC - minC > 40) continue;
+        if ((pr + pg + pb) / 3 > 200) continue;
+
+        const offsets = [
+          -pw * 4, pw * 4, -4, 4,
+          -(pw + 1) * 4, -(pw - 1) * 4, (pw - 1) * 4, (pw + 1) * 4,
+        ];
+        let nearBlack = false;
+        for (const off of offsets) {
+          const ni = i + off;
+          if (px[ni] < 20 && px[ni + 1] < 20 && px[ni + 2] < 20) {
+            nearBlack = true;
+            break;
+          }
+        }
+        if (nearBlack) {
+          px[i] = 0;
+          px[i + 1] = 0;
+          px[i + 2] = 0;
+        }
+      }
+    }
   }
   octx.putImageData(imgData, 0, 0);
 
