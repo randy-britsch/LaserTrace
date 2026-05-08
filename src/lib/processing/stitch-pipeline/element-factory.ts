@@ -39,6 +39,13 @@ export function createElements(
     const color = palette.find(c => c.toLowerCase() === pathColorLower) ?? pathColor;
 
     if (settings.outlineOnly) {
+      const cr = parseInt(color.slice(1, 3), 16) || 0;
+      const cg = parseInt(color.slice(3, 5), 16) || 0;
+      const cb = parseInt(color.slice(5, 7), 16) || 0;
+      const mx = Math.max(cr, cg, cb);
+      const mn = Math.min(cr, cg, cb);
+      const sat = mx > 0 ? (mx - mn) / mx : 0;
+      if (sat > 0.2 || hexLuminance(color) > 200) continue;
       elements.push(new OutlineOnlyElement(polylines, color));
       continue;
     }
