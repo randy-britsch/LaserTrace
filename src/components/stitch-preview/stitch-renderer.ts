@@ -55,134 +55,167 @@ export function renderFabricStitches(
 
   let hasLowContrast = false;
 
-  for (const block of plan.blocks) {
-    const sts = block.stitches;
-    if (sts.length === 0) continue;
+  // Classify blocks into dark (outline) and non-dark (fill) for two-pass rendering.
+  // Pass 1: draw dark outlines extra-wide as an "undercoat" to fill gaps.
+  // Pass 2: draw fills normally (they paint over the undercoat interior).
+  // Pass 3: draw dark outlines at normal width on top.
+  const darkBlocks: typeof plan.blocks = [];
+  const fillBlocks: typeof plan.blocks = [];
+  const lowContrastBlocks: typeof plan.blocks = [];
 
+  for (const block of plan.blocks) {
+    if (block.stitches.length === 0) continue;
     const { r, g, b } = hexToRgb(block.color);
     const threadLum = rgbLuminance(r, g, b);
     const contrast = contrastRatio(threadLum, fabricLum);
-    const lowContrast = contrast < 0.2;
-
-    if (lowContrast) {
+    if (contrast < 0.2) {
+      lowContrastBlocks.push(block);
       hasLowContrast = true;
-      const shade = shadeHex(block.color, -70);
-
-      octx.strokeStyle = shade;
-      octx.lineWidth = threadW * 1.4;
-      octx.beginPath();
-      let bx = layout.tx(sts[0].x);
-      let by = layout.ty(sts[0].y);
-      for (let i = 1; i < sts.length; i++) {
-        const s = sts[i];
-        if (s.cmd === STITCH) {
-          const sx = layout.tx(s.x);
-          const sy = layout.ty(s.y);
-          octx.moveTo(bx, by);
-          octx.lineTo(sx, sy);
-          bx = sx;
-          by = sy;
-        } else {
-          bx = layout.tx(s.x);
-          by = layout.ty(s.y);
-        }
-      }
-      octx.stroke();
-
-      octx.strokeStyle = block.color;
-      octx.lineWidth = threadW * 0.8;
-      octx.beginPath();
-      bx = layout.tx(sts[0].x);
-      by = layout.ty(sts[0].y);
-      for (let i = 1; i < sts.length; i++) {
-        const s = sts[i];
-        if (s.cmd === STITCH) {
-          const sx = layout.tx(s.x);
-          const sy = layout.ty(s.y);
-          octx.moveTo(bx, by);
-          octx.lineTo(sx, sy);
-          bx = sx;
-          by = sy;
-        } else {
-          bx = layout.tx(s.x);
-          by = layout.ty(s.y);
-        }
-      }
-      octx.stroke();
-      octx.lineWidth = threadW;
-      continue;
+    } else if (threadLum < 0.2) {
+      darkBlocks.push(block);
+    } else {
+      fillBlocks.push(block);
     }
+  }
 
+  function strokeBlock(
+    block: typeof plan.blocks[0],
+    width: number,
+    style?: string,
+  ) {
+    const sts = block.stitches;
+    octx.strokeStyle = style ?? block.color;
+    octx.lineWidth = width;
+    octx.beginPath();
+    let bx = layout.tx(sts[0].x);
+    let by = layout.ty(sts[0].y);
+    for (let i = 1; i < sts.length; i++) {
+      const s = sts[i];
+      if (s.cmd === STITCH) {
+        const sx = layout.tx(s.x);
+        const sy = layout.ty(s.y);
+        octx.moveTo(bx, by);
+        octx.lineTo(sx, sy);
+        bx = sx;
+        by = sy;
+      } else {
+        bx = layout.tx(s.x);
+        by = layout.ty(s.y);
+      }
+    }
+    octx.stroke();
+  }
+
+  // Pass 1: Dark undercoat — extra-wide dark strokes fill the gap between
+  // fill regions and outline edges.
+  for (const block of darkBlocks) {
+    strokeBlock(block, threadW * 6);
+  }
+
+  // Pass 2: Fill blocks (lightest-first order preserved from plan)
+  for (const block of fillBlocks) {
     const dark = shadeHex(block.color, -60);
     const light = shadeHex(block.color, 60);
-    const isDark = threadLum < 0.2;
+    const sts = block.stitches;
 
     octx.shadowColor = 'transparent';
     octx.shadowBlur = 0;
     octx.shadowOffsetX = 0;
     octx.shadowOffsetY = 0;
 
-    if (isDark) {
-      octx.strokeStyle = block.color;
-      octx.lineWidth = threadW * 1.5;
-      octx.beginPath();
-      let bx = layout.tx(sts[0].x);
-      let by = layout.ty(sts[0].y);
-      for (let i = 1; i < sts.length; i++) {
-        const s = sts[i];
-        if (s.cmd === STITCH) {
-          const sx = layout.tx(s.x);
-          const sy = layout.ty(s.y);
-          octx.moveTo(bx, by);
+    let lastX = layout.tx(sts[0].x);
+    let lastY = layout.ty(sts[0].y);
+
+    for (let i = 1; i < sts.length; i++) {
+      const s = sts[i];
+      if (s.cmd === STITCH) {
+        const sx = layout.tx(s.x);
+        const sy = layout.ty(s.y);
+        const dx = sx - lastX;
+        const dy = sy - lastY;
+        const gLen = Math.sqrt(dx * dx + dy * dy);
+
+        if (gLen > 0.5) {
+          const grad = octx.createRadialGradient(
+            lastX, lastY, 0,
+            lastX, lastY, gLen * 1.4,
+          );
+          grad.addColorStop(0, dark);
+          grad.addColorStop(0.05, block.color);
+          grad.addColorStop(0.5, light);
+          grad.addColorStop(0.9, block.color);
+          grad.addColorStop(1.0, dark);
+
+          octx.strokeStyle = grad;
+          octx.lineWidth = threadW;
+          octx.beginPath();
+          octx.moveTo(lastX, lastY);
           octx.lineTo(sx, sy);
-          bx = sx;
-          by = sy;
-        } else {
-          bx = layout.tx(s.x);
-          by = layout.ty(s.y);
+          octx.stroke();
         }
-      }
-      octx.stroke();
-      octx.lineWidth = threadW;
-    } else {
-      let lastX = layout.tx(sts[0].x);
-      let lastY = layout.ty(sts[0].y);
-
-      for (let i = 1; i < sts.length; i++) {
-        const s = sts[i];
-        if (s.cmd === STITCH) {
-          const sx = layout.tx(s.x);
-          const sy = layout.ty(s.y);
-          const dx = sx - lastX;
-          const dy = sy - lastY;
-          const gLen = Math.sqrt(dx * dx + dy * dy);
-
-          if (gLen > 0.5) {
-            const grad = octx.createRadialGradient(
-              lastX, lastY, 0,
-              lastX, lastY, gLen * 1.4,
-            );
-            grad.addColorStop(0, dark);
-            grad.addColorStop(0.05, block.color);
-            grad.addColorStop(0.5, light);
-            grad.addColorStop(0.9, block.color);
-            grad.addColorStop(1.0, dark);
-
-            octx.strokeStyle = grad;
-            octx.beginPath();
-            octx.moveTo(lastX, lastY);
-            octx.lineTo(sx, sy);
-            octx.stroke();
-          }
-          lastX = sx;
-          lastY = sy;
-        } else {
-          lastX = layout.tx(s.x);
-          lastY = layout.ty(s.y);
-        }
+        lastX = sx;
+        lastY = sy;
+      } else {
+        lastX = layout.tx(s.x);
+        lastY = layout.ty(s.y);
       }
     }
   }
+
+  // Pass 3: Dark outlines at wide width on top of fills to cover fill anti-alias fringe
+  for (const block of darkBlocks) {
+    strokeBlock(block, threadW * 3);
+  }
+
+  // Low-contrast blocks rendered separately
+  for (const block of lowContrastBlocks) {
+    const shade = shadeHex(block.color, -70);
+    strokeBlock(block, threadW * 1.4, shade);
+    strokeBlock(block, threadW * 0.8);
+  }
+
+  // Post-process: snap anti-alias fringe pixels at dark/fill boundaries to nearest
+  // thread color, eliminating grey outlines from canvas anti-aliasing.
+  const pw = offscreen.width;
+  const ph = offscreen.height;
+  const imgData = octx.getImageData(0, 0, pw, ph);
+  const px = imgData.data;
+
+  const knownColors: [number, number, number][] = [[fr, fg, fb]];
+  const seen = new Set<string>();
+  seen.add(`${fr},${fg},${fb}`);
+  for (const block of plan.blocks) {
+    const { r, g, b } = hexToRgb(block.color);
+    const key = `${r},${g},${b}`;
+    if (!seen.has(key)) { seen.add(key); knownColors.push([r, g, b]); }
+    const dk = hexToRgb(shadeHex(block.color, -60));
+    const dkKey = `${dk.r},${dk.g},${dk.b}`;
+    if (!seen.has(dkKey)) { seen.add(dkKey); knownColors.push([dk.r, dk.g, dk.b]); }
+    const lt = hexToRgb(shadeHex(block.color, 60));
+    const ltKey = `${lt.r},${lt.g},${lt.b}`;
+    if (!seen.has(ltKey)) { seen.add(ltKey); knownColors.push([lt.r, lt.g, lt.b]); }
+  }
+
+  for (let i = 0; i < px.length; i += 4) {
+    const pr = px[i], pg = px[i + 1], pb = px[i + 2];
+    let minDist = Infinity;
+    for (const [cr, cg, cb] of knownColors) {
+      const d = (pr - cr) ** 2 + (pg - cg) ** 2 + (pb - cb) ** 2;
+      if (d < minDist) minDist = d;
+    }
+    if (minDist < 25) continue; // within tolerance of a known color
+
+    let bestR = pr, bestG = pg, bestB = pb;
+    let bestD = Infinity;
+    for (const [cr, cg, cb] of knownColors) {
+      const d = (pr - cr) ** 2 + (pg - cg) ** 2 + (pb - cb) ** 2;
+      if (d < bestD) { bestD = d; bestR = cr; bestG = cg; bestB = cb; }
+    }
+    px[i] = bestR;
+    px[i + 1] = bestG;
+    px[i + 2] = bestB;
+  }
+  octx.putImageData(imgData, 0, 0);
 
   // Composite stitches onto fabric
   ctx.save();
