@@ -124,7 +124,7 @@ export function renderFabricStitches(
 
     if (isDark) {
       octx.strokeStyle = block.color;
-      octx.lineWidth = threadW * 0.7;
+      octx.lineWidth = threadW * 1.5;
       octx.beginPath();
       let bx = layout.tx(sts[0].x);
       let by = layout.ty(sts[0].y);
