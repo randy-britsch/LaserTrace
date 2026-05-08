@@ -493,6 +493,72 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // ── Grey-near-black absorption ────────────────────────────────
+    // Grey pixels adjacent to black are anti-alias fringe from the
+    // outline, not real design colors. Reassign them to the nearest
+    // chromatic neighbor so they don't trace as a visible inner outline.
+    const isGreyLikeIdx = palette.map(([r, g, b]) => {
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      return (mx - mn) < 40 && lum > 25 && lum < 235;
+    });
+
+    for (let pass = 0; pass < 8; pass++) {
+      let changed = 0;
+      const next = new Uint8Array(assignment);
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const idx = y * w + x;
+          const c = assignment[idx];
+          if (c === 255 || !isGreyLikeIdx[c]) continue;
+
+          let touchesBlack = false;
+          const colorVotes: Record<number, number> = {};
+          for (let dy = -1; dy <= 1; dy++) {
+            const ny = y + dy;
+            if (ny < 0 || ny >= h) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = x + dx;
+              if (nx < 0 || nx >= w) continue;
+              const nc = assignment[ny * w + nx];
+              if (nc === 255) continue;
+              if (isBlackIdx[nc]) { touchesBlack = true; continue; }
+              if (isGreyLikeIdx[nc]) continue;
+              colorVotes[nc] = (colorVotes[nc] || 0) + 1;
+            }
+          }
+
+          if (!touchesBlack) continue;
+
+          let bestColor = -1;
+          let bestCount = 0;
+          for (const [color, count] of Object.entries(colorVotes)) {
+            if (count > bestCount) {
+              bestCount = count;
+              bestColor = parseInt(color);
+            }
+          }
+          if (bestColor >= 0) {
+            next[idx] = bestColor;
+            changed++;
+          } else {
+            // No chromatic neighbor — absorb into black
+            const blackIdx = palette.findIndex((_, i) => isBlackIdx[i]);
+            if (blackIdx >= 0) {
+              next[idx] = blackIdx;
+              changed++;
+            }
+          }
+        }
+      }
+
+      for (let i = 0; i < w * h; i++) assignment[i] = next[i];
+      if (changed === 0) break;
+    }
+
     // Trace each color mask
     const activeColorIndices: number[] = [];
     for (let c = 0; c < palette.length; c++) {
@@ -516,7 +582,7 @@ export async function POST(request: NextRequest) {
         const mn = Math.min(palette[c][0], palette[c][1], palette[c][2]);
         return (mx - mn) < 40 && paletteLum > 25 && paletteLum < 235;
       })();
-      const erosionPasses = paletteLum < 50 ? 2 : paletteIsGrey ? 6 : 0;
+      const erosionPasses = paletteLum < 50 ? 2 : paletteIsGrey ? 2 : 0;
       if (erosionPasses > 0) {
         // Erode dark/grey masks to remove thin boundary strips
         for (let pass = 0; pass < erosionPasses; pass++) {
