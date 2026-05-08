@@ -3,35 +3,8 @@ import { distance } from '../../svg-path';
 import { STITCH, JUMP, TRIM } from '../types';
 import type { Stitch, StitchElement, EmbroiderySettings } from '../types';
 
-// Shoelace formula: positive area = clockwise in screen coords (Y-down) = outer contour
-function signedArea(points: Point[]): number {
-  let area = 0;
-  for (let i = 0; i < points.length - 1; i++) {
-    area += points[i].x * points[i + 1].y - points[i + 1].x * points[i].y;
-  }
-  return area * 0.5;
-}
-
 function isFinitePoint(p: Point): boolean {
   return Number.isFinite(p.x) && Number.isFinite(p.y);
-}
-
-function contourCentroid(points: Point[]): Point {
-  let cx = 0, cy = 0;
-  for (const p of points) { cx += p.x; cy += p.y; }
-  const n = points.length || 1;
-  return { x: cx / n, y: cy / n };
-}
-
-function pointInContour(pt: Point, polygon: Point[]): boolean {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    if ((polygon[i].y > pt.y) !== (polygon[j].y > pt.y) &&
-        pt.x < (polygon[j].x - polygon[i].x) * (pt.y - polygon[i].y) / (polygon[j].y - polygon[i].y) + polygon[i].x) {
-      inside = !inside;
-    }
-  }
-  return inside;
 }
 
 export class OutlineOnlyElement implements StitchElement {
@@ -119,56 +92,20 @@ export class OutlineOnlyElement implements StitchElement {
   private classifyContours(): Point[][] {
     if (this.polylines.length === 0) return [];
 
-    const openLines: Point[][] = [];
-    const closedContours: { points: Point[]; absArea: number }[] = [];
-
-    for (const pl of this.polylines) {
-      if (pl.length < 3) {
-        if (pl.length >= 2) openLines.push(pl);
-        continue;
-      }
-      closedContours.push({ points: pl, absArea: Math.abs(signedArea(pl)) });
-    }
-
-    if (closedContours.length === 0) return openLines;
-    if (closedContours.length === 1) return [closedContours[0].points, ...openLines];
-
-    // Use containment + even-odd depth to classify outers vs holes.
-    // Potrace doesn't guarantee consistent winding, so signed area alone
-    // can't distinguish them. A contour whose centroid is inside an odd
-    // number of larger contours is a hole.
-    closedContours.sort((a, b) => b.absArea - a.absArea);
-
-    const depths: number[] = [];
-    for (let i = 0; i < closedContours.length; i++) {
-      const center = contourCentroid(closedContours[i].points);
-      let depth = 0;
-      for (let j = 0; j < i; j++) {
-        if (pointInContour(center, closedContours[j].points)) {
-          depth++;
-        }
-      }
-      depths.push(depth);
-    }
-
-    const containsChild = new Array(closedContours.length).fill(false);
-    for (let i = 0; i < closedContours.length; i++) {
-      for (let j = i + 1; j < closedContours.length; j++) {
-        const center = contourCentroid(closedContours[j].points);
-        if (pointInContour(center, closedContours[i].points)) {
-          containsChild[i] = true;
-          break;
-        }
-      }
-    }
+    const MIN_PERIMETER = 3;
 
     const result: Point[][] = [];
-    for (let i = 0; i < closedContours.length; i++) {
-      if (depths[i] % 2 === 1 || !containsChild[i]) {
-        result.push(closedContours[i].points);
+    for (const pl of this.polylines) {
+      if (pl.length < 2) continue;
+      let perimeter = 0;
+      for (let i = 1; i < pl.length; i++) {
+        perimeter += distance(pl[i - 1], pl[i]);
+      }
+      if (perimeter >= MIN_PERIMETER) {
+        result.push(pl);
       }
     }
 
-    return [...result, ...openLines];
+    return result;
   }
 }

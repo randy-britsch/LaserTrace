@@ -39,7 +39,7 @@ describe('OutlineOnlyElement', () => {
     expect(stitchOnly.length).toBeGreaterThan(0);
   });
 
-  it('outer envelope with children is skipped; inner edge is kept', () => {
+  it('both outer envelope and inner contour are stitched', () => {
     const el = new OutlineOnlyElement([cwSquare, ccwInnerSquare], '#000');
     const stitches = el.digitize(settings);
 
@@ -47,29 +47,28 @@ describe('OutlineOnlyElement', () => {
 
     const stitchOnly = stitches.filter(s => s.cmd === STITCH);
 
-    // Inner square perimeter ~160mm at 2.5mm spacing → ~64 stitches
-    // Outer envelope is skipped because it has a child
-    expect(stitchOnly.length).toBeGreaterThan(20);
-    expect(stitchOnly.length).toBeLessThan(150);
+    // Both contours: outer ~400mm + inner ~160mm at 2.5mm → ~224 stitches
+    expect(stitchOnly.length).toBeGreaterThan(150);
   });
 
-  it('mix of outer + hole: inner edges stitched, outer envelope skipped', () => {
+  it('stitches appear on both outer and inner contour boundaries', () => {
     const el = new OutlineOnlyElement([cwSquare, ccwInnerSquare], '#000');
     const stitches = el.digitize(settings);
 
     const stitchOnly = stitches.filter(s => s.cmd === STITCH);
-    expect(stitchOnly.length).toBeGreaterThan(0);
 
-    // Outer envelope (0-100) is skipped; inner edge (30-70) is kept
-    // All stitches should be on the inner contour boundary
-    const outerOnlyStitches = stitchOnly.filter(s => {
-      const onOuterEdge = (Math.abs(s.x) < 1 || Math.abs(s.x - 100) < 1 ||
-                           Math.abs(s.y) < 1 || Math.abs(s.y - 100) < 1);
-      const outsideInner = s.x < 29 || s.x > 71 || s.y < 29 || s.y > 71;
-      return onOuterEdge && outsideInner;
-    });
+    const outerStitches = stitchOnly.filter(s =>
+      Math.abs(s.x) < 1 || Math.abs(s.x - 100) < 1 ||
+      Math.abs(s.y) < 1 || Math.abs(s.y - 100) < 1,
+    );
+    const innerStitches = stitchOnly.filter(s =>
+      (Math.abs(s.x - 30) < 1 || Math.abs(s.x - 70) < 1 ||
+       Math.abs(s.y - 30) < 1 || Math.abs(s.y - 70) < 1) &&
+      s.x >= 29 && s.x <= 71 && s.y >= 29 && s.y <= 71,
+    );
 
-    expect(outerOnlyStitches.length).toBe(0);
+    expect(outerStitches.length).toBeGreaterThan(0);
+    expect(innerStitches.length).toBeGreaterThan(0);
   });
 
   it('ALL output coordinates are FINITE (not NaN, not Infinity) - Bug #1 fix', () => {
@@ -175,7 +174,7 @@ describe('OutlineOnlyElement', () => {
     expect(stitches).toHaveLength(0);
   });
 
-  it('open polylines (< 3 points) are treated as outer', () => {
+  it('open polylines (< 3 points) are stitched if long enough', () => {
     const openLine: Point[] = [
       { x: 0, y: 0 },
       { x: 50, y: 50 },
@@ -188,6 +187,17 @@ describe('OutlineOnlyElement', () => {
       expect(Number.isFinite(s.x)).toBe(true);
       expect(Number.isFinite(s.y)).toBe(true);
     }
+  });
+
+  it('tiny polylines below minimum perimeter are filtered out', () => {
+    const tinyLine: Point[] = [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+    ];
+    const el = new OutlineOnlyElement([tinyLine], '#000');
+    const stitches = el.digitize(settings);
+
+    expect(stitches).toHaveLength(0);
   });
 
   it('stitch spacing matches runningStitchLength approximately', () => {
