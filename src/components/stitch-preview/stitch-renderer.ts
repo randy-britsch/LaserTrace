@@ -37,7 +37,7 @@ export function renderFabricStitches(
   _canvasWidth: number,
   _canvasHeight: number,
 ): { hasLowContrast: boolean } {
-  const threadW = Math.max(2, Math.min(4, 0.5 * layout.scale));
+  const threadW = Math.max(3, Math.min(6, 0.8 * layout.scale));
   const { r: fr, g: fg, b: fb } = hexToRgb(fabricColor);
   const fabricLum = rgbLuminance(fr, fg, fb);
 
