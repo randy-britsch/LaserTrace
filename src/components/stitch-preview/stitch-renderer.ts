@@ -106,13 +106,22 @@ export function renderFabricStitches(
     octx.stroke();
   }
 
-  // Pass 1: Dark undercoat — extra-wide dark strokes fill the gap between
-  // fill regions and outline edges.
+  // Debug: capture canvas state after each pass to find grey fringe root cause
+  const debugPasses: ImageData[] = [];
+  function capturePass() {
+    debugPasses.push(octx.getImageData(0, 0, offscreen.width, offscreen.height));
+  }
+
+  // Pass 0: just fabric (baseline)
+  capturePass();
+
+  // Pass 1: Dark undercoat
   for (const block of darkBlocks) {
     strokeBlock(block, threadW * 6);
   }
+  capturePass();
 
-  // Pass 2: Fill blocks (lightest-first order preserved from plan)
+  // Pass 2: Fill blocks
   for (const block of fillBlocks) {
     const dark = shadeHex(block.color, -60);
     const light = shadeHex(block.color, 60);
@@ -161,11 +170,13 @@ export function renderFabricStitches(
       }
     }
   }
+  capturePass();
 
-  // Pass 3: Dark outlines at wide width on top of fills to cover fill anti-alias fringe
+  // Pass 3: Dark outlines on top
   for (const block of darkBlocks) {
     strokeBlock(block, threadW * 3);
   }
+  capturePass();
 
   // Low-contrast blocks rendered separately
   for (const block of lowContrastBlocks) {
@@ -173,85 +184,11 @@ export function renderFabricStitches(
     strokeBlock(block, threadW * 1.4, shade);
     strokeBlock(block, threadW * 0.8);
   }
+  capturePass();
 
-  // Post-process: two-phase anti-alias fringe elimination.
-  const pw = offscreen.width;
-  const ph = offscreen.height;
-  const imgData = octx.getImageData(0, 0, pw, ph);
-  const px = imgData.data;
-
-  // Phase 1: snap non-palette pixels to nearest known color
-  const knownColors: [number, number, number][] = [[fr, fg, fb]];
-  const seen = new Set<string>();
-  seen.add(`${fr},${fg},${fb}`);
-  for (const block of plan.blocks) {
-    const { r, g, b } = hexToRgb(block.color);
-    const key = `${r},${g},${b}`;
-    if (!seen.has(key)) { seen.add(key); knownColors.push([r, g, b]); }
-    const dk = hexToRgb(shadeHex(block.color, -60));
-    const dkKey = `${dk.r},${dk.g},${dk.b}`;
-    if (!seen.has(dkKey)) { seen.add(dkKey); knownColors.push([dk.r, dk.g, dk.b]); }
-    const lt = hexToRgb(shadeHex(block.color, 60));
-    const ltKey = `${lt.r},${lt.g},${lt.b}`;
-    if (!seen.has(ltKey)) { seen.add(ltKey); knownColors.push([lt.r, lt.g, lt.b]); }
-  }
-
-  for (let i = 0; i < px.length; i += 4) {
-    const pr = px[i], pg = px[i + 1], pb = px[i + 2];
-    let minDist = Infinity;
-    for (const [cr, cg, cb] of knownColors) {
-      const d = (pr - cr) ** 2 + (pg - cg) ** 2 + (pb - cb) ** 2;
-      if (d < minDist) minDist = d;
-    }
-    if (minDist < 25) continue;
-
-    let bestR = pr, bestG = pg, bestB = pb;
-    let bestD = Infinity;
-    for (const [cr, cg, cb] of knownColors) {
-      const d = (pr - cr) ** 2 + (pg - cg) ** 2 + (pb - cb) ** 2;
-      if (d < bestD) { bestD = d; bestR = cr; bestG = cg; bestB = cb; }
-    }
-    px[i] = bestR;
-    px[i + 1] = bestG;
-    px[i + 2] = bestB;
-  }
-
-  // Phase 2: boundary-aware grey absorption — any grey-ish pixel adjacent to
-  // black gets snapped to black. This catches fringe that Phase 1 misses when
-  // the fringe color matches a known shade variant (e.g. dark shoe shade).
-  // Run 2 iterations to erode a 2px fringe band.
-  for (let pass = 0; pass < 2; pass++) {
-    for (let y = 1; y < ph - 1; y++) {
-      for (let x = 1; x < pw - 1; x++) {
-        const i = (y * pw + x) * 4;
-        const pr = px[i], pg = px[i + 1], pb = px[i + 2];
-        if (pr < 20 && pg < 20 && pb < 20) continue;
-        const maxC = Math.max(pr, pg, pb);
-        const minC = Math.min(pr, pg, pb);
-        if (maxC - minC > 40) continue;
-        if ((pr + pg + pb) / 3 > 200) continue;
-
-        const offsets = [
-          -pw * 4, pw * 4, -4, 4,
-          -(pw + 1) * 4, -(pw - 1) * 4, (pw - 1) * 4, (pw + 1) * 4,
-        ];
-        let nearBlack = false;
-        for (const off of offsets) {
-          const ni = i + off;
-          if (px[ni] < 20 && px[ni + 1] < 20 && px[ni + 2] < 20) {
-            nearBlack = true;
-            break;
-          }
-        }
-        if (nearBlack) {
-          px[i] = 0;
-          px[i + 1] = 0;
-          px[i + 2] = 0;
-        }
-      }
-    }
-  }
-  octx.putImageData(imgData, 0, 0);
+  // Expose debug data for inspection
+  (window as unknown as Record<string, unknown>).__debugPasses = debugPasses;
+  (window as unknown as Record<string, unknown>).__debugCanvas = offscreen;
 
   // Composite stitches onto fabric
   ctx.save();
