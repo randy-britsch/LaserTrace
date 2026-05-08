@@ -44,8 +44,14 @@ export function createElements(
       continue;
     }
 
-    const element = createElementForStitchType(settings.stitchType, polylines, color);
-    elements.push(element);
+    // Dark/black outlines use running stitches instead of fill — they're thin
+    // boundary strokes, not regions to crosshatch.
+    if (settings.stitchType === 'auto_fill' && hexLuminance(color) < 30) {
+      elements.push(new RunningStitchElement(polylines, color));
+    } else {
+      const element = createElementForStitchType(settings.stitchType, polylines, color);
+      elements.push(element);
+    }
   }
 
   return elements;
