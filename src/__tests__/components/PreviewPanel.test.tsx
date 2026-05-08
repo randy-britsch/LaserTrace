@@ -5,9 +5,23 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
+
+const mockStitchPreview = jest.fn(() =>
+  React.createElement('canvas', { 'aria-label': 'Embroidery preview with thread texture' }),
+);
+
+jest.mock('@/components/StitchPreview', () => ({
+  __esModule: true,
+  default: mockStitchPreview,
+}));
+
 import PreviewPanel from '@/components/PreviewPanel';
 
 describe('PreviewPanel', () => {
+  afterEach(() => {
+    mockStitchPreview.mockClear();
+  });
+
   it('should show "No image loaded" when no original image', () => {
     render(
       <PreviewPanel
@@ -156,5 +170,43 @@ describe('PreviewPanel', () => {
 
     expect(screen.getByText('Original Image')).toBeInTheDocument();
     expect(screen.getByText('SVG Preview')).toBeInTheDocument();
+  });
+
+  it('does not pass the source image into embroidery stitch preview', () => {
+    const embroideryStitchPlan = {
+      blocks: [
+        {
+          color: '#ffffff',
+          stitches: [
+            { x: 0, y: 0, cmd: 0 },
+            { x: 10, y: 0, cmd: 0 },
+          ],
+        },
+      ],
+      width: 10,
+      height: 10,
+      stitchCount: 2,
+      colorChanges: 0,
+    };
+
+    render(
+      <PreviewPanel
+        originalImage="data:image/png;base64,abc"
+        svgContent={null}
+        isProcessing={false}
+        stats={null}
+        embroideryStitchPlan={embroideryStitchPlan}
+        fabricColor="#ffffff"
+      />,
+    );
+
+    expect(mockStitchPreview).toHaveBeenCalledTimes(1);
+    expect(mockStitchPreview.mock.calls[0][0]).toMatchObject({
+      plan: embroideryStitchPlan,
+      fabricColor: '#ffffff',
+      height: 400,
+      hideHeader: true,
+    });
+    expect(mockStitchPreview.mock.calls[0][0]).not.toHaveProperty('sourceImageUrl');
   });
 });

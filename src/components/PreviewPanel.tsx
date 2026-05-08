@@ -98,7 +98,7 @@ export default function PreviewPanel({
               </div>
             </div>
           ) : embroideryStitchPlan ? (
-            <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor ?? '#ede8df'} sourceImageUrl={originalImage ?? undefined} height={400} hideHeader />
+            <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor ?? '#ede8df'} height={400} hideHeader />
           ) : svgContent ? (
             <div
               className="max-w-full max-h-[400px] overflow-auto animate-scale-in"

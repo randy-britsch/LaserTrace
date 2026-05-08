@@ -2,17 +2,14 @@
 
 import { useEffect, useRef } from 'react';
 import type { StitchPlan } from '../../lib/processing/stitch-pipeline/types';
-import { STITCH, JUMP } from '../../lib/processing/stitch-pipeline/types';
 import { fitPlanToCanvas, renderStitches } from '../../lib/stitch-renderer';
 import { setupCanvas } from './canvas-setup';
 import { renderFabricBackground } from './fabric-renderer';
 import { renderFabricStitches } from './stitch-renderer';
-import { renderEdgeOverlay } from './edge-overlay';
 
 interface StitchPreviewProps {
   plan: StitchPlan | null;
   fabricColor?: string;
-  sourceImageUrl?: string;
   height?: number;
   padding?: number;
   showJumps?: boolean;
@@ -23,7 +20,6 @@ interface StitchPreviewProps {
 export default function StitchPreview({
   plan,
   fabricColor,
-  sourceImageUrl,
   height = 240,
   padding,
   showJumps,
@@ -45,22 +41,13 @@ export default function StitchPreview({
     const jumps = showJumps ?? !isFabricMode;
     const dots = showDots ?? !isFabricMode;
 
-    const abortController = new AbortController();
-
     if (isFabricMode) {
       renderFabricBackground(ctx, dw, dh, fabricColor);
 
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      const { hasLowContrast } = renderFabricStitches(
+      renderFabricStitches(
         ctx, plan, layout, fabricColor, dpr, dw, dh,
       );
-
-      if (hasLowContrast && sourceImageUrl) {
-        renderEdgeOverlay(
-          ctx, sourceImageUrl, plan, layout, dw, dh, dpr,
-          abortController.signal,
-        ).catch(() => {});
-      }
     } else {
       ctx.fillStyle = '#fafafa';
       ctx.fillRect(0, 0, dw, dh);
@@ -68,9 +55,7 @@ export default function StitchPreview({
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
       renderStitches(ctx, plan, layout, { showJumps: jumps, showDots: dots });
     }
-
-    return () => { abortController.abort(); };
-  }, [plan, fabricColor, isFabricMode, padding, showJumps, showDots, sourceImageUrl, height]);
+  }, [plan, fabricColor, isFabricMode, padding, showJumps, showDots, height]);
 
   if (!plan || plan.blocks.length === 0) return null;
 
