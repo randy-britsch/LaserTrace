@@ -120,33 +120,33 @@ describe('createElements', () => {
     expect(elements[0].type).toBe('outline-only');
   });
 
-  it('skips chromatic and near-white colors in outlineOnly mode', () => {
+  it('skips chromatic, light grey, and white colors in outlineOnly mode', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,
       outlineOnly: true,
     };
-    // White (near-white luminance) and green (high saturation) should be skipped
     const paths: SvgPathData[] = [
       { d: 'M0 0 L10 0', color: '#ffffff' },
       { d: 'M0 0 L10 0', color: '#00aa00' },
+      { d: 'M0 0 L10 0', color: '#888888' },
     ];
-    const polylines: Point[][][] = [squarePolyline, squarePolyline];
-    const elements = createElements(paths, polylines, settings, ['#ffffff', '#00aa00']);
+    const polylines: Point[][][] = [squarePolyline, squarePolyline, squarePolyline];
+    const elements = createElements(paths, polylines, settings, ['#ffffff', '#00aa00', '#888888']);
 
     expect(elements).toHaveLength(0);
   });
 
-  it('keeps achromatic dark/grey colors in outlineOnly mode', () => {
+  it('keeps only dark achromatic colors in outlineOnly mode', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,
       outlineOnly: true,
     };
     const paths: SvgPathData[] = [
       { d: 'M0 0 L10 0', color: '#000000' },
-      { d: 'M0 0 L10 0', color: '#888888' },
+      { d: 'M0 0 L10 0', color: '#333333' },
     ];
     const polylines: Point[][][] = [squarePolyline, squarePolyline];
-    const elements = createElements(paths, polylines, settings, ['#000000', '#888888']);
+    const elements = createElements(paths, polylines, settings, ['#000000', '#333333']);
 
     expect(elements).toHaveLength(2);
     expect(elements[0].type).toBe('outline-only');

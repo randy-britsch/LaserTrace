@@ -45,7 +45,7 @@ export function createElements(
       const mx = Math.max(cr, cg, cb);
       const mn = Math.min(cr, cg, cb);
       const sat = mx > 0 ? (mx - mn) / mx : 0;
-      if (sat > 0.2 || hexLuminance(color) > 200) continue;
+      if (sat > 0.2 || hexLuminance(color) > 80) continue;
       elements.push(new OutlineOnlyElement(polylines, color));
       continue;
     }
