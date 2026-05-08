@@ -203,10 +203,11 @@ export function renderFabricStitches(
     strokeBlockOn(octx, block, threadW * 0.8);
   }
 
-  // Downscale supersampled canvas onto display canvas — anti-alias fringe
-  // becomes sub-pixel and invisible after the 2x reduction.
+  // Downscale supersampled canvas onto display canvas using nearest-neighbor
+  // to avoid bilinear interpolation creating new grey fringe at color boundaries.
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = false;
   ctx.drawImage(offscreen, 0, 0, offscreen.width, offscreen.height,
     0, 0, canvasWidth * dpr, canvasHeight * dpr);
   ctx.restore();
