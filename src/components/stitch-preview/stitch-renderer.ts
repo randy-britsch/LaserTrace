@@ -79,15 +79,16 @@ export function renderFabricStitches(
     }
   }
 
-  function strokeBlock(
+  function strokeBlockOn(
+    target: CanvasRenderingContext2D,
     block: typeof plan.blocks[0],
     width: number,
     style?: string,
   ) {
     const sts = block.stitches;
-    octx.strokeStyle = style ?? block.color;
-    octx.lineWidth = width;
-    octx.beginPath();
+    target.strokeStyle = style ?? block.color;
+    target.lineWidth = width;
+    target.beginPath();
     let bx = layout.tx(sts[0].x);
     let by = layout.ty(sts[0].y);
     for (let i = 1; i < sts.length; i++) {
@@ -95,8 +96,8 @@ export function renderFabricStitches(
       if (s.cmd === STITCH) {
         const sx = layout.tx(s.x);
         const sy = layout.ty(s.y);
-        octx.moveTo(bx, by);
-        octx.lineTo(sx, sy);
+        target.moveTo(bx, by);
+        target.lineTo(sx, sy);
         bx = sx;
         by = sy;
       } else {
@@ -104,15 +105,15 @@ export function renderFabricStitches(
         by = layout.ty(s.y);
       }
     }
-    octx.stroke();
+    target.stroke();
   }
 
-  // Pass 1: Dark undercoat
+  // Pass 1: Dark undercoat on main offscreen
   for (const block of darkBlocks) {
-    strokeBlock(block, threadW * 6);
+    strokeBlockOn(octx, block, threadW * 6);
   }
 
-  // Pass 2: Fill blocks
+  // Pass 2: Fill blocks on main offscreen
   for (const block of fillBlocks) {
     const dark = shadeHex(block.color, -60);
     const light = shadeHex(block.color, 60);
@@ -162,29 +163,44 @@ export function renderFabricStitches(
     }
   }
 
-  // Erase fill pixels where outlines will go so outline anti-aliasing
-  // blends with fabric color instead of fill colors (root cause of grey fringe)
-  octx.globalCompositeOperation = 'destination-out';
+  // Pass 3: Render dark outlines on a separate transparent canvas, then
+  // threshold alpha to eliminate anti-aliased semi-transparent edge pixels.
+  // Root cause: canvas strokes always anti-alias, creating grey blending
+  // between outline edges and fill colors. Thresholding gives hard edges
+  // so outlines either fully cover fills (opaque) or don't (transparent).
+  const outlineCanvas = document.createElement('canvas');
+  outlineCanvas.width = offscreen.width;
+  outlineCanvas.height = offscreen.height;
+  const olCtx = outlineCanvas.getContext('2d')!;
+  olCtx.scale(dpr * ssf, dpr * ssf);
+  olCtx.lineJoin = 'round';
+  olCtx.lineCap = 'round';
+
   for (const block of darkBlocks) {
-    strokeBlock(block, threadW * 3 + 2);
+    strokeBlockOn(olCtx, block, threadW * 3);
   }
 
-  // Backfill erased areas with fabric color
-  octx.globalCompositeOperation = 'destination-over';
-  octx.fillStyle = fabricColor;
-  octx.fillRect(0, 0, canvasWidth, canvasHeight);
-
-  // Pass 3: Dark outlines on top — now anti-aliases against fabric, not fills
-  octx.globalCompositeOperation = 'source-over';
-  for (const block of darkBlocks) {
-    strokeBlock(block, threadW * 3);
+  // Threshold: snap semi-transparent anti-aliased pixels to fully opaque or
+  // fully transparent. At 2x supersample, the resulting hard edges become
+  // smooth after downscaling — no jaggedness at display resolution.
+  const olData = olCtx.getImageData(0, 0, outlineCanvas.width, outlineCanvas.height);
+  const px = olData.data;
+  for (let i = 3; i < px.length; i += 4) {
+    px[i] = px[i] > 127 ? 255 : 0;
   }
+  olCtx.putImageData(olData, 0, 0);
+
+  // Composite hard-edged outlines onto the fill canvas
+  octx.save();
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.drawImage(outlineCanvas, 0, 0);
+  octx.restore();
 
   // Low-contrast blocks rendered separately
   for (const block of lowContrastBlocks) {
     const shade = shadeHex(block.color, -70);
-    strokeBlock(block, threadW * 1.4, shade);
-    strokeBlock(block, threadW * 0.8);
+    strokeBlockOn(octx, block, threadW * 1.4, shade);
+    strokeBlockOn(octx, block, threadW * 0.8);
   }
 
   // Downscale supersampled canvas onto display canvas — anti-alias fringe
