@@ -41,22 +41,19 @@ export function renderFabricStitches(
   const { r: fr, g: fg, b: fb } = hexToRgb(fabricColor);
   const fabricLum = rgbLuminance(fr, fg, fb);
 
-  // Supersample at 2x beyond DPR so anti-alias fringe becomes sub-pixel
-  const ssf = 2;
-  const offscreen = document.createElement('canvas');
-  offscreen.width = canvasWidth * dpr * ssf;
-  offscreen.height = canvasHeight * dpr * ssf;
-  const octx = offscreen.getContext('2d')!;
-  octx.fillStyle = fabricColor;
-  octx.fillRect(0, 0, offscreen.width, offscreen.height);
-  octx.scale(dpr * ssf, dpr * ssf);
-  octx.lineWidth = threadW;
-  octx.lineJoin = 'round';
-  octx.lineCap = 'round';
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = fabricColor;
+  ctx.fillRect(0, 0, canvasWidth * dpr, canvasHeight * dpr);
+  ctx.restore();
+
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
   let hasLowContrast = false;
 
-  // Classify blocks by luminance/contrast for rendering order.
   const darkBlocks: typeof plan.blocks = [];
   const fillBlocks: typeof plan.blocks = [];
   const lowContrastBlocks: typeof plan.blocks = [];
@@ -105,16 +102,10 @@ export function renderFabricStitches(
     target.stroke();
   }
 
-  // Pass 1: Fill blocks on main offscreen
   for (const block of fillBlocks) {
     const dark = shadeHex(block.color, -60);
     const light = shadeHex(block.color, 60);
     const sts = block.stitches;
-
-    octx.shadowColor = 'transparent';
-    octx.shadowBlur = 0;
-    octx.shadowOffsetX = 0;
-    octx.shadowOffsetY = 0;
 
     let lastX = layout.tx(sts[0].x);
     let lastY = layout.ty(sts[0].y);
@@ -129,7 +120,7 @@ export function renderFabricStitches(
         const gLen = Math.sqrt(dx * dx + dy * dy);
 
         if (gLen > 0.5) {
-          const grad = octx.createRadialGradient(
+          const grad = ctx.createRadialGradient(
             lastX, lastY, 0,
             lastX, lastY, gLen * 1.4,
           );
@@ -139,12 +130,12 @@ export function renderFabricStitches(
           grad.addColorStop(0.9, block.color);
           grad.addColorStop(1.0, dark);
 
-          octx.strokeStyle = grad;
-          octx.lineWidth = threadW;
-          octx.beginPath();
-          octx.moveTo(lastX, lastY);
-          octx.lineTo(sx, sy);
-          octx.stroke();
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = threadW;
+          ctx.beginPath();
+          ctx.moveTo(lastX, lastY);
+          ctx.lineTo(sx, sy);
+          ctx.stroke();
         }
         lastX = sx;
         lastY = sy;
@@ -155,31 +146,16 @@ export function renderFabricStitches(
     }
   }
 
-  // Low-contrast blocks on supersampled canvas (blends with fills)
   for (const block of lowContrastBlocks) {
     const shade = shadeHex(block.color, -70);
-    strokeBlockOn(octx, block, threadW * 1.4, shade);
-    strokeBlockOn(octx, block, threadW * 0.8);
+    strokeBlockOn(ctx, block, threadW * 1.4, shade);
+    strokeBlockOn(ctx, block, threadW * 0.8);
   }
 
-  // Downscale supersampled fills onto display canvas
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(offscreen, 0, 0, offscreen.width, offscreen.height,
-    0, 0, canvasWidth * dpr, canvasHeight * dpr);
-  ctx.restore();
-
-  // Dark outlines drawn at display resolution AFTER the downscale.
-  // This avoids grey fringe from both supersampled anti-aliasing and
-  // downscale interpolation — the only fringe is natural 1-pixel AA.
-  ctx.save();
-  ctx.scale(dpr, dpr);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
   for (const block of darkBlocks) {
     strokeBlockOn(ctx, block, threadW * 0.7);
   }
+
   ctx.restore();
 
   return { hasLowContrast };
