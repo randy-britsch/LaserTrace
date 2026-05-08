@@ -41,8 +41,8 @@ export function renderFabricStitches(
   const { r: fr, g: fg, b: fb } = hexToRgb(fabricColor);
   const fabricLum = rgbLuminance(fr, fg, fb);
 
-  // Supersample at 2x beyond DPR so anti-alias fringe becomes sub-pixel
-  const ssf = 2;
+  // Supersample at 4x beyond DPR so anti-alias fringe becomes sub-pixel
+  const ssf = 4;
   const offscreen = document.createElement('canvas');
   offscreen.width = canvasWidth * dpr * ssf;
   offscreen.height = canvasHeight * dpr * ssf;
