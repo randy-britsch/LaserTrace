@@ -41,8 +41,8 @@ export function renderFabricStitches(
   const { r: fr, g: fg, b: fb } = hexToRgb(fabricColor);
   const fabricLum = rgbLuminance(fr, fg, fb);
 
-  // Supersample at 4x beyond DPR so anti-alias fringe becomes sub-pixel
-  const ssf = 4;
+  // Supersample at 2x beyond DPR so anti-alias fringe becomes sub-pixel
+  const ssf = 2;
   const offscreen = document.createElement('canvas');
   offscreen.width = canvasWidth * dpr * ssf;
   offscreen.height = canvasHeight * dpr * ssf;
@@ -162,7 +162,20 @@ export function renderFabricStitches(
     }
   }
 
-  // Pass 3: Dark outlines on top
+  // Erase fill pixels where outlines will go so outline anti-aliasing
+  // blends with fabric color instead of fill colors (root cause of grey fringe)
+  octx.globalCompositeOperation = 'destination-out';
+  for (const block of darkBlocks) {
+    strokeBlock(block, threadW * 3 + 2);
+  }
+
+  // Backfill erased areas with fabric color
+  octx.globalCompositeOperation = 'destination-over';
+  octx.fillStyle = fabricColor;
+  octx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+  // Pass 3: Dark outlines on top — now anti-aliases against fabric, not fills
+  octx.globalCompositeOperation = 'source-over';
   for (const block of darkBlocks) {
     strokeBlock(block, threadW * 3);
   }
