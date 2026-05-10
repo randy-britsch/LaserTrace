@@ -37,7 +37,7 @@ export function renderFabricStitches(
   _canvasWidth: number,
   _canvasHeight: number,
 ): { hasLowContrast: boolean } {
-  const threadW = Math.max(3, Math.min(6, 0.8 * layout.scale));
+  const threadW = Math.max(5, Math.min(14, 1.8 * layout.scale));
   const { r: fr, g: fg, b: fb } = hexToRgb(fabricColor);
   const fabricLum = rgbLuminance(fr, fg, fb);
 
@@ -70,8 +70,8 @@ function drawBlock(
   lineWidth: number,
 ): void {
   const sts = block.stitches;
-  const dark = shadeHex(block.color, -30);
-  const light = shadeHex(block.color, 10);
+  const dark = shadeHex(block.color, -55);
+  const light = shadeHex(block.color, 30);
   const halfW = lineWidth * 0.5;
 
   ctx.lineWidth = lineWidth;
@@ -94,16 +94,24 @@ function drawBlock(
         const mx = (lastX + sx) * 0.5;
         const my = (lastY + sy) * 0.5;
 
+        ctx.strokeStyle = dark;
+        ctx.lineWidth = lineWidth + 1.5;
+        ctx.beginPath();
+        ctx.moveTo(lastX, lastY);
+        ctx.lineTo(sx, sy);
+        ctx.stroke();
+
         const grad = ctx.createLinearGradient(
           mx - nx * halfW, my - ny * halfW,
           mx + nx * halfW, my + ny * halfW,
         );
         grad.addColorStop(0, dark);
-        grad.addColorStop(0.3, block.color);
-        grad.addColorStop(0.5, light);
-        grad.addColorStop(0.7, block.color);
+        grad.addColorStop(0.2, block.color);
+        grad.addColorStop(0.45, light);
+        grad.addColorStop(0.8, block.color);
         grad.addColorStop(1.0, dark);
 
+        ctx.lineWidth = lineWidth;
         ctx.strokeStyle = grad;
         ctx.beginPath();
         ctx.moveTo(lastX, lastY);
