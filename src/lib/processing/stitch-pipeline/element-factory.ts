@@ -4,6 +4,7 @@ import type { EmbroiderySettings } from '../../types';
 import { RunningStitchElement } from './elements/running-stitch';
 import { FillStitchElement } from './elements/fill-stitch';
 import { FillWithSatinOutlineElement } from './elements/fill-with-satin-outline';
+import { FillWithRunningOutlineElement } from './elements/fill-with-running-outline';
 import { SatinColumnElement } from './elements/satin-column';
 import { BeanStitchElement } from './elements/bean-stitch';
 import { OutlineOnlyElement } from './elements/outline-only';
@@ -86,6 +87,8 @@ function createElementForStitchType(
       return new BeanStitchElement(polylines, color);
     case 'auto_fill_outline':
       return new FillWithSatinOutlineElement(polylines, color);
+    case 'outline_light_fill':
+      return new FillWithRunningOutlineElement(polylines, color);
     default:
       return new RunningStitchElement(polylines, color);
   }

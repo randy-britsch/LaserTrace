@@ -202,6 +202,17 @@ describe('createElements', () => {
     expect(elements[0].type).toBe('fill-with-satin-outline');
   });
 
+  it('creates FillWithRunningOutlineElement when stitchType is outline_light_fill', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'outline_light_fill',
+    };
+    const elements = createElements(paths, polylinesByPath, settings, ['#ff0000']);
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe('fill-with-running-outline');
+  });
+
   it('skips paths with empty polylines', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,

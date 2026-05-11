@@ -246,6 +246,7 @@ export type EmbroideryStitchType =
   | 'running_stitch'
   | 'auto_fill'
   | 'auto_fill_outline'
+  | 'outline_light_fill'
   | 'satin_column'
   | 'bean_stitch'
   | 'zigzag'

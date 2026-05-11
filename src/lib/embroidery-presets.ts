@@ -26,6 +26,11 @@ export const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; 
     hint: 'Auto-fill with raised satin borders — ideal for white-on-white and tone-on-tone embroidery.',
   },
   {
+    value: 'outline_light_fill',
+    label: 'Outline + light fill',
+    hint: 'Running-stitch outlines with sparse fill for texture — ideal for white-on-white embroidery.',
+  },
+  {
     value: 'satin_column',
     label: 'Satin column',
     hint: 'Dense zigzag stitch for borders, letters, and narrow shapes.',
@@ -58,8 +63,8 @@ export const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; 
 ];
 
 export const EMBROIDERY_PRESETS: EmbroideryPreset[] = [
-  { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'auto_fill_outline', rowSpacing: 0.55 },
-  { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'auto_fill_outline', rowSpacing: 0.5 },
-  { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'auto_fill_outline', rowSpacing: 0.5 },
-  { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'auto_fill_outline', rowSpacing: 0.45 },
+  { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'outline_light_fill', rowSpacing: 0.8 },
+  { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'outline_light_fill', rowSpacing: 0.7 },
+  { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'outline_light_fill', rowSpacing: 0.7 },
+  { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'outline_light_fill', rowSpacing: 0.6 },
 ];
