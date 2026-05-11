@@ -37,7 +37,7 @@ export function renderFabricStitches(
   _canvasWidth: number,
   _canvasHeight: number,
 ): { hasLowContrast: boolean } {
-  const threadW = Math.max(5, Math.min(14, 1.8 * layout.scale));
+  const threadW = Math.max(2, Math.min(10, 1.0 * layout.scale));
   const { r: fr, g: fg, b: fb } = hexToRgb(fabricColor);
   const fabricLum = rgbLuminance(fr, fg, fb);
 
@@ -70,12 +70,11 @@ function drawBlock(
   lineWidth: number,
 ): void {
   const sts = block.stitches;
-  const highlight = shadeHex(block.color, 15);
+  const light = shadeHex(block.color, 28);
+  const halfW = lineWidth * 0.5;
 
   ctx.lineWidth = lineWidth;
-  ctx.strokeStyle = block.color;
 
-  ctx.beginPath();
   let lastX = layout.tx(sts[0].x);
   let lastY = layout.ty(sts[0].y);
 
@@ -89,8 +88,24 @@ function drawBlock(
       const gLen = Math.sqrt(dx * dx + dy * dy);
 
       if (gLen > 0.5) {
+        const nx = -dy / gLen;
+        const ny = dx / gLen;
+        const mx = (lastX + sx) * 0.5;
+        const my = (lastY + sy) * 0.5;
+
+        const grad = ctx.createLinearGradient(
+          mx - nx * halfW, my - ny * halfW,
+          mx + nx * halfW, my + ny * halfW,
+        );
+        grad.addColorStop(0, block.color);
+        grad.addColorStop(0.45, light);
+        grad.addColorStop(1.0, block.color);
+
+        ctx.strokeStyle = grad;
+        ctx.beginPath();
         ctx.moveTo(lastX, lastY);
         ctx.lineTo(sx, sy);
+        ctx.stroke();
       }
       lastX = sx;
       lastY = sy;
@@ -99,36 +114,4 @@ function drawBlock(
       lastY = layout.ty(s.y);
     }
   }
-  ctx.stroke();
-
-  ctx.lineWidth = lineWidth * 0.4;
-  ctx.strokeStyle = highlight;
-  ctx.globalAlpha = 0.35;
-
-  ctx.beginPath();
-  lastX = layout.tx(sts[0].x);
-  lastY = layout.ty(sts[0].y);
-
-  for (let i = 1; i < sts.length; i++) {
-    const s = sts[i];
-    if (s.cmd === STITCH) {
-      const sx = layout.tx(s.x);
-      const sy = layout.ty(s.y);
-      const dx = sx - lastX;
-      const dy = sy - lastY;
-      const gLen = Math.sqrt(dx * dx + dy * dy);
-
-      if (gLen > 0.5) {
-        ctx.moveTo(lastX, lastY);
-        ctx.lineTo(sx, sy);
-      }
-      lastX = sx;
-      lastY = sy;
-    } else {
-      lastX = layout.tx(s.x);
-      lastY = layout.ty(s.y);
-    }
-  }
-  ctx.stroke();
-  ctx.globalAlpha = 1.0;
 }
