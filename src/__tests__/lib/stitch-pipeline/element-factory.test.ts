@@ -3,7 +3,7 @@ import {
   normalizePalette,
   createElements,
 } from '@/lib/processing/stitch-pipeline/element-factory';
-import type { SvgPathData, StitchElement } from '@/lib/processing/stitch-pipeline/types';
+import type { SvgPathData } from '@/lib/processing/stitch-pipeline/types';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { Point } from '@/lib/processing/svg-path';
@@ -187,6 +187,17 @@ describe('createElements', () => {
 
     expect(elements).toHaveLength(1);
     expect(elements[0].type).toBe('fill-stitch');
+  });
+
+  it('creates FillWithSatinOutlineElement when stitchType is auto_fill_outline', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill_outline',
+    };
+    const elements = createElements(paths, polylinesByPath, settings, ['#ff0000']);
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe('fill-with-satin-outline');
   });
 
   it('skips paths with empty polylines', () => {

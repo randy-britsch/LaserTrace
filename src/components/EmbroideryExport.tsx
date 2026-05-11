@@ -362,6 +362,31 @@ function hexToThreadName(hex: string): string {
   return bestName;
 }
 
+const THREAD_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function normalizeThreadColor(color: string): string | null {
+  const trimmed = color.trim();
+  return THREAD_COLOR_RE.test(trimmed) ? trimmed : null;
+}
+
+function validThreadColors(colors: string[]): string[] {
+  return colors
+    .map(normalizeThreadColor)
+    .filter((color): color is string => color != null);
+}
+
+function singleThreadColor(colors: string[]): string | null {
+  const validColors = validThreadColors(colors);
+  if (validColors.length === 0) return null;
+
+  const first = validColors[0].toLowerCase();
+  return validColors.every((color) => color.toLowerCase() === first) ? validColors[0] : null;
+}
+
+function hasMultipleThreadColors(colors: string[]): boolean {
+  return new Set(validThreadColors(colors).map((color) => color.toLowerCase())).size > 1;
+}
+
 const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: string }[] = [
   {
     value: 'running_stitch',
@@ -459,13 +484,15 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const currentTrace = ++traceCounter.current;
     setIsColorTracing(true);
 
-    // Only send threadColors if user has manually adjusted them
+    // Only constrain tracing when the user selected multiple thread colors.
+    // Single-color tone-on-tone presets should keep auto-detected image regions,
+    // then remap the final stitch plan to one thread color.
     const body: Record<string, unknown> = {
       imageData,
       hoopWidth: settings.hoopWidth,
       hoopHeight: settings.hoopHeight,
     };
-    if (userEditedColors.current) {
+    if (userEditedColors.current && hasMultipleThreadColors(settings.threadColors)) {
       body.threadColors = settings.threadColors;
     }
 
@@ -567,15 +594,30 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const stitchPlan: StitchPlan | null = useMemo(() => {
     if (!enrichedPlan) return null;
     if (!userEditedColors.current) return enrichedPlan;
+    const singleColor = singleThreadColor(settings.threadColors);
+    if (singleColor) {
+      if (enrichedPlan.blocks.every((block) => block.color.toLowerCase() === singleColor.toLowerCase())) {
+        return enrichedPlan;
+      }
+      return {
+        ...enrichedPlan,
+        blocks: enrichedPlan.blocks.map(block => ({
+          ...block,
+          color: singleColor,
+        })),
+      };
+    }
+
+    const threadColors = validThreadColors(settings.threadColors);
     const uniqueColors = [...new Set(enrichedPlan.blocks.map(b => b.color))];
     const colorMap = new Map<string, string>();
     uniqueColors.forEach((c, i) => {
-      if (i < settings.threadColors.length) {
-        colorMap.set(c, settings.threadColors[i]);
+      if (i < threadColors.length) {
+        colorMap.set(c, threadColors[i]);
       }
     });
     // If no remapping needed, return as-is
-    if (uniqueColors.every((c, i) => i >= settings.threadColors.length || c === settings.threadColors[i])) {
+    if (uniqueColors.every((c, i) => i >= threadColors.length || c.toLowerCase() === threadColors[i].toLowerCase())) {
       return enrichedPlan;
     }
     return {
@@ -663,7 +705,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     userEditedColors.current = true;
     setSettings((current) => ({
       ...current,
-      threadColors: current.threadColors.map(() => preset.threadColor),
+      threadColors: [preset.threadColor],
       fabricColor: preset.fabricColor,
       stitchType: preset.stitchType,
       outlineOnly: preset.outlineOnly ?? false,
@@ -788,7 +830,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Presets</span>
             {[
-              { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35, outlineOnly: true },
+              { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
               { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
               { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
               { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },

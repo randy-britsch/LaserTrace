@@ -3,6 +3,7 @@ import type { StitchElement, SvgPathData } from './types';
 import type { EmbroiderySettings } from '../../types';
 import { RunningStitchElement } from './elements/running-stitch';
 import { FillStitchElement } from './elements/fill-stitch';
+import { FillWithSatinOutlineElement } from './elements/fill-with-satin-outline';
 import { SatinColumnElement } from './elements/satin-column';
 import { BeanStitchElement } from './elements/bean-stitch';
 import { OutlineOnlyElement } from './elements/outline-only';
@@ -78,7 +79,7 @@ function createElementForStitchType(
     case 'bean_stitch':
       return new BeanStitchElement(polylines, color);
     case 'auto_fill_outline':
-      return new FillStitchElement(polylines, color);
+      return new FillWithSatinOutlineElement(polylines, color);
     default:
       return new RunningStitchElement(polylines, color);
   }

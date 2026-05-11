@@ -3,11 +3,17 @@
  */
 
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import EmbroideryExport from '@/components/EmbroideryExport';
 
 const SVG_CONTENT = '<svg viewBox="0 0 100 100"><path d="M0 0 L20 20"/></svg>';
+const MULTI_COLOR_SVG = `
+  <svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+    <path d="M 10 10 L 40 10 L 40 40 L 10 40 Z" fill="#ff0000"/>
+    <path d="M 60 60 L 90 60 L 90 90 L 60 90 Z" fill="#0000ff"/>
+  </svg>
+`;
 
 describe('EmbroideryExport', () => {
   beforeEach(() => {
@@ -19,6 +25,10 @@ describe('EmbroideryExport', () => {
       writable: true,
       value: jest.fn(),
     });
+  });
+
+  afterEach(() => {
+    jest.resetAllMocks();
   });
 
   it('renders collapsed by default', () => {
@@ -143,5 +153,57 @@ describe('EmbroideryExport', () => {
 
     expect(screen.getAllByLabelText(/Thread color \d+/)).toHaveLength(12);
     expect(screen.queryByLabelText('Add thread color')).not.toBeInTheDocument();
+  });
+
+  it('White on White keeps highlights off and traces with the auto palette', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        svg: MULTI_COLOR_SVG,
+        detectedColors: ['#ff0000', '#0000ff'],
+      }),
+    });
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" defaultOpen />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fetchMock.mockClear();
+
+    fireEvent.click(screen.getByText('White on White'));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const requestBody = JSON.parse(fetchMock.mock.calls.at(-1)?.[1]?.body as string);
+    const threadInputs = screen.getAllByLabelText(/Thread color \d+/);
+
+    expect(requestBody.threadColors).toBeUndefined();
+    expect(screen.getByLabelText('Highlights only')).not.toBeChecked();
+    expect(threadInputs).toHaveLength(1);
+    expect(threadInputs[0]).toHaveValue('#ffffff');
+  });
+
+  it('White on White remaps every generated block to white thread', async () => {
+    const onStitchPlanChange = jest.fn();
+
+    render(
+      <EmbroideryExport
+        svgContent={MULTI_COLOR_SVG}
+        defaultOpen
+        onStitchPlanChange={onStitchPlanChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('White on White'));
+
+    await waitFor(() => {
+      const latestPlan = onStitchPlanChange.mock.calls.at(-1)?.[0];
+      expect(latestPlan?.stitchCount).toBeGreaterThan(0);
+      expect(new Set(latestPlan.blocks.map((block: { color: string }) => block.color.toLowerCase()))).toEqual(
+        new Set(['#ffffff']),
+      );
+    });
   });
 });
