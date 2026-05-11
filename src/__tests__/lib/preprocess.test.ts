@@ -220,6 +220,117 @@ describe('preprocessImage', () => {
     expect(result.buffer).toBeInstanceOf(Buffer);
   });
 
+  describe('edge detection with varied gradients', () => {
+    it('should detect horizontal edges (vertical gradient)', async () => {
+      const w = 40, h = 40;
+      const pixels = Buffer.alloc(w * h * 3);
+      for (let y = 0; y < h; y++) {
+        const v = y < h / 2 ? 0 : 255;
+        for (let x = 0; x < w; x++) {
+          const idx = (y * w + x) * 3;
+          pixels[idx] = v; pixels[idx + 1] = v; pixels[idx + 2] = v;
+        }
+      }
+      const img = await sharp(pixels, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+      const result = await preprocessImage(img, {
+        ...baseSettings, edgeDetection: true, smoothing: 0,
+      });
+      expect(result.buffer).toBeInstanceOf(Buffer);
+    });
+
+    it('should detect vertical edges (horizontal gradient)', async () => {
+      const w = 40, h = 40;
+      const pixels = Buffer.alloc(w * h * 3);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const v = x < w / 2 ? 0 : 255;
+          const idx = (y * w + x) * 3;
+          pixels[idx] = v; pixels[idx + 1] = v; pixels[idx + 2] = v;
+        }
+      }
+      const img = await sharp(pixels, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+      const result = await preprocessImage(img, {
+        ...baseSettings, edgeDetection: true, smoothing: 0,
+      });
+      expect(result.buffer).toBeInstanceOf(Buffer);
+    });
+
+    it('should detect diagonal edges (45-degree)', async () => {
+      const w = 40, h = 40;
+      const pixels = Buffer.alloc(w * h * 3);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const v = x + y < w ? 0 : 255;
+          const idx = (y * w + x) * 3;
+          pixels[idx] = v; pixels[idx + 1] = v; pixels[idx + 2] = v;
+        }
+      }
+      const img = await sharp(pixels, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+      const result = await preprocessImage(img, {
+        ...baseSettings, edgeDetection: true, smoothing: 0,
+      });
+      expect(result.buffer).toBeInstanceOf(Buffer);
+    });
+
+    it('should detect anti-diagonal edges (135-degree)', async () => {
+      const w = 40, h = 40;
+      const pixels = Buffer.alloc(w * h * 3);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const v = x > y ? 255 : 0;
+          const idx = (y * w + x) * 3;
+          pixels[idx] = v; pixels[idx + 1] = v; pixels[idx + 2] = v;
+        }
+      }
+      const img = await sharp(pixels, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+      const result = await preprocessImage(img, {
+        ...baseSettings, edgeDetection: true, smoothing: 0,
+      });
+      expect(result.buffer).toBeInstanceOf(Buffer);
+    });
+
+    it('should handle edge detection with custom Canny thresholds', async () => {
+      const img = await createGradientImage(40, 40);
+      const result = await preprocessImage(img, {
+        ...baseSettings,
+        edgeDetection: true,
+        cannyLowThreshold: 0.05,
+        cannyHighThreshold: 0.3,
+        smoothing: 0,
+      });
+      expect(result.buffer).toBeInstanceOf(Buffer);
+    });
+
+    it('should handle uniform region with minimal edges', async () => {
+      const img = await createTestImage(30, 30, { r: 128, g: 128, b: 128 });
+      const result = await preprocessImage(img, {
+        ...baseSettings, edgeDetection: true, smoothing: 0,
+      });
+      const { data } = await sharp(result.buffer).raw().toBuffer({ resolveWithObject: true });
+      const pixels = new Uint8Array(data);
+      const whiteCount = pixels.filter(p => p === 255).length;
+      expect(whiteCount / pixels.length).toBeGreaterThan(0.8);
+    });
+  });
+
+  describe('invert with multi-layer modes', () => {
+    it('should skip inversion for brightness_multi', async () => {
+      const img = await createTestImage(20, 20, { r: 200, g: 200, b: 200 });
+      const result = await preprocessImage(img, {
+        ...baseSettings, invert: true, traceType: 'brightness_multi', smoothing: 0,
+      });
+      expect(result.buffer).toBeInstanceOf(Buffer);
+    });
+
+    it('should skip inversion for deep_relief', async () => {
+      const img = await createTestImage(20, 20, { r: 200, g: 200, b: 200 });
+      const result = await preprocessImage(img, {
+        ...baseSettings, invert: true, traceType: 'deep_relief', smoothing: 0,
+      });
+      expect(result.buffer).toBeInstanceOf(Buffer);
+    });
+  });
+
   describe('contrast enhancement for multi-layer modes', () => {
     // Create a low-contrast image (values clustered in 100–150 range)
     async function createLowContrastImage(width: number, height: number): Promise<Buffer> {

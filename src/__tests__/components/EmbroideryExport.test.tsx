@@ -155,6 +155,48 @@ describe('EmbroideryExport', () => {
     expect(screen.queryByLabelText('Add thread color')).not.toBeInTheDocument();
   });
 
+  it('toggles preset pressed state and restores previous settings when pressed again', () => {
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
+
+    const whiteOnWhite = screen.getByRole('button', { name: 'White on White' });
+    expect(whiteOnWhite).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(whiteOnWhite);
+
+    expect(whiteOnWhite).toHaveAttribute('aria-pressed', 'true');
+    let threadInputs = screen.getAllByLabelText(/Thread color \d+/);
+    expect(threadInputs).toHaveLength(1);
+    expect(threadInputs[0]).toHaveValue('#ffffff');
+
+    fireEvent.click(whiteOnWhite);
+
+    expect(whiteOnWhite).toHaveAttribute('aria-pressed', 'false');
+    threadInputs = screen.getAllByLabelText(/Thread color \d+/);
+    expect(threadInputs).toHaveLength(4);
+    expect(threadInputs[0]).toHaveValue('#111827');
+  });
+
+  it('moves pressed state between presets and clears it after manual edits', () => {
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
+
+    const whiteOnWhite = screen.getByRole('button', { name: 'White on White' });
+    const goldOnWhite = screen.getByRole('button', { name: 'Gold on White' });
+
+    fireEvent.click(whiteOnWhite);
+    expect(whiteOnWhite).toHaveAttribute('aria-pressed', 'true');
+    expect(goldOnWhite).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(goldOnWhite);
+    expect(whiteOnWhite).toHaveAttribute('aria-pressed', 'false');
+    expect(goldOnWhite).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), {
+      target: { value: 'auto_fill' },
+    });
+
+    expect(goldOnWhite).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('White on White keeps highlights off and traces with the auto palette', async () => {
     const fetchMock = jest.fn().mockResolvedValue({
       json: jest.fn().mockResolvedValue({

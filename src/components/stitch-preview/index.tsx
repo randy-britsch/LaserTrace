@@ -35,7 +35,7 @@ export default function StitchPreview({
 
     const dw = canvas.clientWidth;
     const dh = canvas.clientHeight;
-    const { ctx, dpr } = setupCanvas(canvas, dw, dh);
+    const { ctx } = setupCanvas(canvas, dw, dh);
 
     const pad = padding ?? (isFabricMode ? 24 : 16);
     const jumps = showJumps ?? !isFabricMode;
@@ -45,9 +45,7 @@ export default function StitchPreview({
       renderFabricBackground(ctx, dw, dh, fabricColor);
 
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      renderFabricStitches(
-        ctx, plan, layout, fabricColor, dpr, dw, dh,
-      );
+      renderFabricStitches(ctx, plan, layout, fabricColor);
     } else {
       ctx.fillStyle = '#fafafa';
       ctx.fillRect(0, 0, dw, dh);

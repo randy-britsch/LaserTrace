@@ -6,7 +6,7 @@ const FIXTURE_PATH = path.resolve(__dirname, 'fixtures/checkerboard.png');
 test.describe('Embroidery export', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
-    const fileInput = page.locator('input[type="file"]');
+    const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     // Wait for image to load
@@ -24,7 +24,7 @@ test.describe('Embroidery export', () => {
 
     await expect(page.getByText('Target Format')).toBeVisible();
     await expect(page.getByText('Stitch Plan')).toBeVisible();
-    await expect(page.getByText('Hoop Width (mm)')).toBeVisible();
+    await expect(page.getByText('Hoop Size')).toBeVisible();
     await expect(page.getByText('Thread Colors')).toBeVisible();
   });
 

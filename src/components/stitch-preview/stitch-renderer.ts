@@ -28,16 +28,18 @@ function shadeHex(hex: string, pct: number): string {
   return '#' + ((1 << 24) + (R << 16) + (G << 8) + B).toString(16).slice(1);
 }
 
+function rgba(hex: string, alpha: number): string {
+  const { r, g, b } = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export function renderFabricStitches(
   ctx: CanvasRenderingContext2D,
   plan: StitchPlan,
   layout: StitchLayout,
   fabricColor: string,
-  _dpr: number,
-  _canvasWidth: number,
-  _canvasHeight: number,
 ): { hasLowContrast: boolean } {
-  const threadW = Math.max(2, Math.min(10, 1.0 * layout.scale));
+  const threadW = Math.max(1.2, Math.min(4.5, 0.8 * layout.scale));
   const { r: fr, g: fg, b: fb } = hexToRgb(fabricColor);
   const fabricLum = rgbLuminance(fr, fg, fb);
 
@@ -70,11 +72,47 @@ function drawBlock(
   lineWidth: number,
 ): void {
   const sts = block.stitches;
-  const light = shadeHex(block.color, 28);
-  const halfW = lineWidth * 0.5;
+  const runBreaks = sts.reduce((count, s) => count + (s.cmd === STITCH ? 0 : 1), 0);
+  const isFillBlock = runBreaks > 20;
+  const rowGap = estimateRowGap(sts, layout);
+  const threadW = isFillBlock && rowGap
+    ? Math.max(0.75, Math.min(2.4, rowGap * 0.82))
+    : lineWidth;
+  const shadow = rgba(shadeHex(block.color, -45), 0.45);
+  const lowlight = rgba(shadeHex(block.color, -32), 0.45);
+  const light = rgba(shadeHex(block.color, 36), 0.72);
+  const highlightW = Math.max(0.45, threadW * 0.28);
+  const grooveW = Math.max(0.35, threadW * 0.2);
 
+  strokeSegments(ctx, block, layout, shadow, threadW * 1.25, {
+    yOffset: threadW * 0.18,
+  });
+  strokeSegments(ctx, block, layout, block.color, threadW);
+  strokeSegments(ctx, block, layout, lowlight, grooveW, {
+    normalOffset: threadW * 0.34,
+  });
+  strokeSegments(ctx, block, layout, light, highlightW, {
+    normalOffset: -threadW * 0.24,
+  });
+
+  if (isFillBlock) {
+    drawNeedlePoints(ctx, block, layout, rgba(shadeHex(block.color, -55), 0.28), threadW);
+  }
+}
+
+function strokeSegments(
+  ctx: CanvasRenderingContext2D,
+  block: StitchPlan['blocks'][number],
+  layout: StitchLayout,
+  strokeStyle: string,
+  lineWidth: number,
+  options: { normalOffset?: number; yOffset?: number } = {},
+): void {
+  const sts = block.stitches;
+  const { normalOffset = 0, yOffset = 0 } = options;
+  ctx.strokeStyle = strokeStyle;
   ctx.lineWidth = lineWidth;
-
+  ctx.beginPath();
   let lastX = layout.tx(sts[0].x);
   let lastY = layout.ty(sts[0].y);
 
@@ -85,33 +123,77 @@ function drawBlock(
       const sy = layout.ty(s.y);
       const dx = sx - lastX;
       const dy = sy - lastY;
-      const gLen = Math.sqrt(dx * dx + dy * dy);
-
-      if (gLen > 0.5) {
-        const nx = -dy / gLen;
-        const ny = dx / gLen;
-        const mx = (lastX + sx) * 0.5;
-        const my = (lastY + sy) * 0.5;
-
-        const grad = ctx.createLinearGradient(
-          mx - nx * halfW, my - ny * halfW,
-          mx + nx * halfW, my + ny * halfW,
-        );
-        grad.addColorStop(0, block.color);
-        grad.addColorStop(0.45, light);
-        grad.addColorStop(1.0, block.color);
-
-        ctx.strokeStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(lastX, lastY);
-        ctx.lineTo(sx, sy);
-        ctx.stroke();
-      }
+      const len = Math.sqrt(dx * dx + dy * dy);
+      const nx = len > 0 ? -dy / len : 0;
+      const ny = len > 0 ? dx / len : 0;
+      const ox = nx * normalOffset;
+      const oy = ny * normalOffset + yOffset;
+      ctx.moveTo(lastX + ox, lastY + oy);
+      ctx.lineTo(sx + ox, sy + oy);
       lastX = sx;
       lastY = sy;
     } else {
       lastX = layout.tx(s.x);
       lastY = layout.ty(s.y);
     }
+  }
+  ctx.stroke();
+}
+
+function estimateRowGap(
+  stitches: StitchPlan['blocks'][number]['stitches'],
+  layout: StitchLayout,
+): number | null {
+  const rowYs: number[] = [];
+  let inRun = false;
+
+  for (const stitch of stitches) {
+    if (stitch.cmd === STITCH) {
+      if (!inRun) {
+        rowYs.push(layout.ty(stitch.y));
+        inRun = true;
+      }
+    } else {
+      inRun = false;
+    }
+  }
+
+  if (rowYs.length < 3) return null;
+  rowYs.sort((a, b) => a - b);
+  const uniqueYs: number[] = [];
+  for (const y of rowYs) {
+    if (uniqueYs.length === 0 || Math.abs(y - uniqueYs[uniqueYs.length - 1]) > 0.35) {
+      uniqueYs.push(y);
+    }
+  }
+
+  const gaps: number[] = [];
+  for (let i = 1; i < uniqueYs.length; i++) {
+    const gap = uniqueYs[i] - uniqueYs[i - 1];
+    if (gap > 0.35) gaps.push(gap);
+  }
+  if (gaps.length === 0) return null;
+  gaps.sort((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)];
+}
+
+function drawNeedlePoints(
+  ctx: CanvasRenderingContext2D,
+  block: StitchPlan['blocks'][number],
+  layout: StitchLayout,
+  fillStyle: string,
+  threadW: number,
+): void {
+  const radius = Math.max(0.35, Math.min(0.9, threadW * 0.32));
+  ctx.fillStyle = fillStyle;
+  let pointIndex = 0;
+
+  for (const stitch of block.stitches) {
+    if (stitch.cmd !== STITCH) continue;
+    pointIndex++;
+    if (pointIndex % 3 !== 0) continue;
+    ctx.beginPath();
+    ctx.ellipse(layout.tx(stitch.x), layout.ty(stitch.y), radius, radius * 0.65, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
 }

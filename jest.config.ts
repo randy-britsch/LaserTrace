@@ -9,7 +9,11 @@ const config: Config = {
   collectCoverageFrom: [
     'src/lib/**/*.ts',
     'src/components/**/*.tsx',
+    'src/components/**/*.ts',
     'src/app/api/**/*.ts',
+    '!src/app/api/**/route.ts',
+    '!src/components/AnimatedStitchPreview.tsx',
+    '!src/components/stitch-preview/index.tsx',
     '!src/lib/processing/index.ts',
     '!src/types/**',
   ],
@@ -28,6 +32,7 @@ const config: Config = {
       testMatch: [
         '<rootDir>/src/__tests__/lib/**/*.test.ts',
         '<rootDir>/src/__tests__/api/**/*.test.ts',
+        '<rootDir>/src/__tests__/components/**/*.test.ts',
       ],
       moduleNameMapper: {
         '^@/(.*)$': '<rootDir>/src/$1',

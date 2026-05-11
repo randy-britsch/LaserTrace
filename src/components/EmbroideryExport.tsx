@@ -10,10 +10,10 @@ import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
 import { writeExp } from '@/lib/processing/exp-writer';
 import { readPes, readDst } from '@/lib/processing/embroidery-reader';
-import { generateEdgeStitches } from '@/lib/processing/edge-stitches';
-import { STITCH as STITCH_CMD, JUMP as JUMP_CMD, TRIM as TRIM_CMD } from '@/lib/processing/stitch';
+import { STITCH as STITCH_CMD } from '@/lib/processing/stitch';
 import AnimatedStitchPreview from './AnimatedStitchPreview';
 import ThreadPaletteSelector from './ThreadPaletteSelector';
+import NumberField from './embroidery/NumberField';
 
 import type { ThreadColor } from '@/lib/processing/thread-palettes';
 import {
@@ -23,8 +23,11 @@ import {
 import type {
   EmbroideryFormat,
   EmbroiderySettings,
-  EmbroideryStitchType,
 } from '@/lib/types';
+import { hexToThreadName } from '@/lib/thread-color-names';
+import { validThreadColors, singleThreadColor, hasMultipleThreadColors, safeFileName } from '@/lib/thread-color-utils';
+import { STITCH_TYPE_OPTIONS, EMBROIDERY_PRESETS } from '@/lib/embroidery-presets';
+import type { EmbroideryPreset } from '@/lib/embroidery-presets';
 
 interface EmbroideryExportProps {
   svgContent: string | null;
@@ -36,404 +39,7 @@ interface EmbroideryExportProps {
   onStitchPlanChange?: (plan: import('@/lib/processing/stitch').StitchPlan | null) => void;
   onProcessingChange?: (processing: boolean) => void;
   onFabricColorChange?: (color: string) => void;
-
 }
-
-// Comprehensive thread color names sourced from Brother Embroidery and Madeira Rayon palettes
-const THREAD_COLOR_NAMES: [string, number, number, number][] = [
-  // ── Whites & Creams ──
-  ['White', 240, 240, 240],
-  ['Bright White', 227, 229, 251],
-  ['Natural White', 233, 231, 231],
-  ['Ivory', 205, 186, 166],
-  ['Linen', 254, 227, 197],
-  ['Cream', 212, 177, 143],
-  ['Cream Yellow', 255, 240, 141],
-  ['Cream Brown', 255, 255, 179],
-  ['Ecru', 220, 199, 179],
-  ['Tusk', 237, 224, 191],
-  ['Celery', 233, 222, 186],
-  ['Beige', 239, 227, 185],
-  ['Seashell', 204, 186, 164],
-  ['Aspen White', 220, 210, 189],
-  ['Wheat', 244, 218, 171],
-  ['Pale Yellow', 237, 206, 136],
-  // ── Yellows ──
-  ['Lemon Yellow', 240, 249, 112],
-  ['Lemon', 243, 218, 104],
-  ['Yellow', 255, 255, 0],
-  ['Canary', 255, 188, 22],
-  ['Daffodil', 255, 199, 29],
-  ['Sunshine', 240, 221, 166],
-  ['Star Gold', 250, 199, 75],
-  ['Moonbeam', 250, 206, 90],
-  ['Harvest Gold', 255, 217, 17],
-  ['Pollen Gold', 205, 129, 38],
-  ['Deep Gold', 232, 169, 0],
-  ['Gold', 218, 175, 32],
-  ['Brass', 186, 152, 0],
-  ['Old Gold', 185, 150, 50],
-  ['Bullion', 169, 121, 42],
-  ['Scholastic', 240, 166, 83],
-  // ── Oranges ──
-  ['Orange', 254, 186, 53],
-  ['Pumpkin', 254, 179, 67],
-  ['Tangerine', 254, 158, 50],
-  ['Mango', 229, 120, 33],
-  ['Paprika', 237, 83, 42],
-  ['Vermilion', 254, 55, 15],
-  ['Burnt Orange', 200, 90, 15],
-  ['Sunkist', 221, 56, 35],
-  ['Rust', 170, 65, 10],
-  ['Merit Gold', 244, 140, 13],
-  ['Chamois', 245, 158, 101],
-  ['Buff Orange', 213, 141, 100],
-  ['Toast', 205, 122, 78],
-  // ── Peach / Flesh ──
-  ['Peach', 244, 188, 172],
-  ['Flesh Pink', 233, 172, 165],
-  ['Opaline', 239, 178, 150],
-  ['Rosewater', 238, 209, 202],
-  ['Desert Bloom', 234, 149, 149],
-  ['Flamingo', 247, 136, 125],
-  ['Arctic Ice', 250, 137, 114],
-  ['Glow', 228, 186, 130],
-  ['Impala', 219, 162, 114],
-  ['Alesan', 220, 186, 165],
-  // ── Reds ──
-  ['Bright Red', 237, 23, 31],
-  ['Scarlet', 218, 71, 81],
-  ['Saffron', 212, 39, 39],
-  ['Tuxedo Red', 190, 20, 34],
-  ['Foxy Red', 182, 15, 47],
-  ['Cardinal Red', 180, 20, 30],
-  ['Red Berry', 161, 40, 49],
-  ['Coral', 225, 84, 69],
-  ['Dark Rust', 204, 75, 109],
-  ['Atom Red', 159, 35, 63],
-  ['Carmine', 247, 56, 102],
-  // ── Pinks ──
-  ['Salmon Pink', 252, 187, 196],
-  ['Pink Mist', 235, 197, 192],
-  ['Crystal Pink', 239, 187, 193],
-  ['Orchid Pink', 238, 178, 188],
-  ['Emily Pink', 234, 149, 149],
-  ['Dusty Rose', 233, 139, 163],
-  ['Petal Pink', 225, 146, 184],
-  ['Shell Pink', 232, 98, 118],
-  ['Hot Pink', 255, 60, 140],
-  ['Pink Icing', 225, 117, 120],
-  ['Light Pink', 255, 182, 193],
-  ['Bisque', 234, 186, 186],
-  ['Deep Rose', 246, 74, 138],
-  ['Begonia', 212, 98, 142],
-  ['Wild Pink', 214, 99, 153],
-  // ── Magentas / Fuchsia ──
-  ['Dark Fuchsia', 199, 1, 86],
-  ['Magenta', 145, 54, 151],
-  ['Wildfire', 186, 48, 81],
-  ['Cerise', 216, 70, 96],
-  ['Cherrystone', 156, 31, 84],
-  ['Dark Pink', 183, 24, 85],
-  ['Cabernet', 140, 40, 66],
-  ['Hot Peony', 149, 60, 115],
-  // ── Burgundy / Wine / Maroon ──
-  ['Maroon', 110, 20, 30],
-  ['Burgundy', 128, 0, 32],
-  ['Warm Wine', 96, 44, 49],
-  ['Wine', 97, 37, 51],
-  ['Cranberry', 141, 49, 82],
-  ['Dark Maroon', 101, 61, 71],
-  ['Amber Red', 181, 76, 100],
-  ['Brushed Burgundy', 115, 46, 74],
-  ['K.A. Bronze', 164, 100, 98],
-  // ── Purples ──
-  ['Lavender', 178, 175, 212],
-  ['Light Lilac', 228, 154, 203],
-  ['Lilac', 145, 95, 172],
-  ['Wistaria Violet', 104, 106, 176],
-  ['Violet', 106, 28, 138],
-  ['Purple', 78, 41, 144],
-  ['Royal Purple', 119, 1, 118],
-  ['Deep Purple', 72, 20, 110],
-  ['Purple Accent', 83, 70, 128],
-  ['Purple Shadow', 78, 53, 104],
-  ['Mulberry', 110, 73, 129],
-  ['Iris', 129, 108, 157],
-  ['Pastel Lilac', 147, 157, 195],
-  ['Sterling', 126, 120, 151],
-  ['Thistle', 147, 140, 158],
-  ['Light Grape', 116, 103, 126],
-  ['Medium Purple', 90, 64, 92],
-  ['Pale Purple', 60, 125, 158],
-  ['Rose Dust', 154, 104, 142],
-  ['Plum', 78, 42, 54],
-  ['Blackberry', 78, 69, 100],
-  // ── Blues ──
-  ['Light Blue', 168, 222, 235],
-  ['Baby Blue', 132, 168, 200],
-  ['Sky Blue', 37, 132, 187],
-  ['Cadet Blue', 154, 186, 202],
-  ['Corn Flower', 75, 107, 175],
-  ['Caribbean Blue', 90, 137, 170],
-  ['Dolphin Blue', 46, 137, 189],
-  ['Electric Blue', 9, 91, 166],
-  ['Royal Blue', 30, 68, 130],
-  ['Baltic Blue', 0, 129, 182],
-  ['Ocean Blue', 0, 109, 167],
-  ['Prussian Blue', 14, 31, 124],
-  ['Peacock Blue', 14, 74, 118],
-  ['Fire Blue', 0, 85, 146],
-  ['Blue Ink', 35, 61, 91],
-  ['Jamie Blue', 43, 83, 146],
-  ['Blue Suede', 35, 72, 119],
-  ['Ultramarine', 11, 61, 145],
-  ['Navy', 44, 53, 107],
-  ['Light Navy', 51, 60, 83],
-  ['Midnight', 15, 15, 55],
-  ['Dark Navy', 42, 46, 54],
-  ['Blue Ribbon', 42, 55, 74],
-  ['Salem Blue', 35, 77, 103],
-  ['Slate Blue', 79, 107, 128],
-  ['Country Blue', 118, 145, 161],
-  ['Ice Blue', 149, 181, 207],
-  ['Lake Blue', 71, 89, 110],
-  ['Wonder Blue', 76, 114, 131],
-  ['Illusion Blue', 172, 191, 203],
-  ['Pale Blue', 136, 187, 207],
-  ['Ozone', 89, 154, 181],
-  ['Cosmic Sky', 121, 145, 183],
-  ['Dawn Blue', 207, 205, 202],
-  ['Blue Gray', 128, 151, 158],
-  ['Purple Cloud', 121, 129, 145],
-  ['Deep Windsor', 31, 63, 74],
-  ['Billowing Sail', 224, 228, 255],
-  // ── Teals / Aquas ──
-  ['Teal Green', 0, 135, 119],
-  ['Aquamarine', 0, 169, 194],
-  ['Indian Ocean Blue', 27, 187, 201],
-  ['Periwinkle', 0, 179, 201],
-  ['Basic Turquoise', 108, 169, 178],
-  ['Capri', 70, 152, 165],
-  ['Mallard Blue', 0, 100, 115],
-  ['Dark Aqua Green', 0, 112, 128],
-  ['Imperial Aqua', 57, 116, 116],
-  ['Brite Jade', 0, 134, 122],
-  ['Aqua Pearl', 0, 185, 172],
-  ['Seafrost', 134, 204, 191],
-  ['Bleached Aqua', 175, 210, 192],
-  ['Sprite', 163, 188, 184],
-  ['Light Aqua', 142, 196, 195],
-  ['Deep Atlantic', 55, 91, 99],
-  ['Blue Spruce', 21, 75, 75],
-  ['Seafoam', 43, 159, 132],
-  ['Peppermint', 0, 147, 109],
-  ['Bluestone', 56, 168, 125],
-  ['Blue Surf', 88, 135, 115],
-  // ── Greens ──
-  ['Fresh Green', 227, 243, 91],
-  ['Lime Green', 112, 188, 31],
-  ['Neon Green', 113, 172, 107],
-  ['Sharp Green', 150, 168, 78],
-  ['Leaf Green', 102, 186, 73],
-  ['Mint Green', 158, 214, 125],
-  ['Mint', 158, 189, 162],
-  ['Seacrest', 168, 221, 196],
-  ['Moss Green', 47, 126, 32],
-  ['Kelly Green', 0, 160, 50],
-  ['Emerald', 69, 150, 69],
-  ['Emerald Green', 0, 103, 62],
-  ['Harvest Green', 14, 161, 70],
-  ['Vibrant Green', 0, 145, 76],
-  ['Deep Green', 0, 56, 34],
-  ['Dark Green', 0, 112, 71],
-  ['Green Forest', 0, 98, 83],
-  ['Forest Green', 34, 100, 34],
-  ['Holly', 52, 77, 59],
-  ['Evergreen', 35, 79, 59],
-  ['Dark Army Green', 54, 64, 51],
-  ['Olive Green', 19, 43, 26],
-  ['Dark Olive', 67, 86, 7],
-  ['Olive', 110, 117, 50],
-  ['Meadow', 90, 110, 41],
-  ['Medium Green', 141, 153, 73],
-  ['Green Dust', 123, 149, 83],
-  ['Spruce', 111, 160, 77],
-  ['Pale Green', 143, 195, 180],
-  ['Pastel Green', 190, 209, 178],
-  ['Lime Cream', 193, 197, 150],
-  ['Green Haze', 182, 175, 124],
-  ['Silver Fern', 171, 163, 126],
-  ['Crescent Moon', 151, 140, 84],
-  ['Pebblestone', 219, 224, 140],
-  ['Harbor Green', 106, 122, 106],
-  ['Mitchell Green', 61, 73, 63],
-  ['Water Lily', 81, 97, 80],
-  ['Hedge', 65, 65, 55],
-  ['Green Bay', 20, 90, 74],
-  ['Sage', 145, 163, 115],
-  ['Pussywillow Gray', 153, 154, 135],
-  ['Pale Gray Green', 167, 165, 149],
-  ['Arcadian Green', 123, 121, 102],
-  ['Desert Cactus', 119, 107, 76],
-  ['Tamarack', 128, 128, 51],
-  ['Autumn Green', 146, 112, 56],
-  // ── Browns ──
-  ['Light Brown', 178, 118, 36],
-  ['Light Bronze', 174, 125, 90],
-  ['Almond', 194, 121, 63],
-  ['Candied Ginger', 167, 140, 97],
-  ['Khaki', 208, 166, 96],
-  ['Tan', 210, 180, 140],
-  ['Camel', 193, 154, 107],
-  ['Amber Beige', 193, 153, 136],
-  ['Rose Beige', 181, 153, 161],
-  ['Taupe', 162, 144, 130],
-  ['Wicker', 158, 105, 71],
-  ['Fawn', 160, 113, 85],
-  ['Tawny Birch', 172, 131, 122],
-  ['Mahogany Rose', 173, 114, 107],
-  ['Sirocco', 175, 127, 86],
-  ['Light Cocoa', 132, 106, 87],
-  ['Mushroom', 121, 67, 55],
-  ['Brown', 139, 90, 43],
-  ['Russet Brown', 125, 111, 0],
-  ['Reddish Brown', 209, 92, 0],
-  ['Clay Brown', 209, 84, 0],
-  ['Dark Brown', 119, 77, 77],
-  ['Chocolate', 93, 55, 23],
-  ['Egyptian Brown', 66, 55, 52],
-  ['Espresso', 73, 57, 55],
-  ['Dark Sepia', 89, 48, 50],
-  ['Dark Coffee', 42, 19, 1],
-  ['Olive Drab', 171, 143, 106],
-  ['Earthen Tan', 121, 93, 60],
-  ['String', 139, 121, 108],
-  ['Beige Thread', 143, 113, 84],
-  ['Shadow Gray', 152, 125, 110],
-  ['Fungi', 97, 78, 63],
-  // ── Grays ──
-  ['Platinum', 179, 166, 151],
-  ['Palest Ivory', 199, 201, 198],
-  ['Pearl Gray', 188, 188, 184],
-  ['White Sand', 184, 181, 175],
-  ['Silver Moon', 187, 197, 206],
-  ['Sea Mist', 210, 185, 157],
-  ['Warm Gray', 216, 204, 198],
-  ['Vapor', 194, 196, 191],
-  ['Whisper Grey', 163, 175, 179],
-  ['Traditional Gray', 169, 175, 178],
-  ['Pale Silver', 163, 175, 179],
-  ['Silver', 168, 168, 168],
-  ['Banner Gray', 137, 145, 147],
-  ['Light Grey', 192, 192, 192],
-  ['Moon Mist', 122, 121, 118],
-  ['Medium Grey', 94, 96, 94],
-  ['Grey', 135, 135, 135],
-  ['Metal', 110, 116, 123],
-  ['Gull', 83, 90, 99],
-  ['Pewter', 79, 85, 86],
-  ['Charcoal', 114, 105, 103],
-  ['Twilight', 87, 82, 81],
-  ['Dark Grey', 59, 63, 69],
-  ['Dark Gray', 41, 49, 51],
-  ['Light Midnight', 64, 73, 95],
-  ['Black', 0, 0, 0],
-  ['Ruby Black', 40, 42, 44],
-  ['Sapphire Black', 43, 43, 48],
-  ['Diamond Black', 41, 40, 42],
-];
-
-function hexToThreadName(hex: string): string {
-  const h = hex.replace('#', '');
-  const r = parseInt(h.substring(0, 2), 16);
-  const g = parseInt(h.substring(2, 4), 16);
-  const b = parseInt(h.substring(4, 6), 16);
-
-  let bestName = 'Custom';
-  let bestDist = Infinity;
-  for (const [name, cr, cg, cb] of THREAD_COLOR_NAMES) {
-    const dist = (r - cr) ** 2 + (g - cg) ** 2 + (b - cb) ** 2;
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestName = name;
-    }
-  }
-  return bestName;
-}
-
-const THREAD_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-
-function normalizeThreadColor(color: string): string | null {
-  const trimmed = color.trim();
-  return THREAD_COLOR_RE.test(trimmed) ? trimmed : null;
-}
-
-function validThreadColors(colors: string[]): string[] {
-  return colors
-    .map(normalizeThreadColor)
-    .filter((color): color is string => color != null);
-}
-
-function singleThreadColor(colors: string[]): string | null {
-  const validColors = validThreadColors(colors);
-  if (validColors.length === 0) return null;
-
-  const first = validColors[0].toLowerCase();
-  return validColors.every((color) => color.toLowerCase() === first) ? validColors[0] : null;
-}
-
-function hasMultipleThreadColors(colors: string[]): boolean {
-  return new Set(validThreadColors(colors).map((color) => color.toLowerCase())).size > 1;
-}
-
-const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: string }[] = [
-  {
-    value: 'running_stitch',
-    label: 'Running stitch outlines',
-    hint: 'Best for line art, sketch artwork, redwork, and simple outlines.',
-  },
-  {
-    value: 'auto_fill',
-    label: 'Auto-fill shapes',
-    hint: 'Best for closed logo shapes and filled patches after tracing in Filled mode.',
-  },
-  {
-    value: 'auto_fill_outline',
-    label: 'Fill + satin outline',
-    hint: 'Auto-fill with raised satin borders — ideal for white-on-white and tone-on-tone embroidery.',
-  },
-  {
-    value: 'satin_column',
-    label: 'Satin column',
-    hint: 'Dense zigzag stitch for borders, letters, and narrow shapes.',
-  },
-  {
-    value: 'bean_stitch',
-    label: 'Bean stitch (triple)',
-    hint: 'Triple-run for bold outlines — each stitch is sewn forward, back, and forward.',
-  },
-  {
-    value: 'zigzag',
-    label: 'Zigzag',
-    hint: 'Simple zigzag stitch for appliqué edges or decorative fills.',
-  },
-  {
-    value: 'contour_fill',
-    label: 'Contour fill',
-    hint: 'Fill that follows the shape outline inward (spiral offset).',
-  },
-  {
-    value: 'circular_fill',
-    label: 'Circular fill',
-    hint: 'Concentric circles from the center outward — great for round shapes.',
-  },
-  {
-    value: 'meander_fill',
-    label: 'Meander fill',
-    hint: 'Organic serpentine fill — good for texture and quilting-style patterns.',
-  },
-];
 
 export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
@@ -448,6 +54,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [importedPlan, setImportedPlan] = useState<StitchPlan | null>(initialPlan ?? null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [edgeStitchData, setEdgeStitchData] = useState<{ stitches: { x: number; y: number; cmd: number }[]; width: number; height: number } | null>(null);
+  const [activePreset, setActivePreset] = useState<string | null>(null);
 
   // Sync thread colors from imported plan into settings
   useEffect(() => {
@@ -470,6 +77,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     _setColorSvg(svg);
   };
   const userEditedColors = useRef(false);
+  const settingsBeforePreset = useRef<EmbroiderySettings | null>(null);
+  const userEditedColorsBeforePreset = useRef(false);
   const traceCounter = useRef(0);
   // Serialize threadColors for stable dependency
   const threadColorsKey = settings.threadColors.join(',');
@@ -594,16 +203,16 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const stitchPlan: StitchPlan | null = useMemo(() => {
     if (!enrichedPlan) return null;
     if (!userEditedColors.current) return enrichedPlan;
-    const singleColor = singleThreadColor(settings.threadColors);
-    if (singleColor) {
-      if (enrichedPlan.blocks.every((block) => block.color.toLowerCase() === singleColor.toLowerCase())) {
+    const sc = singleThreadColor(settings.threadColors);
+    if (sc) {
+      if (enrichedPlan.blocks.every((block) => block.color.toLowerCase() === sc.toLowerCase())) {
         return enrichedPlan;
       }
       return {
         ...enrichedPlan,
         blocks: enrichedPlan.blocks.map(block => ({
           ...block,
-          color: singleColor,
+          color: sc,
         })),
       };
     }
@@ -649,16 +258,24 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     onFabricColorChange?.(settings.fabricColor);
   }, [settings.fabricColor, onFabricColorChange]);
 
+  const clearActivePreset = () => {
+    setActivePreset(null);
+    settingsBeforePreset.current = null;
+    userEditedColorsBeforePreset.current = false;
+  };
+
   const update = <K extends keyof EmbroiderySettings>(
     key: K,
     value: EmbroiderySettings[K],
   ) => {
+    clearActivePreset();
     setSettings((current) => ({ ...current, [key]: value }));
     setLastResult(null);
   };
 
   const updateThreadColor = (index: number, color: string) => {
     userEditedColors.current = true;
+    clearActivePreset();
     setSettings((current) => ({
       ...current,
       threadColors: current.threadColors.map((threadColor, i) => (i === index ? color : threadColor)),
@@ -668,6 +285,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const addThreadColor = () => {
     userEditedColors.current = true;
+    clearActivePreset();
     setSettings((current) => ({
       ...current,
       threadColors: [...current.threadColors, '#6b7280'],
@@ -676,6 +294,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   };
 
   const removeThreadColor = (index: number) => {
+    userEditedColors.current = true;
+    clearActivePreset();
     setSettings((current) => ({
       ...current,
       threadColors: current.threadColors.filter((_, i) => i !== index),
@@ -685,6 +305,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const handlePaletteColorSelect = (index: number, hex: string, _thread: ThreadColor) => {
     userEditedColors.current = true;
+    clearActivePreset();
     setSettings((current) => ({
       ...current,
       threadColors: current.threadColors.map((c, i) => (i === index ? hex : c)),
@@ -694,6 +315,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const setAllThreadColors = (color: string) => {
     userEditedColors.current = true;
+    clearActivePreset();
     setSettings((current) => ({
       ...current,
       threadColors: current.threadColors.map(() => color),
@@ -701,8 +323,28 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setLastResult(null);
   };
 
-  const applyPreset = (preset: { threadColor: string; fabricColor: string; stitchType: EmbroideryStitchType; rowSpacing?: number; outlineOnly?: boolean }) => {
+  const applyPreset = (preset: EmbroideryPreset) => {
+    if (activePreset === preset.label) {
+      const previousSettings = settingsBeforePreset.current;
+      const previousUserEditedColors = userEditedColorsBeforePreset.current;
+      settingsBeforePreset.current = null;
+      userEditedColorsBeforePreset.current = false;
+      userEditedColors.current = previousUserEditedColors;
+      setActivePreset(null);
+      if (previousSettings) {
+        setSettings(previousSettings);
+      }
+      setLastResult(null);
+      return;
+    }
+
+    if (!activePreset) {
+      settingsBeforePreset.current = settings;
+      userEditedColorsBeforePreset.current = userEditedColors.current;
+    }
+
     userEditedColors.current = true;
+    setActivePreset(preset.label);
     setSettings((current) => ({
       ...current,
       threadColors: [preset.threadColor],
@@ -717,6 +359,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    clearActivePreset();
     setImportStatus(null);
     const buffer = await file.arrayBuffer();
     const data = new Uint8Array(buffer);
@@ -829,20 +472,23 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           {/* Quick Presets */}
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Presets</span>
-            {[
-              { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
-              { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
-              { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
-              { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'auto_fill_outline' as EmbroideryStitchType, rowSpacing: 0.35 },
-            ].map(({ label, ...preset }) => (
-              <button
-                key={label}
-                onClick={() => applyPreset(preset)}
-                className="px-2.5 py-1 text-[10px] font-medium rounded-full border border-border-subtle hover:border-accent/50 hover:bg-accent-soft/20 text-text-secondary transition-all"
-              >
-                {label}
-              </button>
-            ))}
+            {EMBROIDERY_PRESETS.map((preset) => {
+              const isActive = activePreset === preset.label;
+              return (
+                <button
+                  key={preset.label}
+                  onClick={() => applyPreset(preset)}
+                  aria-pressed={isActive}
+                  className={`px-2.5 py-1 text-[10px] font-semibold rounded-full border transition-all ${
+                    isActive
+                      ? 'border-accent bg-accent text-white shadow-inner'
+                      : 'border-border-subtle hover:border-accent/50 hover:bg-accent-soft/20 text-text-secondary'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr] gap-4">
@@ -874,7 +520,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 </label>
                 <select
                   value={settings.stitchType}
-                  onChange={(e) => update('stitchType', e.target.value as EmbroideryStitchType)}
+                  onChange={(e) => update('stitchType', e.target.value as EmbroiderySettings['stitchType'])}
                   className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
                   aria-label="Embroidery stitch plan"
                 >
@@ -907,6 +553,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   value={`${settings.hoopWidth}x${settings.hoopHeight}`}
                   onChange={(e) => {
                     const [w, h] = e.target.value.split('x').map(Number);
+                    clearActivePreset();
                     setSettings(current => ({ ...current, hoopWidth: w, hoopHeight: h }));
                     setLastResult(null);
                   }}
@@ -1253,48 +900,4 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       )}
     </div>
   );
-}
-
-function NumberField({
-  label,
-  value,
-  min,
-  max,
-  step = 1,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <div>
-      <label className="text-xs font-medium text-text-secondary block mb-1">
-        {label}
-      </label>
-      <input
-        type="number"
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        onChange={(e) => {
-          const nextValue = Number.parseFloat(e.target.value);
-          if (Number.isFinite(nextValue)) {
-            onChange(Math.max(min, Math.min(max, nextValue)));
-          }
-        }}
-        className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
-        aria-label={label}
-      />
-    </div>
-  );
-}
-
-function safeFileName(fileName: string): string {
-  const cleaned = fileName.trim().replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '');
-  return cleaned || 'embroidery-design';
 }

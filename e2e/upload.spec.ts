@@ -11,7 +11,7 @@ test.describe('Image upload', () => {
   });
 
   test('transitions to editor after uploading an image', async ({ page }) => {
-    const fileInput = page.locator('input[type="file"]');
+    const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     // Editor state: basic actions and preview should appear
@@ -22,7 +22,7 @@ test.describe('Image upload', () => {
   });
 
   test('shows the original image preview', async ({ page }) => {
-    const fileInput = page.locator('input[type="file"]');
+    const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     const img = page.locator('img[alt="Original"]');
@@ -31,7 +31,7 @@ test.describe('Image upload', () => {
   });
 
   test('shows Reset button after upload', async ({ page }) => {
-    const fileInput = page.locator('input[type="file"]');
+    const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
@@ -62,7 +62,7 @@ test.describe('Image upload', () => {
   });
 
   test('Reset returns to upload state', async ({ page }) => {
-    const fileInput = page.locator('input[type="file"]');
+    const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
@@ -73,7 +73,7 @@ test.describe('Image upload', () => {
   });
 
   test('logo returns to upload state', async ({ page }) => {
-    const fileInput = page.locator('input[type="file"]');
+    const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     await expect(page.getByRole('button', { name: /Laser Engraving/ })).toBeVisible();

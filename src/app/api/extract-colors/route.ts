@@ -7,6 +7,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { medianCut, rgbToHex, simpleColorDistanceSq } from '@/lib/color-quantization';
 
 export const maxDuration = 10;
 
@@ -15,62 +16,6 @@ const MAX_BODY_SIZE = 10 * 1024 * 1024;
 interface ExtractColorsRequest {
   imageData: string;
   maxColors?: number;
-}
-
-/**
- * Simple median-cut color quantization.
- * Groups pixels by splitting the color channel with the widest range,
- * recursively halving until we reach the target number of buckets.
- */
-function medianCut(pixels: number[][], depth: number): number[][] {
-  if (depth === 0 || pixels.length === 0) {
-    // Average the bucket
-    const avg = [0, 0, 0];
-    for (const p of pixels) {
-      avg[0] += p[0];
-      avg[1] += p[1];
-      avg[2] += p[2];
-    }
-    const n = pixels.length || 1;
-    return [[Math.round(avg[0] / n), Math.round(avg[1] / n), Math.round(avg[2] / n)]];
-  }
-
-  // Find channel with widest range
-  let maxRange = 0;
-  let splitChannel = 0;
-  for (let ch = 0; ch < 3; ch++) {
-    let lo = 255, hi = 0;
-    for (const p of pixels) {
-      if (p[ch] < lo) lo = p[ch];
-      if (p[ch] > hi) hi = p[ch];
-    }
-    const range = hi - lo;
-    if (range > maxRange) {
-      maxRange = range;
-      splitChannel = ch;
-    }
-  }
-
-  // Sort by the widest channel and split at median
-  pixels.sort((a, b) => a[splitChannel] - b[splitChannel]);
-  const mid = Math.floor(pixels.length / 2);
-
-  return [
-    ...medianCut(pixels.slice(0, mid), depth - 1),
-    ...medianCut(pixels.slice(mid), depth - 1),
-  ];
-}
-
-function rgbToHex(r: number, g: number, b: number): string {
-  return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
-}
-
-function colorDistanceSq(
-  r1: number, g1: number, b1: number,
-  r2: number, g2: number, b2: number,
-): number {
-  const dr = r1 - r2, dg = g1 - g2, db = b1 - b2;
-  return dr * dr + dg * dg + db * db;
 }
 
 export async function POST(request: NextRequest) {
@@ -138,7 +83,7 @@ export async function POST(request: NextRequest) {
     for (const color of rawPalette) {
       let isDuplicate = false;
       for (const existing of merged) {
-        if (colorDistanceSq(color[0], color[1], color[2], existing[0], existing[1], existing[2]) < MERGE_THRESHOLD) {
+        if (simpleColorDistanceSq(color[0], color[1], color[2], existing[0], existing[1], existing[2]) < MERGE_THRESHOLD) {
           isDuplicate = true;
           break;
         }

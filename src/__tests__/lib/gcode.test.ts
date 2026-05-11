@@ -459,4 +459,392 @@ describe('imageToRasterGcode', () => {
       expect(gcode).toContain('S0');
     });
   });
+
+  describe('vertical scan with overscan', () => {
+    it('should add coast past edges on vertical scan when overscan > 0', () => {
+      const img = makeImage([0, 0, 0, 0], 2, 2);
+      const settings: GcodeSettings = {
+        ...rasterSettings,
+        scanDirection: 'vertical',
+        overscan: 3,
+      };
+      const gcode = imageToRasterGcode(img, settings);
+
+      // Vertical scan overscan: coast Y with S0
+      expect(gcode).toContain('S0');
+      // Start should overshoot by -3mm in Y
+      expect(gcode).toContain('Y-3.000');
+    });
+
+    it('should handle vertical bi-directional scanning with overscan', () => {
+      const img = makeImage([0, 0, 0, 0, 0, 0], 3, 2);
+      const settings: GcodeSettings = {
+        ...rasterSettings,
+        scanDirection: 'vertical',
+        overscan: 1,
+        biDirectional: true,
+      };
+      const gcode = imageToRasterGcode(img, settings);
+      const g0Lines = gcode.split('\n').filter(l => l.match(/^G0.*F/));
+
+      // Should have G0 rapid moves for 3 columns
+      expect(g0Lines.length).toBe(3);
+      // Col 0: forward start Y=-1 (overscan)
+      expect(g0Lines[0]).toContain('Y-1.000');
+      // Col 1: reverse start at (height-1)*pixelSize + overscan
+      expect(g0Lines[1]).toContain('Y1.100'); // (2-1)*0.1 + 1 = 1.1
+    });
+
+    it('should not add coast on vertical scan when overscan is 0', () => {
+      const img = makeImage([0, 0, 0, 0], 2, 2);
+      const settings: GcodeSettings = {
+        ...rasterSettings,
+        scanDirection: 'vertical',
+        overscan: 0,
+      };
+      const gcode = imageToRasterGcode(img, settings);
+
+      const lines = gcode.split('\n');
+      // No negative Y from overscan (G0 lines have Y0.000)
+      const negativeY = lines.filter(l => l.match(/Y-\d/) && l.startsWith('G1'));
+      expect(negativeY.length).toBe(0);
+    });
+  });
+});
+
+// ─── SVG Path Parsing Edge Cases (uncovered branches in parseSvgPath) ──────
+
+describe('svgToGcode - SVG path command coverage', () => {
+  const baseSettings: GcodeSettings = { ...DEFAULT_GCODE_SETTINGS };
+
+  const makeSvg = (paths: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="100.00mm"
+     height="100.00mm"
+     viewBox="0 0 100 100">
+  <g id="engraving-paths">
+${paths}
+  </g>
+</svg>`;
+
+  describe('relative move-to (m) command', () => {
+    it('should handle relative move-to as first command', () => {
+      // lowercase m at the start: relative to 0,0
+      const svg = makeSvg('<path d="m10 10 l20 20 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      expect(gcode).toContain('G0');
+      expect(gcode).toContain('G1');
+      expect(gcode).toContain('; Path 0');
+    });
+
+    it('should handle relative move-to after another move', () => {
+      // m after M: relative to previous position
+      const svg = makeSvg('<path d="M10 10 L30 30 Z"/><path d="m5 5 l10 10 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      expect(gcode).toContain('; Path 0');
+      expect(gcode).toContain('; Path 1');
+    });
+
+    it('should handle multiple coordinate pairs in relative m command', () => {
+      // m with multiple pairs: first pair is move, subsequent are implicit line-to
+      const svg = makeSvg('<path d="m10 10 20 20 30 30 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      // The first pair moves to 10,10; subsequent pairs are also M commands
+      expect(gcode).toContain('G0');
+    });
+  });
+
+  describe('smooth cubic Bezier (S/s) commands', () => {
+    it('should handle absolute smooth cubic (S) after C', () => {
+      // S reflects the previous C control point
+      const svg = makeSvg('<path d="M0 0 C10 20 30 20 40 0 S70 -20 80 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      // Should produce linearized segments from both C and S curves
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle absolute S without prior curve (uses current point as cp1)', () => {
+      // S without prior C/S: cp1 = current point
+      const svg = makeSvg('<path d="M0 0 L20 0 S40 20 50 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(2);
+    });
+
+    it('should handle relative smooth cubic (s) after C', () => {
+      const svg = makeSvg('<path d="M0 0 C10 20 30 20 40 0 s30 -20 40 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle relative s without prior curve', () => {
+      const svg = makeSvg('<path d="M10 10 L20 10 s20 20 30 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(2);
+    });
+
+    it('should chain multiple S commands reflecting control points', () => {
+      const svg = makeSvg('<path d="M0 50 C20 0 40 0 50 50 S80 100 100 50 S130 0 150 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      // Multiple curves produce many linearized segments
+      expect(g1Lines.length).toBeGreaterThan(6);
+    });
+  });
+
+  describe('smooth quadratic Bezier (T/t) commands', () => {
+    it('should handle absolute smooth quadratic (T) after Q', () => {
+      const svg = makeSvg('<path d="M0 0 Q20 40 40 0 T80 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(3);
+    });
+
+    it('should handle T without prior Q (uses current point as cp)', () => {
+      const svg = makeSvg('<path d="M0 0 L20 0 T60 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(1);
+    });
+
+    it('should handle relative smooth quadratic (t) after Q', () => {
+      const svg = makeSvg('<path d="M0 0 Q20 40 40 0 t40 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(3);
+    });
+
+    it('should handle t without prior Q', () => {
+      const svg = makeSvg('<path d="M10 10 L30 10 t30 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(1);
+    });
+
+    it('should chain multiple T commands', () => {
+      const svg = makeSvg('<path d="M0 50 Q25 0 50 50 T100 50 T150 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+  });
+
+  describe('arc (A/a) commands', () => {
+    it('should handle absolute arc (A) command', () => {
+      // Simple semicircular arc
+      const svg = makeSvg('<path d="M10 50 A40 40 0 0 1 90 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      // Arc produces multiple line segments
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle relative arc (a) command', () => {
+      const svg = makeSvg('<path d="M10 50 a40 40 0 0 1 80 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle large arc flag', () => {
+      // Large arc flag = 1
+      const svg = makeSvg('<path d="M10 50 A40 40 0 1 1 90 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle sweep flag = 0', () => {
+      const svg = makeSvg('<path d="M10 50 A40 40 0 0 0 90 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle large arc with sweep=0', () => {
+      const svg = makeSvg('<path d="M10 50 A40 40 0 1 0 90 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle rotated arc', () => {
+      // Non-zero x-axis rotation
+      const svg = makeSvg('<path d="M10 50 A40 20 45 0 1 90 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle elliptical arc with different rx/ry', () => {
+      const svg = makeSvg('<path d="M10 50 A60 20 0 0 1 90 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle degenerate arc where start equals end', () => {
+      // Same start and end point: should produce a single line point
+      const svg = makeSvg('<path d="M50 50 A20 20 0 0 1 50 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      // Degenerate arc still produces output
+      expect(gcode).toContain('; Path 0');
+    });
+
+    it('should handle degenerate arc with zero radius', () => {
+      const svg = makeSvg('<path d="M10 50 A0 0 0 0 1 90 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      // Zero radius falls through to line segment
+      expect(gcode).toContain('G1');
+    });
+
+    it('should handle arc with radii needing scaling (lambda > 1)', () => {
+      // Very small radii for large distance: radii will be scaled up
+      const svg = makeSvg('<path d="M0 0 A1 1 0 0 1 100 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(2);
+    });
+
+    it('should handle relative arc (a) with different flags', () => {
+      const svg = makeSvg('<path d="M10 50 a40 40 0 1 0 80 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle arc where largeArc === sweep (negative root)', () => {
+      // Both flags true: largeArc=1, sweep=1 => root = -root
+      const svg = makeSvg('<path d="M20 80 A30 30 0 1 1 80 80 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle arc where largeArc !== sweep (positive root)', () => {
+      // largeArc=1, sweep=0 => largeArc !== sweep => root stays positive
+      const svg = makeSvg('<path d="M20 80 A30 30 0 1 0 80 80 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle arc with negative radii (uses absolute values)', () => {
+      const svg = makeSvg('<path d="M10 50 A-40 -40 0 0 1 90 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(4);
+    });
+
+    it('should handle arc with sweep=0 that computes positive dTheta', () => {
+      // Arc going from lower-left to upper-right with sweep=0 (clockwise)
+      // This configuration should trigger the !sweep && dTheta > 0 branch
+      const svg = makeSvg('<path d="M80 20 A50 50 0 0 0 20 80 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(2);
+    });
+
+    it('should handle arc with sweep=1 that computes negative dTheta', () => {
+      // Arc with sweep=1 (counter-clockwise) but geometry that naturally
+      // produces a negative dTheta, triggering the sweep && dTheta < 0 branch
+      const svg = makeSvg('<path d="M20 80 A50 50 0 0 1 80 20 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(2);
+    });
+
+    it('should handle arc with radii exactly at the minimum after lambda scaling', () => {
+      // Radii that are just barely enough after lambda correction
+      // This can cause sq to be very close to zero or slightly negative
+      const svg = makeSvg('<path d="M0 0 A50.00000001 50.00000001 0 0 1 100 0 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      expect(g1Lines.length).toBeGreaterThan(2);
+    });
+  });
+
+  describe('duplicate point filtering in L commands', () => {
+    it('should skip duplicate L points that map to same G-code coordinates', () => {
+      // Two identical L commands should produce only one G1 line (second is skipped)
+      const svg = makeSvg('<path d="M10 10 L50 50 L50 50 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1') && l.includes('X50.000') && l.includes('Y50.000'));
+      // Only one G1 to 50,50 should exist (duplicate skipped)
+      expect(g1Lines.length).toBe(1);
+    });
+
+    it('should not skip non-duplicate L points', () => {
+      const svg = makeSvg('<path d="M10 10 L50 50 L60 60 Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      const g1Lines = gcode.split('\n').filter(l => l.startsWith('G1'));
+      // L50 50, L60 60, and Z-close: at least 3 G1 lines
+      expect(g1Lines.length).toBeGreaterThanOrEqual(3);
+    });
+  });
+
+  describe('Z command without prior M (firstPoint is null)', () => {
+    it('should handle Z command when no M precedes it', () => {
+      // Path with only Z: parseSvgPath will produce a Z command, firstPoint stays null
+      const svg = makeSvg('<path d="Z"/>');
+      const gcode = svgToGcode(svg, baseSettings);
+
+      // Z without M: should still emit M5 (laser off) but no G1 close
+      expect(gcode).toContain('M5');
+    });
+  });
+
+  describe('horizontal overscan with bi-directional scanning', () => {
+    it('should coast in reverse direction on odd rows', () => {
+      const img: RasterImageData = { pixels: [0, 0, 0, 0], width: 2, height: 2 };
+      const settings: GcodeSettings = {
+        ...DEFAULT_GCODE_SETTINGS,
+        mode: 'raster',
+        pixelSize: 0.1,
+        scanDirection: 'horizontal',
+        overscan: 2,
+        biDirectional: true,
+      };
+      const gcode = imageToRasterGcode(img, settings);
+
+      // Row 1 (odd, reversed): coast should go negative (reverse coast)
+      // Start is at right side + overscan, coast goes to -overscan
+      expect(gcode).toContain('X-2.000');
+    });
+  });
 });

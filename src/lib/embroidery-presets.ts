@@ -1,0 +1,65 @@
+import type { EmbroideryStitchType } from './types';
+
+export interface EmbroideryPreset {
+  label: string;
+  threadColor: string;
+  fabricColor: string;
+  stitchType: EmbroideryStitchType;
+  rowSpacing?: number;
+  outlineOnly?: boolean;
+}
+
+export const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: string }[] = [
+  {
+    value: 'running_stitch',
+    label: 'Running stitch outlines',
+    hint: 'Best for line art, sketch artwork, redwork, and simple outlines.',
+  },
+  {
+    value: 'auto_fill',
+    label: 'Auto-fill shapes',
+    hint: 'Best for closed logo shapes and filled patches after tracing in Filled mode.',
+  },
+  {
+    value: 'auto_fill_outline',
+    label: 'Fill + satin outline',
+    hint: 'Auto-fill with raised satin borders — ideal for white-on-white and tone-on-tone embroidery.',
+  },
+  {
+    value: 'satin_column',
+    label: 'Satin column',
+    hint: 'Dense zigzag stitch for borders, letters, and narrow shapes.',
+  },
+  {
+    value: 'bean_stitch',
+    label: 'Bean stitch (triple)',
+    hint: 'Triple-run for bold outlines — each stitch is sewn forward, back, and forward.',
+  },
+  {
+    value: 'zigzag',
+    label: 'Zigzag',
+    hint: 'Simple zigzag stitch for appliqué edges or decorative fills.',
+  },
+  {
+    value: 'contour_fill',
+    label: 'Contour fill',
+    hint: 'Fill that follows the shape outline inward (spiral offset).',
+  },
+  {
+    value: 'circular_fill',
+    label: 'Circular fill',
+    hint: 'Concentric circles from the center outward — great for round shapes.',
+  },
+  {
+    value: 'meander_fill',
+    label: 'Meander fill',
+    hint: 'Organic serpentine fill — good for texture and quilting-style patterns.',
+  },
+];
+
+export const EMBROIDERY_PRESETS: EmbroideryPreset[] = [
+  { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'auto_fill_outline', rowSpacing: 0.35 },
+  { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'auto_fill_outline', rowSpacing: 0.35 },
+  { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'auto_fill_outline', rowSpacing: 0.35 },
+  { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'auto_fill_outline', rowSpacing: 0.35 },
+];

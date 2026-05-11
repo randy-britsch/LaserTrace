@@ -6,7 +6,7 @@ const FIXTURE_PATH = path.resolve(__dirname, 'fixtures/checkerboard.png');
 test.describe('SVG conversion', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
-    const fileInput = page.locator('input[type="file"]');
+    const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
     await expect(page.getByRole('button', { name: 'Trace Image' })).toBeVisible();
   });

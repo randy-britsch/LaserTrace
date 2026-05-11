@@ -6,7 +6,7 @@ const FIXTURE_PATH = path.resolve(__dirname, 'fixtures/checkerboard.png');
 test.describe('Settings panel', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
-    const fileInput = page.locator('input[type="file"]');
+    const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
     // Settings is inside the Fine-Tune & Export collapsible section
     await page.getByRole('button', { name: 'Fine-Tune & Export' }).click();

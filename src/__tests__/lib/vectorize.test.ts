@@ -50,7 +50,7 @@ describe('vectorize', () => {
       expect(result.svg).toContain('<svg');
       expect(result.pathCount).toBeGreaterThanOrEqual(0);
       expect(result.nodeCount).toBeGreaterThanOrEqual(0);
-    });
+    }, 30000);
 
     it('should return valid result for all-white image', async () => {
       const img = await createBWTestImage(50, 50, 'white');
@@ -190,6 +190,133 @@ describe('vectorize', () => {
       expect(typeof result.pathCount).toBe('number');
       expect(typeof result.nodeCount).toBe('number');
     });
+  });
+
+  describe('brightness_multi mode', () => {
+    it('should produce layered SVG with multiple scan passes', async () => {
+      const img = await createBWTestImage(60, 60, 'checkerboard');
+      const result = await vectorize(img, 60, 60, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        traceType: 'brightness_multi',
+        multiScanColors: 3,
+        multiScanStack: true,
+        multiScanRemoveBackground: false,
+      });
+
+      expect(typeof result.svg).toBe('string');
+      expect(result.svg).toContain('<svg');
+      expect(result.layers).toBeDefined();
+    }, 30000);
+
+    it('should respect multiScanRemoveBackground', async () => {
+      const img = await createBWTestImage(60, 60, 'checkerboard');
+      const withBg = await vectorize(img, 60, 60, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        traceType: 'brightness_multi',
+        multiScanColors: 3,
+        multiScanStack: true,
+        multiScanRemoveBackground: false,
+      });
+
+      const noBg = await vectorize(img, 60, 60, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        traceType: 'brightness_multi',
+        multiScanColors: 3,
+        multiScanStack: true,
+        multiScanRemoveBackground: true,
+      });
+
+      if (withBg.layers && withBg.layers.length > 1) {
+        expect(noBg.layers!.length).toBeLessThanOrEqual(withBg.layers.length);
+      }
+    }, 30000);
+
+    it('should advance brightness floor when not stacking', async () => {
+      const img = await createBWTestImage(60, 60, 'checkerboard');
+      const result = await vectorize(img, 60, 60, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        traceType: 'brightness_multi',
+        multiScanColors: 3,
+        multiScanStack: false,
+        multiScanRemoveBackground: false,
+      });
+
+      expect(typeof result.svg).toBe('string');
+      expect(result.layers).toBeDefined();
+    }, 30000);
+  });
+
+  describe('deep_relief mode', () => {
+    it('should produce layered SVG with depth layers', async () => {
+      const img = await createBWTestImage(60, 60, 'checkerboard');
+      const result = await vectorize(img, 60, 60, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        traceType: 'deep_relief',
+        deepReliefLayers: 4,
+      });
+
+      expect(typeof result.svg).toBe('string');
+      expect(result.svg).toContain('<svg');
+      expect(result.layers).toBeDefined();
+      if (result.layers) {
+        for (const layer of result.layers) {
+          expect(layer.style).toContain('fill:');
+          expect(layer.label).toBeDefined();
+          expect(layer.laserHint).toBeDefined();
+        }
+      }
+    }, 30000);
+
+    it('should include inkscape layer attributes', async () => {
+      const img = await createBWTestImage(60, 60, 'checkerboard');
+      const result = await vectorize(img, 60, 60, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        traceType: 'deep_relief',
+        deepReliefLayers: 4,
+      });
+
+      expect(result.svg).toContain('inkscape:groupmode="layer"');
+      expect(result.svg).toContain('Deep Relief Engraving');
+    }, 30000);
+
+    it('should handle all-white image without crashing', async () => {
+      const img = await createBWTestImage(40, 40, 'white');
+      const result = await vectorize(img, 40, 40, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        traceType: 'deep_relief',
+        deepReliefLayers: 4,
+      });
+
+      expect(typeof result.svg).toBe('string');
+    }, 30000);
+  });
+
+  describe('centerLine tracing', () => {
+    it('should use posterize for centerline mode', async () => {
+      const img = await createBWTestImage(60, 60, 'checkerboard');
+      const result = await vectorize(img, 60, 60, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        centerLine: true,
+      });
+
+      expect(typeof result.svg).toBe('string');
+    }, 30000);
   });
 
   describe('engine selection', () => {

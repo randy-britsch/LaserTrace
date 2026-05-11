@@ -13,6 +13,26 @@ async function uploadAndOpenEmbroidery(page: import('@playwright/test').Page) {
 }
 
 test.describe('White on White embroidery preset', () => {
+  test('preset buttons show and clear pressed state', async ({ page }) => {
+    await uploadAndOpenEmbroidery(page);
+
+    const whiteOnWhite = page.getByRole('button', { name: 'White on White' });
+    const goldOnWhite = page.getByRole('button', { name: 'Gold on White' });
+
+    await expect(whiteOnWhite).toHaveAttribute('aria-pressed', 'false');
+
+    await whiteOnWhite.click();
+    await expect(whiteOnWhite).toHaveAttribute('aria-pressed', 'true');
+    await expect(goldOnWhite).toHaveAttribute('aria-pressed', 'false');
+
+    await goldOnWhite.click();
+    await expect(whiteOnWhite).toHaveAttribute('aria-pressed', 'false');
+    await expect(goldOnWhite).toHaveAttribute('aria-pressed', 'true');
+
+    await goldOnWhite.click();
+    await expect(goldOnWhite).toHaveAttribute('aria-pressed', 'false');
+  });
+
   test('keeps full stitching by default and preserves highlight-only stitches', async ({ page }) => {
     await uploadAndOpenEmbroidery(page);
 

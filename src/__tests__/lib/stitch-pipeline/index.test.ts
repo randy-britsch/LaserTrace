@@ -23,6 +23,11 @@ const OUTLINE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height
   <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#111111" stroke="none"/>
 </svg>`;
 
+const LIGHT_DETAIL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#c2c4bf" stroke="none"/>
+  <path d="M 20 20 L 80 20 L 80 80 L 20 80 Z" fill="#ffffff" stroke="none"/>
+</svg>`;
+
 const settings: EmbroiderySettings = {
   ...DEFAULT_EMBROIDERY_SETTINGS,
   stitchType: 'running_stitch',
@@ -66,6 +71,25 @@ describe('digitize (integration)', () => {
 
     expect(plan.blocks.length).toBeGreaterThanOrEqual(1);
     expect(plan.stitchCount).toBeGreaterThan(0);
+  });
+
+  it('auto_fill_outline adds a satin detail pass over the fill', () => {
+    const fillSettings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      hoopWidth: 100,
+      hoopHeight: 100,
+    };
+    const outlineSettings: EmbroiderySettings = {
+      ...fillSettings,
+      stitchType: 'auto_fill_outline',
+    };
+
+    const fillPlan = digitize(FILLED_SVG, fillSettings);
+    const outlinePlan = digitize(FILLED_SVG, outlineSettings);
+
+    expect(outlinePlan.blocks.length).toBeGreaterThanOrEqual(1);
+    expect(outlinePlan.stitchCount).toBeGreaterThan(fillPlan.stitchCount);
   });
 
   it('produces multiple blocks from a multi-color SVG', () => {
@@ -116,6 +140,20 @@ describe('digitize (integration)', () => {
 
     expect(plan.stitchCount).toBe(0);
     expect(plan.blocks).toHaveLength(0);
+  });
+
+  it('outlineOnly keeps pale gray detail paths for low-contrast highlight artwork', () => {
+    const outlineSettings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      outlineOnly: true,
+      threadColors: ['#c2c4bf', '#ffffff'],
+      hoopWidth: 100,
+      hoopHeight: 100,
+    };
+    const plan = digitize(LIGHT_DETAIL_SVG, outlineSettings);
+
+    expect(plan.stitchCount).toBeGreaterThan(0);
+    expect(plan.blocks.map(block => block.color)).toEqual(['#c2c4bf']);
   });
 });
 

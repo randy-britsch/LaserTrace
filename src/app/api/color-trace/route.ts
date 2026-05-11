@@ -8,6 +8,18 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  absorbGreyNearBlackPixels,
+  getGreyNearBlackAbsorptionMask,
+} from '@/lib/color-trace-cleanup';
+import {
+  hexToRgb,
+  rgbToHex,
+  colorDistanceSq,
+  medianCut,
+  detectEdgeBackground,
+  extractDominantColors,
+} from '@/lib/color-quantization';
 
 export const maxDuration = 30;
 
@@ -18,174 +30,6 @@ interface ColorTraceRequest {
   threadColors?: string[];   // optional override — auto-detects if empty/absent
   hoopWidth: number;
   hoopHeight: number;
-}
-
-/**
- * Flood-fill from image edges to detect contiguous white/near-white background.
- * Returns a mask where 1 = background pixel (connected to edge).
- * Interior white regions (e.g. white gloves on a character) are untouched.
- */
-function detectEdgeBackground(pixels: Uint8Array, w: number, h: number, threshold = 230): Uint8Array {
-  const bg = new Uint8Array(w * h);
-  const queue: number[] = [];
-
-  const seed = (x: number, y: number) => {
-    const i = y * w + x;
-    if (bg[i]) return;
-    const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
-    if (r > threshold && g > threshold && b > threshold) {
-      bg[i] = 1;
-      queue.push(i);
-    }
-  };
-
-  for (let x = 0; x < w; x++) { seed(x, 0); seed(x, h - 1); }
-  for (let y = 1; y < h - 1; y++) { seed(0, y); seed(w - 1, y); }
-
-  let head = 0;
-  while (head < queue.length) {
-    const idx = queue[head++];
-    const x = idx % w;
-    const y = (idx - x) / w;
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
-      const ni = ny * w + nx;
-      if (bg[ni]) continue;
-      const r = pixels[ni * 3], g = pixels[ni * 3 + 1], b = pixels[ni * 3 + 2];
-      if (r > threshold && g > threshold && b > threshold) {
-        bg[ni] = 1;
-        queue.push(ni);
-      }
-    }
-  }
-
-  return bg;
-}
-
-function hexToRgb(hex: string): [number, number, number] {
-  const h = hex.replace('#', '');
-  return [
-    parseInt(h.substring(0, 2), 16),
-    parseInt(h.substring(2, 4), 16),
-    parseInt(h.substring(4, 6), 16),
-  ];
-}
-
-function rgbToHex(r: number, g: number, b: number): string {
-  return '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
-}
-
-function colorDistanceSq(
-  r1: number, g1: number, b1: number,
-  r2: number, g2: number, b2: number,
-): number {
-  const rmean = (r1 + r2) / 2;
-  const dr = r1 - r2;
-  const dg = g1 - g2;
-  const db = b1 - b2;
-  return (2 + rmean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rmean) / 256) * db * db;
-}
-
-// ─── Median-Cut Color Quantization ──────────────────────────────────────────
-
-function medianCut(pixels: number[][], depth: number): number[][] {
-  if (depth === 0 || pixels.length < 2) {
-    const avg = [0, 0, 0];
-    for (const p of pixels) { avg[0] += p[0]; avg[1] += p[1]; avg[2] += p[2]; }
-    const n = pixels.length || 1;
-    return [[Math.round(avg[0] / n), Math.round(avg[1] / n), Math.round(avg[2] / n)]];
-  }
-  let maxRange = 0, splitCh = 0;
-  for (let ch = 0; ch < 3; ch++) {
-    let lo = 255, hi = 0;
-    for (const p of pixels) { if (p[ch] < lo) lo = p[ch]; if (p[ch] > hi) hi = p[ch]; }
-    if (hi - lo > maxRange) { maxRange = hi - lo; splitCh = ch; }
-  }
-  pixels.sort((a, b) => a[splitCh] - b[splitCh]);
-  const mid = Math.floor(pixels.length / 2);
-  return [...medianCut(pixels.slice(0, mid), depth - 1), ...medianCut(pixels.slice(mid), depth - 1)];
-}
-
-function extractDominantColors(pixels: Uint8Array, totalPixels: number, alphaMask?: Uint8Array): string[] {
-  // Separate pixels into chromatic (colored) and achromatic (gray) groups
-  // so small colored accents don't get overwhelmed by dominant grays
-  const chromaticPixels: number[][] = [];
-  const achromaticPixels: number[][] = [];
-  let whiteCount = 0;
-
-  for (let i = 0; i < totalPixels; i++) {
-    // Skip transparent pixels entirely
-    if (alphaMask && alphaMask[i] < 128) continue;
-
-    const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
-    if (r > 230 && g > 230 && b > 230) {
-      whiteCount++;
-      continue;
-    }
-    const mx = Math.max(r, g, b);
-    const mn = Math.min(r, g, b);
-    const saturation = mx > 0 ? (mx - mn) / mx : 0;
-
-    if (saturation > 0.15) {
-      chromaticPixels.push([r, g, b]);
-    } else {
-      achromaticPixels.push([r, g, b]);
-    }
-  }
-
-  if (chromaticPixels.length === 0 && achromaticPixels.length === 0) return ['#111827'];
-
-  // Quantize each group separately so minority colors survive
-  const achroPalette = achromaticPixels.length >= 2
-    ? medianCut(achromaticPixels, 2) // up to 4 gray buckets (black, dark gray, light gray, near-white)
-    : achromaticPixels.length === 1 ? [achromaticPixels[0]] : [];
-  const chromaPalette = chromaticPixels.length >= 2
-    ? medianCut(chromaticPixels, 3)   // up to 8 color buckets
-    : chromaticPixels.length === 1 ? [chromaticPixels[0]] : [];
-
-  const rawPalette = [...achroPalette, ...chromaPalette];
-
-  // Deduplicate: merge colors within perceptual distance
-  // Very aggressive — anti-aliased edges create shade variants that should be one thread color
-  const MERGE_THRESHOLD = 15000;
-  const merged: number[][] = [];
-  for (const color of rawPalette) {
-    let found = false;
-    for (const existing of merged) {
-      if (colorDistanceSq(color[0], color[1], color[2], existing[0], existing[1], existing[2]) < MERGE_THRESHOLD) {
-        found = true;
-        break;
-      }
-    }
-    if (!found) merged.push(color);
-  }
-
-  // Sort by luminance (dark to light)
-  merged.sort((a, b) => (0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2]) - (0.299 * b[0] + 0.587 * b[1] + 0.114 * b[2]));
-
-  // If white/near-white pixels are a significant portion (>5%) of opaque pixels, add white as a thread color
-  const opaquePixels = chromaticPixels.length + achromaticPixels.length + whiteCount;
-  if (opaquePixels > 0 && whiteCount / opaquePixels > 0.05) {
-    merged.push([255, 255, 255]);
-  }
-
-  // Cap at 12 colors max — real embroidery designs rarely exceed this
-  // Keep the most distinct colors by removing the closest pair iteratively
-  while (merged.length > 12) {
-    let minDist = Infinity;
-    let mergeA = 0, mergeB = 1;
-    for (let i = 0; i < merged.length; i++) {
-      for (let j = i + 1; j < merged.length; j++) {
-        const d = colorDistanceSq(merged[i][0], merged[i][1], merged[i][2], merged[j][0], merged[j][1], merged[j][2]);
-        if (d < minDist) { minDist = d; mergeA = i; mergeB = j; }
-      }
-    }
-    // Remove the less luminant of the pair (keep the other)
-    merged.splice(mergeB, 1);
-  }
-
-  return merged.map(c => rgbToHex(c[0], c[1], c[2]));
 }
 
 export async function POST(request: NextRequest) {
@@ -501,70 +345,21 @@ export async function POST(request: NextRequest) {
     }
 
     // ── Grey-near-black absorption ────────────────────────────────
-    // Grey pixels adjacent to black are anti-alias fringe from the
-    // outline, not real design colors. Reassign them to the nearest
-    // chromatic neighbor so they don't trace as a visible inner outline.
-    const isGreyLikeIdx = palette.map(([r, g, b]) => {
-      const mx = Math.max(r, g, b);
-      const mn = Math.min(r, g, b);
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      return (mx - mn) < 40 && lum > 25 && lum < 235;
+    // Only absorb grey colors already identified as anti-alias fringe.
+    // Real grey thread colors, including user-provided greys and grey
+    // regions with meaningful coverage, must remain grey.
+    const absorbGreyNearBlackIdx = getGreyNearBlackAbsorptionMask(
+      palette,
+      isGreyIdx,
+      usingProvidedColors,
+    );
+    absorbGreyNearBlackPixels({
+      assignment,
+      width: w,
+      height: h,
+      isBlackIdx,
+      absorbGreyIdx: absorbGreyNearBlackIdx,
     });
-
-    for (let pass = 0; pass < 8; pass++) {
-      let changed = 0;
-      const next = new Uint8Array(assignment);
-
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const idx = y * w + x;
-          const c = assignment[idx];
-          if (c === 255 || !isGreyLikeIdx[c]) continue;
-
-          let touchesBlack = false;
-          const colorVotes: Record<number, number> = {};
-          for (let dy = -1; dy <= 1; dy++) {
-            const ny = y + dy;
-            if (ny < 0 || ny >= h) continue;
-            for (let dx = -1; dx <= 1; dx++) {
-              if (dx === 0 && dy === 0) continue;
-              const nx = x + dx;
-              if (nx < 0 || nx >= w) continue;
-              const nc = assignment[ny * w + nx];
-              if (nc === 255) continue;
-              if (isBlackIdx[nc]) { touchesBlack = true; continue; }
-              if (isGreyLikeIdx[nc]) continue;
-              colorVotes[nc] = (colorVotes[nc] || 0) + 1;
-            }
-          }
-
-          if (!touchesBlack) continue;
-
-          let bestColor = -1;
-          let bestCount = 0;
-          for (const [color, count] of Object.entries(colorVotes)) {
-            if (count > bestCount) {
-              bestCount = count;
-              bestColor = parseInt(color);
-            }
-          }
-          if (bestColor >= 0) {
-            next[idx] = bestColor;
-            changed++;
-          } else {
-            // No chromatic neighbor — absorb into black
-            const blackIdx = palette.findIndex((_, i) => isBlackIdx[i]);
-            if (blackIdx >= 0) {
-              next[idx] = blackIdx;
-              changed++;
-            }
-          }
-        }
-      }
-
-      for (let i = 0; i < w * h; i++) assignment[i] = next[i];
-      if (changed === 0) break;
-    }
 
     // Trace each color mask
     const activeColorIndices: number[] = [];

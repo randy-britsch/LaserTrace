@@ -9,6 +9,7 @@ import { BeanStitchElement } from './elements/bean-stitch';
 import { OutlineOnlyElement } from './elements/outline-only';
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+const NEAR_WHITE_LUMINANCE = 245;
 
 export function hexLuminance(hex: string): number {
   if (typeof hex !== 'string' || hex.length < 7 || hex[0] !== '#') return 128;
@@ -17,6 +18,15 @@ export function hexLuminance(hex: string): number {
   const b = parseInt(hex.slice(5, 7), 16);
   if (isNaN(r) || isNaN(g) || isNaN(b)) return 128;
   return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+function hexSaturation(hex: string): number {
+  const r = parseInt(hex.slice(1, 3), 16) || 0;
+  const g = parseInt(hex.slice(3, 5), 16) || 0;
+  const b = parseInt(hex.slice(5, 7), 16) || 0;
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  return mx > 0 ? (mx - mn) / mx : 0;
 }
 
 export function normalizePalette(colors: string[]): string[] {
@@ -40,13 +50,9 @@ export function createElements(
     const color = palette.find(c => c.toLowerCase() === pathColorLower) ?? pathColor;
 
     if (settings.outlineOnly) {
-      const cr = parseInt(color.slice(1, 3), 16) || 0;
-      const cg = parseInt(color.slice(3, 5), 16) || 0;
-      const cb = parseInt(color.slice(5, 7), 16) || 0;
-      const mx = Math.max(cr, cg, cb);
-      const mn = Math.min(cr, cg, cb);
-      const sat = mx > 0 ? (mx - mn) / mx : 0;
-      if (sat > 0.2 || hexLuminance(color) > 80) continue;
+      const luminance = hexLuminance(color);
+      const saturation = hexSaturation(color);
+      if (luminance >= NEAR_WHITE_LUMINANCE && saturation < 0.12) continue;
       elements.push(new OutlineOnlyElement(polylines, color));
       continue;
     }
