@@ -63,7 +63,7 @@ describe('color trace cleanup', () => {
   });
 
   describe('isMidGreyLike (via getGreyNearBlackAbsorptionMask)', () => {
-    it('rejects colors with high chroma spread (mx - mn >= 40)', () => {
+    it('rejects colors with high chroma spread (mx - mn >= 20)', () => {
       // R=200, G=100, B=100 => spread=100, lum=~140 => not grey-like
       const highChroma: Rgb[] = [[200, 100, 100]];
       const mask = getGreyNearBlackAbsorptionMask(highChroma, [true], false);
@@ -91,11 +91,18 @@ describe('color trace cleanup', () => {
       expect(mask).toEqual([true]);
     });
 
-    it('accepts near-grey with small chroma spread below 40', () => {
-      // R=100, G=120, B=110 => spread=20, lum~111 => grey-like
-      const nearGrey: Rgb[] = [[100, 120, 110]];
+    it('accepts near-grey with small chroma spread below 20', () => {
+      // R=110, G=115, B=112 => spread=5, lum~113 => grey-like
+      const nearGrey: Rgb[] = [[110, 115, 112]];
       const mask = getGreyNearBlackAbsorptionMask(nearGrey, [true], false);
       expect(mask).toEqual([true]);
+    });
+
+    it('rejects near-grey with chroma spread at 20 boundary', () => {
+      // R=100, G=120, B=110 => spread=20, lum~111 => not grey-like (spread not < 20)
+      const atBoundary: Rgb[] = [[100, 120, 110]];
+      const mask = getGreyNearBlackAbsorptionMask(atBoundary, [true], false);
+      expect(mask).toEqual([false]);
     });
 
     it('rejects at luminance boundary: lum exactly 25', () => {
@@ -127,10 +134,9 @@ describe('color trace cleanup', () => {
       expect(mask).toEqual([true]);
     });
 
-    it('rejects at chroma boundary: spread exactly 40', () => {
-      // R=80, G=120, B=100 => spread=40 => (mx-mn) < 40 fails
-      // lum = 0.299*80 + 0.587*120 + 0.114*100 = 23.92+70.44+11.4 = 105.76
-      const atChromaBoundary: Rgb[] = [[80, 120, 80]];
+    it('rejects at chroma boundary: spread exactly 20', () => {
+      // R=100, G=120, B=110 => spread=20 => (mx-mn) < 20 fails
+      const atChromaBoundary: Rgb[] = [[100, 120, 100]];
       const mask = getGreyNearBlackAbsorptionMask(
         atChromaBoundary,
         [true],

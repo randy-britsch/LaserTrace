@@ -4,7 +4,7 @@ function isMidGreyLike([r, g, b]: Rgb): boolean {
   const mx = Math.max(r, g, b);
   const mn = Math.min(r, g, b);
   const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-  return (mx - mn) < 40 && lum > 25 && lum < 235;
+  return (mx - mn) < 20 && lum > 25 && lum < 235;
 }
 
 export function getGreyNearBlackAbsorptionMask(

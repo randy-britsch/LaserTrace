@@ -175,7 +175,7 @@ export async function POST(request: NextRequest) {
       // Only mid-luminance achromatic colors are anti-alias artifacts.
       // Black (lum<=25) and white (lum>=235) are real thread colors.
       if (lum <= 25 || lum >= 235) return false;
-      return sat < 0.22 || chromaSpread < 40;
+      return sat < 0.12 && chromaSpread < 20;
     });
 
     const isBlackIdx = palette.map(([r, g, b]) => {
@@ -189,15 +189,25 @@ export async function POST(request: NextRequest) {
     // Grey entries with significant pixel coverage are real design colors
     // (shoe heels, shadows), not anti-alias artifacts. Exempt them.
     let totalOpaque = 0;
+    let totalGreyPixels = 0;
     const greyPixelCounts = new Array(palette.length).fill(0);
     for (let i = 0; i < w * h; i++) {
       if (assignment[i] === 255) continue;
       totalOpaque++;
-      if (isGreyIdx[assignment[i]]) greyPixelCounts[assignment[i]]++;
+      if (isGreyIdx[assignment[i]]) {
+        greyPixelCounts[assignment[i]]++;
+        totalGreyPixels++;
+      }
     }
-    for (let c = 0; c < palette.length; c++) {
-      if (isGreyIdx[c] && totalOpaque > 0 && greyPixelCounts[c] / totalOpaque > 0.01) {
-        isGreyIdx[c] = false;
+    // If grey covers >15% of the image, it's intentional (greyscale art,
+    // architectural drawings) — skip cleanup entirely.
+    if (totalOpaque > 0 && totalGreyPixels / totalOpaque > 0.15) {
+      for (let c = 0; c < palette.length; c++) isGreyIdx[c] = false;
+    } else {
+      for (let c = 0; c < palette.length; c++) {
+        if (isGreyIdx[c] && totalOpaque > 0 && greyPixelCounts[c] / totalOpaque > 0.005) {
+          isGreyIdx[c] = false;
+        }
       }
     }
 
