@@ -288,13 +288,13 @@ export interface EmbroiderySettings {
 
 export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   targetFormat: 'pes',
-  stitchType: 'outline_light_fill',
+  stitchType: 'auto_fill',
   hoopWidth: 100,
   hoopHeight: 100,
   threadColors: ['#111827', '#dc2626', '#2563eb', '#16a34a'],
   runningStitchLength: 2.5,
   fillStitchLength: 3.0,
-  rowSpacing: 0.35,
+  rowSpacing: 0.45,
   pullCompensation: 0.2,
   fabricColor: '#ede8df',
 };
