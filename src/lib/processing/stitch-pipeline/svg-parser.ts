@@ -44,11 +44,14 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
     const styleAttr = attrs.match(/style\s*=\s*"([^"]*)"/i);
 
     let color = '';
+    let paintType: SvgPathData['paintType'] = 'unknown';
 
     if (fillAttr && fillAttr[1] !== 'none') {
       color = fillAttr[1];
+      paintType = 'fill';
     } else if (strokeAttr && strokeAttr[1] !== 'none') {
       color = strokeAttr[1];
+      paintType = 'stroke';
     }
 
     // Fall back to inline style parsing if attributes didn't yield a color
@@ -61,8 +64,10 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
 
       if (fillVal && fillVal !== 'none') {
         color = fillVal;
+        paintType = 'fill';
       } else if (strokeVal && strokeVal !== 'none') {
         color = strokeVal;
+        paintType = 'stroke';
       }
     }
 
@@ -70,7 +75,7 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
       color = '#000000';
     }
 
-    results.push({ d: dMatch[1], color });
+    results.push({ d: dMatch[1], color, paintType });
   }
 
   return results;

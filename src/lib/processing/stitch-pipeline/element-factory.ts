@@ -43,7 +43,8 @@ export function createElements(
   const elements: StitchElement[] = [];
 
   for (let i = 0; i < paths.length; i++) {
-    const pathColor = paths[i].color;
+    const path = paths[i];
+    const pathColor = path.color;
     const polylines = polylinesByPath[i];
     if (!polylines || polylines.length === 0) continue;
 
@@ -58,6 +59,13 @@ export function createElements(
       continue;
     }
 
+    // Preserve stroke-only SVG detail as line work instead of turning it into
+    // filled regions, which wipes out fine architectural lines in the preview.
+    if (path.paintType === 'stroke' && isFillLikeStitchType(settings.stitchType)) {
+      elements.push(new RunningStitchElement(polylines, color));
+      continue;
+    }
+
     // Dark/black outlines use running stitches instead of fill — they're thin
     // boundary strokes, not regions to crosshatch.
     if (settings.stitchType === 'auto_fill' && hexLuminance(color) < 30) {
@@ -69,6 +77,15 @@ export function createElements(
   }
 
   return elements;
+}
+
+function isFillLikeStitchType(stitchType: string): boolean {
+  return stitchType === 'auto_fill'
+    || stitchType === 'auto_fill_outline'
+    || stitchType === 'outline_light_fill'
+    || stitchType === 'contour_fill'
+    || stitchType === 'circular_fill'
+    || stitchType === 'meander_fill';
 }
 
 function createElementForStitchType(

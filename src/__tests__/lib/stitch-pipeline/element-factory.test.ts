@@ -191,6 +191,21 @@ describe('createElements', () => {
     expect(elements[0].type).toBe('fill-stitch');
   });
 
+  it('keeps stroke-only SVG paths as running stitches in fill modes', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+    };
+    const strokePaths: SvgPathData[] = [
+      { d: 'M0 0 L10 0', color: '#6b7280', paintType: 'stroke' },
+    ];
+
+    const elements = createElements(strokePaths, polylinesByPath, settings, ['#6b7280']);
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe('running-stitch');
+  });
+
   it('creates FillWithSatinOutlineElement when stitchType is auto_fill_outline', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,
