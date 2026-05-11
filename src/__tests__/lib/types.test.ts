@@ -78,7 +78,7 @@ describe('types', () => {
     it('should have all required EmbroiderySettings fields', () => {
       const e: EmbroiderySettings = DEFAULT_EMBROIDERY_SETTINGS;
       expect(e.targetFormat).toBe('pes');
-      expect(e.stitchType).toBe('auto_fill_outline');
+      expect(e.stitchType).toBe('outline_light_fill');
       expect(e.hoopWidth).toBe(100);
       expect(e.hoopHeight).toBe(100);
       expect(e.threadColors.length).toBeGreaterThan(0);
