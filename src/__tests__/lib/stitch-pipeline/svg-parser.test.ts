@@ -88,6 +88,7 @@ describe('svg-parser', () => {
       expect(paths).toHaveLength(1);
       expect(paths[0].d).toBe('M 0 0 L 10 10');
       expect(paths[0].color).toBe('#ff0000');
+      expect(paths[0].paintType).toBe('fill');
     });
 
     it('falls back to stroke when fill is none', () => {
@@ -95,6 +96,7 @@ describe('svg-parser', () => {
       const paths = extractPathsWithColors(svg);
       expect(paths).toHaveLength(1);
       expect(paths[0].color).toBe('#00ff00');
+      expect(paths[0].paintType).toBe('stroke');
     });
 
     it('parses fill from inline style', () => {
@@ -116,6 +118,7 @@ describe('svg-parser', () => {
       const paths = extractPathsWithColors(svg);
       expect(paths).toHaveLength(1);
       expect(paths[0].color).toBe('#000000');
+      expect(paths[0].paintType).toBe('unknown');
     });
 
     it('extracts multiple paths', () => {

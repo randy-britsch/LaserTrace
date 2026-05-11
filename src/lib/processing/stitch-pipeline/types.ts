@@ -39,6 +39,7 @@ export interface SvgGeometry {
 export interface SvgPathData {
   d: string;
   color: string;
+  paintType?: 'fill' | 'stroke' | 'unknown';
 }
 
 export interface ClassifiedContour {
