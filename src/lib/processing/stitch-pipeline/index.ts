@@ -188,7 +188,9 @@ function traceUnionSilhouette(contours: EdgeContour[]): Point[][] {
     }
   }
 
-  return traceMaskBoundary(mask, width, height)
+  const silhouetteMask = buildSilhouetteMask(mask, width, height, cellSize);
+
+  const polylines = traceMaskBoundary(silhouetteMask, width, height)
     .map(loop => gridLoopToPolyline(loop, bbox.minX, bbox.minY, pad, cellSize))
     .map(polyline => simplifyClosedPolyline(polyline, cellSize * 1.25))
     .filter(polyline =>
@@ -196,6 +198,11 @@ function traceUnionSilhouette(contours: EdgeContour[]): Point[][] {
       && Math.abs(polygonArea(polyline)) >= MIN_EDGE_AREA
       && polylinePerimeter(polyline) >= MIN_EDGE_PERIMETER,
     );
+
+  const largestArea = Math.max(0, ...polylines.map(polyline => Math.abs(polygonArea(polyline))));
+  return polylines.filter(polyline =>
+    Math.abs(polygonArea(polyline)) >= Math.max(MIN_EDGE_AREA, largestArea * 0.05),
+  );
 }
 
 function chooseBorderColor(
@@ -317,6 +324,139 @@ function isLikelySvgFrameContour(
 
 function bboxArea(bbox: EdgeContour['bbox']): number {
   return Math.max(0, bbox.maxX - bbox.minX) * Math.max(0, bbox.maxY - bbox.minY);
+}
+
+function buildSilhouetteMask(
+  mask: boolean[],
+  width: number,
+  height: number,
+  cellSize: number,
+): boolean[] {
+  const closeRadius = Math.max(2, Math.round(2.5 / cellSize));
+  const dilated = dilateMask(mask, width, height, closeRadius);
+  const significant = keepSignificantComponents(dilated, width, height);
+  return fillInteriorHoles(significant, width, height);
+}
+
+function dilateMask(
+  mask: boolean[],
+  width: number,
+  height: number,
+  radius: number,
+): boolean[] {
+  const result = new Array<boolean>(width * height).fill(false);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!mask[y * width + x]) continue;
+
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (dx * dx + dy * dy > radius * radius) continue;
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
+            result[ny * width + nx] = true;
+          }
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
+function keepSignificantComponents(
+  mask: boolean[],
+  width: number,
+  height: number,
+): boolean[] {
+  const visited = new Array<boolean>(width * height).fill(false);
+  const components: number[][] = [];
+
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || visited[i]) continue;
+
+    const component: number[] = [];
+    const queue = [i];
+    visited[i] = true;
+
+    for (let qi = 0; qi < queue.length; qi++) {
+      const current = queue[qi];
+      component.push(current);
+      const x = current % width;
+      const y = Math.floor(current / width);
+
+      for (const neighbor of filledNeighbors(x, y, width, height)) {
+        if (visited[neighbor] || !mask[neighbor]) continue;
+        visited[neighbor] = true;
+        queue.push(neighbor);
+      }
+    }
+
+    components.push(component);
+  }
+
+  const largest = Math.max(0, ...components.map(component => component.length));
+  if (largest === 0) return mask;
+
+  const minSize = Math.max(16, largest * 0.08);
+  const result = new Array<boolean>(width * height).fill(false);
+  for (const component of components) {
+    if (component.length < minSize) continue;
+    for (const index of component) result[index] = true;
+  }
+
+  return result;
+}
+
+function fillInteriorHoles(mask: boolean[], width: number, height: number): boolean[] {
+  const outside = new Array<boolean>(width * height).fill(false);
+  const queue: number[] = [];
+
+  const enqueueIfOutside = (x: number, y: number) => {
+    const index = y * width + x;
+    if (mask[index] || outside[index]) return;
+    outside[index] = true;
+    queue.push(index);
+  };
+
+  for (let x = 0; x < width; x++) {
+    enqueueIfOutside(x, 0);
+    enqueueIfOutside(x, height - 1);
+  }
+  for (let y = 0; y < height; y++) {
+    enqueueIfOutside(0, y);
+    enqueueIfOutside(width - 1, y);
+  }
+
+  for (let qi = 0; qi < queue.length; qi++) {
+    const current = queue[qi];
+    const x = current % width;
+    const y = Math.floor(current / width);
+
+    for (const neighbor of filledNeighbors(x, y, width, height)) {
+      if (mask[neighbor] || outside[neighbor]) continue;
+      outside[neighbor] = true;
+      queue.push(neighbor);
+    }
+  }
+
+  return mask.map((filled, index) => filled || !outside[index]);
+}
+
+function filledNeighbors(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): number[] {
+  const neighbors: number[] = [];
+  if (x > 0) neighbors.push(y * width + x - 1);
+  if (x < width - 1) neighbors.push(y * width + x + 1);
+  if (y > 0) neighbors.push((y - 1) * width + x);
+  if (y < height - 1) neighbors.push((y + 1) * width + x);
+  return neighbors;
 }
 
 function traceMaskBoundary(mask: boolean[], width: number, height: number): GridPoint[][] {

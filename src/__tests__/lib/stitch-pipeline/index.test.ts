@@ -1,4 +1,4 @@
-import { digitize, stitchPlanToSvg, STITCH } from '@/lib/processing/stitch-pipeline/index';
+import { digitize, stitchPlanToSvg, JUMP, STITCH } from '@/lib/processing/stitch-pipeline/index';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { StitchPlan } from '@/lib/processing/stitch-pipeline/types';
@@ -31,6 +31,12 @@ const LIGHT_DETAIL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" h
 const FRAMED_TRIANGLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
   <path d="M 0 0 L 100 0 L 100 100 L 0 100 Z" fill="#ffffff" stroke="none"/>
   <path d="M 50 10 L 90 90 L 10 90 Z" fill="#ffffff" stroke="none"/>
+</svg>`;
+
+const CLOSE_DETAIL_STRIPS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path d="M 20 20 L 34 20 L 34 80 L 20 80 Z" fill="#ffffff" stroke="none"/>
+  <path d="M 35 20 L 49 20 L 49 80 L 35 80 Z" fill="#ffffff" stroke="none"/>
+  <path d="M 50 20 L 64 20 L 64 80 L 50 80 Z" fill="#ffffff" stroke="none"/>
 </svg>`;
 
 const settings: EmbroiderySettings = {
@@ -69,6 +75,19 @@ describe('digitize (integration)', () => {
     expect(topBand.length).toBeGreaterThan(0);
     expect(Math.min(...topXs)).toBeGreaterThan(40);
     expect(Math.max(...topXs)).toBeLessThan(60);
+  });
+
+  it('collapses close line-art contours into one silhouette border', () => {
+    const plan = digitize(CLOSE_DETAIL_STRIPS_SVG, {
+      ...settings,
+      outlineOnly: true,
+      threadColors: ['#ffffff'],
+    });
+    const jumps = plan.blocks.flatMap(block => block.stitches.filter(s => s.cmd === JUMP));
+
+    expect(plan.blocks).toHaveLength(1);
+    expect(plan.stitchCount).toBeGreaterThan(0);
+    expect(jumps.length).toBeLessThanOrEqual(2);
   });
 
   it('produces stitches with all-finite coordinates', () => {
