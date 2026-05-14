@@ -1,4 +1,6 @@
 import { FillWithRunningOutlineElement } from '@/lib/processing/stitch-pipeline/elements/fill-with-running-outline';
+import { FillStitchElement } from '@/lib/processing/stitch-pipeline/elements/fill-stitch';
+import { FillWithSatinOutlineElement } from '@/lib/processing/stitch-pipeline/elements/fill-with-satin-outline';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import { STITCH, JUMP } from '@/lib/processing/stitch-pipeline/types';
 import type { Point } from '@/lib/processing/svg-path';
@@ -37,6 +39,23 @@ describe('FillWithRunningOutlineElement', () => {
     expect(hasStitchAfter).toBe(true);
   });
 
+  it('spaces the interior texture more lightly than standard fill', () => {
+    const light = new FillWithRunningOutlineElement(square, '#ffffff').digitize(settings);
+    const denseFill = new FillStitchElement(square, '#ffffff').digitize(settings);
+    const jumpIndices = light
+      .map((s, i) => (s.cmd === JUMP ? i : -1))
+      .filter(i => i >= 0);
+    const finalJump = jumpIndices[jumpIndices.length - 1];
+    const lightFillCount = light
+      .slice(0, finalJump)
+      .filter(s => s.cmd === STITCH)
+      .length;
+    const denseFillCount = denseFill.filter(s => s.cmd === STITCH).length;
+
+    expect(lightFillCount).toBeGreaterThan(0);
+    expect(lightFillCount).toBeLessThan(denseFillCount * 0.6);
+  });
+
   it('returns only outline when fill produces nothing (line segment)', () => {
     const line: Point[][] = [[{ x: 0, y: 0 }, { x: 10, y: 0 }]];
     const el = new FillWithRunningOutlineElement(line, '#ffffff');
@@ -51,8 +70,6 @@ describe('FillWithRunningOutlineElement', () => {
   });
 
   it('produces fewer stitches than fill+satin at the same row spacing', () => {
-    const { FillWithSatinOutlineElement } = require('@/lib/processing/stitch-pipeline/elements/fill-with-satin-outline');
-
     const running = new FillWithRunningOutlineElement(square, '#ffffff');
     const satin = new FillWithSatinOutlineElement(square, '#ffffff');
 

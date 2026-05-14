@@ -169,6 +169,35 @@ describe('renderFabricStitches', () => {
     expect(ctx.stroke).toHaveBeenCalled();
   });
 
+  it('uses stronger shadow strokes for white-on-white (low contrast)', () => {
+    const plan: StitchPlan = {
+      blocks: [{
+        color: '#ffffff',
+        stitches: [
+          { x: 0, y: 0, cmd: STITCH },
+          { x: 5, y: 0, cmd: STITCH },
+          { x: 10, y: 0, cmd: STITCH },
+        ],
+      }],
+      width: 10,
+      height: 10,
+      stitchCount: 3,
+      colorChanges: 0,
+    };
+
+    const ctx = mockCtx();
+    const strokes: string[] = [];
+    const originalStroke = ctx.stroke as jest.Mock;
+    originalStroke.mockImplementation(() => {
+      strokes.push(ctx.strokeStyle as string);
+    });
+
+    renderFabricStitches(ctx, plan, layout, '#ffffff');
+
+    const hasWarmHighlight = strokes.some(s => s === 'rgba(235, 225, 200, 0.5)');
+    expect(hasWarmHighlight).toBe(true);
+  });
+
   it('detects fill blocks and draws needle points', () => {
     const stitches: StitchPlan['blocks'][number]['stitches'] = [];
     for (let row = 0; row < 30; row++) {

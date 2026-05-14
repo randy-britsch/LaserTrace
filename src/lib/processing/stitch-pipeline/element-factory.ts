@@ -8,6 +8,7 @@ import { FillWithRunningOutlineElement } from './elements/fill-with-running-outl
 import { SatinColumnElement } from './elements/satin-column';
 import { BeanStitchElement } from './elements/bean-stitch';
 import { OutlineOnlyElement } from './elements/outline-only';
+import { WhiteworkElement } from './elements/whitework';
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const NEAR_WHITE_LUMINANCE = 245;
@@ -83,6 +84,7 @@ function isFillLikeStitchType(stitchType: string): boolean {
   return stitchType === 'auto_fill'
     || stitchType === 'auto_fill_outline'
     || stitchType === 'outline_light_fill'
+    || stitchType === 'whitework'
     || stitchType === 'contour_fill'
     || stitchType === 'circular_fill'
     || stitchType === 'meander_fill';
@@ -106,6 +108,8 @@ function createElementForStitchType(
       return new FillWithSatinOutlineElement(polylines, color);
     case 'outline_light_fill':
       return new FillWithRunningOutlineElement(polylines, color);
+    case 'whitework':
+      return new WhiteworkElement(polylines, color);
     default:
       return new RunningStitchElement(polylines, color);
   }

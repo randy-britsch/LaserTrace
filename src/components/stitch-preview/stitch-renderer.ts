@@ -55,11 +55,12 @@ export function renderFabricStitches(
 
     const { r, g, b } = hexToRgb(block.color);
     const threadLum = rgbLuminance(r, g, b);
-    if (contrastRatio(threadLum, fabricLum) < 0.2) {
+    const blockLowContrast = contrastRatio(threadLum, fabricLum) < 0.2;
+    if (blockLowContrast) {
       hasLowContrast = true;
     }
 
-    drawBlock(ctx, block, layout, threadW);
+    drawBlock(ctx, block, layout, threadW, blockLowContrast);
   }
 
   return { hasLowContrast };
@@ -70,6 +71,7 @@ function drawBlock(
   block: StitchPlan['blocks'][number],
   layout: StitchLayout,
   lineWidth: number,
+  lowContrast = false,
 ): void {
   const sts = block.stitches;
   const runBreaks = sts.reduce((count, s) => count + (s.cmd === STITCH ? 0 : 1), 0);
@@ -78,11 +80,19 @@ function drawBlock(
   const threadW = isFillBlock && rowGap
     ? Math.max(0.75, Math.min(2.4, rowGap * 0.82))
     : lineWidth;
-  const shadow = rgba(shadeHex(block.color, -45), 0.45);
-  const lowlight = rgba(shadeHex(block.color, -32), 0.45);
-  const light = rgba(shadeHex(block.color, 36), 0.72);
-  const highlightW = Math.max(0.45, threadW * 0.28);
-  const grooveW = Math.max(0.35, threadW * 0.2);
+
+  const shadowShade = lowContrast ? -70 : -45;
+  const shadowAlpha = lowContrast ? 0.6 : 0.45;
+  const grooveShade = lowContrast ? -55 : -32;
+  const grooveAlpha = lowContrast ? 0.55 : 0.45;
+
+  const shadow = rgba(shadeHex(block.color, shadowShade), shadowAlpha);
+  const lowlight = rgba(shadeHex(block.color, grooveShade), grooveAlpha);
+  const light = lowContrast
+    ? 'rgba(235, 225, 200, 0.5)'
+    : rgba(shadeHex(block.color, 36), 0.72);
+  const highlightW = Math.max(0.45, threadW * (lowContrast ? 0.35 : 0.28));
+  const grooveW = Math.max(0.35, threadW * (lowContrast ? 0.28 : 0.2));
 
   strokeSegments(ctx, block, layout, shadow, threadW * 1.25, {
     yOffset: threadW * 0.18,

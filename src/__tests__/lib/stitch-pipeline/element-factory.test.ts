@@ -228,6 +228,17 @@ describe('createElements', () => {
     expect(elements[0].type).toBe('fill-with-running-outline');
   });
 
+  it('creates WhiteworkElement when stitchType is whitework', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'whitework',
+    };
+    const elements = createElements(paths, polylinesByPath, settings, ['#ff0000']);
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe('whitework');
+  });
+
   it('skips paths with empty polylines', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,

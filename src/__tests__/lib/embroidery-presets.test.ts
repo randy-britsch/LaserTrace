@@ -7,6 +7,7 @@ const ALL_STITCH_TYPES: EmbroideryStitchType[] = [
   'auto_fill',
   'auto_fill_outline',
   'outline_light_fill',
+  'whitework',
   'satin_column',
   'bean_stitch',
   'zigzag',
@@ -16,8 +17,8 @@ const ALL_STITCH_TYPES: EmbroideryStitchType[] = [
 ];
 
 describe('STITCH_TYPE_OPTIONS', () => {
-  it('has all 10 stitch types', () => {
-    expect(STITCH_TYPE_OPTIONS).toHaveLength(10);
+  it('has all 11 stitch types', () => {
+    expect(STITCH_TYPE_OPTIONS).toHaveLength(11);
   });
 
   it('contains every expected stitch type value', () => {
