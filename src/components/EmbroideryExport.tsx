@@ -17,10 +17,12 @@ import NumberField from './embroidery/NumberField';
 
 import type { ThreadColor } from '@/lib/processing/thread-palettes';
 import {
+  DEFAULT_SETTINGS,
   DEFAULT_EMBROIDERY_SETTINGS,
   EMBROIDERY_FORMAT_OPTIONS,
 } from '@/lib/types';
 import type {
+  ConversionSettings,
   EmbroideryFormat,
   EmbroiderySettings,
 } from '@/lib/types';
@@ -40,6 +42,22 @@ interface EmbroideryExportProps {
   onProcessingChange?: (processing: boolean) => void;
   onFabricColorChange?: (color: string) => void;
 }
+
+const WHITEWORK_TRACE_SETTINGS: ConversionSettings = {
+  ...DEFAULT_SETTINGS,
+  threshold: 170,
+  thresholdMode: 'binary',
+  edgeDetection: false,
+  smoothing: 1,
+  traceType: 'brightness',
+  mode: 'line',
+  centerLine: true,
+  detailLevel: 1,
+  pathSimplification: 9,
+  minFeatureSize: 35,
+  despeckle: 14,
+  engine: 'potrace',
+};
 
 export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
@@ -93,19 +111,28 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const currentTrace = ++traceCounter.current;
     setIsColorTracing(true);
 
-    // Only constrain tracing when the user selected multiple thread colors.
-    // Single-color tone-on-tone presets should keep auto-detected image regions,
-    // then remap the final stitch plan to one thread color.
-    const body: Record<string, unknown> = {
-      imageData,
-      hoopWidth: settings.hoopWidth,
-      hoopHeight: settings.hoopHeight,
-    };
-    if (userEditedColors.current && hasMultipleThreadColors(settings.threadColors)) {
+    const isWhiteworkTrace = settings.stitchType === 'whitework';
+    const endpoint = isWhiteworkTrace ? '/api/convert' : '/api/color-trace';
+    const body: Record<string, unknown> = isWhiteworkTrace
+      ? {
+        imageData,
+        settings: {
+          ...WHITEWORK_TRACE_SETTINGS,
+          outputWidth: settings.hoopWidth,
+          outputHeight: settings.hoopHeight,
+        },
+      }
+      : {
+        imageData,
+        hoopWidth: settings.hoopWidth,
+        hoopHeight: settings.hoopHeight,
+      };
+
+    if (!isWhiteworkTrace && userEditedColors.current && hasMultipleThreadColors(settings.threadColors)) {
       body.threadColors = settings.threadColors;
     }
 
-    fetch('/api/color-trace', {
+    fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -113,9 +140,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       .then(res => res.json())
       .then(data => {
         if (currentTrace !== traceCounter.current) return;
-        if (data.success) {
-          setColorSvg(data.svg);
-          if (data.detectedColors?.length > 0 && !userEditedColors.current) {
+        const tracedSvg = isWhiteworkTrace ? data.result?.svg : data.svg;
+        if (data.success && tracedSvg) {
+          setColorSvg(tracedSvg);
+          if (!isWhiteworkTrace && data.detectedColors?.length > 0 && !userEditedColors.current) {
             setSettings(current => ({ ...current, threadColors: data.detectedColors }));
           }
         }
@@ -125,7 +153,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         if (currentTrace === traceCounter.current) setIsColorTracing(false);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, isOpen]);
+  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, isOpen]);
 
   if (defaultOpen && !prevDefaultOpen) {
     setIsOpen(true);

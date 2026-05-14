@@ -197,14 +197,28 @@ describe('EmbroideryExport', () => {
     expect(goldOnWhite).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('White on White keeps highlights off and traces with the auto palette', async () => {
-    const fetchMock = jest.fn().mockResolvedValue({
-      json: jest.fn().mockResolvedValue({
-        success: true,
-        svg: MULTI_COLOR_SVG,
-        detectedColors: ['#ff0000', '#0000ff'],
-      }),
-    });
+  it('White on White uses simplified line tracing instead of color-traced fills', async () => {
+    const fetchMock = jest.fn((url: string) => Promise.resolve({
+      json: jest.fn().mockResolvedValue(
+        url === '/api/convert'
+          ? {
+            success: true,
+            result: {
+              svg: SVG_CONTENT,
+              pathCount: 1,
+              nodeCount: 12,
+              width: 100,
+              height: 100,
+              processingTimeMs: 5,
+            },
+          }
+          : {
+            success: true,
+            svg: MULTI_COLOR_SVG,
+            detectedColors: ['#ff0000', '#0000ff'],
+          },
+      ),
+    }));
     Object.defineProperty(global, 'fetch', {
       writable: true,
       value: fetchMock,
@@ -219,9 +233,14 @@ describe('EmbroideryExport', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     const requestBody = JSON.parse(fetchMock.mock.calls.at(-1)?.[1]?.body as string);
+    const requestUrl = fetchMock.mock.calls.at(-1)?.[0];
     const threadInputs = screen.getAllByLabelText(/Thread color \d+/);
 
+    expect(requestUrl).toBe('/api/convert');
     expect(requestBody.threadColors).toBeUndefined();
+    expect(requestBody.settings.mode).toBe('line');
+    expect(requestBody.settings.centerLine).toBe(true);
+    expect(requestBody.settings.minFeatureSize).toBeGreaterThanOrEqual(35);
     expect(screen.getByLabelText('Highlights only')).not.toBeChecked();
     expect(threadInputs).toHaveLength(1);
     expect(threadInputs[0]).toHaveValue('#ffffff');
