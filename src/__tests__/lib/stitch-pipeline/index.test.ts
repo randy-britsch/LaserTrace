@@ -28,6 +28,11 @@ const LIGHT_DETAIL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" h
   <path d="M 20 20 L 80 20 L 80 80 L 20 80 Z" fill="#ffffff" stroke="none"/>
 </svg>`;
 
+const FRAMED_TRIANGLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path d="M 0 0 L 100 0 L 100 100 L 0 100 Z" fill="#ffffff" stroke="none"/>
+  <path d="M 50 10 L 90 90 L 10 90 Z" fill="#ffffff" stroke="none"/>
+</svg>`;
+
 const settings: EmbroiderySettings = {
   ...DEFAULT_EMBROIDERY_SETTINGS,
   stitchType: 'running_stitch',
@@ -50,16 +55,20 @@ describe('digitize (integration)', () => {
     expect(plan.height).toBeGreaterThan(0);
   });
 
-  it('adds the embroidery border even when the legacy setting is false', () => {
-    const plan = digitize(SIMPLE_SVG, settings);
+  it('adds an edge-following satin border even when the legacy setting is false', () => {
+    const plan = digitize(FRAMED_TRIANGLE_SVG, {
+      ...settings,
+      outlineOnly: true,
+      threadColors: ['#ffffff'],
+    });
     const stitches = plan.blocks.flatMap(block => block.stitches.filter(s => s.cmd === STITCH));
-    const xs = stitches.map(s => s.x);
-    const ys = stitches.map(s => s.y);
+    const topBand = stitches.filter(s => s.y < 35);
+    const topXs = topBand.map(s => s.x);
 
-    expect(Math.min(...xs)).toBeLessThan(30);
-    expect(Math.max(...xs)).toBeGreaterThan(70);
-    expect(Math.min(...ys)).toBeLessThan(30);
-    expect(Math.max(...ys)).toBeGreaterThan(70);
+    expect(plan.blocks).toHaveLength(1);
+    expect(topBand.length).toBeGreaterThan(0);
+    expect(Math.min(...topXs)).toBeGreaterThan(40);
+    expect(Math.max(...topXs)).toBeLessThan(60);
   });
 
   it('produces stitches with all-finite coordinates', () => {

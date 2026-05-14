@@ -2,17 +2,26 @@ export { STITCH, JUMP, TRIM, COLOR_CHANGE, STOP, END } from './types';
 export type { Stitch, StitchBlock, StitchPlan } from './types';
 
 import type { EmbroiderySettings } from '../../types';
-import type { StitchBlock, StitchPlan, SvgPathData } from './types';
+import type { StitchBlock, StitchPlan, SvgGeometry, SvgPathData } from './types';
 import { JUMP, STITCH } from './types';
 import { parseSvgGeometry, extractPathsWithColors } from './svg-parser';
 import { createElements, normalizePalette, hexLuminance } from './element-factory';
 import { assemblePlan, computePlanStats } from './plan-assembler';
 import { fitToHoop } from './hoop-fitter';
-import { generateSatinBorder } from './satin-border';
-import { flattenPath, type Point } from '../svg-path';
+import { SatinColumnElement } from './elements/satin-column';
+import { distance, flattenPath, pointsEqual, type Point } from '../svg-path';
 
-const BORDER_REFERENCE_COLOR = '__lasertrace_border_reference__';
+const EDGE_BORDER_REFERENCE_COLOR = '__lasertrace_edge_border_reference__';
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const MIN_EDGE_PERIMETER = 3;
+const MIN_EDGE_AREA = 0.5;
+
+interface EdgeContour {
+  points: Point[];
+  area: number;
+  bbox: { minX: number; minY: number; maxX: number; maxY: number };
+  sample: Point;
+}
 
 export function digitize(svgContent: string, settings: EmbroiderySettings): StitchPlan {
   const geometry = parseSvgGeometry(svgContent);
@@ -49,23 +58,19 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
   const elements = createElements(paths, polylinesByPath, eff, palette);
   const blocks = assemblePlan(elements, eff);
-  const borderReferenceBlock = createBorderReferenceBlock(polylinesByPath);
+  const edgePolylines = selectImageEdgePolylines(polylinesByPath, geometry);
+  const borderColor = chooseBorderColor(blocks, paths, palette);
+  const edgeBorderBlock = createSatinEdgeBorder(edgePolylines, borderColor, eff);
   const fitted = fitToHoop(
-    borderReferenceBlock ? [...blocks, borderReferenceBlock] : blocks,
+    edgeBorderBlock ? [...blocks, { ...edgeBorderBlock, color: EDGE_BORDER_REFERENCE_COLOR }] : blocks,
     settings.hoopWidth,
     settings.hoopHeight,
   );
 
-  let fittedBlocks = fitted.blocks.filter(block => block.color !== BORDER_REFERENCE_COLOR);
-  const fittedBorderReference = fitted.blocks.find(block => block.color === BORDER_REFERENCE_COLOR);
-  const borderBasis = fittedBorderReference ? [fittedBorderReference] : fittedBlocks;
-
-  if (borderBasis.length > 0) {
-    const borderColor = chooseBorderColor(fittedBlocks, paths, palette);
-    const borderBlock = generateSatinBorder(borderBasis, borderColor);
-    if (borderBlock) {
-      fittedBlocks = appendBorderBlock(fittedBlocks, borderBlock);
-    }
+  let fittedBlocks = fitted.blocks.filter(block => block.color !== EDGE_BORDER_REFERENCE_COLOR);
+  const fittedEdgeBorder = fitted.blocks.find(block => block.color === EDGE_BORDER_REFERENCE_COLOR);
+  if (fittedEdgeBorder) {
+    fittedBlocks = appendBorderBlock(fittedBlocks, { ...fittedEdgeBorder, color: borderColor });
   }
 
   const stats = computePlanStats(fittedBlocks);
@@ -79,17 +84,71 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
   };
 }
 
-function createBorderReferenceBlock(polylinesByPath: Point[][][]): StitchBlock | null {
-  const stitches = polylinesByPath.flatMap(polylines =>
-    polylines.flatMap(polyline =>
-      polyline
-        .filter(point => Number.isFinite(point.x) && Number.isFinite(point.y))
-        .map(point => ({ x: point.x, y: point.y, cmd: STITCH })),
+function selectImageEdgePolylines(
+  polylinesByPath: Point[][][],
+  geometry: SvgGeometry,
+): Point[][] {
+  const contours = polylinesByPath
+    .flatMap(polylines => polylines)
+    .map(toClosedEdgeContour)
+    .filter((contour): contour is EdgeContour => contour !== null);
+
+  const edgeCandidates = contours.filter(contour =>
+    !isLikelySvgFrameContour(contour, contours, geometry),
+  );
+  const containmentCandidates = edgeCandidates.length > 0 ? edgeCandidates : contours;
+
+  const outerContours = containmentCandidates.filter((contour, index) =>
+    !containmentCandidates.some((other, otherIndex) =>
+      otherIndex !== index
+      && other.area > contour.area
+      && bboxContainsPoint(other.bbox, contour.sample)
+      && pointInPolygon(contour.sample, other.points),
     ),
   );
 
-  if (stitches.length < 2) return null;
-  return { color: BORDER_REFERENCE_COLOR, stitches };
+  if (outerContours.length > 0) {
+    return outerContours.map(contour => contour.points);
+  }
+
+  return polylinesByPath
+    .flatMap(polylines => polylines)
+    .map(polyline => polyline.filter(isFinitePoint))
+    .filter(polyline => polyline.length >= 2 && polylinePerimeter(polyline) >= MIN_EDGE_PERIMETER);
+}
+
+function toClosedEdgeContour(polyline: Point[]): EdgeContour | null {
+  const points = polyline.filter(isFinitePoint);
+  if (points.length < 4) return null;
+
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (!pointsEqual(first, last, 0.25)) return null;
+
+  const area = Math.abs(polygonArea(points));
+  if (area < MIN_EDGE_AREA) return null;
+
+  const perimeter = polylinePerimeter(points);
+  if (perimeter < MIN_EDGE_PERIMETER) return null;
+
+  return {
+    points,
+    area,
+    bbox: polygonBBox(points),
+    sample: polygonCentroid(points) ?? points[0],
+  };
+}
+
+function createSatinEdgeBorder(
+  edgePolylines: Point[][],
+  borderColor: string,
+  settings: EmbroiderySettings,
+): StitchBlock | null {
+  if (edgePolylines.length === 0) return null;
+
+  const stitches = new SatinColumnElement(edgePolylines, borderColor).digitize(settings);
+  if (stitches.length === 0) return null;
+  return { color: borderColor, stitches };
 }
 
 function chooseBorderColor(
@@ -115,6 +174,105 @@ function darkestColor(colors: string[]): string {
 
 function isHexColor(color: string): boolean {
   return HEX_COLOR_RE.test(color.trim());
+}
+
+function isFinitePoint(point: Point): boolean {
+  return Number.isFinite(point.x) && Number.isFinite(point.y);
+}
+
+function polylinePerimeter(points: Point[]): number {
+  let perimeter = 0;
+  for (let i = 1; i < points.length; i++) {
+    perimeter += distance(points[i - 1], points[i]);
+  }
+  return perimeter;
+}
+
+function polygonArea(points: Point[]): number {
+  let area = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    area += points[i].x * points[i + 1].y - points[i + 1].x * points[i].y;
+  }
+  return area / 2;
+}
+
+function polygonBBox(points: Point[]): EdgeContour['bbox'] {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const point of points) {
+    if (point.x < minX) minX = point.x;
+    if (point.y < minY) minY = point.y;
+    if (point.x > maxX) maxX = point.x;
+    if (point.y > maxY) maxY = point.y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function bboxContainsPoint(
+  bbox: EdgeContour['bbox'],
+  point: Point,
+): boolean {
+  return point.x >= bbox.minX
+    && point.x <= bbox.maxX
+    && point.y >= bbox.minY
+    && point.y <= bbox.maxY;
+}
+
+function polygonCentroid(points: Point[]): Point | null {
+  const signedArea = polygonArea(points);
+  if (Math.abs(signedArea) < 0.001) return null;
+
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const cross = points[i].x * points[i + 1].y - points[i + 1].x * points[i].y;
+    cx += (points[i].x + points[i + 1].x) * cross;
+    cy += (points[i].y + points[i + 1].y) * cross;
+  }
+
+  const factor = 1 / (6 * signedArea);
+  return { x: cx * factor, y: cy * factor };
+}
+
+function isLikelySvgFrameContour(
+  contour: EdgeContour,
+  contours: EdgeContour[],
+  geometry: SvgGeometry,
+): boolean {
+  const area = bboxArea(contour.bbox);
+  if (area <= 0 || contour.area / area < 0.98) return false;
+
+  const tolerance = Math.max(0.5, Math.min(geometry.physicalWidth, geometry.physicalHeight) * 0.01);
+  const touchesViewport = contour.bbox.minX <= tolerance
+    && contour.bbox.minY <= tolerance
+    && contour.bbox.maxX >= geometry.physicalWidth - tolerance
+    && contour.bbox.maxY >= geometry.physicalHeight - tolerance;
+
+  if (!touchesViewport) return false;
+
+  return contours.some(other =>
+    other !== contour
+    && other.area < contour.area
+    && bboxContainsPoint(contour.bbox, other.sample)
+    && pointInPolygon(other.sample, contour.points),
+  );
+}
+
+function bboxArea(bbox: EdgeContour['bbox']): number {
+  return Math.max(0, bbox.maxX - bbox.minX) * Math.max(0, bbox.maxY - bbox.minY);
+}
+
+function pointInPolygon(point: Point, polygon: Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const intersects = ((yi > point.y) !== (yj > point.y))
+      && point.x < ((xj - xi) * (point.y - yi)) / (yj - yi) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
 }
 
 function appendBorderBlock(blocks: StitchBlock[], borderBlock: StitchBlock): StitchBlock[] {
