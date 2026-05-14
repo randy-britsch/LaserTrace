@@ -23,6 +23,16 @@ interface EdgeContour {
   sample: Point;
 }
 
+interface GridPoint {
+  x: number;
+  y: number;
+}
+
+interface GridSegment {
+  start: GridPoint;
+  end: GridPoint;
+}
+
 export function digitize(svgContent: string, settings: EmbroiderySettings): StitchPlan {
   const geometry = parseSvgGeometry(svgContent);
   const paths = extractPathsWithColors(svgContent);
@@ -96,19 +106,10 @@ function selectImageEdgePolylines(
   const edgeCandidates = contours.filter(contour =>
     !isLikelySvgFrameContour(contour, contours, geometry),
   );
-  const containmentCandidates = edgeCandidates.length > 0 ? edgeCandidates : contours;
+  const silhouette = traceUnionSilhouette(edgeCandidates.length > 0 ? edgeCandidates : contours);
 
-  const outerContours = containmentCandidates.filter((contour, index) =>
-    !containmentCandidates.some((other, otherIndex) =>
-      otherIndex !== index
-      && other.area > contour.area
-      && bboxContainsPoint(other.bbox, contour.sample)
-      && pointInPolygon(contour.sample, other.points),
-    ),
-  );
-
-  if (outerContours.length > 0) {
-    return outerContours.map(contour => contour.points);
+  if (silhouette.length > 0) {
+    return silhouette;
   }
 
   return polylinesByPath
@@ -149,6 +150,52 @@ function createSatinEdgeBorder(
   const stitches = new SatinColumnElement(edgePolylines, borderColor).digitize(settings);
   if (stitches.length === 0) return null;
   return { color: borderColor, stitches };
+}
+
+function traceUnionSilhouette(contours: EdgeContour[]): Point[][] {
+  if (contours.length === 0) return [];
+
+  const bbox = combinedBBox(contours);
+  const designW = bbox.maxX - bbox.minX;
+  const designH = bbox.maxY - bbox.minY;
+  const maxDim = Math.max(designW, designH);
+  if (maxDim <= 0) return [];
+
+  const targetCells = 144;
+  const maxCells = 50000;
+  let cellSize = Math.max(0.35, maxDim / targetCells);
+  let width = Math.ceil(designW / cellSize) + 6;
+  let height = Math.ceil(designH / cellSize) + 6;
+
+  if (width * height > maxCells) {
+    const scaleUp = Math.sqrt((width * height) / maxCells);
+    cellSize *= scaleUp;
+    width = Math.ceil(designW / cellSize) + 6;
+    height = Math.ceil(designH / cellSize) + 6;
+  }
+
+  const pad = 3;
+  const mask = new Array<boolean>(width * height).fill(false);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const point = {
+        x: bbox.minX + (x - pad + 0.5) * cellSize,
+        y: bbox.minY + (y - pad + 0.5) * cellSize,
+      };
+      mask[y * width + x] = contours.some(contour =>
+        bboxContainsPoint(contour.bbox, point) && pointInPolygon(point, contour.points),
+      );
+    }
+  }
+
+  return traceMaskBoundary(mask, width, height)
+    .map(loop => gridLoopToPolyline(loop, bbox.minX, bbox.minY, pad, cellSize))
+    .map(polyline => simplifyClosedPolyline(polyline, cellSize * 1.25))
+    .filter(polyline =>
+      polyline.length >= 4
+      && Math.abs(polygonArea(polyline)) >= MIN_EDGE_AREA
+      && polylinePerimeter(polyline) >= MIN_EDGE_PERIMETER,
+    );
 }
 
 function chooseBorderColor(
@@ -207,6 +254,17 @@ function polygonBBox(points: Point[]): EdgeContour['bbox'] {
   return { minX, minY, maxX, maxY };
 }
 
+function combinedBBox(contours: EdgeContour[]): EdgeContour['bbox'] {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const contour of contours) {
+    if (contour.bbox.minX < minX) minX = contour.bbox.minX;
+    if (contour.bbox.minY < minY) minY = contour.bbox.minY;
+    if (contour.bbox.maxX > maxX) maxX = contour.bbox.maxX;
+    if (contour.bbox.maxY > maxY) maxY = contour.bbox.maxY;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
 function bboxContainsPoint(
   bbox: EdgeContour['bbox'],
   point: Point,
@@ -259,6 +317,168 @@ function isLikelySvgFrameContour(
 
 function bboxArea(bbox: EdgeContour['bbox']): number {
   return Math.max(0, bbox.maxX - bbox.minX) * Math.max(0, bbox.maxY - bbox.minY);
+}
+
+function traceMaskBoundary(mask: boolean[], width: number, height: number): GridPoint[][] {
+  const segments: GridSegment[] = [];
+  const isFilled = (x: number, y: number) =>
+    x >= 0 && x < width && y >= 0 && y < height && mask[y * width + x];
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!isFilled(x, y)) continue;
+
+      if (!isFilled(x, y - 1)) {
+        segments.push({ start: { x, y }, end: { x: x + 1, y } });
+      }
+      if (!isFilled(x + 1, y)) {
+        segments.push({ start: { x: x + 1, y }, end: { x: x + 1, y: y + 1 } });
+      }
+      if (!isFilled(x, y + 1)) {
+        segments.push({ start: { x: x + 1, y: y + 1 }, end: { x, y: y + 1 } });
+      }
+      if (!isFilled(x - 1, y)) {
+        segments.push({ start: { x, y: y + 1 }, end: { x, y } });
+      }
+    }
+  }
+
+  const byStart = new Map<string, GridSegment[]>();
+  for (const segment of segments) {
+    const key = gridPointKey(segment.start);
+    const bucket = byStart.get(key) ?? [];
+    bucket.push(segment);
+    byStart.set(key, bucket);
+  }
+
+  const loops: GridPoint[][] = [];
+  for (const segment of segments) {
+    if (!takeSegment(byStart, segment)) continue;
+
+    const startKey = gridPointKey(segment.start);
+    const loop = [segment.start, segment.end];
+    let current = segment.end;
+
+    for (let guard = 0; guard < segments.length; guard++) {
+      if (gridPointKey(current) === startKey) break;
+      const next = popSegment(byStart, current);
+      if (!next) break;
+      current = next.end;
+      loop.push(current);
+    }
+
+    if (loop.length >= 4 && gridPointKey(loop[loop.length - 1]) === startKey) {
+      loops.push(removeCollinearGridPoints(loop));
+    }
+  }
+
+  return loops;
+}
+
+function takeSegment(
+  byStart: Map<string, GridSegment[]>,
+  segment: GridSegment,
+): boolean {
+  const bucket = byStart.get(gridPointKey(segment.start));
+  if (!bucket) return false;
+
+  const index = bucket.indexOf(segment);
+  if (index === -1) return false;
+
+  bucket.splice(index, 1);
+  return true;
+}
+
+function popSegment(
+  byStart: Map<string, GridSegment[]>,
+  start: GridPoint,
+): GridSegment | null {
+  return byStart.get(gridPointKey(start))?.pop() ?? null;
+}
+
+function removeCollinearGridPoints(loop: GridPoint[]): GridPoint[] {
+  const closed = gridPointKey(loop[0]) === gridPointKey(loop[loop.length - 1])
+    ? loop.slice(0, -1)
+    : loop;
+  const result: GridPoint[] = [];
+
+  for (let i = 0; i < closed.length; i++) {
+    const prev = closed[(i - 1 + closed.length) % closed.length];
+    const current = closed[i];
+    const next = closed[(i + 1) % closed.length];
+    const isCollinear = (prev.x === current.x && current.x === next.x)
+      || (prev.y === current.y && current.y === next.y);
+    if (!isCollinear) result.push(current);
+  }
+
+  if (result.length > 0) result.push(result[0]);
+  return result;
+}
+
+function gridLoopToPolyline(
+  loop: GridPoint[],
+  minX: number,
+  minY: number,
+  pad: number,
+  cellSize: number,
+): Point[] {
+  return loop.map(point => ({
+    x: minX + (point.x - pad) * cellSize,
+    y: minY + (point.y - pad) * cellSize,
+  }));
+}
+
+function gridPointKey(point: GridPoint): string {
+  return `${point.x},${point.y}`;
+}
+
+function simplifyClosedPolyline(points: Point[], tolerance: number): Point[] {
+  if (points.length <= 4) return points;
+
+  const open = pointsEqual(points[0], points[points.length - 1], 0.001)
+    ? points.slice(0, -1)
+    : points;
+  const simplified = douglasPeucker(open, tolerance);
+  if (simplified.length === 0) return [];
+
+  return [...simplified, simplified[0]];
+}
+
+function douglasPeucker(points: Point[], tolerance: number): Point[] {
+  if (points.length <= 2) return points;
+
+  let maxDistance = 0;
+  let index = 0;
+  const start = points[0];
+  const end = points[points.length - 1];
+
+  for (let i = 1; i < points.length - 1; i++) {
+    const currentDistance = perpendicularDistance(points[i], start, end);
+    if (currentDistance > maxDistance) {
+      index = i;
+      maxDistance = currentDistance;
+    }
+  }
+
+  if (maxDistance <= tolerance) return [start, end];
+
+  const left = douglasPeucker(points.slice(0, index + 1), tolerance);
+  const right = douglasPeucker(points.slice(index), tolerance);
+  return [...left.slice(0, -1), ...right];
+}
+
+function perpendicularDistance(point: Point, start: Point, end: Point): number {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared === 0) return distance(point, start);
+
+  const t = ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
+  const projection = {
+    x: start.x + t * dx,
+    y: start.y + t * dy,
+  };
+  return distance(point, projection);
 }
 
 function pointInPolygon(point: Point, polygon: Point[]): boolean {
