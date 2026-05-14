@@ -45,17 +45,17 @@ interface EmbroideryExportProps {
 
 const WHITEWORK_TRACE_SETTINGS: ConversionSettings = {
   ...DEFAULT_SETTINGS,
-  threshold: 170,
+  threshold: 210,
   thresholdMode: 'binary',
   edgeDetection: false,
   smoothing: 1,
   traceType: 'brightness',
   mode: 'line',
   centerLine: true,
-  detailLevel: 1,
-  pathSimplification: 9,
-  minFeatureSize: 35,
-  despeckle: 14,
+  detailLevel: 5,
+  pathSimplification: 5,
+  minFeatureSize: 8,
+  despeckle: 4,
   engine: 'potrace',
 };
 
@@ -148,7 +148,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           }
         }
       })
-      .catch(() => { /* fall back to monochrome */ })
+      .catch((err) => { console.warn('[whitework trace] fell back to monochrome:', err); })
       .finally(() => {
         if (currentTrace === traceCounter.current) setIsColorTracing(false);
       });

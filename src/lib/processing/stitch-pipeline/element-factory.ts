@@ -13,6 +13,19 @@ import { WhiteworkElement } from './elements/whitework';
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const NEAR_WHITE_LUMINANCE = 245;
 
+class StrokeLineworkElement implements StitchElement {
+  type = 'running-stitch';
+
+  constructor(public polylines: Point[][], public color: string) {}
+
+  digitize(settings: EmbroiderySettings) {
+    return new RunningStitchElement(this.polylines, this.color).digitize({
+      ...settings,
+      runningStitchLength: settings.fillStitchLength,
+    });
+  }
+}
+
 export function hexLuminance(hex: string): number {
   if (typeof hex !== 'string' || hex.length < 7 || hex[0] !== '#') return 128;
   const r = parseInt(hex.slice(1, 3), 16);
@@ -63,7 +76,7 @@ export function createElements(
     // Preserve stroke-only SVG detail as line work instead of turning it into
     // filled regions, which wipes out fine architectural lines in the preview.
     if (path.paintType === 'stroke' && isFillLikeStitchType(settings.stitchType)) {
-      elements.push(new RunningStitchElement(polylines, color));
+      elements.push(new StrokeLineworkElement(polylines, color));
       continue;
     }
 

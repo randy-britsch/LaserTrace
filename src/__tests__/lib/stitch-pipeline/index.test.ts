@@ -39,6 +39,10 @@ const CLOSE_DETAIL_STRIPS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="
   <path d="M 50 20 L 64 20 L 64 80 L 50 80 Z" fill="#ffffff" stroke="none"/>
 </svg>`;
 
+const STROKED_LINEWORK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="20mm" viewBox="0 0 100 20">
+  <path d="M 5 10 C 25 2 35 18 50 10 S 75 2 95 10" fill="none" stroke="#ffffff"/>
+</svg>`;
+
 const settings: EmbroiderySettings = {
   ...DEFAULT_EMBROIDERY_SETTINGS,
   stitchType: 'running_stitch',
@@ -61,7 +65,7 @@ describe('digitize (integration)', () => {
     expect(plan.height).toBeGreaterThan(0);
   });
 
-  it('adds an edge-following satin border even when the legacy setting is false', () => {
+  it('adds an edge-following border even when the legacy setting is false', () => {
     const plan = digitize(FRAMED_TRIANGLE_SVG, {
       ...settings,
       outlineOnly: true,
@@ -88,6 +92,23 @@ describe('digitize (integration)', () => {
     expect(plan.blocks).toHaveLength(1);
     expect(plan.stitchCount).toBeGreaterThan(0);
     expect(jumps.length).toBeLessThanOrEqual(2);
+  });
+
+  it('uses Max Stitch length for whitework stroke linework', () => {
+    const shortStitchPlan = digitize(STROKED_LINEWORK_SVG, {
+      ...settings,
+      stitchType: 'whitework',
+      threadColors: ['#ffffff'],
+      fillStitchLength: 1,
+    });
+    const longStitchPlan = digitize(STROKED_LINEWORK_SVG, {
+      ...settings,
+      stitchType: 'whitework',
+      threadColors: ['#ffffff'],
+      fillStitchLength: 6,
+    });
+
+    expect(shortStitchPlan.stitchCount).toBeGreaterThan(longStitchPlan.stitchCount);
   });
 
   it('produces stitches with all-finite coordinates', () => {

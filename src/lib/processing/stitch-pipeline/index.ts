@@ -9,6 +9,7 @@ import { createElements, normalizePalette, hexLuminance } from './element-factor
 import { assemblePlan, computePlanStats } from './plan-assembler';
 import { fitToHoop } from './hoop-fitter';
 import { SatinColumnElement } from './elements/satin-column';
+import { BeanStitchElement } from './elements/bean-stitch';
 import { distance, flattenPath, pointsEqual, type Point } from '../svg-path';
 
 const EDGE_BORDER_REFERENCE_COLOR = '__lasertrace_edge_border_reference__';
@@ -70,7 +71,7 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
   const blocks = assemblePlan(elements, eff);
   const edgePolylines = selectImageEdgePolylines(polylinesByPath, geometry);
   const borderColor = chooseBorderColor(blocks, paths, palette);
-  const edgeBorderBlock = createSatinEdgeBorder(edgePolylines, borderColor, eff);
+  const edgeBorderBlock = createEdgeBorder(edgePolylines, borderColor, eff);
   const fitted = fitToHoop(
     edgeBorderBlock ? [...blocks, { ...edgeBorderBlock, color: EDGE_BORDER_REFERENCE_COLOR }] : blocks,
     settings.hoopWidth,
@@ -140,14 +141,22 @@ function toClosedEdgeContour(polyline: Point[]): EdgeContour | null {
   };
 }
 
-function createSatinEdgeBorder(
+function createEdgeBorder(
   edgePolylines: Point[][],
   borderColor: string,
   settings: EmbroiderySettings,
 ): StitchBlock | null {
   if (edgePolylines.length === 0) return null;
 
-  const stitches = new SatinColumnElement(edgePolylines, borderColor).digitize(settings);
+  const isLineworkBorder = settings.outlineOnly || settings.stitchType === 'whitework';
+  const stitches = isLineworkBorder
+    ? new BeanStitchElement(edgePolylines, borderColor).digitize({
+      ...settings,
+      pullCompensation: 0,
+      runningStitchLength: Math.max(settings.fillStitchLength, settings.runningStitchLength, 3),
+    })
+    : new SatinColumnElement(edgePolylines, borderColor).digitize(settings);
+
   if (stitches.length === 0) return null;
   return { color: borderColor, stitches };
 }

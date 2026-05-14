@@ -197,7 +197,7 @@ describe('EmbroideryExport', () => {
     expect(goldOnWhite).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('White on White uses simplified line tracing instead of color-traced fills', async () => {
+  it('White on White uses balanced line tracing instead of color-traced fills', async () => {
     const fetchMock = jest.fn((url: string) => Promise.resolve({
       json: jest.fn().mockResolvedValue(
         url === '/api/convert'
@@ -240,7 +240,12 @@ describe('EmbroideryExport', () => {
     expect(requestBody.threadColors).toBeUndefined();
     expect(requestBody.settings.mode).toBe('line');
     expect(requestBody.settings.centerLine).toBe(true);
-    expect(requestBody.settings.minFeatureSize).toBeGreaterThanOrEqual(35);
+    expect(requestBody.settings.pathSimplification).toBeGreaterThanOrEqual(3);
+    expect(requestBody.settings.pathSimplification).toBeLessThanOrEqual(7);
+    expect(requestBody.settings.minFeatureSize).toBeGreaterThanOrEqual(4);
+    expect(requestBody.settings.minFeatureSize).toBeLessThanOrEqual(20);
+    expect(requestBody.settings.despeckle).toBeGreaterThanOrEqual(2);
+    expect(requestBody.settings.despeckle).toBeLessThanOrEqual(10);
     expect(screen.getByLabelText('Highlights only')).not.toBeChecked();
     expect(threadInputs).toHaveLength(1);
     expect(threadInputs[0]).toHaveValue('#ffffff');
