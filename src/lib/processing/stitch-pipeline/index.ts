@@ -2,13 +2,17 @@ export { STITCH, JUMP, TRIM, COLOR_CHANGE, STOP, END } from './types';
 export type { Stitch, StitchBlock, StitchPlan } from './types';
 
 import type { EmbroiderySettings } from '../../types';
-import type { StitchPlan } from './types';
-import { STITCH } from './types';
+import type { StitchBlock, StitchPlan, SvgPathData } from './types';
+import { JUMP, STITCH } from './types';
 import { parseSvgGeometry, extractPathsWithColors } from './svg-parser';
-import { createElements, normalizePalette } from './element-factory';
+import { createElements, normalizePalette, hexLuminance } from './element-factory';
 import { assemblePlan, computePlanStats } from './plan-assembler';
 import { fitToHoop } from './hoop-fitter';
+import { generateSatinBorder } from './satin-border';
 import { flattenPath, type Point } from '../svg-path';
+
+const BORDER_REFERENCE_COLOR = '__lasertrace_border_reference__';
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export function digitize(svgContent: string, settings: EmbroiderySettings): StitchPlan {
   const geometry = parseSvgGeometry(svgContent);
@@ -45,16 +49,92 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
   const elements = createElements(paths, polylinesByPath, eff, palette);
   const blocks = assemblePlan(elements, eff);
-  const fitted = fitToHoop(blocks, settings.hoopWidth, settings.hoopHeight);
-  const stats = computePlanStats(fitted.blocks);
+  const borderReferenceBlock = createBorderReferenceBlock(polylinesByPath);
+  const fitted = fitToHoop(
+    borderReferenceBlock ? [...blocks, borderReferenceBlock] : blocks,
+    settings.hoopWidth,
+    settings.hoopHeight,
+  );
+
+  let fittedBlocks = fitted.blocks.filter(block => block.color !== BORDER_REFERENCE_COLOR);
+  const fittedBorderReference = fitted.blocks.find(block => block.color === BORDER_REFERENCE_COLOR);
+  const borderBasis = fittedBorderReference ? [fittedBorderReference] : fittedBlocks;
+
+  if (borderBasis.length > 0) {
+    const borderColor = chooseBorderColor(fittedBlocks, paths, palette);
+    const borderBlock = generateSatinBorder(borderBasis, borderColor);
+    if (borderBlock) {
+      fittedBlocks = appendBorderBlock(fittedBlocks, borderBlock);
+    }
+  }
+
+  const stats = computePlanStats(fittedBlocks);
 
   return {
-    blocks: fitted.blocks,
+    blocks: fittedBlocks,
     width: fitted.width,
     height: fitted.height,
     stitchCount: stats.stitchCount,
     colorChanges: stats.colorChanges,
   };
+}
+
+function createBorderReferenceBlock(polylinesByPath: Point[][][]): StitchBlock | null {
+  const stitches = polylinesByPath.flatMap(polylines =>
+    polylines.flatMap(polyline =>
+      polyline
+        .filter(point => Number.isFinite(point.x) && Number.isFinite(point.y))
+        .map(point => ({ x: point.x, y: point.y, cmd: STITCH })),
+    ),
+  );
+
+  if (stitches.length < 2) return null;
+  return { color: BORDER_REFERENCE_COLOR, stitches };
+}
+
+function chooseBorderColor(
+  blocks: StitchBlock[],
+  paths: SvgPathData[],
+  palette: string[],
+): string {
+  const blockColors = blocks.map(block => block.color).filter(isHexColor);
+  if (blockColors.length > 0) return darkestColor(blockColors);
+
+  const pathColors = paths.map(path => path.color).filter(isHexColor);
+  if (pathColors.length > 0) return darkestColor(pathColors);
+
+  return palette[0] ?? '#111827';
+}
+
+function darkestColor(colors: string[]): string {
+  return colors.reduce(
+    (darkest, color) => hexLuminance(color) < hexLuminance(darkest) ? color : darkest,
+    colors[0],
+  );
+}
+
+function isHexColor(color: string): boolean {
+  return HEX_COLOR_RE.test(color.trim());
+}
+
+function appendBorderBlock(blocks: StitchBlock[], borderBlock: StitchBlock): StitchBlock[] {
+  const lastBlock = blocks[blocks.length - 1];
+  if (!lastBlock || lastBlock.color.toLowerCase() !== borderBlock.color.toLowerCase()) {
+    return [...blocks, borderBlock];
+  }
+
+  const firstBorderStitch = borderBlock.stitches[0];
+  const connector = firstBorderStitch
+    ? [{ x: firstBorderStitch.x, y: firstBorderStitch.y, cmd: JUMP }]
+    : [];
+
+  return [
+    ...blocks.slice(0, -1),
+    {
+      ...lastBlock,
+      stitches: [...lastBlock.stitches, ...connector, ...borderBlock.stitches],
+    },
+  ];
 }
 
 export function stitchPlanToSvg(plan: StitchPlan): string {

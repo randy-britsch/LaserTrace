@@ -21,6 +21,7 @@ const settings: EmbroiderySettings = {
   runningStitchLength: 5,
   hoopWidth: 100,
   hoopHeight: 100,
+  satinBorder: false,
 };
 
 describe('digitize', () => {
@@ -41,6 +42,7 @@ describe('digitize', () => {
     const plan = digitize(TWO_PATHS_SVG, {
       ...settings,
       threadColors: ['#ff0000', '#00ff00'],
+      satinBorder: false,
     });
     expect(plan.blocks).toHaveLength(2);
     const colors = plan.blocks.map(b => b.color);

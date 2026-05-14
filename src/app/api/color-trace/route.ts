@@ -190,6 +190,7 @@ export async function POST(request: NextRequest) {
     // (shoe heels, shadows), not anti-alias artifacts. Exempt them.
     let totalOpaque = 0;
     let totalGreyPixels = 0;
+    let blackPixelCount = 0;
     const greyPixelCounts = new Array(palette.length).fill(0);
     for (let i = 0; i < w * h; i++) {
       if (assignment[i] === 255) continue;
@@ -198,10 +199,21 @@ export async function POST(request: NextRequest) {
         greyPixelCounts[assignment[i]]++;
         totalGreyPixels++;
       }
+      if (isBlackIdx[assignment[i]]) {
+        blackPixelCount++;
+      }
     }
-    // If grey covers >15% of the image, it's intentional (greyscale art,
-    // architectural drawings) — skip cleanup entirely.
-    if (totalOpaque > 0 && totalGreyPixels / totalOpaque > 0.15) {
+
+    // Line art detection: black is the primary design content (>30% of opaque)
+    // For line art, grey is always anti-aliasing of the black lines — keep it
+    // marked for cleanup regardless of coverage.
+    const isLineArt = totalOpaque > 0 && blackPixelCount / totalOpaque > 0.3;
+
+    if (isLineArt) {
+      // Line art: grey is anti-aliasing, keep all grey marked for cleanup
+    } else if (totalOpaque > 0 && totalGreyPixels / totalOpaque > 0.15) {
+      // If grey covers >15% of the image, it's intentional (greyscale art,
+      // architectural drawings) — skip cleanup entirely.
       for (let c = 0; c < palette.length; c++) isGreyIdx[c] = false;
     } else {
       for (let c = 0; c < palette.length; c++) {
@@ -388,13 +400,18 @@ export async function POST(request: NextRequest) {
 
       if (!hasPixels) continue;
 
+      // Clear outer 2px border to eliminate edge artifacts (spurious vertical/horizontal lines)
+      const EDGE_CLEAR = 2;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (x < EDGE_CLEAR || x >= w - EDGE_CLEAR || y < EDGE_CLEAR || y >= h - EDGE_CLEAR) {
+            mask[y * w + x] = 255;
+          }
+        }
+      }
+
       const paletteLum = 0.299 * palette[c][0] + 0.587 * palette[c][1] + 0.114 * palette[c][2];
-      const paletteIsGrey = isGreyIdx[c] === false && (() => {
-        const mx = Math.max(palette[c][0], palette[c][1], palette[c][2]);
-        const mn = Math.min(palette[c][0], palette[c][1], palette[c][2]);
-        return (mx - mn) < 40 && paletteLum > 25 && paletteLum < 235;
-      })();
-      const erosionPasses = paletteLum < 50 ? 2 : paletteIsGrey ? 2 : 0;
+      const erosionPasses = (paletteLum < 50 && !isLineArt) ? 2 : isGreyIdx[c] ? 2 : 0;
       if (erosionPasses > 0) {
         // Erode dark/grey masks to remove thin boundary strips
         for (let pass = 0; pass < erosionPasses; pass++) {

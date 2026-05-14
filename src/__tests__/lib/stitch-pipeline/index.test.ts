@@ -34,6 +34,7 @@ const settings: EmbroiderySettings = {
   runningStitchLength: 5,
   hoopWidth: 100,
   hoopHeight: 100,
+  satinBorder: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -47,6 +48,18 @@ describe('digitize (integration)', () => {
     expect(plan.stitchCount).toBeGreaterThan(0);
     expect(plan.width).toBeGreaterThan(0);
     expect(plan.height).toBeGreaterThan(0);
+  });
+
+  it('adds the embroidery border even when the legacy setting is false', () => {
+    const plan = digitize(SIMPLE_SVG, settings);
+    const stitches = plan.blocks.flatMap(block => block.stitches.filter(s => s.cmd === STITCH));
+    const xs = stitches.map(s => s.x);
+    const ys = stitches.map(s => s.y);
+
+    expect(Math.min(...xs)).toBeLessThan(30);
+    expect(Math.max(...xs)).toBeGreaterThan(70);
+    expect(Math.min(...ys)).toBeLessThan(30);
+    expect(Math.max(...ys)).toBeGreaterThan(70);
   });
 
   it('produces stitches with all-finite coordinates', () => {
@@ -66,6 +79,7 @@ describe('digitize (integration)', () => {
       stitchType: 'auto_fill',
       hoopWidth: 100,
       hoopHeight: 100,
+      satinBorder: false,
     };
     const plan = digitize(FILLED_SVG, fillSettings);
 
@@ -79,6 +93,7 @@ describe('digitize (integration)', () => {
       stitchType: 'auto_fill',
       hoopWidth: 100,
       hoopHeight: 100,
+      satinBorder: false,
     };
     const outlineSettings: EmbroiderySettings = {
       ...fillSettings,
@@ -96,6 +111,7 @@ describe('digitize (integration)', () => {
     const plan = digitize(TWO_COLOR_SVG, {
       ...settings,
       threadColors: ['#ff0000', '#0000ff'],
+      satinBorder: false,
     });
 
     expect(plan.blocks.length).toBe(2);
@@ -110,6 +126,7 @@ describe('digitize (integration)', () => {
       hoopWidth: 100,
       hoopHeight: 100,
       threadColors: ['#111111'],
+      satinBorder: false,
     };
     const plan = digitize(OUTLINE_SVG, outlineSettings);
 
@@ -125,7 +142,7 @@ describe('digitize (integration)', () => {
     }
   });
 
-  it('outlineOnly skips light-colored paths entirely', () => {
+  it('outlineOnly still adds the mandatory border for light-colored paths', () => {
     const lightSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
       <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#ffffff" stroke="none"/>
     </svg>`;
@@ -135,11 +152,13 @@ describe('digitize (integration)', () => {
       threadColors: ['#ffffff'],
       hoopWidth: 100,
       hoopHeight: 100,
+      satinBorder: false,
     };
     const plan = digitize(lightSvg, outlineSettings);
 
-    expect(plan.stitchCount).toBe(0);
-    expect(plan.blocks).toHaveLength(0);
+    expect(plan.stitchCount).toBeGreaterThan(0);
+    expect(plan.blocks).toHaveLength(1);
+    expect(plan.blocks[0].color).toBe('#ffffff');
   });
 
   it('outlineOnly keeps pale gray detail paths for low-contrast highlight artwork', () => {
@@ -149,6 +168,7 @@ describe('digitize (integration)', () => {
       threadColors: ['#c2c4bf', '#ffffff'],
       hoopWidth: 100,
       hoopHeight: 100,
+      satinBorder: false,
     };
     const plan = digitize(LIGHT_DETAIL_SVG, outlineSettings);
 
@@ -185,6 +205,7 @@ describe('stitchPlanToSvg', () => {
     const plan = digitize(TWO_COLOR_SVG, {
       ...settings,
       threadColors: ['#ff0000', '#0000ff'],
+      satinBorder: false,
     });
     const svg = stitchPlanToSvg(plan);
 

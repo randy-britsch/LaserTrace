@@ -27,7 +27,11 @@ export class OutlineOnlyElement implements StitchElement {
       if (!isFinitePoint(start)) continue;
 
       if (stitches.length > 0) {
-        stitches.push({ x: start.x, y: start.y, cmd: TRIM });
+        const prev = stitches[stitches.length - 1];
+        const jumpDist = Math.sqrt((start.x - prev.x) ** 2 + (start.y - prev.y) ** 2);
+        if (jumpDist > 7) {
+          stitches.push({ x: start.x, y: start.y, cmd: TRIM });
+        }
         stitches.push({ x: start.x, y: start.y, cmd: JUMP });
       }
 

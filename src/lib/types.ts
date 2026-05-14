@@ -284,6 +284,7 @@ export interface EmbroiderySettings {
   pullCompensation: number;    // mm
   fabricColor: string;         // Hex color for preview fabric background
   outlineOnly?: boolean;       // Skip fill, satin outlines only (tone-on-tone embroidery)
+  satinBorder?: boolean;       // Legacy/no-op: embroidery borders are always generated
 }
 
 export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
