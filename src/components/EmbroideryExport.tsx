@@ -646,29 +646,6 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               </div>
 
               <div>
-                <label className="text-xs font-medium text-text-secondary block mb-1">
-                  Artwork Style
-                </label>
-                <select
-                  value={settings.artworkStyle}
-                  onChange={(e) => update('artworkStyle', e.target.value as EmbroiderySettings['artworkStyle'])}
-                  className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
-                  aria-label="Artwork style"
-                >
-                  <option value="auto">Auto-detect</option>
-                  <option value="line_art">Line art (outlines, text, clean drawings)</option>
-                  <option value="shaded">Shaded / detailed (illustrations, photos)</option>
-                </select>
-                <p className="text-[10px] text-text-muted mt-0.5">
-                  {settings.artworkStyle === 'auto'
-                    ? 'Automatically detects whether to use centerline or fill tracing.'
-                    : settings.artworkStyle === 'line_art'
-                    ? 'Centerline tracing — best for clean outlines and text.'
-                    : 'Fill-based tracing — best for shaded illustrations and photos.'}
-                </p>
-              </div>
-
-              <div>
                 <label className="text-xs font-medium text-text-secondary block mb-1">Hoop Size</label>
                 <select
                   value={`${settings.hoopWidth}x${settings.hoopHeight}`}
@@ -694,6 +671,29 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             </div>
 
             <div className="space-y-3">
+              <div>
+                <label className="text-xs font-medium text-text-secondary block mb-1">
+                  Artwork Style
+                </label>
+                <select
+                  value={settings.artworkStyle}
+                  onChange={(e) => update('artworkStyle', e.target.value as EmbroiderySettings['artworkStyle'])}
+                  className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
+                  aria-label="Artwork style"
+                >
+                  <option value="auto">Auto-detect</option>
+                  <option value="line_art">Line art (outlines, text, clean drawings)</option>
+                  <option value="shaded">Shaded / detailed (illustrations, photos)</option>
+                </select>
+                <p className="text-[10px] text-text-muted mt-0.5">
+                  {settings.artworkStyle === 'auto'
+                    ? 'Automatically detects whether to use centerline or fill tracing.'
+                    : settings.artworkStyle === 'line_art'
+                    ? 'Centerline tracing — best for clean outlines and text.'
+                    : 'Fill-based tracing — best for shaded illustrations and photos.'}
+                </p>
+              </div>
+
               <div>
                 <span className="text-xs font-medium text-text-secondary block mb-2">Thread Colors</span>
                 <div className="grid grid-cols-4 gap-2">

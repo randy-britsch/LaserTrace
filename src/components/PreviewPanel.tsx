@@ -98,7 +98,12 @@ export default function PreviewPanel({
               </div>
             </div>
           ) : embroideryStitchPlan ? (
-            <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor ?? '#ede8df'} height={400} hideHeader />
+            <div className="w-full">
+              <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor ?? '#ede8df'} height={400} hideHeader />
+              <p className="text-[10px] text-text-muted text-center mt-2 opacity-70">
+                Preview not matching your image? Try changing <strong>Artwork Style</strong> below.
+              </p>
+            </div>
           ) : svgContent ? (
             <div
               className="max-w-full max-h-[400px] overflow-auto animate-scale-in"
