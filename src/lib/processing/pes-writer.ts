@@ -203,6 +203,7 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
   let colorTwo = true;
   let jumping = true;
   let init = true;
+  let needsTrim = false;
   let xx = 0;
   let yy = 0;
 
@@ -224,14 +225,17 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
           jumping = false;
         }
         init = false;
+        needsTrim = false;
         writePecStitch(buf, dx, dy);
         break;
       case JUMP:
         jumping = true;
         if (init) {
           writePecJump(buf, dx, dy);
-        } else {
+        } else if (needsTrim) {
           writePecTrimJump(buf, dx, dy);
+        } else {
+          writePecJump(buf, dx, dy);
         }
         break;
       case COLOR_CHANGE:
@@ -239,13 +243,14 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
           writePecStitch(buf, 0, 0);
         }
         jumping = false;
+        needsTrim = false;
         buf.writeUint8(0xFE);
         buf.writeUint8(0xB0);
         buf.writeUint8(colorTwo ? 0x02 : 0x01);
         colorTwo = !colorTwo;
         break;
       case TRIM:
-        // Trims are handled by jump encoding
+        needsTrim = true;
         break;
       case END:
         buf.writeUint8(0xFF);

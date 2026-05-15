@@ -3,6 +3,41 @@ import { STITCH, JUMP, TRIM, COLOR_CHANGE } from './types';
 import type { EmbroiderySettings } from '../../types';
 import { hexLuminance } from './element-factory';
 
+function reorderNearestNeighbor(groups: Stitch[][]): Stitch[][] {
+  if (groups.length <= 1) return groups;
+
+  const ordered: Stitch[][] = [];
+  const used = new Set<number>();
+
+  ordered.push(groups[0]);
+  used.add(0);
+
+  while (ordered.length < groups.length) {
+    const lastGroup = ordered[ordered.length - 1];
+    const endPt = lastGroup[lastGroup.length - 1];
+
+    let bestIdx = -1;
+    let bestDist = Infinity;
+
+    for (let i = 0; i < groups.length; i++) {
+      if (used.has(i)) continue;
+      const startPt = groups[i][0];
+      const dx = startPt.x - endPt.x;
+      const dy = startPt.y - endPt.y;
+      const dist = dx * dx + dy * dy;
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+
+    ordered.push(groups[bestIdx]);
+    used.add(bestIdx);
+  }
+
+  return ordered;
+}
+
 export function assemblePlan(
   elements: StitchElement[],
   settings: EmbroiderySettings,
@@ -23,25 +58,27 @@ export function assemblePlan(
   const blocks: StitchBlock[] = [];
 
   for (const [colorKey, groups] of colorGroups) {
+    const ordered = reorderNearestNeighbor(groups);
     const merged: Stitch[] = [];
 
-    for (let gi = 0; gi < groups.length; gi++) {
-      const group = groups[gi];
+    for (let gi = 0; gi < ordered.length; gi++) {
+      const group = ordered[gi];
       if (group.length === 0) continue;
 
-      // Separately digitized paths should not be joined with stitch segments.
-      // Cursive lettering often has nearby fragments where connector stitches
-      // read as stray lines through the text.
       if (merged.length > 0) {
         const last = merged[merged.length - 1];
         const first = group[0];
         const dx = first.x - last.x;
         const dy = first.y - last.y;
         const gap = Math.sqrt(dx * dx + dy * dy);
-        if (gap > 7) {
+        if (gap < 0.5) {
+          // Sub-0.5mm gap: bridge directly without a jump
+        } else if (gap > 3) {
           merged.push({ x: first.x, y: first.y, cmd: TRIM });
+          merged.push({ x: first.x, y: first.y, cmd: JUMP });
+        } else {
+          merged.push({ x: first.x, y: first.y, cmd: JUMP });
         }
-        merged.push({ x: first.x, y: first.y, cmd: JUMP });
       }
 
       merged.push(...group);

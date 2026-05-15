@@ -156,6 +156,55 @@ describe('assemblePlan', () => {
     );
     expect(blocks).toHaveLength(0);
   });
+
+  it('bridges sub-0.5mm gaps without inserting a JUMP', () => {
+    const g1: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const g2: Stitch[] = [
+      { x: 1.3, y: 0, cmd: STITCH },
+      { x: 2, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [mockElement(g1, '#ff0000'), mockElement(g2, '#ff0000')],
+      settings,
+    );
+
+    expect(blocks).toHaveLength(1);
+    const jumps = blocks[0].stitches.filter(s => s.cmd === JUMP);
+    expect(jumps).toHaveLength(0);
+    const stitchCmds = blocks[0].stitches.filter(s => s.cmd === STITCH);
+    expect(stitchCmds).toHaveLength(4);
+  });
+
+  it('reorders same-color groups by nearest-neighbor to minimize travel', () => {
+    const g1: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const gFar: Stitch[] = [
+      { x: 50, y: 50, cmd: STITCH },
+      { x: 51, y: 50, cmd: STITCH },
+    ];
+    const gNear: Stitch[] = [
+      { x: 2, y: 0, cmd: STITCH },
+      { x: 3, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [mockElement(g1, '#ff0000'), mockElement(gFar, '#ff0000'), mockElement(gNear, '#ff0000')],
+      settings,
+    );
+
+    expect(blocks).toHaveLength(1);
+    const stitches = blocks[0].stitches.filter(s => s.cmd === STITCH);
+    expect(stitches[0].x).toBeCloseTo(0, 1);
+    expect(stitches[1].x).toBeCloseTo(1, 1);
+    expect(stitches[2].x).toBeCloseTo(2, 1);
+    expect(stitches[3].x).toBeCloseTo(3, 1);
+    expect(stitches[4].x).toBeCloseTo(50, 1);
+    expect(stitches[5].x).toBeCloseTo(51, 1);
+  });
 });
 
 // ---------------------------------------------------------------------------
