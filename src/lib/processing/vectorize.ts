@@ -389,11 +389,25 @@ async function vectorizeCenterLine(
     .map(path => simplifyCenterlinePath(path, tolerance))
     .filter(path => path.length >= 2 && centerlinePathLength(path) >= minLength);
 
-  // Re-inject dot features as small cross-stitch paths
+  // Re-inject dots only if they're near actual content (not isolated noise)
+  const PROXIMITY = 20;
   for (const dot of dotCentroids) {
-    const r = Math.max(3, Math.round(dot.radius * 1.5));
-    paths.push([{ x: dot.x - r, y: dot.y }, { x: dot.x + r, y: dot.y }]);
-    paths.push([{ x: dot.x, y: dot.y - r }, { x: dot.x, y: dot.y + r }]);
+    const cx = Math.round(dot.x);
+    const cy = Math.round(dot.y);
+    let nearContent = false;
+    for (let dy = -PROXIMITY; dy <= PROXIMITY && !nearContent; dy++) {
+      for (let dx = -PROXIMITY; dx <= PROXIMITY && !nearContent; dx++) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx >= 0 && nx < width && ny >= 0 && ny < height && skeleton[ny * width + nx]) {
+          nearContent = true;
+        }
+      }
+    }
+    if (nearContent) {
+      const r = Math.max(3, Math.round(dot.radius * 1.5));
+      paths.push([{ x: dot.x - r, y: dot.y }, { x: dot.x + r, y: dot.y }]);
+    }
   }
 
   return {
