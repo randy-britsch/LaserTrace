@@ -378,7 +378,6 @@ async function vectorizeCenterLine(
   }
 
   removeSmallComponents(foreground, width, height, Math.max(1, Math.floor(settings.minFeatureSize)));
-  morphologicalOpen(foreground, width, height, 1);
 
   const skeleton = thinBinaryMask(foreground, width, height);
   const minLength = Math.max(2, settings.minFeatureSize * 0.5);
