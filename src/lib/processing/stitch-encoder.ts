@@ -72,12 +72,10 @@ export function encode(plan: StitchPlan, settings: Partial<EncoderSettings> = {}
     const blockStitches = block.stitches;
 
     // Jump to the start of this block
-    if (encoded.length > 0) {
-      const first = blockStitches[0];
-      insertJumps(encoded, lastX, lastY, first.x, first.y, cfg.maxJumpLength);
-      lastX = first.x;
-      lastY = first.y;
-    }
+    const first = blockStitches[0];
+    insertJumps(encoded, lastX, lastY, first.x, first.y, cfg.maxJumpLength);
+    lastX = first.x;
+    lastY = first.y;
 
     // Tie-on
     if (cfg.tieOn && blockStitches.length >= 2) {
