@@ -223,6 +223,7 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
           }
           jumping = false;
         }
+        init = false;
         writePecStitch(buf, dx, dy);
         break;
       case JUMP:
@@ -251,7 +252,6 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
         break;
     }
 
-    init = false;
   }
 }
 
@@ -316,6 +316,7 @@ function computeBounds(pattern: EncodedPattern): { minX: number; minY: number; m
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
 
   for (const s of pattern.stitches) {
+    if (s.cmd !== STITCH) continue;
     const x = s.x * 10; // mm to 1/10mm
     const y = s.y * 10;
     if (x < minX) minX = x;
