@@ -378,6 +378,7 @@ async function vectorizeCenterLine(
   }
 
   removeSmallComponents(foreground, width, height, Math.max(1, Math.floor(settings.minFeatureSize)));
+  erodeMask(foreground, width, height);
 
   const skeleton = thinBinaryMask(foreground, width, height);
   const minLength = Math.max(2, settings.minFeatureSize * 0.5);
@@ -391,6 +392,25 @@ async function vectorizeCenterLine(
     pathCount: paths.length,
     nodeCount: paths.reduce((sum, path) => sum + path.length, 0),
   };
+}
+
+function erodeMask(mask: Uint8Array, width: number, height: number): void {
+  const remove: number[] = [];
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      if (!mask[i]) continue;
+      if (
+        !mask[(y - 1) * width + x] ||
+        !mask[(y + 1) * width + x] ||
+        !mask[y * width + x - 1] ||
+        !mask[y * width + x + 1]
+      ) {
+        remove.push(i);
+      }
+    }
+  }
+  for (const i of remove) mask[i] = 0;
 }
 
 function removeSmallComponents(
