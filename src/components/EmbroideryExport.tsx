@@ -154,13 +154,20 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setIsColorTracing(true);
 
     (async () => {
-      let useCenterline = ALWAYS_CENTERLINE_TYPES.has(settings.stitchType);
-      if (!useCenterline && CENTERLINE_IF_MONOCHROME_TYPES.has(settings.stitchType)) {
-        useCenterline = await detectMonochromeLineArt(imageData);
+      let useCenterline: boolean;
+      if (settings.artworkStyle === 'line_art') {
+        useCenterline = true;
+      } else if (settings.artworkStyle === 'shaded') {
+        useCenterline = false;
+      } else {
+        useCenterline = ALWAYS_CENTERLINE_TYPES.has(settings.stitchType);
+        if (!useCenterline && CENTERLINE_IF_MONOCHROME_TYPES.has(settings.stitchType)) {
+          useCenterline = await detectMonochromeLineArt(imageData);
+        }
       }
 
       if (!useCenterline && autoDetectedForImage.current !== imageData && !userEditedStitchType.current
-        && CENTERLINE_IF_MONOCHROME_TYPES.has(settings.stitchType)) {
+        && settings.artworkStyle === 'auto' && CENTERLINE_IF_MONOCHROME_TYPES.has(settings.stitchType)) {
         autoDetectedForImage.current = imageData;
         setSettings(current => ({ ...current, stitchType: 'auto_fill' }));
         if (currentTrace === traceCounter.current) setIsColorTracing(false);
@@ -213,7 +220,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, isOpen]);
+  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, settings.artworkStyle, isOpen]);
 
   if (defaultOpen && !prevDefaultOpen) {
     setIsOpen(true);
@@ -635,6 +642,29 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 </label>
                 <p className="text-[10px] text-text-muted mt-0.5 ml-[22px]">
                   Stitch outlines and edges only — skip dense fill
+                </p>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-text-secondary block mb-1">
+                  Artwork Style
+                </label>
+                <select
+                  value={settings.artworkStyle}
+                  onChange={(e) => update('artworkStyle', e.target.value as EmbroiderySettings['artworkStyle'])}
+                  className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
+                  aria-label="Artwork style"
+                >
+                  <option value="auto">Auto-detect</option>
+                  <option value="line_art">Line art (outlines, text, clean drawings)</option>
+                  <option value="shaded">Shaded / detailed (illustrations, photos)</option>
+                </select>
+                <p className="text-[10px] text-text-muted mt-0.5">
+                  {settings.artworkStyle === 'auto'
+                    ? 'Automatically detects whether to use centerline or fill tracing.'
+                    : settings.artworkStyle === 'line_art'
+                    ? 'Centerline tracing — best for clean outlines and text.'
+                    : 'Fill-based tracing — best for shaded illustrations and photos.'}
                 </p>
               </div>
 

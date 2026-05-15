@@ -273,9 +273,12 @@ export const EMBROIDERY_FORMAT_OPTIONS: EmbroideryFormatOption[] = [
   { value: 'tbf', label: 'TBF', machineHint: 'Tajima binary format' },
 ];
 
+export type ArtworkStyle = 'auto' | 'line_art' | 'shaded';
+
 export interface EmbroiderySettings {
   targetFormat: EmbroideryFormat;
   stitchType: EmbroideryStitchType;
+  artworkStyle: ArtworkStyle;
   hoopWidth: number;           // mm
   hoopHeight: number;          // mm
   threadColors: string[];      // Hex colors assigned across traced paths
@@ -291,6 +294,7 @@ export interface EmbroiderySettings {
 export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   targetFormat: 'pes',
   stitchType: 'outline_light_fill',
+  artworkStyle: 'auto',
   hoopWidth: 100,
   hoopHeight: 100,
   threadColors: ['#111827', '#dc2626', '#2563eb', '#16a34a'],
