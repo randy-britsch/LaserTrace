@@ -251,6 +251,52 @@ describe('EmbroideryExport', () => {
     expect(threadInputs[0]).toHaveValue('#ffffff');
   });
 
+  it('uses fill tracing for line-art auto-fill lettering', async () => {
+    const fetchMock = jest.fn((url: string) => Promise.resolve({
+      ok: true,
+      json: jest.fn().mockResolvedValue(
+        url === '/api/convert'
+          ? {
+            success: true,
+            result: {
+              svg: SVG_CONTENT,
+              pathCount: 1,
+              nodeCount: 12,
+              width: 100,
+              height: 100,
+              processingTimeMs: 5,
+            },
+          }
+          : {
+            success: true,
+            svg: MULTI_COLOR_SVG,
+            detectedColors: ['#111827'],
+          },
+      ),
+    }));
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" defaultOpen />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fetchMock.mockClear();
+
+    fireEvent.change(screen.getByLabelText('Artwork style'), {
+      target: { value: 'line_art' },
+    });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const requestBody = JSON.parse(fetchMock.mock.calls.at(-1)?.[1]?.body as string);
+    const requestUrl = fetchMock.mock.calls.at(-1)?.[0];
+
+    expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill');
+    expect(requestUrl).toBe('/api/color-trace');
+    expect(requestBody.settings).toBeUndefined();
+  });
+
   it('White on White remaps every generated block to white thread', async () => {
     const onStitchPlanChange = jest.fn();
 

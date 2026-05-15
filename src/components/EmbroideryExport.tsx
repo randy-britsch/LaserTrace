@@ -95,7 +95,18 @@ function resizeImageForApi(base64: string): Promise<string> {
 }
 
 const ALWAYS_CENTERLINE_TYPES = new Set(['whitework']);
+const LINE_ART_CENTERLINE_TYPES = new Set(['running_stitch', 'bean_stitch', 'whitework']);
 const CENTERLINE_IF_MONOCHROME_TYPES = new Set(['outline_light_fill', 'running_stitch', 'bean_stitch']);
+
+function shouldUseCenterlineTrace(settings: EmbroiderySettings): boolean {
+  if (settings.artworkStyle === 'line_art') {
+    return LINE_ART_CENTERLINE_TYPES.has(settings.stitchType);
+  }
+  if (settings.artworkStyle === 'shaded') {
+    return false;
+  }
+  return ALWAYS_CENTERLINE_TYPES.has(settings.stitchType);
+}
 
 function detectMonochromeLineArt(base64: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -194,15 +205,13 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       const resizedImage = await resizeImageForApi(imageData);
 
       let useCenterline: boolean;
-      if (settings.artworkStyle === 'line_art') {
-        useCenterline = true;
-      } else if (settings.artworkStyle === 'shaded') {
-        useCenterline = false;
-      } else {
-        useCenterline = ALWAYS_CENTERLINE_TYPES.has(settings.stitchType);
+      if (settings.artworkStyle === 'auto') {
+        useCenterline = shouldUseCenterlineTrace(settings);
         if (!useCenterline && CENTERLINE_IF_MONOCHROME_TYPES.has(settings.stitchType)) {
           useCenterline = await detectMonochromeLineArt(imageData);
         }
+      } else {
+        useCenterline = shouldUseCenterlineTrace(settings);
       }
 
       if (!useCenterline && autoDetectedForImage.current !== imageData && !userEditedStitchType.current
@@ -757,7 +766,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   {settings.artworkStyle === 'auto'
                     ? 'Automatically detects whether to use centerline or fill tracing.'
                     : settings.artworkStyle === 'line_art'
-                    ? 'Centerline tracing — best for clean outlines and text.'
+                    ? 'Centerline for outline stitches; fill tracing for filled lettering.'
                     : 'Fill-based tracing — best for shaded illustrations and photos.'}
                 </p>
               </div>
