@@ -134,6 +134,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     _setColorSvg(svg);
   };
   const userEditedColors = useRef(false);
+  const userEditedStitchType = useRef(false);
+  const autoDetectedForImage = useRef<string | null>(null);
   const settingsBeforePreset = useRef<EmbroiderySettings | null>(null);
   const userEditedColorsBeforePreset = useRef(false);
   const traceCounter = useRef(0);
@@ -155,6 +157,18 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       let useCenterline = ALWAYS_CENTERLINE_TYPES.has(settings.stitchType);
       if (!useCenterline && CENTERLINE_IF_MONOCHROME_TYPES.has(settings.stitchType)) {
         useCenterline = await detectMonochromeLineArt(imageData);
+      }
+
+      if (!useCenterline && autoDetectedForImage.current !== imageData && !userEditedStitchType.current
+        && CENTERLINE_IF_MONOCHROME_TYPES.has(settings.stitchType)) {
+        autoDetectedForImage.current = imageData;
+        setSettings(current => ({ ...current, stitchType: 'auto_fill' }));
+        if (currentTrace === traceCounter.current) setIsColorTracing(false);
+        return;
+      }
+      if (autoDetectedForImage.current !== imageData) {
+        autoDetectedForImage.current = imageData;
+        userEditedStitchType.current = false;
       }
 
       const endpoint = useCenterline ? '/api/convert' : '/api/color-trace';
@@ -418,6 +432,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     }
 
     userEditedColors.current = true;
+    userEditedStitchType.current = true;
     setActivePreset(preset.label);
     setSettings((current) => ({
       ...current,
@@ -596,7 +611,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 </label>
                 <select
                   value={settings.stitchType}
-                  onChange={(e) => update('stitchType', e.target.value as EmbroiderySettings['stitchType'])}
+                  onChange={(e) => { userEditedStitchType.current = true; update('stitchType', e.target.value as EmbroiderySettings['stitchType']); }}
                   className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
                   aria-label="Embroidery stitch plan"
                 >
