@@ -95,12 +95,12 @@ function resizeImageForApi(base64: string): Promise<string> {
 }
 
 const ALWAYS_CENTERLINE_TYPES = new Set(['whitework']);
-const LINE_ART_CENTERLINE_TYPES = new Set(['running_stitch', 'bean_stitch', 'whitework']);
+const FILL_ONLY_TYPES = new Set(['auto_fill', 'auto_fill_outline', 'contour_fill', 'circular_fill', 'meander_fill', 'zigzag']);
 const CENTERLINE_IF_MONOCHROME_TYPES = new Set(['outline_light_fill', 'running_stitch', 'bean_stitch']);
 
 function shouldUseCenterlineTrace(settings: EmbroiderySettings): boolean {
   if (settings.artworkStyle === 'line_art') {
-    return LINE_ART_CENTERLINE_TYPES.has(settings.stitchType);
+    return !FILL_ONLY_TYPES.has(settings.stitchType);
   }
   if (settings.artworkStyle === 'shaded') {
     return false;

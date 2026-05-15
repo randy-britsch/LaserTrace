@@ -297,6 +297,58 @@ describe('EmbroideryExport', () => {
     expect(requestBody.settings).toBeUndefined();
   });
 
+  it('uses centerline tracing for line-art outline_light_fill', async () => {
+    const fetchMock = jest.fn((url: string) => Promise.resolve({
+      ok: true,
+      json: jest.fn().mockResolvedValue(
+        url === '/api/convert'
+          ? {
+            success: true,
+            result: {
+              svg: SVG_CONTENT,
+              pathCount: 1,
+              nodeCount: 12,
+              width: 100,
+              height: 100,
+              processingTimeMs: 5,
+            },
+          }
+          : {
+            success: true,
+            svg: MULTI_COLOR_SVG,
+            detectedColors: ['#111827'],
+          },
+      ),
+    }));
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" defaultOpen />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fetchMock.mockClear();
+
+    fireEvent.change(screen.getByLabelText('Artwork style'), {
+      target: { value: 'line_art' },
+    });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fetchMock.mockClear();
+
+    fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), {
+      target: { value: 'outline_light_fill' },
+    });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const requestUrl = fetchMock.mock.calls.at(-1)?.[0];
+    const requestBody = JSON.parse(fetchMock.mock.calls.at(-1)?.[1]?.body as string);
+
+    expect(requestUrl).toBe('/api/convert');
+    expect(requestBody.settings.centerLine).toBe(true);
+  });
+
   it('White on White remaps every generated block to white thread', async () => {
     const onStitchPlanChange = jest.fn();
 
