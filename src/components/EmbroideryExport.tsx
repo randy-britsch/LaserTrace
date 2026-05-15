@@ -59,6 +59,41 @@ const CENTERLINE_TRACE_SETTINGS: ConversionSettings = {
   engine: 'potrace',
 };
 
+const MAX_API_DIMENSION = 1400;
+
+function resizeImageForApi(base64: string): Promise<string> {
+  return new Promise((resolve) => {
+    try {
+      const probe = document.createElement('canvas');
+      if (!probe.getContext('2d')) { resolve(base64); return; }
+    } catch { resolve(base64); return; }
+
+    const fallback = setTimeout(() => resolve(base64), 3000);
+    const img = new Image();
+    img.onload = () => {
+      clearTimeout(fallback);
+      if (img.width <= MAX_API_DIMENSION && img.height <= MAX_API_DIMENSION) {
+        resolve(base64);
+        return;
+      }
+      const scale = MAX_API_DIMENSION / Math.max(img.width, img.height);
+      const w = Math.round(img.width * scale);
+      const h = Math.round(img.height * scale);
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { resolve(base64); return; }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => { clearTimeout(fallback); resolve(base64); };
+    img.src = base64.startsWith('data:') ? base64 : `data:image/png;base64,${base64}`;
+  });
+}
+
 const ALWAYS_CENTERLINE_TYPES = new Set(['whitework']);
 const CENTERLINE_IF_MONOCHROME_TYPES = new Set(['outline_light_fill', 'running_stitch', 'bean_stitch']);
 
@@ -106,6 +141,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
   const [colorSvg, _setColorSvg] = useState<string | null>(null);
   const [isColorTracing, _setIsColorTracing] = useState(false);
+  const [traceError, setTraceError] = useState<string | null>(null);
   const [showPaletteSelector, setShowPaletteSelector] = useState(false);
   const [showAnimated, setShowAnimated] = useState(false);
   const [importedPlan, setImportedPlan] = useState<StitchPlan | null>(initialPlan ?? null);
@@ -152,8 +188,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
     const currentTrace = ++traceCounter.current;
     setIsColorTracing(true);
+    setTraceError(null);
 
     (async () => {
+      const resizedImage = await resizeImageForApi(imageData);
+
       let useCenterline: boolean;
       if (settings.artworkStyle === 'line_art') {
         useCenterline = true;
@@ -181,7 +220,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       const endpoint = useCenterline ? '/api/convert' : '/api/color-trace';
       const body: Record<string, unknown> = useCenterline
         ? {
-          imageData,
+          imageData: resizedImage,
           settings: {
             ...CENTERLINE_TRACE_SETTINGS,
             outputWidth: settings.hoopWidth,
@@ -189,7 +228,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           },
         }
         : {
-          imageData,
+          imageData: resizedImage,
           hoopWidth: settings.hoopWidth,
           hoopHeight: settings.hoopHeight,
         };
@@ -204,6 +243,13 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         });
+        if (!res.ok) {
+          const msg = res.status === 413
+            ? 'Image too large — try a smaller file.'
+            : `Tracing failed (${res.status}). Try a smaller image or different settings.`;
+          if (currentTrace === traceCounter.current) setTraceError(msg);
+          return;
+        }
         const data = await res.json();
         if (currentTrace !== traceCounter.current) return;
         const tracedSvg = useCenterline ? data.result?.svg : data.svg;
@@ -212,9 +258,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           if (!useCenterline && data.detectedColors?.length > 0 && !userEditedColors.current) {
             setSettings(current => ({ ...current, threadColors: data.detectedColors }));
           }
+        } else if (data.error) {
+          if (currentTrace === traceCounter.current) setTraceError(data.error);
         }
       } catch (err) {
         console.warn('[embroidery trace] failed:', err);
+        if (currentTrace === traceCounter.current) {
+          setTraceError('Failed to process image. Check your connection and try again.');
+        }
       } finally {
         if (currentTrace === traceCounter.current) setIsColorTracing(false);
       }
@@ -894,6 +945,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               </>
             )}
           </div>
+
+          {traceError && (
+            <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/30 dark:border-red-800/50 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+              {traceError}
+            </div>
+          )}
 
           {exportMode === 'direct' && (
             isColorTracing ? (
