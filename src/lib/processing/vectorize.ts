@@ -378,7 +378,7 @@ async function vectorizeCenterLine(
   }
 
   removeSmallComponents(foreground, width, height, Math.max(1, Math.floor(settings.minFeatureSize)));
-  erodeMask(foreground, width, height);
+  morphologicalOpen(foreground, width, height, 2);
 
   const skeleton = thinBinaryMask(foreground, width, height);
   const minLength = Math.max(2, settings.minFeatureSize * 0.5);
@@ -394,23 +394,43 @@ async function vectorizeCenterLine(
   };
 }
 
-function erodeMask(mask: Uint8Array, width: number, height: number): void {
-  const remove: number[] = [];
-  for (let y = 1; y < height - 1; y++) {
-    for (let x = 1; x < width - 1; x++) {
-      const i = y * width + x;
-      if (!mask[i]) continue;
-      if (
-        !mask[(y - 1) * width + x] ||
-        !mask[(y + 1) * width + x] ||
-        !mask[y * width + x - 1] ||
-        !mask[y * width + x + 1]
-      ) {
-        remove.push(i);
+function morphologicalOpen(mask: Uint8Array, width: number, height: number, passes: number): void {
+  for (let p = 0; p < passes; p++) {
+    const remove: number[] = [];
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const i = y * width + x;
+        if (!mask[i]) continue;
+        if (
+          !mask[(y - 1) * width + x] ||
+          !mask[(y + 1) * width + x] ||
+          !mask[y * width + x - 1] ||
+          !mask[y * width + x + 1]
+        ) {
+          remove.push(i);
+        }
       }
     }
+    for (const i of remove) mask[i] = 0;
   }
-  for (const i of remove) mask[i] = 0;
+  for (let p = 0; p < passes; p++) {
+    const add: number[] = [];
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const i = y * width + x;
+        if (mask[i]) continue;
+        if (
+          mask[(y - 1) * width + x] ||
+          mask[(y + 1) * width + x] ||
+          mask[y * width + x - 1] ||
+          mask[y * width + x + 1]
+        ) {
+          add.push(i);
+        }
+      }
+    }
+    for (const i of add) mask[i] = 1;
+  }
 }
 
 function removeSmallComponents(
