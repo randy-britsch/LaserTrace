@@ -251,7 +251,7 @@ describe('EmbroideryExport', () => {
     expect(threadInputs[0]).toHaveValue('#ffffff');
   });
 
-  it('uses fill tracing for line-art auto-fill lettering', async () => {
+  it('reverts auto-detected auto_fill to outline_light_fill when selecting line art', async () => {
     const fetchMock = jest.fn((url: string) => Promise.resolve({
       ok: true,
       json: jest.fn().mockResolvedValue(
@@ -289,15 +289,64 @@ describe('EmbroideryExport', () => {
     });
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    const requestBody = JSON.parse(fetchMock.mock.calls.at(-1)?.[1]?.body as string);
     const requestUrl = fetchMock.mock.calls.at(-1)?.[0];
 
-    expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill');
-    expect(requestUrl).toBe('/api/color-trace');
-    expect(requestBody.settings).toBeUndefined();
+    expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('outline_light_fill');
+    expect(requestUrl).toBe('/api/convert');
   });
 
-  it('uses centerline tracing for line-art outline_light_fill', async () => {
+  it('keeps user-chosen fill type when selecting line art', async () => {
+    const fetchMock = jest.fn((url: string) => Promise.resolve({
+      ok: true,
+      json: jest.fn().mockResolvedValue(
+        url === '/api/convert'
+          ? {
+            success: true,
+            result: {
+              svg: SVG_CONTENT,
+              pathCount: 1,
+              nodeCount: 12,
+              width: 100,
+              height: 100,
+              processingTimeMs: 5,
+            },
+          }
+          : {
+            success: true,
+            svg: MULTI_COLOR_SVG,
+            detectedColors: ['#111827'],
+          },
+      ),
+    }));
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" defaultOpen />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fetchMock.mockClear();
+
+    // User manually selects contour_fill (different from auto-detected auto_fill)
+    fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), {
+      target: { value: 'contour_fill' },
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fetchMock.mockClear();
+
+    fireEvent.change(screen.getByLabelText('Artwork style'), {
+      target: { value: 'line_art' },
+    });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const requestUrl = fetchMock.mock.calls.at(-1)?.[0];
+
+    expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('contour_fill');
+    expect(requestUrl).toBe('/api/color-trace');
+  });
+
+  it('uses centerline tracing for line-art satin_column', async () => {
     const fetchMock = jest.fn((url: string) => Promise.resolve({
       ok: true,
       json: jest.fn().mockResolvedValue(
@@ -338,7 +387,7 @@ describe('EmbroideryExport', () => {
     fetchMock.mockClear();
 
     fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), {
-      target: { value: 'outline_light_fill' },
+      target: { value: 'satin_column' },
     });
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());

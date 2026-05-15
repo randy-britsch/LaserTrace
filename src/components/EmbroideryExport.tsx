@@ -754,7 +754,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 </label>
                 <select
                   value={settings.artworkStyle}
-                  onChange={(e) => update('artworkStyle', e.target.value as EmbroiderySettings['artworkStyle'])}
+                  onChange={(e) => {
+                    const style = e.target.value as EmbroiderySettings['artworkStyle'];
+                    if (style === 'line_art' && !userEditedStitchType.current && FILL_ONLY_TYPES.has(settings.stitchType)) {
+                      setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'outline_light_fill' }));
+                    } else {
+                      update('artworkStyle', style);
+                    }
+                  }}
                   className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
                   aria-label="Artwork style"
                 >
