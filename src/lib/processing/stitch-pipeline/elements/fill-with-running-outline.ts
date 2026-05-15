@@ -4,8 +4,8 @@ import { JUMP } from '../types';
 import { FillStitchElement } from './fill-stitch';
 import { OutlineOnlyElement } from './outline-only';
 
-const LIGHT_FILL_ROW_SPACING_MULTIPLIER = 3;
-const MIN_LIGHT_FILL_ROW_SPACING = 0.85;
+const LIGHT_FILL_ROW_SPACING_MULTIPLIER = 4;
+const MIN_LIGHT_FILL_ROW_SPACING = 1.5;
 
 export class FillWithRunningOutlineElement implements StitchElement {
   type = 'fill-with-running-outline';

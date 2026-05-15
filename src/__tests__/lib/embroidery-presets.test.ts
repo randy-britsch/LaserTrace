@@ -109,10 +109,9 @@ describe('EMBROIDERY_PRESETS', () => {
       expect(typeof preset.threadColor).toBe('string');
       expect(typeof preset.fabricColor).toBe('string');
       expect(typeof preset.stitchType).toBe('string');
-      // Optional fields should be correct types if present
-      if (preset.rowSpacing !== undefined) {
-        expect(typeof preset.rowSpacing).toBe('number');
-      }
+      expect(typeof preset.rowSpacing).toBe('number');
+      expect(typeof preset.fillStitchLength).toBe('number');
+      expect(typeof preset.pullCompensation).toBe('number');
       if (preset.outlineOnly !== undefined) {
         expect(typeof preset.outlineOnly).toBe('boolean');
       }

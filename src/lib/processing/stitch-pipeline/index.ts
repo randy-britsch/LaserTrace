@@ -69,7 +69,10 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
   const elements = createElements(paths, polylinesByPath, eff, palette);
   const blocks = assemblePlan(elements, eff);
-  const edgePolylines = selectImageEdgePolylines(polylinesByPath, geometry);
+  const shouldAddEdgeBorder = settings.outlineOnly || settings.stitchType === 'whitework';
+  const edgePolylines = shouldAddEdgeBorder
+    ? selectImageEdgePolylines(polylinesByPath, geometry)
+    : [];
   const borderColor = chooseBorderColor(blocks, paths, palette);
   const edgeBorderBlock = createEdgeBorder(edgePolylines, borderColor, eff);
   const fitted = fitToHoop(

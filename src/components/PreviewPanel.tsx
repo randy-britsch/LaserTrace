@@ -36,7 +36,7 @@ export default function PreviewPanel({
             <QualityBadge level={stats.quality.level} score={stats.quality.score} />
           )}
         </div>
-        <div className="p-4 flex items-center justify-center min-h-[300px] bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAiIGhlaWdodD0iMjAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHJlY3Qgd2lkdGg9IjEwIiBoZWlnaHQ9IjEwIiBmaWxsPSIjZjBmMGYwIi8+PHJlY3QgeD0iMTAiIHk9IjEwIiB3aWR0aD0iMTAiIGhlaWdodD0iMTAiIGZpbGw9IiNmMGYwZjAiLz48L3N2Zz4=')]">
+        <div className="p-4 flex items-center justify-center min-h-[300px] bg-white">
           {originalImage ? (
             <img
               src={originalImage}

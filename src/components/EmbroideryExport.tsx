@@ -379,7 +379,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       fabricColor: preset.fabricColor,
       stitchType: preset.stitchType,
       outlineOnly: preset.outlineOnly ?? false,
-      ...(preset.rowSpacing != null && { rowSpacing: preset.rowSpacing }),
+      rowSpacing: preset.rowSpacing,
+      fillStitchLength: preset.fillStitchLength,
+      pullCompensation: preset.pullCompensation,
     }));
     setLastResult(null);
   };
