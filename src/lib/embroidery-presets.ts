@@ -30,7 +30,7 @@ export const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; 
   {
     value: 'outline_light_fill',
     label: 'Outline + light fill',
-    hint: 'Running-stitch outlines with sparse fill for texture — ideal for white-on-white embroidery.',
+    hint: 'Bean-stitch outlines with sparse fill for texture — ideal for white-on-white and tone-on-tone embroidery.',
   },
   {
     value: 'whitework',
@@ -73,5 +73,5 @@ export const EMBROIDERY_PRESETS: EmbroideryPreset[] = [
   { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'whitework', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
   { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'whitework', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
   { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'whitework', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
-  { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'outline_light_fill', rowSpacing: 0.7, fillStitchLength: 4.0, pullCompensation: 0.1 },
+  { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'outline_light_fill', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
 ];

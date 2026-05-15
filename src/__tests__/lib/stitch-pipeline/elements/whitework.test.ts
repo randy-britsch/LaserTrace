@@ -62,7 +62,7 @@ describe('WhiteworkElement', () => {
     expect(outlineCount).toBe(beanCount);
   });
 
-  it('produces sparser fill than outline_light_fill', () => {
+  it('produces similar sparse fill to outline_light_fill', () => {
     const whitework = new WhiteworkElement(square, '#ffffff').digitize(settings);
     const lightFill = new FillWithRunningOutlineElement(square, '#ffffff').digitize(settings);
 
@@ -70,7 +70,10 @@ describe('WhiteworkElement', () => {
     const lightFillFillCount = countFillStitches(lightFill);
 
     expect(whiteworkFillCount).toBeGreaterThan(0);
-    expect(whiteworkFillCount).toBeLessThan(lightFillFillCount);
+    expect(lightFillFillCount).toBeGreaterThan(0);
+    expect(Math.abs(whiteworkFillCount - lightFillFillCount)).toBeLessThanOrEqual(
+      Math.max(whiteworkFillCount, lightFillFillCount) * 0.3,
+    );
   });
 
   it('produces far fewer fill stitches than standard dense fill', () => {

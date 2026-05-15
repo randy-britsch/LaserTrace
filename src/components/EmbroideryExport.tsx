@@ -43,7 +43,7 @@ interface EmbroideryExportProps {
   onFabricColorChange?: (color: string) => void;
 }
 
-const WHITEWORK_TRACE_SETTINGS: ConversionSettings = {
+const CENTERLINE_TRACE_SETTINGS: ConversionSettings = {
   ...DEFAULT_SETTINGS,
   threshold: 210,
   thresholdMode: 'binary',
@@ -58,6 +58,8 @@ const WHITEWORK_TRACE_SETTINGS: ConversionSettings = {
   despeckle: 4,
   engine: 'potrace',
 };
+
+const CENTERLINE_STITCH_TYPES = new Set(['whitework', 'outline_light_fill', 'running_stitch', 'bean_stitch']);
 
 export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
@@ -111,13 +113,13 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const currentTrace = ++traceCounter.current;
     setIsColorTracing(true);
 
-    const isWhiteworkTrace = settings.stitchType === 'whitework';
-    const endpoint = isWhiteworkTrace ? '/api/convert' : '/api/color-trace';
-    const body: Record<string, unknown> = isWhiteworkTrace
+    const useCenterlineTrace = CENTERLINE_STITCH_TYPES.has(settings.stitchType);
+    const endpoint = useCenterlineTrace ? '/api/convert' : '/api/color-trace';
+    const body: Record<string, unknown> = useCenterlineTrace
       ? {
         imageData,
         settings: {
-          ...WHITEWORK_TRACE_SETTINGS,
+          ...CENTERLINE_TRACE_SETTINGS,
           outputWidth: settings.hoopWidth,
           outputHeight: settings.hoopHeight,
         },
@@ -128,7 +130,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         hoopHeight: settings.hoopHeight,
       };
 
-    if (!isWhiteworkTrace && userEditedColors.current && hasMultipleThreadColors(settings.threadColors)) {
+    if (!useCenterlineTrace && userEditedColors.current && hasMultipleThreadColors(settings.threadColors)) {
       body.threadColors = settings.threadColors;
     }
 
@@ -140,15 +142,15 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       .then(res => res.json())
       .then(data => {
         if (currentTrace !== traceCounter.current) return;
-        const tracedSvg = isWhiteworkTrace ? data.result?.svg : data.svg;
+        const tracedSvg = useCenterlineTrace ? data.result?.svg : data.svg;
         if (data.success && tracedSvg) {
           setColorSvg(tracedSvg);
-          if (!isWhiteworkTrace && data.detectedColors?.length > 0 && !userEditedColors.current) {
+          if (!useCenterlineTrace && data.detectedColors?.length > 0 && !userEditedColors.current) {
             setSettings(current => ({ ...current, threadColors: data.detectedColors }));
           }
         }
       })
-      .catch((err) => { console.warn('[whitework trace] fell back to monochrome:', err); })
+      .catch((err) => { console.warn('[embroidery trace] failed:', err); })
       .finally(() => {
         if (currentTrace === traceCounter.current) setIsColorTracing(false);
       });
