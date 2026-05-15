@@ -59,7 +59,44 @@ const CENTERLINE_TRACE_SETTINGS: ConversionSettings = {
   engine: 'potrace',
 };
 
-const CENTERLINE_STITCH_TYPES = new Set(['whitework', 'outline_light_fill', 'running_stitch', 'bean_stitch']);
+const ALWAYS_CENTERLINE_TYPES = new Set(['whitework']);
+const CENTERLINE_IF_MONOCHROME_TYPES = new Set(['outline_light_fill', 'running_stitch', 'bean_stitch']);
+
+function detectMonochromeLineArt(base64: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const probe = document.createElement('canvas');
+      if (!probe.getContext('2d')) { resolve(false); return; }
+    } catch { resolve(false); return; }
+
+    const fallback = setTimeout(() => resolve(false), 1000);
+    const img = new Image();
+    img.onload = () => {
+      clearTimeout(fallback);
+      const canvas = document.createElement('canvas');
+      const size = 100;
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { resolve(false); return; }
+      ctx.drawImage(img, 0, 0, size, size);
+      const px = ctx.getImageData(0, 0, size, size).data;
+      let chromatic = 0;
+      let total = 0;
+      for (let i = 0; i < px.length; i += 16) {
+        const r = px[i], g = px[i + 1], b = px[i + 2], a = px[i + 3];
+        if (a < 128) continue;
+        total++;
+        const mx = Math.max(r, g, b);
+        const mn = Math.min(r, g, b);
+        if (mx > 0 && (mx - mn) / mx > 0.2) chromatic++;
+      }
+      resolve(total > 0 && chromatic / total < 0.05);
+    };
+    img.onerror = () => { clearTimeout(fallback); resolve(false); };
+    img.src = base64.startsWith('data:') ? base64 : `data:image/png;base64,${base64}`;
+  });
+}
 
 export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
@@ -104,6 +141,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const threadColorsKey = settings.threadColors.join(',');
 
   // Fetch color-traced SVG — auto-detects colors on first call for a new image
+  // Routes line art through centerline tracing for clean shapes, color art through color-trace.
   useEffect(() => {
     if (!imageData || !isOpen) {
       setColorSvg(null);
@@ -113,47 +151,53 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const currentTrace = ++traceCounter.current;
     setIsColorTracing(true);
 
-    const useCenterlineTrace = CENTERLINE_STITCH_TYPES.has(settings.stitchType);
-    const endpoint = useCenterlineTrace ? '/api/convert' : '/api/color-trace';
-    const body: Record<string, unknown> = useCenterlineTrace
-      ? {
-        imageData,
-        settings: {
-          ...CENTERLINE_TRACE_SETTINGS,
-          outputWidth: settings.hoopWidth,
-          outputHeight: settings.hoopHeight,
-        },
+    (async () => {
+      let useCenterline = ALWAYS_CENTERLINE_TYPES.has(settings.stitchType);
+      if (!useCenterline && CENTERLINE_IF_MONOCHROME_TYPES.has(settings.stitchType)) {
+        useCenterline = await detectMonochromeLineArt(imageData);
       }
-      : {
-        imageData,
-        hoopWidth: settings.hoopWidth,
-        hoopHeight: settings.hoopHeight,
-      };
 
-    if (!useCenterlineTrace && userEditedColors.current && hasMultipleThreadColors(settings.threadColors)) {
-      body.threadColors = settings.threadColors;
-    }
+      const endpoint = useCenterline ? '/api/convert' : '/api/color-trace';
+      const body: Record<string, unknown> = useCenterline
+        ? {
+          imageData,
+          settings: {
+            ...CENTERLINE_TRACE_SETTINGS,
+            outputWidth: settings.hoopWidth,
+            outputHeight: settings.hoopHeight,
+          },
+        }
+        : {
+          imageData,
+          hoopWidth: settings.hoopWidth,
+          hoopHeight: settings.hoopHeight,
+        };
 
-    fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-      .then(res => res.json())
-      .then(data => {
+      if (!useCenterline && userEditedColors.current && hasMultipleThreadColors(settings.threadColors)) {
+        body.threadColors = settings.threadColors;
+      }
+
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
         if (currentTrace !== traceCounter.current) return;
-        const tracedSvg = useCenterlineTrace ? data.result?.svg : data.svg;
+        const tracedSvg = useCenterline ? data.result?.svg : data.svg;
         if (data.success && tracedSvg) {
           setColorSvg(tracedSvg);
-          if (!useCenterlineTrace && data.detectedColors?.length > 0 && !userEditedColors.current) {
+          if (!useCenterline && data.detectedColors?.length > 0 && !userEditedColors.current) {
             setSettings(current => ({ ...current, threadColors: data.detectedColors }));
           }
         }
-      })
-      .catch((err) => { console.warn('[embroidery trace] failed:', err); })
-      .finally(() => {
+      } catch (err) {
+        console.warn('[embroidery trace] failed:', err);
+      } finally {
         if (currentTrace === traceCounter.current) setIsColorTracing(false);
-      });
+      }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, isOpen]);
 
