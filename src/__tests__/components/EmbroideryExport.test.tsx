@@ -240,11 +240,11 @@ describe('EmbroideryExport', () => {
     expect(requestBody.threadColors).toBeUndefined();
     expect(requestBody.settings.mode).toBe('line');
     expect(requestBody.settings.centerLine).toBe(true);
-    expect(requestBody.settings.pathSimplification).toBeGreaterThanOrEqual(1);
+    expect(requestBody.settings.pathSimplification).toBeGreaterThanOrEqual(3);
     expect(requestBody.settings.pathSimplification).toBeLessThanOrEqual(7);
-    expect(requestBody.settings.minFeatureSize).toBeGreaterThanOrEqual(1);
+    expect(requestBody.settings.minFeatureSize).toBeGreaterThanOrEqual(4);
     expect(requestBody.settings.minFeatureSize).toBeLessThanOrEqual(20);
-    expect(requestBody.settings.despeckle).toBeGreaterThanOrEqual(0);
+    expect(requestBody.settings.despeckle).toBeGreaterThanOrEqual(2);
     expect(requestBody.settings.despeckle).toBeLessThanOrEqual(10);
     expect(screen.getByLabelText('Highlights only')).not.toBeChecked();
     expect(threadInputs).toHaveLength(1);

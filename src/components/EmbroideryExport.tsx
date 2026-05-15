@@ -53,9 +53,9 @@ const CENTERLINE_TRACE_SETTINGS: ConversionSettings = {
   mode: 'line',
   centerLine: true,
   detailLevel: 5,
-  pathSimplification: 2,
-  minFeatureSize: 2,
-  despeckle: 1,
+  pathSimplification: 5,
+  minFeatureSize: 8,
+  despeckle: 4,
   engine: 'potrace',
 };
 
