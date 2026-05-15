@@ -162,7 +162,7 @@ describe('assemblePlan', () => {
 // computePlanStats
 // ---------------------------------------------------------------------------
 describe('computePlanStats', () => {
-  it('counts only STITCH commands (not JUMP/TRIM)', () => {
+  it('counts STITCH commands with tie-on/off, skipping JUMP/TRIM', () => {
     const blocks: StitchBlock[] = [
       {
         color: '#ff0000',
@@ -176,7 +176,8 @@ describe('computePlanStats', () => {
       },
     ];
     const stats = computePlanStats(blocks);
-    expect(stats.stitchCount).toBe(3);
+    // 3 stitches + 4 tie-on + 3 tie-off = 10
+    expect(stats.stitchCount).toBe(10);
   });
 
   it('computes colorChanges as blocks.length - 1', () => {
@@ -203,7 +204,7 @@ describe('computePlanStats', () => {
     expect(stats.colorChanges).toBe(0);
   });
 
-  it('counts stitches across multiple blocks', () => {
+  it('counts stitches across multiple blocks including tie-on/off', () => {
     const blocks: StitchBlock[] = [
       {
         color: '#ff0000',
@@ -222,7 +223,8 @@ describe('computePlanStats', () => {
       },
     ];
     const stats = computePlanStats(blocks);
-    expect(stats.stitchCount).toBe(5);
+    // 2 stitches + 7 tie = 9, 3 stitches + 7 tie = 10
+    expect(stats.stitchCount).toBe(19);
     expect(stats.colorChanges).toBe(1);
   });
 });

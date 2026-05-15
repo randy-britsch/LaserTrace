@@ -73,13 +73,37 @@ export function assemblePlan(
   return blocks.filter(b => b.stitches.length > 0);
 }
 
+const MAX_STITCH_LENGTH = 12.1;
+const TIE_ON_STITCHES = 4;
+const TIE_OFF_STITCHES = 3;
+
 export function computePlanStats(
   blocks: StitchBlock[],
 ): { stitchCount: number; colorChanges: number } {
   let stitchCount = 0;
   for (const block of blocks) {
+    let prevX: number | undefined;
+    let prevY: number | undefined;
+    let hasStitch = false;
     for (const s of block.stitches) {
-      if (s.cmd === STITCH) stitchCount++;
+      if (s.cmd === STITCH) {
+        if (prevX !== undefined && prevY !== undefined) {
+          const dx = s.x - prevX;
+          const dy = s.y - prevY;
+          const len = Math.sqrt(dx * dx + dy * dy);
+          stitchCount += Math.max(1, Math.ceil(len / MAX_STITCH_LENGTH));
+        } else {
+          stitchCount += 1;
+        }
+        hasStitch = true;
+      }
+      if (s.cmd === STITCH || s.cmd === JUMP) {
+        prevX = s.x;
+        prevY = s.y;
+      }
+    }
+    if (hasStitch) {
+      stitchCount += TIE_ON_STITCHES + TIE_OFF_STITCHES;
     }
   }
   return {
