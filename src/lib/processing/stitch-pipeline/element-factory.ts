@@ -76,7 +76,11 @@ export function createElements(
     // Preserve stroke-only SVG detail as line work instead of turning it into
     // filled regions, which wipes out fine architectural lines in the preview.
     if (path.paintType === 'stroke' && isFillLikeStitchType(settings.stitchType)) {
-      elements.push(new StrokeLineworkElement(polylines, color));
+      elements.push(
+        usesBeanStitchOutline(settings.stitchType)
+          ? new BeanStitchElement(polylines, color)
+          : new StrokeLineworkElement(polylines, color),
+      );
       continue;
     }
 
@@ -91,6 +95,11 @@ export function createElements(
   }
 
   return elements;
+}
+
+function usesBeanStitchOutline(stitchType: string): boolean {
+  return stitchType === 'outline_light_fill'
+    || stitchType === 'whitework';
 }
 
 function isFillLikeStitchType(stitchType: string): boolean {

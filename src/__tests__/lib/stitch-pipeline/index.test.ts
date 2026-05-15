@@ -94,18 +94,18 @@ describe('digitize (integration)', () => {
     expect(jumps.length).toBeLessThanOrEqual(2);
   });
 
-  it('uses Max Stitch length for whitework stroke linework', () => {
+  it('uses running stitch length for whitework stroke linework (bean stitch)', () => {
     const shortStitchPlan = digitize(STROKED_LINEWORK_SVG, {
       ...settings,
       stitchType: 'whitework',
       threadColors: ['#ffffff'],
-      fillStitchLength: 1,
+      runningStitchLength: 1,
     });
     const longStitchPlan = digitize(STROKED_LINEWORK_SVG, {
       ...settings,
       stitchType: 'whitework',
       threadColors: ['#ffffff'],
-      fillStitchLength: 6,
+      runningStitchLength: 6,
     });
 
     expect(shortStitchPlan.stitchCount).toBeGreaterThan(longStitchPlan.stitchCount);
