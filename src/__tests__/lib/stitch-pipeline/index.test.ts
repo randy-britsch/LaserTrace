@@ -111,6 +111,19 @@ describe('digitize (integration)', () => {
     expect(shortStitchPlan.stitchCount).toBeGreaterThan(longStitchPlan.stitchCount);
   });
 
+  it('does not append an extra edge border for whitework stroke linework', () => {
+    const plan = digitize(STROKED_LINEWORK_SVG, {
+      ...settings,
+      stitchType: 'whitework',
+      threadColors: ['#ffffff'],
+      fillStitchLength: 6,
+    });
+    const jumps = plan.blocks.flatMap(block => block.stitches.filter(s => s.cmd === JUMP));
+
+    expect(plan.stitchCount).toBeGreaterThan(0);
+    expect(jumps).toHaveLength(0);
+  });
+
   it('produces stitches with all-finite coordinates', () => {
     const plan = digitize(SIMPLE_SVG, settings);
 

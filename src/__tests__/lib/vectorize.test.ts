@@ -30,6 +30,28 @@ async function createBWTestImage(
   return sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
 }
 
+async function createThickHorizontalLineImage(width: number, height: number): Promise<Buffer> {
+  const pixels = Buffer.alloc(width * height, 255);
+  const yStart = Math.floor(height / 2) - 3;
+  const yEnd = Math.floor(height / 2) + 3;
+  for (let y = yStart; y <= yEnd; y++) {
+    for (let x = 10; x < width - 10; x++) {
+      pixels[y * width + x] = 0;
+    }
+  }
+  return sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
+}
+
+function pathCoordinates(svg: string): Array<{ x: number; y: number }> {
+  const pathData = [...svg.matchAll(/\bd="([^"]*)"/g)].map(match => match[1]).join(' ');
+  const numbers = [...pathData.matchAll(/-?\d+(?:\.\d+)?/g)].map(match => Number(match[0]));
+  const points: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < numbers.length - 1; i += 2) {
+    points.push({ x: numbers[i], y: numbers[i + 1] });
+  }
+  return points;
+}
+
 describe('vectorize', () => {
   const baseSettings: ConversionSettings = {
     ...DEFAULT_SETTINGS,
@@ -306,16 +328,55 @@ describe('vectorize', () => {
   });
 
   describe('centerLine tracing', () => {
-    it('should use posterize for centerline mode', async () => {
-      const img = await createBWTestImage(60, 60, 'checkerboard');
-      const result = await vectorize(img, 60, 60, {
+    it('thins thick line art to straight centerline stroke paths', async () => {
+      const img = await createThickHorizontalLineImage(80, 40);
+      const result = await vectorize(img, 80, 40, {
         ...baseSettings,
         engine: 'potrace',
         mode: 'fill',
         centerLine: true,
+        minFeatureSize: 1,
       });
+      const points = pathCoordinates(result.svg);
+      const xs = points.map(point => point.x);
+      const ys = points.map(point => point.y);
 
       expect(typeof result.svg).toBe('string');
+      expect(result.svg).toContain('fill="none"');
+      expect(result.svg).not.toContain(' Z');
+      expect(result.pathCount).toBeGreaterThan(0);
+      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(40);
+      expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(6);
+    }, 30000);
+
+    it('handles RGBA input without misinterpreting alpha as gray', async () => {
+      const pixels = Buffer.alloc(80 * 40 * 4);
+      for (let y = 0; y < 40; y++) {
+        for (let x = 0; x < 80; x++) {
+          const offset = (y * 80 + x) * 4;
+          const isForeground = y >= 17 && y <= 23 && x >= 10 && x < 70;
+          pixels[offset] = isForeground ? 0 : 255;     // R
+          pixels[offset + 1] = isForeground ? 0 : 255;  // G
+          pixels[offset + 2] = isForeground ? 0 : 255;  // B
+          pixels[offset + 3] = 255;                      // A (fully opaque)
+        }
+      }
+      const img = await sharp(pixels, { raw: { width: 80, height: 40, channels: 4 } }).png().toBuffer();
+      const result = await vectorize(img, 80, 40, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        centerLine: true,
+        minFeatureSize: 1,
+      });
+      const points = pathCoordinates(result.svg);
+      const xs = points.map(point => point.x);
+      const ys = points.map(point => point.y);
+
+      expect(result.pathCount).toBeGreaterThan(0);
+      expect(result.svg).toContain('fill="none"');
+      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(40);
+      expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(6);
     }, 30000);
   });
 

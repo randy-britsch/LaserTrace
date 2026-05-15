@@ -69,7 +69,7 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
   const elements = createElements(paths, polylinesByPath, eff, palette);
   const blocks = assemblePlan(elements, eff);
-  const shouldAddEdgeBorder = settings.outlineOnly || settings.stitchType === 'whitework';
+  const shouldAddEdgeBorder = Boolean(settings.outlineOnly);
   const edgePolylines = shouldAddEdgeBorder
     ? selectImageEdgePolylines(polylinesByPath, geometry)
     : [];
@@ -151,7 +151,7 @@ function createEdgeBorder(
 ): StitchBlock | null {
   if (edgePolylines.length === 0) return null;
 
-  const isLineworkBorder = settings.outlineOnly || settings.stitchType === 'whitework';
+  const isLineworkBorder = Boolean(settings.outlineOnly);
   const stitches = isLineworkBorder
     ? new BeanStitchElement(edgePolylines, borderColor).digitize({
       ...settings,
