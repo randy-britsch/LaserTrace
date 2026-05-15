@@ -97,7 +97,7 @@ describe('assemblePlan', () => {
     expect(jumps[0].x).toBeCloseTo(20, 1);
   });
 
-  it('does NOT insert JUMP when groups are closer than 3mm', () => {
+  it('inserts JUMP when same-color groups are closer than 3mm', () => {
     const g1: Stitch[] = [
       { x: 0, y: 0, cmd: STITCH },
       { x: 1, y: 0, cmd: STITCH },
@@ -113,7 +113,8 @@ describe('assemblePlan', () => {
 
     expect(blocks).toHaveLength(1);
     const jumps = blocks[0].stitches.filter(s => s.cmd === JUMP);
-    expect(jumps).toHaveLength(0);
+    expect(jumps).toHaveLength(1);
+    expect(jumps[0].x).toBeCloseTo(2, 1);
   });
 
   it('adds TRIM between color blocks', () => {

@@ -206,7 +206,7 @@ describe('createElements', () => {
     expect(elements[0].type).toBe('running-stitch');
   });
 
-  it('double-stitches stroke paths with bean stitch + parallel offset in outline_light_fill', () => {
+  it('uses a single bean stitch pass for stroke paths in outline_light_fill', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,
       stitchType: 'outline_light_fill',
@@ -217,9 +217,8 @@ describe('createElements', () => {
 
     const elements = createElements(strokePaths, polylinesByPath, settings, ['#111827']);
 
-    expect(elements).toHaveLength(2);
+    expect(elements).toHaveLength(1);
     expect(elements[0].type).toBe('bean-stitch');
-    expect(elements[1].type).toBe('bean-stitch');
   });
 
   it('creates FillWithSatinOutlineElement when stitchType is auto_fill_outline', () => {

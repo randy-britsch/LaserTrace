@@ -29,16 +29,19 @@ export function assemblePlan(
       const group = groups[gi];
       if (group.length === 0) continue;
 
-      // Insert JUMP between groups if gap > 3mm
+      // Separately digitized paths should not be joined with stitch segments.
+      // Cursive lettering often has nearby fragments where connector stitches
+      // read as stray lines through the text.
       if (merged.length > 0) {
         const last = merged[merged.length - 1];
         const first = group[0];
         const dx = first.x - last.x;
         const dy = first.y - last.y;
         const gap = Math.sqrt(dx * dx + dy * dy);
-        if (gap > 3) {
-          merged.push({ x: first.x, y: first.y, cmd: JUMP });
+        if (gap > 7) {
+          merged.push({ x: first.x, y: first.y, cmd: TRIM });
         }
+        merged.push({ x: first.x, y: first.y, cmd: JUMP });
       }
 
       merged.push(...group);

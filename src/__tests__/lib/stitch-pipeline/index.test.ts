@@ -111,7 +111,7 @@ describe('digitize (integration)', () => {
     expect(shortStitchPlan.stitchCount).toBeGreaterThan(longStitchPlan.stitchCount);
   });
 
-  it('double-stitches stroke linework with a parallel offset for bolder coverage', () => {
+  it('bean-stitches stroke linework for bolder coverage', () => {
     const singlePassPlan = digitize(STROKED_LINEWORK_SVG, {
       ...settings,
       stitchType: 'running_stitch',
@@ -122,11 +122,11 @@ describe('digitize (integration)', () => {
       threadColors: ['#ffffff'],
     });
 
-    // Double-stitch should produce roughly 2x the stitches of a single running stitch pass
+    // Bean stitch should produce more stitches than a single running stitch pass.
     expect(doublePassPlan.stitchCount).toBeGreaterThan(singlePassPlan.stitchCount * 1.5);
   });
 
-  it('only jumps between the two parallel passes for whitework stroke linework', () => {
+  it('keeps whitework stroke linework in one clean bean-stitch run', () => {
     const plan = digitize(STROKED_LINEWORK_SVG, {
       ...settings,
       stitchType: 'whitework',
