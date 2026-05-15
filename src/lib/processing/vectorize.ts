@@ -377,14 +377,24 @@ async function vectorizeCenterLine(
     foreground[i] = data[i] < 128 ? 1 : 0;
   }
 
+  // Detect small dot-like components (e.g., dots on i/j) before they're lost
+  const dotCentroids = findDotCentroids(foreground, width, height, Math.max(1, Math.floor(settings.minFeatureSize)));
+
   removeSmallComponents(foreground, width, height, Math.max(1, Math.floor(settings.minFeatureSize)));
 
   const skeleton = thinBinaryMask(foreground, width, height);
-  const minLength = Math.max(2, settings.minFeatureSize * 0.5);
+  const minLength = Math.max(1, settings.minFeatureSize * 0.3);
   const tolerance = Math.max(0.35, settings.pathSimplification * 0.18);
   const paths = traceSkeletonPaths(skeleton, width, height)
     .map(path => simplifyCenterlinePath(path, tolerance))
     .filter(path => path.length >= 2 && centerlinePathLength(path) >= minLength);
+
+  // Re-inject dot features as small cross-stitch paths
+  for (const dot of dotCentroids) {
+    const r = Math.max(3, Math.round(dot.radius * 1.5));
+    paths.push([{ x: dot.x - r, y: dot.y }, { x: dot.x + r, y: dot.y }]);
+    paths.push([{ x: dot.x, y: dot.y - r }, { x: dot.x, y: dot.y + r }]);
+  }
 
   return {
     svg: buildCenterlineSvg(paths, width, height),
@@ -430,6 +440,77 @@ function morphologicalOpen(mask: Uint8Array, width: number, height: number, pass
     }
     for (const i of add) mask[i] = 1;
   }
+}
+
+interface DotCentroid { x: number; y: number; radius: number }
+
+// Find small isolated blobs that are likely dot features (i/j dots, punctuation).
+// Must run BEFORE removeSmallComponents so they haven't been erased yet.
+function findDotCentroids(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  minSize: number,
+): DotCentroid[] {
+  const maxDotArea = 30;
+  const dots: DotCentroid[] = [];
+  const visited = new Uint8Array(mask.length);
+  const queue: number[] = [];
+  const component: number[] = [];
+
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || visited[i]) continue;
+
+    queue.length = 0;
+    component.length = 0;
+    queue.push(i);
+    visited[i] = 1;
+
+    for (let qi = 0; qi < queue.length; qi++) {
+      const current = queue[qi];
+      component.push(current);
+      if (component.length > maxDotArea) break;
+      for (const neighbor of neighborIndices(current, width, height)) {
+        if (!mask[neighbor] || visited[neighbor]) continue;
+        visited[neighbor] = 1;
+        queue.push(neighbor);
+      }
+    }
+
+    // Mark remaining queued pixels as visited even if we broke early
+    for (let qi = component.length; qi < queue.length; qi++) {
+      visited[queue[qi]] = 1;
+    }
+
+    if (component.length >= maxDotArea || component.length >= minSize) continue;
+
+    // Small component below minSize — will be removed by removeSmallComponents.
+    // Check aspect ratio to distinguish dots from line-end noise.
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let sumX = 0, sumY = 0;
+    for (const idx of component) {
+      const cx = idx % width;
+      const cy = Math.floor(idx / width);
+      sumX += cx;
+      sumY += cy;
+      if (cx < minX) minX = cx;
+      if (cy < minY) minY = cy;
+      if (cx > maxX) maxX = cx;
+      if (cy > maxY) maxY = cy;
+    }
+    const bw = maxX - minX + 1;
+    const bh = maxY - minY + 1;
+    const aspect = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
+    if (aspect > 2.5) continue; // elongated = line fragment, not a dot
+
+    dots.push({
+      x: sumX / component.length,
+      y: sumY / component.length,
+      radius: Math.max(bw, bh) / 2,
+    });
+  }
+
+  return dots;
 }
 
 function removeSmallComponents(
@@ -554,12 +635,12 @@ function traceSkeletonPaths(mask: Uint8Array, width: number, height: number): Ce
     }
   }
 
-  // Isolated pixels: small features (dots on "i", punctuation) that thinned to a
-  // single point. Create a short line so they survive the path-length filter.
+  // Isolated pixels: features that survived removeSmallComponents but thinned to
+  // a single point (e.g., 3-5px round blobs). Create a visible dot path.
   for (let i = 0; i < mask.length; i++) {
     if (mask[i] && degrees[i] === 0) {
       const pt = pointFromIndex(i, width);
-      paths.push([{ x: pt.x - 1, y: pt.y }, pt, { x: pt.x + 1, y: pt.y }]);
+      paths.push([{ x: pt.x - 3, y: pt.y }, { x: pt.x + 3, y: pt.y }]);
     }
   }
 
