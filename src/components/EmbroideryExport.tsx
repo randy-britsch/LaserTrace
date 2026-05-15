@@ -133,128 +133,6 @@ function detectMonochromeLineArt(base64: string): Promise<boolean> {
   });
 }
 
-interface TextRegion {
-  x0: number; y0: number; x1: number; y1: number;
-}
-
-const FILL_TEXT_TRACE_SETTINGS: ConversionSettings = {
-  ...DEFAULT_SETTINGS,
-  threshold: 180,
-  thresholdMode: 'binary',
-  edgeDetection: false,
-  smoothing: 0,
-  traceType: 'brightness',
-  mode: 'fill',
-  centerLine: false,
-  detailLevel: 8,
-  pathSimplification: 1,
-  minFeatureSize: 1,
-  despeckle: 0,
-  engine: 'potrace',
-};
-
-async function detectTextRegions(base64: string): Promise<TextRegion[]> {
-  try {
-    if (typeof window === 'undefined' || typeof Worker === 'undefined') return [];
-    const tesseract = await import('tesseract.js');
-    const worker = await tesseract.createWorker('eng', 1, { legacyCore: true, legacyLang: true });
-    const src = base64.startsWith('data:') ? base64 : `data:image/png;base64,${base64}`;
-    let data;
-    try {
-      ({ data } = await worker.recognize(src));
-    } finally {
-      await worker.terminate().catch(() => {});
-    }
-
-    const words = (data.blocks ?? [])
-      .flatMap(b => b.paragraphs)
-      .flatMap(p => p.lines)
-      .flatMap(l => l.words);
-
-    const PAD_RATIO = 0.15;
-    return words
-      .filter(w => w.confidence > 40 && w.text.trim().length >= 2)
-      .map(w => {
-        const bw = w.bbox.x1 - w.bbox.x0;
-        const bh = w.bbox.y1 - w.bbox.y0;
-        const px = Math.round(bw * PAD_RATIO);
-        const py = Math.round(bh * PAD_RATIO);
-        return {
-          x0: w.bbox.x0 - px,
-          y0: w.bbox.y0 - py,
-          x1: w.bbox.x1 + px,
-          y1: w.bbox.y1 + py,
-        };
-      });
-  } catch (err) {
-    console.warn('[OCR] text detection failed:', err);
-    return [];
-  }
-}
-
-function splitImageByTextRegions(
-  base64: string,
-  regions: TextRegion[],
-): Promise<{ artOnly: string; textOnly: string }> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const w = img.width;
-      const h = img.height;
-
-      const artCanvas = document.createElement('canvas');
-      artCanvas.width = w;
-      artCanvas.height = h;
-      const artCtx = artCanvas.getContext('2d')!;
-      artCtx.fillStyle = '#ffffff';
-      artCtx.fillRect(0, 0, w, h);
-      artCtx.drawImage(img, 0, 0);
-      for (const r of regions) {
-        artCtx.fillStyle = '#ffffff';
-        artCtx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-      }
-
-      const textCanvas = document.createElement('canvas');
-      textCanvas.width = w;
-      textCanvas.height = h;
-      const textCtx = textCanvas.getContext('2d')!;
-      textCtx.fillStyle = '#ffffff';
-      textCtx.fillRect(0, 0, w, h);
-      for (const r of regions) {
-        textCtx.drawImage(
-          img,
-          Math.max(0, r.x0), Math.max(0, r.y0),
-          Math.min(w, r.x1) - Math.max(0, r.x0),
-          Math.min(h, r.y1) - Math.max(0, r.y0),
-          Math.max(0, r.x0), Math.max(0, r.y0),
-          Math.min(w, r.x1) - Math.max(0, r.x0),
-          Math.min(h, r.y1) - Math.max(0, r.y0),
-        );
-      }
-
-      resolve({
-        artOnly: artCanvas.toDataURL('image/png'),
-        textOnly: textCanvas.toDataURL('image/png'),
-      });
-    };
-    img.onerror = () => resolve({ artOnly: base64, textOnly: '' });
-    img.src = base64.startsWith('data:') ? base64 : `data:image/png;base64,${base64}`;
-  });
-}
-
-function mergeSvgs(svg1: string, svg2: string): string {
-  const viewBoxMatch = svg1.match(/viewBox="([^"]*)"/);
-  const widthMatch = svg1.match(/width="([^"]*)"/);
-  const heightMatch = svg1.match(/height="([^"]*)"/);
-  if (!viewBoxMatch) return svg1;
-
-  const paths1 = [...svg1.matchAll(/<path[^/]*\/>/g)].map(m => m[0]);
-  const paths2 = [...svg2.matchAll(/<path[^/]*\/>/g)].map(m => m[0]);
-  const allPaths = [...paths1, ...paths2];
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBoxMatch[1]}"${widthMatch ? ` width="${widthMatch[1]}"` : ''}${heightMatch ? ` height="${heightMatch[1]}"` : ''}>${allPaths.join('\n')}</svg>`;
-}
-
 export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
@@ -375,60 +253,29 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           }
         }
       } else {
-        // Centerline trace with OCR-based text enhancement:
-        // 1. Run OCR to find text regions
-        // 2. Centerline-trace the art (text masked out)
-        // 3. Fill-trace the text regions for solid letter coverage
-        // 4. Merge both SVGs
         try {
-          const textRegions = await detectTextRegions(resizedImage);
+          const res = await fetch('/api/convert', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              imageData: resizedImage,
+              settings: {
+                ...CENTERLINE_TRACE_SETTINGS,
+                outputWidth: settings.hoopWidth,
+                outputHeight: settings.hoopHeight,
+              },
+            }),
+          });
+          if (!res.ok) {
+            if (currentTrace === traceCounter.current) setTraceError(`Tracing failed (${res.status}).`);
+            return;
+          }
+          const data = await res.json();
           if (currentTrace !== traceCounter.current) return;
-
-          const hoopSettings = { outputWidth: settings.hoopWidth, outputHeight: settings.hoopHeight };
-
-          if (textRegions.length === 0) {
-            const res = await fetch('/api/convert', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ imageData: resizedImage, settings: { ...CENTERLINE_TRACE_SETTINGS, ...hoopSettings } }),
-            });
-            if (!res.ok) {
-              if (currentTrace === traceCounter.current) setTraceError(`Tracing failed (${res.status}).`);
-              return;
-            }
-            const data = await res.json();
-            if (currentTrace !== traceCounter.current) return;
-            if (data.success && data.result?.svg) setColorSvg(data.result.svg);
-            else if (data.error && currentTrace === traceCounter.current) setTraceError(data.error);
-          } else {
-            const { artOnly, textOnly } = await splitImageByTextRegions(resizedImage, textRegions);
-            if (currentTrace !== traceCounter.current) return;
-
-            const [artRes, textRes] = await Promise.all([
-              fetch('/api/convert', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ imageData: artOnly, settings: { ...CENTERLINE_TRACE_SETTINGS, ...hoopSettings } }),
-              }),
-              fetch('/api/convert', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ imageData: textOnly, settings: { ...FILL_TEXT_TRACE_SETTINGS, ...hoopSettings } }),
-              }),
-            ]);
-
-            if (!artRes.ok || !textRes.ok) {
-              if (currentTrace === traceCounter.current) setTraceError('Text or art tracing failed. Try different settings.');
-              return;
-            }
-
-            const [artData, textData] = await Promise.all([artRes.json(), textRes.json()]);
-            if (currentTrace !== traceCounter.current) return;
-
-            const artSvg = artData.result?.svg ?? '';
-            const textSvg = textData.result?.svg ?? '';
-            const combined = artSvg && textSvg ? mergeSvgs(artSvg, textSvg) : artSvg || textSvg;
-            if (combined) setColorSvg(combined);
+          if (data.success && data.result?.svg) {
+            setColorSvg(data.result.svg);
+          } else if (data.error) {
+            if (currentTrace === traceCounter.current) setTraceError(data.error);
           }
         } catch (err) {
           console.warn('[embroidery trace] failed:', err);
