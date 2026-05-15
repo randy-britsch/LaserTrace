@@ -554,6 +554,15 @@ function traceSkeletonPaths(mask: Uint8Array, width: number, height: number): Ce
     }
   }
 
+  // Isolated pixels: small features (dots on "i", punctuation) that thinned to a
+  // single point. Create a short line so they survive the path-length filter.
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] && degrees[i] === 0) {
+      const pt = pointFromIndex(i, width);
+      paths.push([{ x: pt.x - 1, y: pt.y }, pt, { x: pt.x + 1, y: pt.y }]);
+    }
+  }
+
   return paths;
 }
 
