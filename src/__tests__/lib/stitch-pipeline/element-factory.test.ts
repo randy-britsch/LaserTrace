@@ -206,6 +206,22 @@ describe('createElements', () => {
     expect(elements[0].type).toBe('running-stitch');
   });
 
+  it('double-stitches stroke paths with bean stitch + parallel offset in outline_light_fill', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'outline_light_fill',
+    };
+    const strokePaths: SvgPathData[] = [
+      { d: 'M0 0 L10 0', color: '#111827', paintType: 'stroke' },
+    ];
+
+    const elements = createElements(strokePaths, polylinesByPath, settings, ['#111827']);
+
+    expect(elements).toHaveLength(2);
+    expect(elements[0].type).toBe('bean-stitch');
+    expect(elements[1].type).toBe('bean-stitch');
+  });
+
   it('creates FillWithSatinOutlineElement when stitchType is auto_fill_outline', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,

@@ -76,11 +76,13 @@ export function createElements(
     // Preserve stroke-only SVG detail as line work instead of turning it into
     // filled regions, which wipes out fine architectural lines in the preview.
     if (path.paintType === 'stroke' && isFillLikeStitchType(settings.stitchType)) {
-      elements.push(
-        usesBeanStitchOutline(settings.stitchType)
-          ? new BeanStitchElement(polylines, color)
-          : new StrokeLineworkElement(polylines, color),
-      );
+      if (usesBeanStitchOutline(settings.stitchType)) {
+        // Double-stitch: original + parallel offset for bolder text/stroke coverage
+        elements.push(new BeanStitchElement(polylines, color));
+        elements.push(new BeanStitchElement(offsetPolylines(polylines, 0.35), color));
+      } else {
+        elements.push(new StrokeLineworkElement(polylines, color));
+      }
       continue;
     }
 
@@ -95,6 +97,23 @@ export function createElements(
   }
 
   return elements;
+}
+
+function offsetPolylines(polylines: Point[][], offset: number): Point[][] {
+  return polylines.map(pl => {
+    if (pl.length < 2) return pl;
+    return pl.map((pt, i) => {
+      const prev = pl[Math.max(0, i - 1)];
+      const next = pl[Math.min(pl.length - 1, i + 1)];
+      const dx = next.x - prev.x;
+      const dy = next.y - prev.y;
+      const len = Math.sqrt(dx * dx + dy * dy);
+      if (len < 0.001) return pt;
+      const nx = -dy / len;
+      const ny = dx / len;
+      return { x: pt.x + nx * offset, y: pt.y + ny * offset };
+    });
+  });
 }
 
 function usesBeanStitchOutline(stitchType: string): boolean {

@@ -111,7 +111,22 @@ describe('digitize (integration)', () => {
     expect(shortStitchPlan.stitchCount).toBeGreaterThan(longStitchPlan.stitchCount);
   });
 
-  it('does not append an extra edge border for whitework stroke linework', () => {
+  it('double-stitches stroke linework with a parallel offset for bolder coverage', () => {
+    const singlePassPlan = digitize(STROKED_LINEWORK_SVG, {
+      ...settings,
+      stitchType: 'running_stitch',
+    });
+    const doublePassPlan = digitize(STROKED_LINEWORK_SVG, {
+      ...settings,
+      stitchType: 'outline_light_fill',
+      threadColors: ['#ffffff'],
+    });
+
+    // Double-stitch should produce roughly 2x the stitches of a single running stitch pass
+    expect(doublePassPlan.stitchCount).toBeGreaterThan(singlePassPlan.stitchCount * 1.5);
+  });
+
+  it('only jumps between the two parallel passes for whitework stroke linework', () => {
     const plan = digitize(STROKED_LINEWORK_SVG, {
       ...settings,
       stitchType: 'whitework',
@@ -121,7 +136,7 @@ describe('digitize (integration)', () => {
     const jumps = plan.blocks.flatMap(block => block.stitches.filter(s => s.cmd === JUMP));
 
     expect(plan.stitchCount).toBeGreaterThan(0);
-    expect(jumps).toHaveLength(0);
+    expect(jumps.length).toBeLessThanOrEqual(1);
   });
 
   it('produces stitches with all-finite coordinates', () => {
