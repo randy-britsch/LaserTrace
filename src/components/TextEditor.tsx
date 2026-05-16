@@ -1,0 +1,130 @@
+'use client';
+
+import { FONT_OPTIONS } from '@/lib/text-renderer';
+import type { TextRegion } from '@/lib/text-detection';
+
+interface TextEditorProps {
+  regions: TextRegion[];
+  enabled: boolean;
+  onRegionsChange: (regions: TextRegion[]) => void;
+  onEnabledChange: (enabled: boolean) => void;
+}
+
+export default function TextEditor({
+  regions,
+  enabled,
+  onRegionsChange,
+  onEnabledChange,
+}: TextEditorProps) {
+  if (regions.length === 0) return null;
+
+  function handleTextChange(regionId: string, newText: string) {
+    onRegionsChange(
+      regions.map(r => (r.id === regionId ? { ...r, text: newText } : r)),
+    );
+  }
+
+  function handleRemove(regionId: string) {
+    onRegionsChange(regions.filter(r => r.id !== regionId));
+  }
+
+  function handleFontChange(regionId: string, fontId: string) {
+    onRegionsChange(
+      regions.map(r =>
+        r.id === regionId ? { ...r, fontId } : r,
+      ) as TextRegion[],
+    );
+  }
+
+  function handleSizeChange(regionId: string, sizeMode: string) {
+    onRegionsChange(
+      regions.map(r =>
+        r.id === regionId ? { ...r, sizeMode } : r,
+      ) as TextRegion[],
+    );
+  }
+
+  return (
+    <div className="border border-purple-500/40 rounded-lg overflow-hidden my-3">
+      {/* Header */}
+      <div className="bg-purple-900/20 px-3 py-2 flex items-center justify-between border-b border-purple-500/20">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold text-purple-300">
+            Detected Text
+          </span>
+          <span className="bg-purple-600 text-white text-xs px-2 py-0.5 rounded-full">
+            {regions.length} region{regions.length !== 1 ? 's' : ''}
+          </span>
+        </div>
+        <label className="flex items-center gap-1.5 text-xs text-gray-400 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={e => onEnabledChange(e.target.checked)}
+            className="accent-purple-500"
+          />
+          Replace in embroidery
+        </label>
+      </div>
+
+      {/* Regions */}
+      {regions.map((region, i) => (
+        <div
+          key={region.id}
+          className={`px-3 py-3 ${i < regions.length - 1 ? 'border-b border-gray-700/50' : ''}`}
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs uppercase tracking-wider text-gray-500">
+              Region {i + 1}
+            </span>
+            <button
+              type="button"
+              onClick={() => handleRemove(region.id)}
+              className="text-xs text-gray-500 border border-gray-600 px-2 py-0.5 rounded hover:text-gray-300 hover:border-gray-400 transition-colors"
+            >
+              Remove
+            </button>
+          </div>
+
+          <input
+            type="text"
+            value={region.text}
+            onChange={e => handleTextChange(region.id, e.target.value)}
+            className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2.5 py-1.5 rounded text-sm font-serif"
+          />
+
+          <div className="flex gap-2 mt-2">
+            <div className="flex-[2]">
+              <label className="text-xs text-gray-500 block mb-1">Font</label>
+              <select
+                value={(region as Record<string, unknown>).fontId as string ?? FONT_OPTIONS[0].id}
+                onChange={e => handleFontChange(region.id, e.target.value)}
+                className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1.5 rounded text-xs"
+              >
+                {FONT_OPTIONS.map(f => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex-1">
+              <label className="text-xs text-gray-500 block mb-1">Size</label>
+              <select
+                value={(region as Record<string, unknown>).sizeMode as string ?? 'auto'}
+                onChange={e => handleSizeChange(region.id, e.target.value)}
+                className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1.5 rounded text-xs"
+              >
+                <option value="auto">Auto (match original)</option>
+                <option value="small">Small</option>
+                <option value="medium">Medium</option>
+                <option value="large">Large</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

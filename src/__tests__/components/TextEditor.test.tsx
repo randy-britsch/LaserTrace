@@ -1,0 +1,142 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import userEvent from '@testing-library/user-event';
+import TextEditor from '@/components/TextEditor';
+import type { TextRegion } from '@/lib/text-detection';
+
+// Mock the text-renderer module to avoid opentype.js dependency in tests
+jest.mock('@/lib/text-renderer', () => ({
+  FONT_OPTIONS: [
+    { id: 'dancing-script', label: 'Dancing Script (Cursive)', style: 'cursive', path: '/fonts/DancingScript-Regular.ttf' },
+    { id: 'great-vibes', label: 'Great Vibes (Calligraphy)', style: 'script', path: '/fonts/GreatVibes-Regular.ttf' },
+    { id: 'parisienne', label: 'Parisienne (Script)', style: 'script', path: '/fonts/Parisienne-Regular.ttf' },
+    { id: 'playfair-display', label: 'Playfair Display (Serif)', style: 'serif', path: '/fonts/PlayfairDisplay-Regular.ttf' },
+    { id: 'crimson-text', label: 'Crimson Text (Serif)', style: 'serif', path: '/fonts/CrimsonText-Regular.ttf' },
+    { id: 'montserrat', label: 'Montserrat (Sans-serif)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf' },
+  ],
+}));
+
+const mockRegions: TextRegion[] = [
+  {
+    id: 'text-region-0',
+    text: 'Laie, Hawaii Temple',
+    confidence: 90,
+    bbox: { x: 20, y: 70, width: 160, height: 20 },
+    baseline: { x0: 20, y0: 88, x1: 180, y1: 88 },
+    fontSize: 17,
+  },
+  {
+    id: 'text-region-1',
+    text: 'EST. 1919',
+    confidence: 85,
+    bbox: { x: 40, y: 10, width: 80, height: 15 },
+    baseline: { x0: 40, y0: 23, x1: 120, y1: 23 },
+    fontSize: 13,
+  },
+];
+
+describe('TextEditor', () => {
+  it('renders detected regions with text inputs', () => {
+    render(
+      <TextEditor
+        regions={mockRegions}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+    expect(screen.getByDisplayValue('Laie, Hawaii Temple')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('EST. 1919')).toBeInTheDocument();
+  });
+
+  it('shows region count badge', () => {
+    render(
+      <TextEditor
+        regions={mockRegions}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+    expect(screen.getByText('2 regions')).toBeInTheDocument();
+  });
+
+  it('calls onEnabledChange when toggle is clicked', async () => {
+    const onEnabledChange = jest.fn();
+    render(
+      <TextEditor
+        regions={mockRegions}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={onEnabledChange}
+      />,
+    );
+    const toggle = screen.getByRole('checkbox');
+    await userEvent.click(toggle);
+    expect(onEnabledChange).toHaveBeenCalledWith(false);
+  });
+
+  it('calls onRegionsChange when text is edited', async () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={mockRegions}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+      />,
+    );
+    const input = screen.getByDisplayValue('Laie, Hawaii Temple');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Laie Hawaii');
+    expect(onRegionsChange).toHaveBeenCalled();
+  });
+
+  it('calls onRegionsChange when Remove is clicked (removes the region)', async () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={mockRegions}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+      />,
+    );
+    const removeButtons = screen.getAllByText('Remove');
+    await userEvent.click(removeButtons[0]);
+    const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
+    expect(lastCall).toHaveLength(1);
+    expect(lastCall[0].text).toBe('EST. 1919');
+  });
+
+  it('does not render when regions is empty', () => {
+    const { container } = render(
+      <TextEditor
+        regions={[]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('renders font and size dropdowns for each region', () => {
+    render(
+      <TextEditor
+        regions={mockRegions}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+    const selects = screen.getAllByRole('combobox');
+    // 2 regions × 2 selects each (font + size) = 4
+    expect(selects.length).toBeGreaterThanOrEqual(4);
+  });
+});
