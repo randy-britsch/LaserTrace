@@ -12,6 +12,14 @@ export type TraceType =
 
 export type OutputUnit = 'mm' | 'in';
 
+export interface TextMask {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  padding: number;
+}
+
 export interface ConversionSettings {
   // Image preprocessing
   threshold: number;            // 0-255, binary threshold level
@@ -48,6 +56,9 @@ export interface ConversionSettings {
 
   // Engine selection
   engine: 'potrace' | 'imagetracerjs';
+
+  // Text detection masking
+  textMasks?: TextMask[];
 }
 
 export const DEFAULT_SETTINGS: ConversionSettings = {

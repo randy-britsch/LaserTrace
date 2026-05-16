@@ -11,6 +11,7 @@ import type {
   PreprocessResult,
   VectorizationResult,
   ConversionResult,
+  TextMask,
 } from '@/lib/types';
 
 describe('types', () => {
@@ -91,6 +92,25 @@ describe('types', () => {
     it('should include common Ink/Stitch export target formats', () => {
       const formats = EMBROIDERY_FORMAT_OPTIONS.map((option) => option.value);
       expect(formats).toEqual(expect.arrayContaining(['pes', 'dst', 'jef', 'vp3', 'exp']));
+    });
+  });
+
+  describe('TextMask type', () => {
+    it('allows ConversionSettings with textMasks field', () => {
+      const masks: TextMask[] = [
+        { x: 10, y: 20, width: 100, height: 30, padding: 5 },
+      ];
+      const settings: ConversionSettings = {
+        ...DEFAULT_SETTINGS,
+        textMasks: masks,
+      };
+      expect(settings.textMasks).toHaveLength(1);
+      expect(settings.textMasks![0].x).toBe(10);
+    });
+
+    it('ConversionSettings works without textMasks (backward compatible)', () => {
+      const settings: ConversionSettings = { ...DEFAULT_SETTINGS };
+      expect(settings.textMasks).toBeUndefined();
     });
   });
 
