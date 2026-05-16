@@ -37,7 +37,7 @@ export default function TextEditor({
     onRegionsChange(
       regions.map(r =>
         r.id === regionId ? { ...r, fontId } : r,
-      ) as TextRegion[],
+      ) as EditableTextRegion[],
     );
   }
 
@@ -45,7 +45,7 @@ export default function TextEditor({
     onRegionsChange(
       regions.map(r =>
         r.id === regionId ? { ...r, sizeMode } : r,
-      ) as TextRegion[],
+      ) as EditableTextRegion[],
     );
   }
 

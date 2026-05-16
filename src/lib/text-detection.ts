@@ -109,12 +109,18 @@ export async function detectText(imageDataUrl: string): Promise<TextDetectionRes
   });
 
   const timeoutMs = 10000;
-  const result = await Promise.race([
-    worker.recognize(imageDataUrl),
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('OCR timed out')), timeoutMs),
-    ),
-  ]);
+  let result;
+  try {
+    result = await Promise.race([
+      worker.recognize(imageDataUrl),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('OCR timed out')), timeoutMs),
+      ),
+    ]);
+  } catch (err) {
+    await worker.terminate();
+    throw err;
+  }
 
   const words: TesseractWord[] = result.data.words.map((w: Record<string, unknown>) => ({
     text: (w.text as string).trim(),

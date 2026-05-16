@@ -75,9 +75,8 @@ export async function renderTextToSvgPaths(request: TextRenderRequest): Promise<
   const path = font.getPath(request.text, x, y, fontSize);
   const svgPathData = path.toSVG();
 
-  // Replace fill with none and add stroke for embroidery outline style
   const styled = svgPathData
-    .replace(/fill="[^"]*"/, 'fill="none"')
+    .replace(/fill="[^"]*"/, '')
     .replace(/<path /, '<path stroke="black" stroke-width="1.5" fill="none" ');
 
   return styled;
