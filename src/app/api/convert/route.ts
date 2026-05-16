@@ -129,6 +129,15 @@ function validateSettings(settings: ConversionSettings): ConversionSettings {
     dpi: clamp(settings.dpi ?? 96, 72, 600),
     engine: settings.engine === 'imagetracerjs' ? 'imagetracerjs' : 'potrace',
     deepReliefLayers: clamp(settings.deepReliefLayers ?? 4, 4, 12),
+    textMasks: Array.isArray(settings.textMasks)
+      ? settings.textMasks.map(m => ({
+          x: Number(m.x) || 0,
+          y: Number(m.y) || 0,
+          width: Number(m.width) || 0,
+          height: Number(m.height) || 0,
+          padding: clamp(Number(m.padding) || 5, 0, 50),
+        }))
+      : undefined,
   };
 }
 
