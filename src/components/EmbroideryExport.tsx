@@ -14,6 +14,10 @@ import { STITCH as STITCH_CMD } from '@/lib/processing/stitch';
 import AnimatedStitchPreview from './AnimatedStitchPreview';
 import ThreadPaletteSelector from './ThreadPaletteSelector';
 import NumberField from './embroidery/NumberField';
+import TextEditor, { type EditableTextRegion } from './TextEditor';
+import { detectText } from '@/lib/text-detection';
+import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
+import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
 
 import type { ThreadColor } from '@/lib/processing/thread-palettes';
 import {
@@ -159,6 +163,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [edgeStitchData, setEdgeStitchData] = useState<{ stitches: { x: number; y: number; cmd: number }[]; width: number; height: number } | null>(null);
   const [activePreset, setActivePreset] = useState<string | null>(null);
+  const [textRegions, setTextRegions] = useState<EditableTextRegion[]>([]);
+  const [textReplaceEnabled, setTextReplaceEnabled] = useState(true);
+  const [isDetectingText, setIsDetectingText] = useState(false);
 
   // Sync thread colors from imported plan into settings
   useEffect(() => {
@@ -188,6 +195,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const traceCounter = useRef(0);
   // Serialize threadColors for stable dependency
   const threadColorsKey = settings.threadColors.join(',');
+  const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}`).join('|');
 
   // Fetch color-traced SVG — auto-detects colors on first call for a new image
   // Routes line art through centerline tracing for clean shapes, color art through color-trace.
@@ -263,6 +271,16 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         }
       } else {
         try {
+          const textMasks = textReplaceEnabled && textRegions.length > 0
+            ? textRegions.map(r => ({
+                x: r.bbox.x,
+                y: r.bbox.y,
+                width: r.bbox.width,
+                height: r.bbox.height,
+                padding: 5,
+              }))
+            : undefined;
+
           const res = await fetch('/api/convert', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -272,6 +290,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 ...CENTERLINE_TRACE_SETTINGS,
                 outputWidth: settings.hoopWidth,
                 outputHeight: settings.hoopHeight,
+                textMasks,
               },
             }),
           });
@@ -282,7 +301,29 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           const data = await res.json();
           if (currentTrace !== traceCounter.current) return;
           if (data.success && data.result?.svg) {
-            setColorSvg(data.result.svg);
+            let finalSvg = data.result.svg;
+
+            if (textReplaceEnabled && textRegions.length > 0) {
+              try {
+                const textPathPromises = textRegions.map(r =>
+                  renderTextToSvgPaths({
+                    text: r.text,
+                    fontId: r.fontId ?? 'dancing-script',
+                    bbox: r.bbox,
+                    baseline: r.baseline,
+                    sizeMode: (r.sizeMode ?? 'auto') as 'auto' | 'small' | 'medium' | 'large',
+                    imageWidth: 0,
+                    imageHeight: 0,
+                  }),
+                );
+                const textPaths = await Promise.all(textPathPromises);
+                finalSvg = mergeSvgWithTextPaths(finalSvg, textPaths.join('\n'));
+              } catch (err) {
+                console.warn('[text render] failed, using traced SVG as-is:', err);
+              }
+            }
+
+            setColorSvg(finalSvg);
           } else if (data.error) {
             if (currentTrace === traceCounter.current) setTraceError(data.error);
           }
@@ -297,7 +338,33 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       if (currentTrace === traceCounter.current) setIsColorTracing(false);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, settings.artworkStyle, isOpen]);
+  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, settings.artworkStyle, isOpen, textReplaceEnabled, textRegionsKey]);
+
+  // Run OCR text detection when a new image is loaded
+  useEffect(() => {
+    if (!imageData || !isOpen) return;
+    let cancelled = false;
+
+    setIsDetectingText(true);
+    detectText(imageData)
+      .then(result => {
+        if (cancelled) return;
+        const regions = result.regions.map(r => ({
+          ...r,
+          fontId: defaultFontForText(r.text),
+          sizeMode: 'auto' as const,
+        }));
+        setTextRegions(regions);
+      })
+      .catch(() => {
+        // OCR failed silently — no text panel shown
+      })
+      .finally(() => {
+        if (!cancelled) setIsDetectingText(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [imageData, isOpen]);
 
   if (defaultOpen && !prevDefaultOpen) {
     setIsOpen(true);
@@ -924,6 +991,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               )}
             </div>
           </div>
+
+          {/* Text Detection Panel */}
+          <TextEditor
+            regions={textRegions}
+            enabled={textReplaceEnabled}
+            onRegionsChange={setTextRegions}
+            onEnabledChange={setTextReplaceEnabled}
+          />
 
           <div className="rounded-lg border border-border-subtle bg-background p-3 text-xs text-text-secondary">
             <div className="flex items-center gap-3 mb-2">

@@ -3,10 +3,15 @@
 import { FONT_OPTIONS } from '@/lib/text-renderer';
 import type { TextRegion } from '@/lib/text-detection';
 
+export interface EditableTextRegion extends TextRegion {
+  fontId?: string;
+  sizeMode?: string;
+}
+
 interface TextEditorProps {
-  regions: TextRegion[];
+  regions: EditableTextRegion[];
   enabled: boolean;
-  onRegionsChange: (regions: TextRegion[]) => void;
+  onRegionsChange: (regions: EditableTextRegion[]) => void;
   onEnabledChange: (enabled: boolean) => void;
 }
 
@@ -97,7 +102,7 @@ export default function TextEditor({
             <div className="flex-[2]">
               <label className="text-xs text-gray-500 block mb-1">Font</label>
               <select
-                value={(region as Record<string, unknown>).fontId as string ?? FONT_OPTIONS[0].id}
+                value={region.fontId ?? FONT_OPTIONS[0].id}
                 onChange={e => handleFontChange(region.id, e.target.value)}
                 className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1.5 rounded text-xs"
               >
@@ -112,7 +117,7 @@ export default function TextEditor({
             <div className="flex-1">
               <label className="text-xs text-gray-500 block mb-1">Size</label>
               <select
-                value={(region as Record<string, unknown>).sizeMode as string ?? 'auto'}
+                value={region.sizeMode ?? 'auto'}
                 onChange={e => handleSizeChange(region.id, e.target.value)}
                 className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1.5 rounded text-xs"
               >
