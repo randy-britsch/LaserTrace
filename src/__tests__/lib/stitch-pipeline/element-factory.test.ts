@@ -278,6 +278,77 @@ describe('createElements', () => {
     expect(elements).toHaveLength(0);
   });
 
+  describe('solid-fill row spacing cap', () => {
+    // Build a polygon large enough that fill emits real rows: a 30mm square.
+    const largeSquare: Point[][] = [
+      [
+        { x: 0, y: 0 },
+        { x: 30, y: 0 },
+        { x: 30, y: 30 },
+        { x: 0, y: 30 },
+        { x: 0, y: 0 },
+      ],
+    ];
+    const largePath: SvgPathData[] = [
+      { d: 'M0 0 L30 0 L30 30 L0 30 Z', color: '#ff0000' },
+    ];
+
+    function countFillRows(stitches: Array<{ y: number; cmd: number }>): number {
+      const ys = new Set<number>();
+      for (const s of stitches) ys.add(Math.round(s.y * 10) / 10);
+      return ys.size;
+    }
+
+    it('auto_fill caps user-chosen rowSpacing at 0.4mm so fills render solid', () => {
+      // User picks 0.7mm — too sparse for solid coverage. The cap should kick in.
+      const sparseSettings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'auto_fill',
+        rowSpacing: 0.7,
+      };
+      const elements = createElements(largePath, largeSquare.map(p => [p]) as unknown as Point[][][], sparseSettings, ['#ff0000']);
+      // Wrapper preserves type 'fill-stitch' from inner element.
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('fill-stitch');
+
+      // Calling digitize directly with rowSpacing 0.7 should produce ~0.4mm rows
+      // (the cap), giving roughly 30/0.4 = 75 rows for a 30mm-tall polygon.
+      const stitches = elements[0].digitize(sparseSettings);
+      const rowCount = countFillRows(stitches);
+      // At true 0.4mm: ~75 rows. At uncapped 0.7mm: ~43 rows. Require > 60 to
+      // confirm cap engaged.
+      expect(rowCount).toBeGreaterThan(60);
+    });
+
+    it('auto_fill does NOT override a user-chosen tighter rowSpacing (cap is a max)', () => {
+      // User picks 0.2mm — even tighter than the 0.4mm cap. Should be preserved.
+      const tightSettings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'auto_fill',
+        rowSpacing: 0.2,
+      };
+      const elements = createElements(largePath, largeSquare.map(p => [p]) as unknown as Point[][][], tightSettings, ['#ff0000']);
+      const stitches = elements[0].digitize(tightSettings);
+      const rowCount = countFillRows(stitches);
+      // 30mm / 0.2mm = 150 rows. Require > 120 to confirm the user's tighter
+      // setting wasn't widened to the 0.4 cap.
+      expect(rowCount).toBeGreaterThan(120);
+    });
+
+    it('outline_light_fill (sparse-by-design) is NOT row-spacing-capped', () => {
+      // Sparse fills are intentional for outline_light_fill — the wrapper must
+      // not engage here.
+      const sparseSettings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'outline_light_fill',
+        rowSpacing: 1.5,
+      };
+      const elements = createElements(largePath, largeSquare.map(p => [p]) as unknown as Point[][][], sparseSettings, ['#ff0000']);
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('fill-with-running-outline');
+    });
+  });
+
   describe('text paths (data-text="true")', () => {
     const textPaths: SvgPathData[] = [
       { d: 'M0 0 L10 0 L10 10 L0 10 Z', color: '#000000', isText: true },

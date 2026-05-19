@@ -90,4 +90,64 @@ describe('encode', () => {
     expect(encoded.stitches).toHaveLength(1); // Just END
     expect(encoded.stitches[0].cmd).toBe(END);
   });
+
+  it('forwards JUMP commands inside a block to the encoded stream', () => {
+    // Exercises the `s.cmd === JUMP` branch in the main encoding loop.
+    const plan = makePlan([{
+      stitches: [
+        { x: 0, y: 0, cmd: STITCH },
+        { x: 5, y: 0, cmd: STITCH },
+        { x: 30, y: 0, cmd: JUMP },
+        { x: 35, y: 0, cmd: STITCH },
+      ],
+      color: '#ff0000',
+    }]);
+    const encoded = encode(plan, { tieOn: false, tieOff: false });
+    const jumps = encoded.stitches.filter((s) => s.cmd === JUMP);
+    expect(jumps.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('forwards TRIM commands inside a block to the encoded stream', () => {
+    // Exercises the `s.cmd === TRIM` branch in the main encoding loop.
+    const plan = makePlan([{
+      stitches: [
+        { x: 0, y: 0, cmd: STITCH },
+        { x: 5, y: 0, cmd: STITCH },
+        { x: 5, y: 0, cmd: TRIM },
+        { x: 10, y: 0, cmd: STITCH },
+      ],
+      color: '#ff0000',
+    }]);
+    const encoded = encode(plan, { tieOn: false, tieOff: false });
+    const trims = encoded.stitches.filter((s) => s.cmd === TRIM);
+    expect(trims.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('splits a long JUMP into multiple JUMP segments when over maxJumpLength', () => {
+    // 50mm JUMP with default 12.1mm max → 5 segments. Exercises the
+    // insertJumps split branch.
+    const plan = makePlan([
+      { stitches: [{ x: 0, y: 0, cmd: STITCH }, { x: 1, y: 0, cmd: STITCH }], color: '#ff0000' },
+      { stitches: [{ x: 50, y: 0, cmd: STITCH }, { x: 51, y: 0, cmd: STITCH }], color: '#00ff00' },
+    ]);
+    const encoded = encode(plan, { tieOn: false, tieOff: false, maxJumpLength: DEFAULT_ENCODER_SETTINGS.maxJumpLength });
+    // The 50mm gap between blocks generates one or more JUMP segments. With
+    // max 12.1mm, the 49mm cross is split into at least 4 segments.
+    const jumps = encoded.stitches.filter((s) => s.cmd === JUMP);
+    expect(jumps.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('splits a long STITCH into multiple segments when over maxStitchLength', () => {
+    // Two STITCHes 30mm apart — split into ~3 segments at 12.1mm.
+    const plan = makePlan([{
+      stitches: [
+        { x: 0, y: 0, cmd: STITCH },
+        { x: 30, y: 0, cmd: STITCH },
+      ],
+      color: '#ff0000',
+    }]);
+    const encoded = encode(plan, { tieOn: false, tieOff: false });
+    const stitches = encoded.stitches.filter((s) => s.cmd === STITCH);
+    expect(stitches.length).toBeGreaterThanOrEqual(3);
+  });
 });

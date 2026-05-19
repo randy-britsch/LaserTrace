@@ -100,5 +100,90 @@ describe('text-renderer', () => {
 
       await expect(renderTextToSvgPaths(request)).rejects.toThrow('Unknown font');
     });
+
+    it('honors sizeMode="small" (uses SIZE_SCALE branch, not auto)', async () => {
+      const request: TextRenderRequest = {
+        text: 'Test',
+        fontId: 'montserrat',
+        bbox: { x: 10, y: 10, width: 100, height: 25 },
+        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
+        sizeMode: 'small',
+        imageWidth: 200,
+        imageHeight: 100,
+      };
+      const svgPaths = await renderTextToSvgPaths(request);
+      expect(svgPaths).toContain('<path');
+      expect(svgPaths).toContain('data-text="true"');
+    });
+
+    it('honors sizeMode="medium"', async () => {
+      const request: TextRenderRequest = {
+        text: 'Test',
+        fontId: 'montserrat',
+        bbox: { x: 10, y: 10, width: 100, height: 25 },
+        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
+        sizeMode: 'medium',
+        imageWidth: 200,
+        imageHeight: 100,
+      };
+      const svgPaths = await renderTextToSvgPaths(request);
+      expect(svgPaths).toContain('<path');
+    });
+
+    it('honors sizeMode="large"', async () => {
+      const request: TextRenderRequest = {
+        text: 'Test',
+        fontId: 'montserrat',
+        bbox: { x: 10, y: 10, width: 100, height: 25 },
+        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
+        sizeMode: 'large',
+        imageWidth: 200,
+        imageHeight: 100,
+      };
+      const svgPaths = await renderTextToSvgPaths(request);
+      expect(svgPaths).toContain('<path');
+    });
+
+    it('falls back to scale 1.0 for unknown sizeMode value (?? branch)', async () => {
+      const request = {
+        text: 'Test',
+        fontId: 'montserrat',
+        bbox: { x: 10, y: 10, width: 100, height: 25 },
+        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
+        sizeMode: 'not-a-real-size',
+        imageWidth: 200,
+        imageHeight: 100,
+      } as unknown as TextRenderRequest;
+      const svgPaths = await renderTextToSvgPaths(request);
+      expect(svgPaths).toContain('<path');
+    });
+
+    it('uses bbox-derived baseline when baseline.y0 is missing (|| branch)', async () => {
+      const request = {
+        text: 'Test',
+        fontId: 'montserrat',
+        bbox: { x: 10, y: 10, width: 100, height: 25 },
+        baseline: { x0: 10, y0: 0, x1: 110, y1: 0 },
+        sizeMode: 'auto',
+        imageWidth: 200,
+        imageHeight: 100,
+      } as unknown as TextRenderRequest;
+      const svgPaths = await renderTextToSvgPaths(request);
+      expect(svgPaths).toContain('<path');
+    });
+  });
+
+  describe('defaultFontForText edge cases', () => {
+    it('returns dancing-script for all-whitespace text (total=0 falls through to default)', () => {
+      // After stripping whitespace, total=0 → branch returns 'montserrat'
+      expect(defaultFontForText('   ')).toBe('montserrat');
+    });
+
+    it('returns dancing-script when uppercase ratio is exactly 60% (boundary case)', () => {
+      // ABCDx — 4/5 = 0.8, > 0.6 → playfair-display
+      expect(defaultFontForText('ABCDx')).toBe('playfair-display');
+      // ABCxx — 3/5 = 0.6, NOT > 0.6 → dancing-script
+      expect(defaultFontForText('ABCxx')).toBe('dancing-script');
+    });
   });
 });

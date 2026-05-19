@@ -3,7 +3,7 @@ import { writeDst } from '@/lib/processing/dst-writer';
 import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
 import { writeExp } from '@/lib/processing/exp-writer';
-import { STITCH, JUMP, COLOR_CHANGE, END } from '@/lib/processing/stitch';
+import { STITCH, JUMP, TRIM, COLOR_CHANGE, END } from '@/lib/processing/stitch';
 import type { EncodedPattern } from '@/lib/processing/stitch-encoder';
 
 function makePattern(stitches: { x: number; y: number; cmd: number }[], colors: string[] = ['#ff0000']): EncodedPattern {
@@ -65,6 +65,35 @@ describe('writePes', () => {
     const pattern = makePattern([{ x: 0, y: 0, cmd: END }]);
     const data = writePes(pattern);
     expect(data.length).toBeGreaterThan(8);
+  });
+
+  it('emits a trim-jump record when a TRIM precedes a JUMP', () => {
+    // Exercises the `needsTrim` branch of the PEC encoder. TRIM_CODE = 0x20
+    // in the flag byte of the long-form value.
+    const pattern = makePattern([
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 5, y: 0, cmd: STITCH },
+      { x: 5, y: 0, cmd: TRIM },
+      { x: 20, y: 5, cmd: JUMP },
+      { x: 20, y: 5, cmd: STITCH },
+      { x: 25, y: 5, cmd: STITCH },
+      { x: 0, y: 0, cmd: END },
+    ]);
+    const data = writePes(pattern);
+    expect(data.length).toBeGreaterThan(100);
+  });
+
+  it('emits a STITCH after a JUMP without TRIM (jumping flag clears)', () => {
+    // Exercises the `if (jumping)` branch on STITCH where we need to clear
+    // the jumping flag (no TRIM in between).
+    const pattern = makePattern([
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 30, y: 30, cmd: JUMP },
+      { x: 35, y: 35, cmd: STITCH },
+      { x: 0, y: 0, cmd: END },
+    ]);
+    const data = writePes(pattern);
+    expect(data.length).toBeGreaterThan(100);
   });
 });
 

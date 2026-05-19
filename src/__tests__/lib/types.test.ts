@@ -3,6 +3,7 @@ import {
   DEFAULT_GCODE_SETTINGS,
   DEFAULT_EMBROIDERY_SETTINGS,
   EMBROIDERY_FORMAT_OPTIONS,
+  generateDeepReliefLayers,
 } from '@/lib/types';
 import type {
   ConversionSettings,
@@ -148,6 +149,47 @@ describe('types', () => {
       };
       expect(result.processingTimeMs).toBe(42);
       expect(result.width).toBe(200);
+    });
+  });
+
+  describe('generateDeepReliefLayers', () => {
+    it('returns the static 4-layer preset for count=4', () => {
+      const layers = generateDeepReliefLayers(4);
+      expect(layers).toHaveLength(4);
+      expect(layers.every(l => typeof l.label === 'string' && l.label.length > 0)).toBe(true);
+      expect(layers.every(l => typeof l.power === 'number')).toBe(true);
+    });
+
+    it('defaults to 4 layers when count is undefined', () => {
+      const layers = generateDeepReliefLayers();
+      expect(layers).toHaveLength(4);
+    });
+
+    it('clamps low counts up to 4', () => {
+      const layers = generateDeepReliefLayers(1);
+      expect(layers).toHaveLength(4);
+    });
+
+    it('clamps high counts down to 12', () => {
+      const layers = generateDeepReliefLayers(20);
+      expect(layers).toHaveLength(12);
+    });
+
+    it('generates interpolated layers for an intermediate count (8)', () => {
+      const layers = generateDeepReliefLayers(8);
+      expect(layers).toHaveLength(8);
+      expect(layers[0].label).toBe('Lightest');
+      expect(layers[layers.length - 1].label).toBe('Deepest');
+      // Power increases monotonically from ~25 to ~50
+      expect(layers[0].power).toBeLessThan(layers[layers.length - 1].power);
+      // Speed decreases monotonically
+      expect(layers[0].speed).toBeGreaterThan(layers[layers.length - 1].speed);
+    });
+
+    it('labels intermediate layers as "Layer N"', () => {
+      const layers = generateDeepReliefLayers(6);
+      expect(layers[1].label).toMatch(/^Layer \d+$/);
+      expect(layers[2].label).toMatch(/^Layer \d+$/);
     });
   });
 });

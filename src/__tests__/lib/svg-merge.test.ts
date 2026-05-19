@@ -58,4 +58,37 @@ describe('svg-merge', () => {
     const result = mergeSvgWithTextPaths(tracedSvg, textPaths, 0);
     expect(result).toContain('viewBox="0 0 200 100"');
   });
+
+  it('returns original SVG when textPaths is empty AND no expandHeight (early-return branch)', () => {
+    // Exercises the early-return: empty text + no expand height → unchanged SVG.
+    const result = mergeSvgWithTextPaths(tracedSvg, '');
+    expect(result).toBe(tracedSvg);
+  });
+
+  it('returns original SVG when textPaths is whitespace-only', () => {
+    // Exercises the trim() branch.
+    const result = mergeSvgWithTextPaths(tracedSvg, '   \n\t  ');
+    expect(result).toBe(tracedSvg);
+  });
+
+  it('expands viewBox even when textPaths is empty', () => {
+    // Empty text + non-zero expandHeight: viewBox should still grow.
+    const result = mergeSvgWithTextPaths(tracedSvg, '', 50);
+    expect(result).toContain('viewBox="0 0 200 150"');
+  });
+
+  it('returns input unchanged when SVG has no closing </svg> tag', () => {
+    // Exercises `if (closingIdx === -1) return svg`.
+    const broken = '<svg viewBox="0 0 10 10"><path d="M0 0"/>';
+    const result = mergeSvgWithTextPaths(broken, '<path d="M5 5"/>');
+    expect(result).toBe(broken);
+  });
+
+  it('leaves viewBox unchanged when no viewBox attribute exists', () => {
+    // Exercises the `if (vbMatch)` false branch.
+    const noViewbox = '<svg width="100" height="100"><path d="M0 0"/></svg>';
+    const result = mergeSvgWithTextPaths(noViewbox, '', 50);
+    // No viewBox to grow; SVG comes back without a synthesized viewBox.
+    expect(result).not.toContain('viewBox=');
+  });
 });

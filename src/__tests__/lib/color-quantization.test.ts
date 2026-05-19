@@ -299,6 +299,28 @@ describe('extractDominantColors', () => {
     expect(result.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('merges down to maxColors when more distinct colors exist (greedy nearest-pair merge)', () => {
+    // Five strongly-distinct colors, each with enough pixels to survive the
+    // mergeThreshold floor. With maxColors=2 the merge-down loop must run.
+    const data = new Uint8Array(500 * 3);
+    const seeds: Array<[number, number, number]> = [
+      [200, 20, 20],
+      [20, 200, 20],
+      [20, 20, 200],
+      [200, 200, 20],
+      [200, 20, 200],
+    ];
+    for (let s = 0; s < seeds.length; s++) {
+      for (let i = s * 100; i < (s + 1) * 100; i++) {
+        data[i * 3] = seeds[s][0];
+        data[i * 3 + 1] = seeds[s][1];
+        data[i * 3 + 2] = seeds[s][2];
+      }
+    }
+    const result = extractDominantColors(data, 500, undefined, { maxColors: 2 });
+    expect(result.length).toBeLessThanOrEqual(2);
+  });
+
   it('skips transparent pixels via alphaMask', () => {
     const data = new Uint8Array(10 * 3);
     // All pixels are red
