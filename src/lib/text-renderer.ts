@@ -9,10 +9,15 @@ export interface FontOption {
 
 export const FONT_OPTIONS: FontOption[] = [
   { id: 'dancing-script', label: 'Dancing Script (Cursive)', style: 'cursive', path: '/fonts/DancingScript-Regular.ttf' },
-  { id: 'great-vibes', label: 'Great Vibes (Calligraphy)', style: 'script', path: '/fonts/GreatVibes-Regular.ttf' },
+  { id: 'satisfy', label: 'Satisfy (Calligraphy)', style: 'script', path: '/fonts/Satisfy-Regular.ttf' },
   { id: 'parisienne', label: 'Parisienne (Script)', style: 'script', path: '/fonts/Parisienne-Regular.ttf' },
+  { id: 'alex-brush', label: 'Alex Brush (Script)', style: 'script', path: '/fonts/AlexBrush-Regular.ttf' },
+  { id: 'allura', label: 'Allura (Script)', style: 'script', path: '/fonts/Allura-Regular.ttf' },
+  { id: 'kaushan-script', label: 'Kaushan Script (Brush)', style: 'cursive', path: '/fonts/KaushanScript-Regular.ttf' },
+  { id: 'sacramento', label: 'Sacramento (Script)', style: 'script', path: '/fonts/Sacramento-Regular.ttf' },
+  { id: 'tangerine', label: 'Tangerine Bold (Script)', style: 'script', path: '/fonts/Tangerine-Bold.ttf' },
   { id: 'playfair-display', label: 'Playfair Display (Serif)', style: 'serif', path: '/fonts/PlayfairDisplay-Regular.ttf' },
-  { id: 'crimson-text', label: 'Crimson Text (Serif)', style: 'serif', path: '/fonts/CrimsonText-Regular.ttf' },
+  { id: 'eb-garamond', label: 'EB Garamond (Serif)', style: 'serif', path: '/fonts/EBGaramond-Regular.ttf' },
   { id: 'montserrat', label: 'Montserrat (Sans-serif)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf' },
 ];
 
@@ -35,7 +40,11 @@ async function loadFont(fontId: string): Promise<opentype.Font> {
   const option = FONT_OPTIONS.find(f => f.id === fontId);
   if (!option) throw new Error(`Unknown font: ${fontId}`);
 
-  const font = await opentype.load(option.path);
+  const response = await fetch(option.path);
+  const buffer = await response.arrayBuffer();
+  // opentype.js v2 accepts an options object as second arg but @types/opentype.js
+  // declares parse(buffer): Font. Cast to call signature that includes options.
+  const font = (opentype.parse as (b: ArrayBuffer, opts?: { lowMemory?: boolean }) => opentype.Font)(buffer, { lowMemory: true });
   fontCache.set(fontId, font);
   return font;
 }
@@ -47,14 +56,14 @@ const SIZE_SCALE: Record<string, number> = {
 };
 
 export function scaleFontToFitBbox(
+  font: opentype.Font,
   text: string,
   bboxWidth: number,
-  bboxHeight: number,
   baseFontSize: number,
 ): number {
-  const estimatedWidth = text.length * baseFontSize * 0.6;
-  if (estimatedWidth <= bboxWidth) return baseFontSize;
-  return Math.max(6, Math.round(baseFontSize * (bboxWidth / estimatedWidth)));
+  const actualWidth = font.getAdvanceWidth(text, baseFontSize);
+  if (actualWidth <= bboxWidth) return baseFontSize;
+  return Math.max(6, Math.round(baseFontSize * (bboxWidth / actualWidth)));
 }
 
 export async function renderTextToSvgPaths(request: TextRenderRequest): Promise<string> {
@@ -63,23 +72,22 @@ export async function renderTextToSvgPaths(request: TextRenderRequest): Promise<
   let fontSize: number;
   if (request.sizeMode === 'auto') {
     fontSize = Math.round(request.bbox.height * 0.85);
-    fontSize = scaleFontToFitBbox(request.text, request.bbox.width, request.bbox.height, fontSize);
+    fontSize = scaleFontToFitBbox(font, request.text, request.bbox.width, fontSize);
   } else {
     const scale = SIZE_SCALE[request.sizeMode] ?? 1.0;
-    fontSize = Math.round(request.bbox.height * 0.85 * scale);
+    const base = Math.round(request.bbox.height * 0.85 * scale);
+    fontSize = scaleFontToFitBbox(font, request.text, request.bbox.width, base);
   }
 
-  const x = request.bbox.x;
+  // Center text horizontally within the bbox
+  const textWidth = font.getAdvanceWidth(request.text, fontSize);
+  const x = request.bbox.x + (request.bbox.width - textWidth) / 2;
   const y = request.baseline.y0 || (request.bbox.y + request.bbox.height * 0.85);
 
   const path = font.getPath(request.text, x, y, fontSize);
-  const svgPathData = path.toSVG();
+  const svgPathData = path.toSVG(2);
 
-  const styled = svgPathData
-    .replace(/fill="[^"]*"/, '')
-    .replace(/<path /, '<path stroke="black" stroke-width="1.5" fill="none" ');
-
-  return styled;
+  return svgPathData.replace(/<path /, '<path fill="black" data-text="true" ');
 }
 
 export function defaultFontForText(text: string): string {

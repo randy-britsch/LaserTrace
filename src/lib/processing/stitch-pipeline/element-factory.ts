@@ -2,7 +2,7 @@ import { type Point } from '../svg-path';
 import type { StitchElement, SvgPathData } from './types';
 import type { EmbroiderySettings } from '../../types';
 import { RunningStitchElement } from './elements/running-stitch';
-import { FillStitchElement } from './elements/fill-stitch';
+import { FillStitchElement, type FillStitchOptions } from './elements/fill-stitch';
 import { FillWithSatinOutlineElement } from './elements/fill-with-satin-outline';
 import { FillWithRunningOutlineElement } from './elements/fill-with-running-outline';
 import { SatinColumnElement } from './elements/satin-column';
@@ -22,6 +22,43 @@ class StrokeLineworkElement implements StitchElement {
     return new RunningStitchElement(this.polylines, this.color).digitize({
       ...settings,
       runningStitchLength: settings.fillStitchLength,
+    });
+  }
+}
+
+const TEXT_SATIN_ROW_SPACING = 0.08;
+
+class TextSatinElement implements StitchElement {
+  type = 'satin-column';
+
+  constructor(public polylines: Point[][], public color: string) {}
+
+  digitize(settings: EmbroiderySettings) {
+    return new SatinColumnElement(this.polylines, this.color).digitize({
+      ...settings,
+      rowSpacing: TEXT_SATIN_ROW_SPACING,
+    });
+  }
+}
+
+// Denser-than-default row+stitch lengths so small letterforms read as solid
+// glyphs instead of striped/jagged shapes. Capped at the user's settings so a
+// user explicitly choosing larger spacing isn't overridden upward. 0.25mm row
+// spacing puts ~20 fill rows in a 5mm-tall letter, giving full thread coverage
+// rather than visible stripes.
+const TEXT_FILL_ROW_SPACING_MAX = 0.25;
+const TEXT_FILL_STITCH_LENGTH_MAX = 1.0;
+
+class TextFillElement implements StitchElement {
+  type = 'fill-stitch';
+
+  constructor(public polylines: Point[][], public color: string) {}
+
+  digitize(settings: EmbroiderySettings) {
+    return new FillStitchElement(this.polylines, this.color).digitize({
+      ...settings,
+      rowSpacing: Math.min(settings.rowSpacing, TEXT_FILL_ROW_SPACING_MAX),
+      fillStitchLength: Math.min(settings.fillStitchLength, TEXT_FILL_STITCH_LENGTH_MAX),
     });
   }
 }
@@ -64,6 +101,16 @@ export function createElements(
 
     const pathColorLower = pathColor.toLowerCase();
     const color = palette.find(c => c.toLowerCase() === pathColorLower) ?? pathColor;
+    const fillOptions: FillStitchOptions = { solidFill: path.fillMode === 'solid' };
+
+    // Text overlays are always rendered as solid filled glyphs, regardless of
+    // outlineOnly/stitchType. Treating text as "Highlights only" traces the
+    // letter outlines (illegible for script fonts), and routing through any
+    // fill mode that strips text paths makes the overlay disappear entirely.
+    if (path.isText) {
+      elements.push(new TextFillElement(polylines, color));
+      continue;
+    }
 
     if (settings.outlineOnly) {
       const luminance = hexLuminance(color);
@@ -86,15 +133,47 @@ export function createElements(
 
     // Dark/black outlines use running stitches instead of fill — they're thin
     // boundary strokes, not regions to crosshatch.
-    if (settings.stitchType === 'auto_fill' && hexLuminance(color) < 30) {
+    if (settings.stitchType === 'auto_fill' && !fillOptions.solidFill && hexLuminance(color) < 30) {
       elements.push(new RunningStitchElement(polylines, color));
     } else {
-      const element = createElementForStitchType(settings.stitchType, polylines, color);
-      elements.push(element);
+      const element = createElementForStitchType(settings.stitchType, polylines, color, fillOptions);
+      // Solid-fill plans need dense rows to produce a continuous filled look on
+      // fabric. At the legacy 0.7mm default, adjacent fill rows leave a visible
+      // gap and the sewn output looks like horizontal stripes instead of a
+      // solid color region. Wrap the element to cap row spacing only for plans
+      // the user picked to mean "solid fill". Sparse-by-design plans
+      // (outline_light_fill, whitework) are NOT wrapped because their
+      // sparseness is intentional.
+      elements.push(isSolidFillPlan(settings.stitchType) ? new SolidFillRowCapElement(element) : element);
     }
   }
 
   return elements;
+}
+
+const SOLID_FILL_ROW_SPACING_MAX = 0.4;
+
+function isSolidFillPlan(stitchType: string): boolean {
+  return stitchType === 'auto_fill' || stitchType === 'auto_fill_outline';
+}
+
+class SolidFillRowCapElement implements StitchElement {
+  type: string;
+  polylines: Point[][];
+  color: string;
+
+  constructor(private inner: StitchElement) {
+    this.type = inner.type;
+    this.polylines = inner.polylines;
+    this.color = inner.color;
+  }
+
+  digitize(settings: EmbroiderySettings) {
+    return this.inner.digitize({
+      ...settings,
+      rowSpacing: Math.min(settings.rowSpacing, SOLID_FILL_ROW_SPACING_MAX),
+    });
+  }
 }
 
 function usesBeanStitchOutline(stitchType: string): boolean {
@@ -116,22 +195,23 @@ function createElementForStitchType(
   stitchType: string,
   polylines: Point[][],
   color: string,
+  fillOptions: FillStitchOptions = {},
 ): StitchElement {
   switch (stitchType) {
     case 'running_stitch':
       return new RunningStitchElement(polylines, color);
     case 'auto_fill':
-      return new FillStitchElement(polylines, color);
+      return new FillStitchElement(polylines, color, fillOptions);
     case 'satin_column':
       return new SatinColumnElement(polylines, color);
     case 'bean_stitch':
       return new BeanStitchElement(polylines, color);
     case 'auto_fill_outline':
-      return new FillWithSatinOutlineElement(polylines, color);
+      return new FillWithSatinOutlineElement(polylines, color, fillOptions);
     case 'outline_light_fill':
-      return new FillWithRunningOutlineElement(polylines, color);
+      return new FillWithRunningOutlineElement(polylines, color, fillOptions);
     case 'whitework':
-      return new WhiteworkElement(polylines, color);
+      return new WhiteworkElement(polylines, color, fillOptions);
     default:
       return new RunningStitchElement(polylines, color);
   }

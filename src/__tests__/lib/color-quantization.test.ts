@@ -6,6 +6,8 @@ import {
   medianCut,
   detectEdgeBackground,
   extractDominantColors,
+  shouldSkipNearWhitePixel,
+  smoothShadedColorAssignment,
 } from '@/lib/color-quantization';
 
 describe('hexToRgb', () => {
@@ -349,6 +351,25 @@ describe('extractDominantColors', () => {
     expect(result).not.toContain('#ffffff');
   });
 
+  it('can include small white subject details with a lower threshold', () => {
+    const total = 200;
+    const data = new Uint8Array(total * 3);
+    // 199 blue pixels
+    for (let i = 0; i < 199; i++) {
+      data[i * 3] = 40;
+      data[i * 3 + 1] = 130;
+      data[i * 3 + 2] = 210;
+    }
+    // 1 white detail pixel (0.5%)
+    data[199 * 3] = 255;
+    data[199 * 3 + 1] = 255;
+    data[199 * 3 + 2] = 255;
+
+    const result = extractDominantColors(data, total, undefined, { whiteMinRatio: 0.004 });
+
+    expect(result).toContain('#ffffff');
+  });
+
   it('caps output at 12 colors', () => {
     const total = 2000;
     const data = new Uint8Array(total * 3);
@@ -415,5 +436,43 @@ describe('extractDominantColors', () => {
     const data = new Uint8Array([200, 30, 30]);
     const result = extractDominantColors(data, 1);
     expect(result.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('shouldSkipNearWhitePixel', () => {
+  it('skips near-white only when no white thread or preserved subject alpha exists', () => {
+    expect(shouldSkipNearWhitePixel(250, 250, 250, {
+      hasWhiteThread: false,
+      preserveOpaqueNearWhite: false,
+    })).toBe(true);
+  });
+
+  it('keeps near-white pixels when a white thread is available', () => {
+    expect(shouldSkipNearWhitePixel(250, 250, 250, {
+      hasWhiteThread: true,
+      preserveOpaqueNearWhite: false,
+    })).toBe(false);
+  });
+
+  it('keeps near-white pixels after background masking has isolated the subject', () => {
+    expect(shouldSkipNearWhitePixel(250, 250, 250, {
+      hasWhiteThread: false,
+      preserveOpaqueNearWhite: true,
+    })).toBe(false);
+  });
+});
+
+describe('smoothShadedColorAssignment', () => {
+  it('fills isolated texture fragments with the local majority color', () => {
+    const assignment = new Uint8Array([
+      255, 1, 1,
+      1, 0, 1,
+      1, 1, 1,
+    ]);
+
+    const smoothed = smoothShadedColorAssignment(assignment, 3, 3, 2, 1);
+
+    expect(smoothed[4]).toBe(1);
+    expect(smoothed[0]).toBe(255);
   });
 });

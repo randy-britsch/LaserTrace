@@ -8,28 +8,72 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import type { OverlayOptions } from 'sharp';
 import {
   absorbGreyNearBlackPixels,
   getGreyNearBlackAbsorptionMask,
 } from '@/lib/color-trace-cleanup';
 import {
   hexToRgb,
-  rgbToHex,
   colorDistanceSq,
-  medianCut,
   detectEdgeBackground,
   extractDominantColors,
+  shouldSkipNearWhitePixel,
+  smoothShadedColorAssignment,
 } from '@/lib/color-quantization';
 
 export const maxDuration = 30;
 
 const MAX_BODY_SIZE = 10 * 1024 * 1024;
+const PHOTO_COLOR_MERGE_THRESHOLD = 6000;
+const PHOTO_WHITE_MIN_RATIO = 0.005;
+const SHADED_TRACE_SMOOTH_RADIUS = 7;
+
+interface TextMask {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  padding?: number;
+}
 
 interface ColorTraceRequest {
   imageData: string;
   threadColors?: string[];   // optional override — auto-detects if empty/absent
   hoopWidth: number;
   hoopHeight: number;
+  textMasks?: TextMask[];    // regions to white out before tracing (text replacement)
+}
+
+function splitCompoundPath(pathElement: string): string[] {
+  const dMatch = pathElement.match(/\bd="([^"]*)"/i);
+  if (!dMatch) return [pathElement];
+
+  const subpaths = dMatch[1]
+    .match(/[Mm][^Mm]*/g)
+    ?.map(subpath => subpath.trim())
+    .filter(Boolean) ?? [];
+
+  if (subpaths.length <= 1) return [pathElement];
+
+  return subpaths.map(subpath =>
+    pathElement.replace(/\bd="[^"]*"/i, `d="${subpath}"`),
+  );
+}
+
+function colorizePath(pathElement: string, color: string, fillMode?: 'solid'): string {
+  let next = pathElement;
+  if (next.includes('fill=')) {
+    next = next.replace(/fill="[^"]*"/, `fill="${color}"`);
+  } else {
+    next = next.replace('<path', `<path fill="${color}"`);
+  }
+
+  if (fillMode === 'solid' && !/\bdata-fill-mode\s*=/.test(next)) {
+    next = next.replace('<path', '<path data-fill-mode="solid"');
+  }
+
+  return next;
 }
 
 export async function POST(request: NextRequest) {
@@ -43,7 +87,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json() as ColorTraceRequest;
-    const { imageData, hoopWidth, hoopHeight } = body;
+    const { imageData } = body;
 
     if (!imageData) {
       return NextResponse.json(
@@ -56,7 +100,41 @@ export async function POST(request: NextRequest) {
     const potrace = await import('potrace');
 
     const base64Data = imageData.replace(/^data:image\/\w+;base64,/, '');
-    const imageBuffer = Buffer.from(base64Data, 'base64');
+    let imageBuffer: Buffer = Buffer.from(base64Data, 'base64');
+
+    // Keep the (possibly padded) text-mask rects in original-image space so we
+    // can re-apply them as alpha-zero exclusions after the resize+RGBA step.
+    // Painting white pixels alone isn't enough: the color quantizer would
+    // promote that white block to a thread color and potrace would emit its
+    // rectangular perimeter, which then shows up as a strange border around
+    // the text overlay when outlineOnly is enabled.
+    const origMaskRects: { x: number; y: number; w: number; h: number }[] = [];
+
+    // Apply text masks BEFORE quantization so the original lettering does not
+    // contribute pixels (otherwise the trace re-emits it underneath the
+    // user-provided text overlay).
+    if (Array.isArray(body.textMasks) && body.textMasks.length > 0) {
+      const srcMeta = await sharp(imageBuffer).metadata();
+      const imgW = srcMeta.width ?? 0;
+      const imgH = srcMeta.height ?? 0;
+      const composites: OverlayOptions[] = [];
+      for (const mask of body.textMasks) {
+        const pad = mask.padding || 0;
+        const mx = Math.max(0, Math.round(mask.x - pad));
+        const my = Math.max(0, Math.round(mask.y - pad));
+        const mw = Math.min(imgW - mx, Math.round(mask.width + pad * 2));
+        const mh = Math.min(imgH - my, Math.round(mask.height + pad * 2));
+        if (mw <= 0 || mh <= 0) continue;
+        const whiteBlock = await sharp({
+          create: { width: mw, height: mh, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } },
+        }).png().toBuffer();
+        composites.push({ input: whiteBlock, left: mx, top: my });
+        origMaskRects.push({ x: mx, y: my, w: mw, h: mh });
+      }
+      if (composites.length > 0) {
+        imageBuffer = await sharp(imageBuffer).composite(composites).toBuffer();
+      }
+    }
 
     const meta = await sharp(imageBuffer).metadata();
     const origW = meta.width ?? 400;
@@ -98,6 +176,22 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Zero the alpha mask inside each text-mask rect so the pipeline treats
+    // those pixels as background (no color group, no traced rectangle).
+    if (origMaskRects.length > 0) {
+      for (const rect of origMaskRects) {
+        const rx0 = Math.max(0, Math.floor(rect.x * scaleFactor));
+        const ry0 = Math.max(0, Math.floor(rect.y * scaleFactor));
+        const rx1 = Math.min(w, Math.ceil((rect.x + rect.w) * scaleFactor));
+        const ry1 = Math.min(h, Math.ceil((rect.y + rect.h) * scaleFactor));
+        for (let yy = ry0; yy < ry1; yy++) {
+          for (let xx = rx0; xx < rx1; xx++) {
+            alphaMask[yy * w + xx] = 0;
+          }
+        }
+      }
+    }
+
     // Detect white background via edge flood-fill (only if image lacks alpha transparency)
     let transparentCount = 0;
     for (let i = 0; i < w * h; i++) {
@@ -119,7 +213,11 @@ export async function POST(request: NextRequest) {
     // Auto-detect colors from the image, or use provided override
     // Pass alpha mask so transparent pixels are excluded from color detection
     const providedColors = body.threadColors?.filter(c => /^#[0-9a-f]{6}$/i.test(c));
-    const detectedColors = extractDominantColors(pixels, w * h, alphaMask);
+    const detectedColors = extractDominantColors(pixels, w * h, alphaMask, {
+      mergeThreshold: PHOTO_COLOR_MERGE_THRESHOLD,
+      whiteMinRatio: PHOTO_WHITE_MIN_RATIO,
+      maxColors: 12,
+    });
     const usingProvidedColors = !!(providedColors && providedColors.length >= 2);
     const threadColors = usingProvidedColors ? providedColors : detectedColors;
     const palette = threadColors.map(hexToRgb);
@@ -141,8 +239,13 @@ export async function POST(request: NextRequest) {
       const g = pixels[i * 3 + 1];
       const b = pixels[i * 3 + 2];
 
-      // Skip near-white pixels as background — unless white is a thread color
-      if (!hasWhiteThread && r > 240 && g > 240 && b > 240) {
+      // Edge/native alpha detection has already removed true background.
+      // Preserve remaining opaque near-white pixels so eyes, highlights, and
+      // pale subject regions do not become holes in shaded embroidery traces.
+      if (shouldSkipNearWhitePixel(r, g, b, {
+        hasWhiteThread,
+        preserveOpaqueNearWhite: hasSignificantTransparency,
+      })) {
         assignment[i] = 255; // background sentinel
         continue;
       }
@@ -383,6 +486,10 @@ export async function POST(request: NextRequest) {
       absorbGreyIdx: absorbGreyNearBlackIdx,
     });
 
+    const traceAssignment = isLineArt
+      ? assignment
+      : smoothShadedColorAssignment(assignment, w, h, palette.length, SHADED_TRACE_SMOOTH_RADIUS);
+
     // Trace each color mask
     const activeColorIndices: number[] = [];
     for (let c = 0; c < palette.length; c++) {
@@ -390,7 +497,7 @@ export async function POST(request: NextRequest) {
       const mask = Buffer.alloc(w * h);
       let hasPixels = false;
       for (let i = 0; i < w * h; i++) {
-        if (assignment[i] === c) {
+        if (traceAssignment[i] === c) {
           mask[i] = 0;   // traced region
           hasPixels = true;
         } else {
@@ -410,8 +517,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      const paletteLum = 0.299 * palette[c][0] + 0.587 * palette[c][1] + 0.114 * palette[c][2];
-      const erosionPasses = (paletteLum < 50 && !isLineArt) ? 2 : isGreyIdx[c] ? 2 : 0;
+      const erosionPasses = isLineArt && isGreyIdx[c] ? 2 : 0;
       if (erosionPasses > 0) {
         // Erode dark/grey masks to remove thin boundary strips
         for (let pass = 0; pass < erosionPasses; pass++) {
@@ -437,7 +543,7 @@ export async function POST(request: NextRequest) {
           for (let x = 0; x < w; x++) {
             const idx = y * w + x;
             if (mask[idx] === 0) continue; // already traced
-            if (assignment[idx] !== 255 && assignment[idx] !== c) continue;
+            if (traceAssignment[idx] !== 255 && traceAssignment[idx] !== c) continue;
             if ((y > 0 && mask[(y - 1) * w + x] === 0) ||
                 (y < h - 1 && mask[(y + 1) * w + x] === 0) ||
                 (x > 0 && mask[y * w + (x - 1)] === 0) ||
@@ -454,10 +560,12 @@ export async function POST(request: NextRequest) {
         .png()
         .toBuffer();
 
+      const turdSize = isLineArt ? 2 : 0;
+
       // Trace with Potrace
       const svg: string = await new Promise((resolve, reject) => {
         potrace.trace(maskPng, {
-          turdSize: 2,   // preserve thin features (smiles, outlines)
+          turdSize,
           alphaMax: 0.7, // tighter corner preservation
           optTolerance: 0.1, // less curve smoothing for detail
           threshold: 128,
@@ -474,12 +582,9 @@ export async function POST(request: NextRequest) {
       const paths = svg.match(/<path[^>]*\/?\s*>/g) || [];
       if (paths.length > 0) {
         activeColorIndices.push(c);
-        const coloredPaths = paths.map(p => {
-          if (p.includes('fill=')) {
-            return p.replace(/fill="[^"]*"/, `fill="${threadColors[c]}"`);
-          }
-          return p.replace('<path', `<path fill="${threadColors[c]}"`);
-        });
+        const coloredPaths = paths
+          .flatMap(path => isLineArt ? [path] : splitCompoundPath(path))
+          .map(path => colorizePath(path, threadColors[c], isLineArt ? undefined : 'solid'));
         pathGroups.push(
           `  <g id="color-${c}" data-thread-color="${threadColors[c]}">\n${coloredPaths.join('\n')}\n  </g>`
         );

@@ -114,8 +114,8 @@ describe('TextEditor', () => {
     expect(lastCall[0].text).toBe('EST. 1919');
   });
 
-  it('does not render when regions is empty', () => {
-    const { container } = render(
+  it('renders empty-state with Add Text buttons when regions is empty', () => {
+    render(
       <TextEditor
         regions={[]}
         enabled={true}
@@ -123,7 +123,9 @@ describe('TextEditor', () => {
         onEnabledChange={() => {}}
       />,
     );
-    expect(container.innerHTML).toBe('');
+    expect(screen.getByText(/Add text to overlay/i)).toBeInTheDocument();
+    expect(screen.getByText('+ Replace Text')).toBeInTheDocument();
+    expect(screen.getByText('+ Add Below')).toBeInTheDocument();
   });
 
   it('renders font and size dropdowns for each region', () => {

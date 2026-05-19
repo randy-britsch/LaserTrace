@@ -200,6 +200,74 @@ describe('OutlineOnlyElement', () => {
     expect(stitches).toHaveLength(0);
   });
 
+  it('thin banner polylines are skipped (perimeter² / bbox_area is high)', () => {
+    // A 60mm × 8mm banner — perimeter 136mm, bbox area 480, intricacy ≈ 2.4.
+    // That alone wouldn't trip the filter, BUT cursive text traces have a
+    // wavy outer perimeter much longer than a clean rectangle. Simulate that
+    // with a notched perimeter so perimeter² / bbox_area lands above 5.
+    const wavyBanner: Point[] = [];
+    const steps = 40;
+    for (let i = 0; i <= steps; i++) {
+      const x = (i / steps) * 80;
+      // Alternate notches above/below to inflate perimeter beyond the
+      // rectangle's straight-edge baseline.
+      const y = i % 2 === 0 ? 0 : 4;
+      wavyBanner.push({ x, y });
+    }
+    for (let i = steps; i >= 0; i--) {
+      const x = (i / steps) * 80;
+      const y = i % 2 === 0 ? 20 : 16;
+      wavyBanner.push({ x, y });
+    }
+    const el = new OutlineOnlyElement([wavyBanner], '#000');
+    const stitches = el.digitize(settings);
+    expect(stitches).toHaveLength(0);
+  });
+
+  it('compact rectangular shapes are kept (perimeter² / bbox_area near 1)', () => {
+    // A 50mm × 30mm rectangle: perimeter 160, bbox area 1500, intricacy ≈
+    // 1.07. Well below the threshold — keep it.
+    const rect: Point[] = [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 50, y: 30 },
+      { x: 0, y: 30 },
+    ];
+    const el = new OutlineOnlyElement([rect], '#000');
+    const stitches = el.digitize(settings);
+    const stitchOnly = stitches.filter(s => s.cmd === STITCH);
+    expect(stitchOnly.length).toBeGreaterThan(0);
+  });
+
+  it('small thin shapes (e.g. needle/pole inside a logo) are kept by the perimeter floor', () => {
+    // A 1mm × 8mm thin pole has perimeter ≈ 18mm < the 20mm floor for the
+    // intricacy filter. The polyline is kept regardless of its aspect ratio.
+    const pole: Point[] = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 8 },
+      { x: 0, y: 8 },
+    ];
+    const el = new OutlineOnlyElement([pole], '#000');
+    const stitches = el.digitize(settings);
+    expect(stitches.length).toBeGreaterThan(0);
+  });
+
+  it('large compact silhouettes (logo/temple shape) are kept', () => {
+    // A 50mm × 50mm rough silhouette: perimeter 200, bbox area 2500,
+    // intricacy = 1. Compact — keep.
+    const big: Point[] = [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 50, y: 50 },
+      { x: 0, y: 50 },
+    ];
+    const el = new OutlineOnlyElement([big], '#000');
+    const stitches = el.digitize(settings);
+    const stitchOnly = stitches.filter(s => s.cmd === STITCH);
+    expect(stitchOnly.length).toBeGreaterThan(0);
+  });
+
   it('stitch spacing matches runningStitchLength approximately', () => {
     const el = new OutlineOnlyElement([cwSquare], '#000');
     const stitches = el.digitize(settings);

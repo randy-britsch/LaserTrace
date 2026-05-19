@@ -1,7 +1,7 @@
 import type { Stitch, StitchElement, EmbroiderySettings } from '../types';
 import type { Point } from '../../svg-path';
 import { JUMP } from '../types';
-import { FillStitchElement } from './fill-stitch';
+import { FillStitchElement, type FillStitchOptions } from './fill-stitch';
 import { BeanStitchElement } from './bean-stitch';
 
 const LIGHT_FILL_ROW_SPACING_MULTIPLIER = 5;
@@ -10,7 +10,11 @@ const MIN_LIGHT_FILL_ROW_SPACING = 1.2;
 export class FillWithRunningOutlineElement implements StitchElement {
   type = 'fill-with-running-outline';
 
-  constructor(public polylines: Point[][], public color: string) {}
+  constructor(
+    public polylines: Point[][],
+    public color: string,
+    private fillOptions: FillStitchOptions = {},
+  ) {}
 
   digitize(settings: EmbroiderySettings): Stitch[] {
     const lightFillSettings: EmbroiderySettings = {
@@ -20,7 +24,7 @@ export class FillWithRunningOutlineElement implements StitchElement {
         MIN_LIGHT_FILL_ROW_SPACING,
       ),
     };
-    const fill = new FillStitchElement(this.polylines, this.color).digitize(lightFillSettings);
+    const fill = new FillStitchElement(this.polylines, this.color, this.fillOptions).digitize(lightFillSettings);
     const outline = new BeanStitchElement(this.polylines, this.color).digitize(settings);
 
     if (fill.length === 0) return outline;

@@ -164,8 +164,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [edgeStitchData, setEdgeStitchData] = useState<{ stitches: { x: number; y: number; cmd: number }[]; width: number; height: number } | null>(null);
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [textRegions, setTextRegions] = useState<EditableTextRegion[]>([]);
-  const [textReplaceEnabled, setTextReplaceEnabled] = useState(true);
+  const [textReplaceEnabled, setTextReplaceEnabled] = useState(false);
   const [isDetectingText, setIsDetectingText] = useState(false);
+  const [ocrImageDims, setOcrImageDims] = useState<{ w: number; h: number } | null>(null);
+  const [tracedBaseSvg, setTracedBaseSvg] = useState<string | null>(null);
 
   // Sync thread colors from imported plan into settings
   useEffect(() => {
@@ -195,6 +197,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const traceCounter = useRef(0);
   // Serialize threadColors for stable dependency
   const threadColorsKey = settings.threadColors.join(',');
+  // Mask key only changes when bbox positions change (not font/text edits) to avoid re-tracing
+  const ocrH = ocrImageDims?.h ?? Infinity;
+  const textMaskKey = textReplaceEnabled
+    ? textRegions.filter(r => r.bbox.y < ocrH).map(r => `${r.id}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|')
+    : '';
   const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}`).join('|');
 
   // Fetch color-traced SVG — auto-detects colors on first call for a new image
@@ -235,6 +242,22 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       }
 
       if (!useCenterline) {
+        // Scale OCR coords to the resized image sent to the server
+        const colorResizeScale = ocrImageDims
+          ? Math.min(1, MAX_API_DIMENSION / Math.max(ocrImageDims.w, ocrImageDims.h))
+          : 1;
+        const colorImgH = ocrImageDims?.h ?? Infinity;
+        const colorOnImageRegions = textRegions.filter(r => r.bbox.y < colorImgH);
+        const colorTextMasks = textReplaceEnabled && colorOnImageRegions.length > 0
+          ? colorOnImageRegions.map(r => ({
+              x: r.bbox.x * colorResizeScale,
+              y: r.bbox.y * colorResizeScale,
+              width: r.bbox.width * colorResizeScale,
+              height: r.bbox.height * colorResizeScale,
+              padding: 5,
+            }))
+          : undefined;
+
         const body: Record<string, unknown> = {
           imageData: resizedImage,
           hoopWidth: settings.hoopWidth,
@@ -242,6 +265,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         };
         if (userEditedColors.current && hasMultipleThreadColors(settings.threadColors)) {
           body.threadColors = settings.threadColors;
+        }
+        if (colorTextMasks) {
+          body.textMasks = colorTextMasks;
         }
         try {
           const res = await fetch('/api/color-trace', {
@@ -256,7 +282,13 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           const data = await res.json();
           if (currentTrace !== traceCounter.current) return;
           if (data.success && data.svg) {
-            setColorSvg(data.svg);
+            // Only update tracedBaseSvg here. colorSvg is owned by the text
+            // merge effect, which re-runs whenever tracedBaseSvg actually
+            // changes. Setting colorSvg here would wipe the text overlay when
+            // a re-trace produces the same SVG string (Object.is short-circuit
+            // means the merge effect doesn't re-fire), and would also race
+            // against the merge effect's own setColorSvg.
+            setTracedBaseSvg(data.svg);
             if (data.detectedColors?.length > 0 && !userEditedColors.current) {
               setSettings(current => ({ ...current, threadColors: data.detectedColors }));
             }
@@ -271,12 +303,18 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         }
       } else {
         try {
-          const textMasks = textReplaceEnabled && textRegions.length > 0
-            ? textRegions.map(r => ({
-                x: r.bbox.x,
-                y: r.bbox.y,
-                width: r.bbox.width,
-                height: r.bbox.height,
+          // Scale OCR coords to match the resized image sent to server
+          const resizeScale = ocrImageDims
+            ? Math.min(1, MAX_API_DIMENSION / Math.max(ocrImageDims.w, ocrImageDims.h))
+            : 1;
+          const imgH = ocrImageDims?.h ?? Infinity;
+          const onImageRegions = textRegions.filter(r => r.bbox.y < imgH);
+          const textMasks = textReplaceEnabled && onImageRegions.length > 0
+            ? onImageRegions.map(r => ({
+                x: r.bbox.x * resizeScale,
+                y: r.bbox.y * resizeScale,
+                width: r.bbox.width * resizeScale,
+                height: r.bbox.height * resizeScale,
                 padding: 5,
               }))
             : undefined;
@@ -301,29 +339,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           const data = await res.json();
           if (currentTrace !== traceCounter.current) return;
           if (data.success && data.result?.svg) {
-            let finalSvg = data.result.svg;
-
-            if (textReplaceEnabled && textRegions.length > 0) {
-              try {
-                const textPathPromises = textRegions.map(r =>
-                  renderTextToSvgPaths({
-                    text: r.text,
-                    fontId: r.fontId ?? 'dancing-script',
-                    bbox: r.bbox,
-                    baseline: r.baseline,
-                    sizeMode: (r.sizeMode ?? 'auto') as 'auto' | 'small' | 'medium' | 'large',
-                    imageWidth: 0,
-                    imageHeight: 0,
-                  }),
-                );
-                const textPaths = await Promise.all(textPathPromises);
-                finalSvg = mergeSvgWithTextPaths(finalSvg, textPaths.join('\n'));
-              } catch (err) {
-                console.warn('[text render] failed, using traced SVG as-is:', err);
-              }
-            }
-
-            setColorSvg(finalSvg);
+            setTracedBaseSvg(data.result.svg);
           } else if (data.error) {
             if (currentTrace === traceCounter.current) setTraceError(data.error);
           }
@@ -338,26 +354,35 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       if (currentTrace === traceCounter.current) setIsColorTracing(false);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, settings.artworkStyle, isOpen, textReplaceEnabled, textRegionsKey]);
+  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, settings.artworkStyle, isOpen, textMaskKey]);
 
   // Run OCR text detection when a new image is loaded
   useEffect(() => {
     if (!imageData || !isOpen) return;
     let cancelled = false;
 
+    // Get image dimensions for coordinate scaling later
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) setOcrImageDims({ w: img.naturalWidth, h: img.naturalHeight });
+    };
+    img.src = imageData.startsWith('data:') ? imageData : `data:image/png;base64,${imageData}`;
+
     setIsDetectingText(true);
     detectText(imageData)
       .then(result => {
         if (cancelled) return;
-        const regions = result.regions.map(r => ({
-          ...r,
-          fontId: defaultFontForText(r.text),
-          sizeMode: 'auto' as const,
-        }));
-        setTextRegions(regions);
+        if (result.regions.length > 0) {
+          const regions = result.regions.map(r => ({
+            ...r,
+            fontId: defaultFontForText(r.text),
+            sizeMode: 'auto' as const,
+          }));
+          setTextRegions(regions);
+        }
       })
-      .catch(() => {
-        // OCR failed silently — no text panel shown
+      .catch((err) => {
+        console.warn('[text detection] OCR failed:', err);
       })
       .finally(() => {
         if (!cancelled) setIsDetectingText(false);
@@ -365,6 +390,67 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
     return () => { cancelled = true; };
   }, [imageData, isOpen]);
+
+  // Re-render text overlay when font/text/size changes (no server re-trace needed)
+  useEffect(() => {
+    if (!tracedBaseSvg) return;
+    if (!textReplaceEnabled || textRegions.length === 0) {
+      setColorSvg(tracedBaseSvg);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const vbMatch = tracedBaseSvg.match(/viewBox="([^"]*)"/);
+        let scaleX = 1, scaleY = 1, vbH = 0;
+        if (vbMatch && ocrImageDims) {
+          const parts = vbMatch[1].split(/\s+/).map(Number);
+          const vbW = parts[2];
+          vbH = parts[3];
+          scaleX = vbW / ocrImageDims.w;
+          scaleY = vbH / ocrImageDims.h;
+        }
+
+        const textPathPromises = textRegions.map(r =>
+          renderTextToSvgPaths({
+            text: r.text,
+            fontId: r.fontId ?? 'dancing-script',
+            bbox: {
+              x: r.bbox.x * scaleX,
+              y: r.bbox.y * scaleY,
+              width: r.bbox.width * scaleX,
+              height: r.bbox.height * scaleY,
+            },
+            baseline: {
+              x0: r.baseline.x0 * scaleX,
+              y0: r.baseline.y0 * scaleY,
+              x1: r.baseline.x1 * scaleX,
+              y1: r.baseline.y1 * scaleY,
+            },
+            sizeMode: (r.sizeMode ?? 'auto') as 'auto' | 'small' | 'medium' | 'large',
+            imageWidth: 0,
+            imageHeight: 0,
+          }),
+        );
+        const textPaths = await Promise.all(textPathPromises);
+        if (cancelled) return;
+
+        // Calculate how much to expand viewBox for regions below the image
+        const maxBottom = Math.max(
+          ...textRegions.map(r => (r.bbox.y + r.bbox.height) * scaleY),
+        );
+        const expandHeight = maxBottom > vbH ? Math.round(maxBottom - vbH + vbH * 0.03) : 0;
+
+        setColorSvg(mergeSvgWithTextPaths(tracedBaseSvg, textPaths.join('\n'), expandHeight));
+      } catch (err) {
+        console.warn('[text render] failed, using traced SVG as-is:', err);
+        if (!cancelled) setColorSvg(tracedBaseSvg);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tracedBaseSvg, textReplaceEnabled, textRegionsKey, ocrImageDims]);
 
   if (defaultOpen && !prevDefaultOpen) {
     setIsOpen(true);
@@ -992,12 +1078,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             </div>
           </div>
 
-          {/* Text Detection Panel */}
+          {/* Text Overlay Panel */}
           <TextEditor
             regions={textRegions}
             enabled={textReplaceEnabled}
             onRegionsChange={setTextRegions}
             onEnabledChange={setTextReplaceEnabled}
+            imageDims={ocrImageDims}
+            imageData={imageData}
           />
 
           <div className="rounded-lg border border-border-subtle bg-background p-3 text-xs text-text-secondary">

@@ -97,17 +97,46 @@ export class OutlineOnlyElement implements StitchElement {
     if (this.polylines.length === 0) return [];
 
     const MIN_PERIMETER = 3;
+    // Drop banner-shaped / wavy-banner polylines that are the outer
+    // silhouette of cursive script text in the source image. Two signals,
+    // either of which is enough to drop:
+    //
+    //  * BBOX aspect ratio ≥ 4 — straight banner shape (e.g. 80×20mm).
+    //  * Intricacy = perimeter² / (16 × bbox_area) ≥ 3 — wavy/concave shape
+    //    whose perimeter is much longer than a compact polygon of the same
+    //    bbox area. Cursive script wraps around connected letterforms and
+    //    consistently lands in this regime; compact logo silhouettes do not.
+    //
+    // Only applied to LARGE polylines so genuinely small thin features
+    // (e.g. a thin pole inside a logo) render normally.
+    const BANNER_ASPECT_RATIO = 4;
+    const BANNER_INTRICACY = 3;
+    const BANNER_MIN_PERIMETER = 20;
 
     const result: Point[][] = [];
     for (const pl of this.polylines) {
       if (pl.length < 2) continue;
       let perimeter = 0;
-      for (let i = 1; i < pl.length; i++) {
-        perimeter += distance(pl[i - 1], pl[i]);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < pl.length; i++) {
+        if (i > 0) perimeter += distance(pl[i - 1], pl[i]);
+        const p = pl[i];
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
       }
-      if (perimeter >= MIN_PERIMETER) {
-        result.push(pl);
-      }
+      if (perimeter < MIN_PERIMETER) continue;
+
+      const w = Math.max(0.001, maxX - minX);
+      const h = Math.max(0.001, maxY - minY);
+      const aspectRatio = Math.max(w, h) / Math.min(w, h);
+      const intricacy = (perimeter * perimeter) / (16 * w * h);
+      const looksLikeBanner = perimeter >= BANNER_MIN_PERIMETER
+        && (aspectRatio >= BANNER_ASPECT_RATIO || intricacy >= BANNER_INTRICACY);
+      if (looksLikeBanner) continue;
+
+      result.push(pl);
     }
 
     return result;

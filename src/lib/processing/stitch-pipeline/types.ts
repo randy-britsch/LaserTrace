@@ -40,6 +40,8 @@ export interface SvgPathData {
   d: string;
   color: string;
   paintType?: 'fill' | 'stroke' | 'unknown';
+  isText?: boolean;
+  fillMode?: 'solid';
 }
 
 export interface ClassifiedContour {

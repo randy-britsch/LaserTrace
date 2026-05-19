@@ -6,19 +6,23 @@ import {
   type TextRenderRequest,
 } from '@/lib/text-renderer';
 
-// Mock opentype.js since font files aren't available in test env
 jest.mock('opentype.js', () => ({
-  load: jest.fn().mockResolvedValue({
+  parse: jest.fn().mockReturnValue({
     getPath: jest.fn().mockReturnValue({
       toSVG: () => '<path d="M10 20 L30 20 L30 40 Z" fill="black"/>',
     }),
+    getAdvanceWidth: jest.fn((text: string, size: number) => text.length * size * 0.6),
   }),
 }));
 
+global.fetch = jest.fn().mockResolvedValue({
+  arrayBuffer: jest.fn().mockResolvedValue(new ArrayBuffer(8)),
+}) as unknown as typeof fetch;
+
 describe('text-renderer', () => {
   describe('FONT_OPTIONS', () => {
-    it('has 6 font entries', () => {
-      expect(FONT_OPTIONS).toHaveLength(6);
+    it('has 11 font entries', () => {
+      expect(FONT_OPTIONS).toHaveLength(11);
     });
 
     it('each font has id, label, style, and path', () => {
@@ -32,19 +36,21 @@ describe('text-renderer', () => {
   });
 
   describe('scaleFontToFitBbox', () => {
+    const mockFont = { getAdvanceWidth: jest.fn((text: string, size: number) => text.length * size * 0.6) } as unknown as import('opentype.js').Font;
+
     it('returns a font size that fits text within the bbox width', () => {
-      const size = scaleFontToFitBbox('Hello', 100, 20, 16);
+      const size = scaleFontToFitBbox(mockFont, 'Hello', 100, 16);
       expect(size).toBeGreaterThan(0);
       expect(size).toBeLessThanOrEqual(20);
     });
 
     it('returns baseFontSize when text fits comfortably', () => {
-      const size = scaleFontToFitBbox('Hi', 500, 30, 16);
+      const size = scaleFontToFitBbox(mockFont, 'Hi', 500, 16);
       expect(size).toBe(16);
     });
 
     it('scales down for long text in narrow bbox', () => {
-      const size = scaleFontToFitBbox('This is a really long piece of text', 100, 20, 16);
+      const size = scaleFontToFitBbox(mockFont, 'This is a really long piece of text', 100, 16);
       expect(size).toBeLessThan(16);
       expect(size).toBeGreaterThanOrEqual(6);
     });
@@ -78,8 +84,7 @@ describe('text-renderer', () => {
 
       const svgPaths = await renderTextToSvgPaths(request);
       expect(svgPaths).toContain('<path');
-      expect(svgPaths).toContain('fill="none"');
-      expect(svgPaths).toContain('stroke=');
+      expect(svgPaths).toContain('d=');
     });
 
     it('throws for unknown font id', async () => {

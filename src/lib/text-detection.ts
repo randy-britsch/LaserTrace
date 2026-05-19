@@ -20,7 +20,7 @@ interface TesseractWord {
   baseline: { x0: number; y0: number; x1: number; y1: number };
 }
 
-const MIN_CONFIDENCE = 60;
+const MIN_CONFIDENCE = 70;
 const LINE_OVERLAP_THRESHOLD = 0.5;
 
 export function estimateFontSize(bbox: { width: number; height: number }): number {
@@ -33,7 +33,9 @@ export function filterAndGroupWords(
   imageHeight: number,
 ): TextRegion[] {
   const filtered = words.filter(
-    w => w.confidence >= MIN_CONFIDENCE && w.text.trim().length > 1,
+    w => w.confidence >= MIN_CONFIDENCE
+      && w.text.trim().length > 1
+      && /[a-zA-Z0-9]/.test(w.text),
   );
 
   if (filtered.length === 0) return [];
@@ -104,15 +106,13 @@ export function filterAndGroupWords(
 export async function detectText(imageDataUrl: string): Promise<TextDetectionResult> {
   const Tesseract = await import('tesseract.js');
 
-  const worker = await Tesseract.createWorker('eng', undefined, {
-    logger: () => {},
-  });
+  const worker = await Tesseract.createWorker('eng');
 
-  const timeoutMs = 10000;
+  const timeoutMs = 30000;
   let result;
   try {
     result = await Promise.race([
-      worker.recognize(imageDataUrl),
+      worker.recognize(imageDataUrl, {}, { blocks: true }),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('OCR timed out')), timeoutMs),
       ),
@@ -122,24 +122,36 @@ export async function detectText(imageDataUrl: string): Promise<TextDetectionRes
     throw err;
   }
 
-  const words: TesseractWord[] = result.data.words.map((w: Record<string, unknown>) => ({
-    text: (w.text as string).trim(),
-    confidence: w.confidence as number,
-    bbox: w.bbox as { x0: number; y0: number; x1: number; y1: number },
-    baseline: w.baseline as { x0: number; y0: number; x1: number; y1: number },
-  }));
-
   await worker.terminate();
 
-  const regions = filterAndGroupWords(
-    words,
-    result.data.width ?? 0,
-    result.data.height ?? 0,
-  );
+  // v7: words are nested in blocks → paragraphs → lines → words
+  // baseline only exists on Line, not Word
+  const words: TesseractWord[] = [];
+  if (result.data.blocks) {
+    for (const block of result.data.blocks) {
+      if (!block.paragraphs) continue;
+      for (const paragraph of block.paragraphs) {
+        if (!paragraph.lines) continue;
+        for (const line of paragraph.lines) {
+          if (!line.words) continue;
+          for (const word of line.words) {
+            words.push({
+              text: word.text.trim(),
+              confidence: word.confidence,
+              bbox: word.bbox,
+              baseline: line.baseline,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const regions = filterAndGroupWords(words, 0, 0);
 
   return {
     regions,
-    imageWidth: result.data.width ?? 0,
-    imageHeight: result.data.height ?? 0,
+    imageWidth: 0,
+    imageHeight: 0,
   };
 }

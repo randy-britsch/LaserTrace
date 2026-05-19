@@ -177,5 +177,48 @@ describe('svg-parser', () => {
       const paths = extractPathsWithColors(svg);
       expect(paths[0].color).toBe('#111111');
     });
+
+    it('normalizes CSS named color "black" to hex', () => {
+      const svg = '<svg><path d="M 0 0 L 10 10" fill="black"/></svg>';
+      const paths = extractPathsWithColors(svg);
+      expect(paths[0].color).toBe('#000000');
+      expect(paths[0].paintType).toBe('fill');
+    });
+
+    it('normalizes CSS named color "red" to hex', () => {
+      const svg = '<svg><path d="M 0 0 L 10 10" fill="red"/></svg>';
+      const paths = extractPathsWithColors(svg);
+      expect(paths[0].color).toBe('#ff0000');
+    });
+
+    it('normalizes CSS named color in inline style', () => {
+      const svg = '<svg><path d="M 0 0 L 10 10" style="fill: navy"/></svg>';
+      const paths = extractPathsWithColors(svg);
+      expect(paths[0].color).toBe('#000080');
+    });
+
+    it('leaves hex colors unchanged through normalization', () => {
+      const svg = '<svg><path d="M 0 0 L 10 10" fill="#abcdef"/></svg>';
+      const paths = extractPathsWithColors(svg);
+      expect(paths[0].color).toBe('#abcdef');
+    });
+
+    it('detects data-text="true" attribute', () => {
+      const svg = '<svg><path d="M 0 0 L 10 10" fill="black" data-text="true"/></svg>';
+      const paths = extractPathsWithColors(svg);
+      expect(paths[0].isText).toBe(true);
+    });
+
+    it('does not set isText for paths without data-text', () => {
+      const svg = '<svg><path d="M 0 0 L 10 10" fill="#000000"/></svg>';
+      const paths = extractPathsWithColors(svg);
+      expect(paths[0].isText).toBeUndefined();
+    });
+
+    it('detects solid fill mode for generated photo traces', () => {
+      const svg = '<svg><path d="M 0 0 L 10 10" fill="#000000" data-fill-mode="solid"/></svg>';
+      const paths = extractPathsWithColors(svg);
+      expect(paths[0].fillMode).toBe('solid');
+    });
   });
 });

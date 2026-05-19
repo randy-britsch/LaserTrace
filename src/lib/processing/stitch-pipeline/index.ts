@@ -69,9 +69,26 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
 
   const elements = createElements(paths, polylinesByPath, eff, palette);
   const blocks = assemblePlan(elements, eff);
-  const shouldAddEdgeBorder = Boolean(settings.outlineOnly);
+  // Silhouette edge border is a FALLBACK in outlineOnly mode. When at least
+  // one non-text path produced its own outline stitches, those paths already
+  // delimit the design — adding a silhouette on top draws a heavy duplicate
+  // outline around the artwork. Only fall back to the silhouette when no
+  // path outlines were produced (e.g. all paths were near-white and skipped).
+  const hasNonTextBlocks = blocks.length > 0;
+  const shouldAddEdgeBorder = Boolean(settings.outlineOnly) && !hasNonTextBlocks;
+  // Text overlay polylines are excluded from the silhouette — otherwise the
+  // edge border traces a rectangle around the letter group, leaving a visible
+  // box around the rendered text in outlineOnly mode.
+  const nonTextPolylinesByPath = polylinesByPath.filter((_, i) => !paths[i]?.isText);
+  const rawEdgePolylines = shouldAddEdgeBorder
+    ? selectImageEdgePolylines(nonTextPolylinesByPath, geometry)
+    : [];
+  // Drop banner-shaped silhouettes from the edge-border. When the color trace
+  // captures cursive script in the source image as its own connected region,
+  // the silhouette algorithm produces a thin wavy banner wrapping the word,
+  // which then gets bean-stitched as a frame around the text. Skip it.
   const edgePolylines = shouldAddEdgeBorder
-    ? selectImageEdgePolylines(polylinesByPath, geometry)
+    ? rawEdgePolylines.filter(pl => !isBannerLikePolyline(pl))
     : [];
   const borderColor = chooseBorderColor(blocks, paths, palette);
   const edgeBorderBlock = createEdgeBorder(edgePolylines, borderColor, eff);
@@ -96,6 +113,38 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     stitchCount: stats.stitchCount,
     colorChanges: stats.colorChanges,
   };
+}
+
+/**
+ * True if a polyline looks like the banner-shaped silhouette of a connected
+ * cursive script: it's long and thin (high aspect ratio) or has a perimeter
+ * much larger than a compact shape of the same bbox area would (high
+ * intricacy). Both signals are gated behind a perimeter floor so genuinely
+ * small thin features (e.g. a needle/pole inside a logo) aren't dropped.
+ */
+function isBannerLikePolyline(pl: Point[]): boolean {
+  if (pl.length < 2) return false;
+  const BANNER_MIN_PERIMETER = 20;
+  const BANNER_ASPECT_RATIO = 4;
+  const BANNER_INTRICACY = 3;
+
+  let perimeter = 0;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < pl.length; i++) {
+    if (i > 0) perimeter += distance(pl[i - 1], pl[i]);
+    const p = pl[i];
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  if (perimeter < BANNER_MIN_PERIMETER) return false;
+
+  const w = Math.max(0.001, maxX - minX);
+  const h = Math.max(0.001, maxY - minY);
+  const aspectRatio = Math.max(w, h) / Math.min(w, h);
+  const intricacy = (perimeter * perimeter) / (16 * w * h);
+  return aspectRatio >= BANNER_ASPECT_RATIO || intricacy >= BANNER_INTRICACY;
 }
 
 function selectImageEdgePolylines(

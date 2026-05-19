@@ -1,5 +1,17 @@
 import type { SvgGeometry, SvgPathData } from './types';
 
+const CSS_NAMED_COLORS: Record<string, string> = {
+  black: '#000000', white: '#ffffff', red: '#ff0000', green: '#008000',
+  blue: '#0000ff', yellow: '#ffff00', orange: '#ffa500', purple: '#800080',
+  gray: '#808080', grey: '#808080', navy: '#000080', maroon: '#800000',
+  silver: '#c0c0c0', aqua: '#00ffff', fuchsia: '#ff00ff', lime: '#00ff00',
+  teal: '#008080', olive: '#808000',
+};
+
+function normalizeColor(raw: string): string {
+  return CSS_NAMED_COLORS[raw.toLowerCase()] ?? raw;
+}
+
 export function parseSvgGeometry(svgContent: string): SvgGeometry {
   const rootMatch = svgContent.match(/<svg\b([^>]*)>/i);
   const attrs = rootMatch?.[1] ?? '';
@@ -75,7 +87,16 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
       color = '#000000';
     }
 
-    results.push({ d: dMatch[1], color, paintType });
+    const isText = /data-text\s*=\s*"true"/i.test(attrs);
+    const hasSolidFillMode = /data-fill-mode\s*=\s*"solid"/i.test(attrs)
+      || /data-solid-fill\s*=\s*"true"/i.test(attrs);
+    results.push({
+      d: dMatch[1],
+      color: normalizeColor(color),
+      paintType,
+      isText: isText || undefined,
+      fillMode: hasSolidFillMode ? 'solid' : undefined,
+    });
   }
 
   return results;

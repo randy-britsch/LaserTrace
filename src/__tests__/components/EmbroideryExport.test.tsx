@@ -15,6 +15,48 @@ const MULTI_COLOR_SVG = `
   </svg>
 `;
 
+jest.mock('@/lib/text-detection', () => ({
+  detectText: jest.fn().mockResolvedValue({
+    regions: [
+      {
+        id: 'text-region-0',
+        text: 'Test Text',
+        confidence: 90,
+        bbox: { x: 20, y: 70, width: 100, height: 20 },
+        baseline: { x0: 20, y0: 88, x1: 120, y1: 88 },
+        fontSize: 17,
+      },
+    ],
+    imageWidth: 200,
+    imageHeight: 100,
+  }),
+}));
+
+jest.mock('@/lib/text-renderer', () => ({
+  FONT_OPTIONS: [
+    { id: 'dancing-script', label: 'Dancing Script (Cursive)', style: 'cursive', path: '/fonts/DancingScript-Regular.ttf' },
+    { id: 'montserrat', label: 'Montserrat (Sans-serif)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf' },
+  ],
+  renderTextToSvgPaths: jest.fn().mockResolvedValue('<path d="M10 20 L30 20" fill="none" stroke="black"/>'),
+  defaultFontForText: jest.fn().mockReturnValue('dancing-script'),
+}));
+
+jest.mock('@/lib/svg-merge', () => ({
+  mergeSvgWithTextPaths: jest.fn((svg: string, _paths: string) => svg),
+}));
+
+jest.mock('@/lib/processing/stitch', () => {
+  const actual = jest.requireActual('@/lib/processing/stitch');
+  return { ...actual, digitize: jest.fn(actual.digitize) };
+});
+
+class ResizeObserverMock {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+(global as unknown as { ResizeObserver: typeof ResizeObserverMock }).ResizeObserver = ResizeObserverMock;
+
 describe('EmbroideryExport', () => {
   beforeEach(() => {
     Object.defineProperty(URL, 'createObjectURL', {
@@ -25,6 +67,34 @@ describe('EmbroideryExport', () => {
       writable: true,
       value: jest.fn(),
     });
+
+    // Re-establish mock implementations after resetAllMocks clears them
+    const { detectText } = require('@/lib/text-detection');
+    detectText.mockResolvedValue({
+      regions: [
+        {
+          id: 'text-region-0',
+          text: 'Test Text',
+          confidence: 90,
+          bbox: { x: 20, y: 70, width: 100, height: 20 },
+          baseline: { x0: 20, y0: 88, x1: 120, y1: 88 },
+          fontSize: 17,
+        },
+      ],
+      imageWidth: 200,
+      imageHeight: 100,
+    });
+
+    const { renderTextToSvgPaths, defaultFontForText } = require('@/lib/text-renderer');
+    renderTextToSvgPaths.mockResolvedValue('<path d="M10 20 L30 20" fill="none" stroke="black"/>');
+    defaultFontForText.mockReturnValue('dancing-script');
+
+    const { mergeSvgWithTextPaths } = require('@/lib/svg-merge');
+    mergeSvgWithTextPaths.mockImplementation((svg: string, _paths: string) => svg);
+
+    const { digitize } = require('@/lib/processing/stitch');
+    const actualStitch = jest.requireActual('@/lib/processing/stitch');
+    digitize.mockImplementation(actualStitch.digitize);
   });
 
   afterEach(() => {
@@ -417,6 +487,120 @@ describe('EmbroideryExport', () => {
       expect(new Set(latestPlan.blocks.map((block: { color: string }) => block.color.toLowerCase()))).toEqual(
         new Set(['#ffffff']),
       );
+    });
+  });
+
+  it('shows TextEditor with OCR-detected text and manual add button', async () => {
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        defaultOpen
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Text Overlay')).toBeInTheDocument();
+    });
+    expect(screen.getByText('+ Replace Text')).toBeInTheDocument();
+    expect(screen.getByText('+ Add Below')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument();
+    });
+  });
+
+  it('keeps merged text paths in colorSvg after preset click when trace returns identical SVG', async () => {
+    // Reproduces a regression where clicking the White on White preset wiped
+    // the text overlay when both the prior trace and the post-preset trace
+    // hit /api/convert and returned the same SVG string. Because tracedBaseSvg
+    // did not change (Object.is), the text merge effect did not re-fire — but
+    // the trace effect had already overwritten colorSvg with the un-merged SVG.
+    const TRACED_SVG = '<svg viewBox="0 0 200 100"><path d="M0 0 L20 20"/></svg>';
+    const TEXT_PATH_MARKER = '<path data-text="true" d="M10 20 L30 20"/>';
+
+    // Return the same SVG for BOTH endpoints — that's the regression precondition:
+    // the pre-preset trace and the post-preset trace yield identical strings, so
+    // tracedBaseSvg state doesn't change after the preset re-trace.
+    const fetchMock = jest.fn((url: string) => Promise.resolve({
+      ok: true,
+      json: jest.fn().mockResolvedValue(
+        url === '/api/convert'
+          ? {
+            success: true,
+            result: {
+              svg: TRACED_SVG,
+              pathCount: 1,
+              nodeCount: 12,
+              width: 200,
+              height: 100,
+              processingTimeMs: 5,
+            },
+          }
+          : {
+            success: true,
+            svg: TRACED_SVG,
+            detectedColors: ['#111827'],
+          },
+      ),
+    }));
+    Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
+
+    const { renderTextToSvgPaths } = require('@/lib/text-renderer');
+    renderTextToSvgPaths.mockResolvedValue(TEXT_PATH_MARKER);
+
+    const { mergeSvgWithTextPaths } = require('@/lib/svg-merge');
+    mergeSvgWithTextPaths.mockImplementation((svg: string, paths: string) => {
+      if (!paths || paths.trim().length === 0) return svg;
+      return svg.replace('</svg>', `${paths}</svg>`);
+    });
+
+    // Force digitize to return null so onColorSvgChange receives the raw
+    // colorSvg state (otherwise the parent would see stitchPlanToSvg output).
+    const { digitize } = require('@/lib/processing/stitch');
+    digitize.mockReturnValue(null);
+
+    const colorSvgHistory: (string | null)[] = [];
+    const onColorSvgChange = jest.fn((svg: string | null) => {
+      colorSvgHistory.push(svg);
+    });
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        defaultOpen
+        onColorSvgChange={onColorSvgChange}
+      />,
+    );
+
+    // Wait for first trace + OCR.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument());
+
+    // Enable text replacement on the OCR-detected region. This sets
+    // textReplaceEnabled=true and triggers the text merge effect.
+    fireEvent.click(screen.getByLabelText('Replace in embroidery'));
+
+    // Wait for colorSvg to contain the merged text marker.
+    await waitFor(() => {
+      const latest = colorSvgHistory.at(-1);
+      expect(latest).toContain('data-text="true"');
+    });
+
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'White on White' }));
+
+    // Wait for the preset-driven re-trace to fire (same SVG comes back).
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    // After the trace settles, the most recent colorSvg the parent observed
+    // MUST still contain the text marker. With the bug, the trace effect
+    // overwrote colorSvg with the un-merged SVG and the merge never re-ran
+    // (because tracedBaseSvg was Object.is-equal to its previous value).
+    await waitFor(() => {
+      // Give effects a chance to fully settle past the trace completion.
+      const latest = colorSvgHistory.at(-1);
+      expect(latest).toContain('data-text="true"');
     });
   });
 });

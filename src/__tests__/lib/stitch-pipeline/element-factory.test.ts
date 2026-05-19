@@ -191,6 +191,20 @@ describe('createElements', () => {
     expect(elements[0].type).toBe('fill-stitch');
   });
 
+  it('keeps dark generated photo regions as fill stitches when solid fill mode is set', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+    };
+    const solidPhotoPaths: SvgPathData[] = [
+      { d: 'M0 0 L10 0 L10 10 L0 10 Z', color: '#000000', fillMode: 'solid' },
+    ];
+    const elements = createElements(solidPhotoPaths, polylinesByPath, settings, ['#000000']);
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe('fill-stitch');
+  });
+
   it('keeps stroke-only SVG paths as running stitches in fill modes', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,
@@ -262,5 +276,71 @@ describe('createElements', () => {
     const emptyPolylines: Point[][][] = [[]];
     const elements = createElements(paths, emptyPolylines, settings, ['#ff0000']);
     expect(elements).toHaveLength(0);
+  });
+
+  describe('text paths (data-text="true")', () => {
+    const textPaths: SvgPathData[] = [
+      { d: 'M0 0 L10 0 L10 10 L0 10 Z', color: '#000000', isText: true },
+    ];
+
+    it('routes text paths to a fill-stitch element regardless of stitchType', () => {
+      for (const stitchType of ['running_stitch', 'outline_light_fill', 'whitework', 'satin_column', 'auto_fill'] as const) {
+        const settings: EmbroiderySettings = { ...DEFAULT_EMBROIDERY_SETTINGS, stitchType };
+        const elements = createElements(textPaths, polylinesByPath, settings, ['#000000']);
+        expect(elements).toHaveLength(1);
+        expect(elements[0].type).toBe('fill-stitch');
+      }
+    });
+
+    it('keeps text paths as filled glyphs when outlineOnly (Highlights only) is enabled', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        outlineOnly: true,
+      };
+      const elements = createElements(textPaths, polylinesByPath, settings, ['#000000']);
+      // Text must still produce a fill-stitch element, not the outline-only
+      // element that traces the letterforms' contours (illegible for script fonts).
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('fill-stitch');
+    });
+
+    it('uses denser row spacing and shorter stitch length for text fill so small letterforms read as solid', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'whitework',
+        // Very sparse fill settings — text should NOT inherit these as-is.
+        rowSpacing: 2.0,
+        fillStitchLength: 4.0,
+      };
+      const elements = createElements(textPaths, polylinesByPath, settings, ['#000000']);
+      expect(elements).toHaveLength(1);
+
+      const stitches = elements[0].digitize(settings);
+      expect(stitches.length).toBeGreaterThan(0);
+
+      // With the overrides (rowSpacing ≤ 0.25, fillStitchLength ≤ 1.0) the
+      // 10×10 square produces ~40 rows of fill. Sparse user settings alone
+      // would have produced ~5. Use the row count as a cheap stand-in.
+      const minY = Math.min(...stitches.map(s => s.y));
+      const maxY = Math.max(...stitches.map(s => s.y));
+      const uniqueYs = new Set(stitches.map(s => Math.round(s.y * 10) / 10));
+      expect(maxY - minY).toBeGreaterThan(5);
+      // ≥ 30 distinct rows means rowSpacing was clamped near 0.25mm, not the 2.0mm setting.
+      expect(uniqueYs.size).toBeGreaterThanOrEqual(30);
+    });
+
+    it('respects user settings when they are already denser than the text-fill caps', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'outline_light_fill',
+        rowSpacing: 0.2,
+        fillStitchLength: 0.8,
+      };
+      const elements = createElements(textPaths, polylinesByPath, settings, ['#000000']);
+      // Text element should still produce fill; user's denser values are kept (Math.min).
+      expect(elements[0].type).toBe('fill-stitch');
+      const stitches = elements[0].digitize(settings);
+      expect(stitches.length).toBeGreaterThan(0);
+    });
   });
 });

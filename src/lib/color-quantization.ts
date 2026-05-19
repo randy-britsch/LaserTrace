@@ -30,6 +30,74 @@ export function simpleColorDistanceSq(
   return dr * dr + dg * dg + db * db;
 }
 
+export interface DominantColorOptions {
+  mergeThreshold?: number;
+  maxColors?: number;
+  whiteMinRatio?: number;
+}
+
+export function shouldSkipNearWhitePixel(
+  r: number,
+  g: number,
+  b: number,
+  options: {
+    hasWhiteThread: boolean;
+    preserveOpaqueNearWhite: boolean;
+    threshold?: number;
+  },
+): boolean {
+  const threshold = options.threshold ?? 240;
+  if (options.hasWhiteThread || options.preserveOpaqueNearWhite) return false;
+  return r > threshold && g > threshold && b > threshold;
+}
+
+export function smoothShadedColorAssignment(
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  colorCount: number,
+  radius: number,
+): Uint8Array {
+  const smoothed = new Uint8Array(assignment);
+  const radiusSq = radius * radius;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      if (assignment[idx] === 255) continue;
+
+      const votes = new Array<number>(colorCount).fill(0);
+      const y0 = Math.max(0, y - radius);
+      const y1 = Math.min(height - 1, y + radius);
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(width - 1, x + radius);
+
+      for (let ny = y0; ny <= y1; ny++) {
+        for (let nx = x0; nx <= x1; nx++) {
+          const dx = nx - x;
+          const dy = ny - y;
+          if (dx * dx + dy * dy > radiusSq) continue;
+          const color = assignment[ny * width + nx];
+          if (color === 255) continue;
+          votes[color]++;
+        }
+      }
+
+      let bestColor = assignment[idx];
+      let bestVotes = 0;
+      for (let c = 0; c < colorCount; c++) {
+        if (votes[c] > bestVotes) {
+          bestVotes = votes[c];
+          bestColor = c;
+        }
+      }
+      smoothed[idx] = bestColor;
+    }
+  }
+
+  return smoothed;
+}
+
 export function medianCut(pixels: number[][], depth: number): number[][] {
   if (depth === 0 || pixels.length < 2) {
     const avg = [0, 0, 0];
@@ -86,7 +154,15 @@ export function detectEdgeBackground(pixels: Uint8Array, w: number, h: number, t
   return bg;
 }
 
-export function extractDominantColors(pixels: Uint8Array, totalPixels: number, alphaMask?: Uint8Array): string[] {
+export function extractDominantColors(
+  pixels: Uint8Array,
+  totalPixels: number,
+  alphaMask?: Uint8Array,
+  options: DominantColorOptions = {},
+): string[] {
+  const mergeThreshold = options.mergeThreshold ?? 15000;
+  const maxColors = options.maxColors ?? 12;
+  const whiteMinRatio = options.whiteMinRatio ?? 0.05;
   const chromaticPixels: number[][] = [];
   const achromaticPixels: number[][] = [];
   let whiteCount = 0;
@@ -121,12 +197,11 @@ export function extractDominantColors(pixels: Uint8Array, totalPixels: number, a
 
   const rawPalette = [...achroPalette, ...chromaPalette];
 
-  const MERGE_THRESHOLD = 15000;
   const merged: number[][] = [];
   for (const color of rawPalette) {
     let found = false;
     for (const existing of merged) {
-      if (colorDistanceSq(color[0], color[1], color[2], existing[0], existing[1], existing[2]) < MERGE_THRESHOLD) {
+      if (colorDistanceSq(color[0], color[1], color[2], existing[0], existing[1], existing[2]) < mergeThreshold) {
         found = true;
         break;
       }
@@ -137,17 +212,17 @@ export function extractDominantColors(pixels: Uint8Array, totalPixels: number, a
   merged.sort((a, b) => (0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2]) - (0.299 * b[0] + 0.587 * b[1] + 0.114 * b[2]));
 
   const opaquePixels = chromaticPixels.length + achromaticPixels.length + whiteCount;
-  if (opaquePixels > 0 && whiteCount / opaquePixels > 0.05) {
+  if (opaquePixels > 0 && whiteCount / opaquePixels > whiteMinRatio) {
     merged.push([255, 255, 255]);
   }
 
-  while (merged.length > 12) {
+  while (merged.length > maxColors) {
     let minDist = Infinity;
-    let mergeA = 0, mergeB = 1;
+    let mergeB = 1;
     for (let i = 0; i < merged.length; i++) {
       for (let j = i + 1; j < merged.length; j++) {
         const d = colorDistanceSq(merged[i][0], merged[i][1], merged[i][2], merged[j][0], merged[j][1], merged[j][2]);
-        if (d < minDist) { minDist = d; mergeA = i; mergeB = j; }
+        if (d < minDist) { minDist = d; mergeB = j; }
       }
     }
     merged.splice(mergeB, 1);

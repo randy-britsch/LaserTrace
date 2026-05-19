@@ -45,4 +45,17 @@ describe('svg-merge', () => {
     expect(result).toContain('M10 10 L50 50');
     expect(result).toContain('M60 80 L100 80');
   });
+
+  it('expands viewBox height when expandHeight is provided', () => {
+    const textPaths = '<path d="M60 120 L100 120" stroke="black" fill="none"/>';
+    const result = mergeSvgWithTextPaths(tracedSvg, textPaths, 50);
+    expect(result).toContain('viewBox="0 0 200 150"');
+    expect(result).toContain('M60 120 L100 120');
+  });
+
+  it('does not expand viewBox when expandHeight is 0', () => {
+    const textPaths = '<path d="M60 80 L100 80" stroke="black" fill="none"/>';
+    const result = mergeSvgWithTextPaths(tracedSvg, textPaths, 0);
+    expect(result).toContain('viewBox="0 0 200 100"');
+  });
 });

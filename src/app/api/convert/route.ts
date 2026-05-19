@@ -6,6 +6,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import sharp from 'sharp';
 import { analyzeAndEnhanceImage, preprocessImage, vectorize, optimizeSvg } from '@/lib/processing';
 import type { ConversionSettings } from '@/lib/types';
 
@@ -51,9 +52,33 @@ export async function POST(request: NextRequest) {
 
     const startTime = Date.now();
 
+    // Step 0: Apply text masks BEFORE upscaling so masked regions scale together
+    let maskedBuffer: Buffer = imageBuffer;
+    if (validatedSettings.textMasks && validatedSettings.textMasks.length > 0) {
+      const meta = await sharp(imageBuffer).metadata();
+      const imgW = meta.width ?? 0;
+      const imgH = meta.height ?? 0;
+      const composites: sharp.OverlayOptions[] = [];
+      for (const mask of validatedSettings.textMasks) {
+        const pad = mask.padding || 0;
+        const x = Math.max(0, Math.round(mask.x - pad));
+        const y = Math.max(0, Math.round(mask.y - pad));
+        const w = Math.min(imgW - x, Math.round(mask.width + pad * 2));
+        const h = Math.min(imgH - y, Math.round(mask.height + pad * 2));
+        if (w <= 0 || h <= 0) continue;
+        const whiteBlock = await sharp({
+          create: { width: w, height: h, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } },
+        }).png().toBuffer();
+        composites.push({ input: whiteBlock, left: x, top: y });
+      }
+      if (composites.length > 0) {
+        maskedBuffer = await sharp(imageBuffer).composite(composites).toBuffer();
+      }
+    }
+
     // Step 1: Analyze quality and upscale low-resolution sources when useful
     const { buffer: enhancedImage, quality } = await analyzeAndEnhanceImage(
-      imageBuffer,
+      maskedBuffer,
       validatedSettings.traceType,
     );
 

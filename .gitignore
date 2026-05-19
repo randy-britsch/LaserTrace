@@ -43,3 +43,16 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .env*.local
+
+# Local Claude Code agent state
+.claude/
+
+# Throw-away debug captures from browser/dev sessions at the repo root.
+# Real assets live under public/ or src/.
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
+/*.pes
+/*.dst
+/*.txt

@@ -118,6 +118,57 @@ describe('FillStitchElement', () => {
     }
   });
 
+  it('fills narrow polygons (like text glyph strokes) even with wide row spacing', () => {
+    const narrowRect: Point[] = [
+      { x: 0, y: 0 },
+      { x: 1.5, y: 0 },
+      { x: 1.5, y: 20 },
+      { x: 0, y: 20 },
+    ];
+    const wideSpacingSettings = {
+      ...settings,
+      rowSpacing: 3.5,
+    };
+    const el = new FillStitchElement([narrowRect], '#000');
+    const stitches = el.digitize(wideSpacingSettings);
+    const stitchOnly = stitches.filter(s => s.cmd === STITCH);
+    expect(stitchOnly.length).toBeGreaterThan(0);
+  });
+
+  it('solid fill mode treats nested contours as filled photo regions instead of holes', () => {
+    const outer: Point[] = [
+      { x: 0, y: 0 },
+      { x: 20, y: 0 },
+      { x: 20, y: 20 },
+      { x: 0, y: 20 },
+    ];
+    const inner: Point[] = [
+      { x: 6, y: 6 },
+      { x: 14, y: 6 },
+      { x: 14, y: 14 },
+      { x: 6, y: 14 },
+    ];
+    const coarseSettings = {
+      ...settings,
+      rowSpacing: 2,
+      fillStitchLength: 2,
+      pullCompensation: 0,
+    };
+
+    const normal = new FillStitchElement([outer, inner], '#000').digitize(coarseSettings);
+    const solid = new FillStitchElement([outer, inner], '#000', { solidFill: true }).digitize(coarseSettings);
+
+    const hasNormalCenterStitch = normal.some(s =>
+      s.cmd === STITCH && Math.abs(s.y - 10) < 0.01 && s.x > 8 && s.x < 12,
+    );
+    const hasSolidCenterStitch = solid.some(s =>
+      s.cmd === STITCH && Math.abs(s.y - 10) < 0.01 && s.x > 8 && s.x < 12,
+    );
+
+    expect(hasNormalCenterStitch).toBe(false);
+    expect(hasSolidCenterStitch).toBe(true);
+  });
+
   it('handles multiple polygons including small ones', () => {
     const triangle: Point[] = [
       { x: 10, y: 10 },

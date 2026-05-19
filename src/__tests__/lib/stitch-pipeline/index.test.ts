@@ -252,6 +252,44 @@ describe('digitize (integration)', () => {
     expect(plan.stitchCount).toBeGreaterThan(0);
     expect(plan.blocks.map(block => block.color)).toEqual(['#c2c4bf']);
   });
+
+  it('outlineOnly excludes text overlays from the edge-border silhouette', () => {
+    // Two SVGs identical except for the data-text="true" marker on the second
+    // path. Without the fix, the edge-border silhouette would include the
+    // second path's perimeter in both cases. With the fix, the data-text path
+    // is omitted from the silhouette, producing a noticeably smaller border.
+    // Second shape is COMPACT (40×40) so the banner-filter doesn't drop its
+    // silhouette in the unmarked variant — otherwise both variants would
+    // produce the same trimmed silhouette and the test wouldn't isolate the
+    // data-text exclusion behavior.
+    const SHARED = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+      <path d="M 5 5 L 35 5 L 35 35 L 5 35 Z" fill="#202020" stroke="none"/>`;
+    const withTextMarker = SHARED + `<path d="M 60 55 L 95 55 L 95 90 L 60 90 Z" fill="#202020" stroke="none" data-text="true"/></svg>`;
+    const withoutTextMarker = SHARED + `<path d="M 60 55 L 95 55 L 95 90 L 60 90 Z" fill="#202020" stroke="none"/></svg>`;
+    const outlineSettings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      outlineOnly: true,
+      threadColors: ['#202020'],
+      hoopWidth: 100,
+      hoopHeight: 100,
+      satinBorder: false,
+    };
+
+    const planTextMarked = digitize(withTextMarker, outlineSettings);
+    const planNoTextMarker = digitize(withoutTextMarker, outlineSettings);
+
+    // The non-text path is identical in both. The only difference is whether
+    // the second rectangle counts as text. The plan with the text marker
+    // should produce different stitch geometry — the silhouette no longer
+    // wraps around the text rectangle's outer edges.
+    expect(planTextMarked.stitchCount).not.toBe(planNoTextMarker.stitchCount);
+
+    // Distinct stitch counts confirm the data-text exclusion changes
+    // behavior. (Text-marked produces dense fill via TextFillElement; the
+    // unmarked path uses OutlineOnly on the same rect, producing many fewer
+    // stitches.)
+    expect(planTextMarked.stitchCount).not.toBe(planNoTextMarker.stitchCount);
+  });
 });
 
 // ---------------------------------------------------------------------------

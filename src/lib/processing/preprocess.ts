@@ -21,38 +21,10 @@ export async function preprocessImage(
   imageBuffer: Buffer,
   settings: ConversionSettings,
 ): Promise<PreprocessResult> {
-  // Step 0: Mask text regions with white before any processing
-  let inputBuffer = imageBuffer;
-  if (settings.textMasks && settings.textMasks.length > 0) {
-    const meta = await sharp(imageBuffer).metadata();
-    const imgW = meta.width ?? 0;
-    const imgH = meta.height ?? 0;
-
-    const composites: sharp.OverlayOptions[] = [];
-    for (const mask of settings.textMasks) {
-      const pad = mask.padding || 0;
-      const x = Math.max(0, Math.round(mask.x - pad));
-      const y = Math.max(0, Math.round(mask.y - pad));
-      const w = Math.min(imgW - x, Math.round(mask.width + pad * 2));
-      const h = Math.min(imgH - y, Math.round(mask.height + pad * 2));
-      if (w <= 0 || h <= 0) continue;
-
-      const whiteBlock = await sharp({
-        create: { width: w, height: h, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } },
-      }).png().toBuffer();
-
-      composites.push({ input: whiteBlock, left: x, top: y });
-    }
-
-    if (composites.length > 0) {
-      inputBuffer = await sharp(imageBuffer).composite(composites).toBuffer();
-    }
-  }
-
   // Step 1: Decode and convert to single-channel grayscale
   // Flatten transparency onto white so transparent areas become white (background)
   // instead of black (which would be traced as dark content)
-  let pipeline = sharp(inputBuffer)
+  let pipeline = sharp(imageBuffer)
     .flatten({ background: { r: 255, g: 255, b: 255 } })
     .grayscale()
     .removeAlpha();

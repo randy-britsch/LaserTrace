@@ -2,6 +2,7 @@
 
 import { FONT_OPTIONS } from '@/lib/text-renderer';
 import type { TextRegion } from '@/lib/text-detection';
+import TextRegionOverlay from './TextRegionOverlay';
 
 export interface EditableTextRegion extends TextRegion {
   fontId?: string;
@@ -13,16 +14,20 @@ interface TextEditorProps {
   enabled: boolean;
   onRegionsChange: (regions: EditableTextRegion[]) => void;
   onEnabledChange: (enabled: boolean) => void;
+  imageDims?: { w: number; h: number } | null;
+  imageData?: string | null;
 }
+
+let manualIdCounter = 0;
 
 export default function TextEditor({
   regions,
   enabled,
   onRegionsChange,
   onEnabledChange,
+  imageDims,
+  imageData,
 }: TextEditorProps) {
-  if (regions.length === 0) return null;
-
   function handleTextChange(regionId: string, newText: string) {
     onRegionsChange(
       regions.map(r => (r.id === regionId ? { ...r, text: newText } : r)),
@@ -49,34 +54,109 @@ export default function TextEditor({
     );
   }
 
+  function addRegionAt(y: number) {
+    const w = imageDims?.w ?? 800;
+    const regionH = Math.round(w * 0.06);
+    const regionW = Math.round(w * 0.6);
+    const x = Math.round((w - regionW) / 2);
+
+    const newRegion: EditableTextRegion = {
+      id: `manual-text-${++manualIdCounter}`,
+      text: 'Your text here',
+      confidence: 100,
+      bbox: { x, y, width: regionW, height: regionH },
+      baseline: { x0: x, y0: y + Math.round(regionH * 0.85), x1: x + regionW, y1: y + Math.round(regionH * 0.85) },
+      fontSize: Math.round(regionH * 0.85),
+      fontId: 'dancing-script',
+      sizeMode: 'auto',
+    };
+
+    onRegionsChange([...regions, newRegion]);
+    if (!enabled) onEnabledChange(true);
+  }
+
+  function handleAddOnImage() {
+    const h = imageDims?.h ?? 800;
+    addRegionAt(h - Math.round(h * 0.15));
+  }
+
+  function handleAddBelow() {
+    const h = imageDims?.h ?? 800;
+    const existingBelow = regions.filter(r => r.bbox.y >= h);
+    const belowOffset = existingBelow.length > 0
+      ? Math.max(...existingBelow.map(r => r.bbox.y + r.bbox.height)) + Math.round(h * 0.02)
+      : h + Math.round(h * 0.03);
+    addRegionAt(belowOffset);
+  }
+
   return (
     <div className="border border-purple-500/40 rounded-lg overflow-hidden my-3">
       {/* Header */}
       <div className="bg-purple-900/20 px-3 py-2 flex items-center justify-between border-b border-purple-500/20">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold text-purple-300">
-            Detected Text
+            Text Overlay
           </span>
-          <span className="bg-purple-600 text-white text-xs px-2 py-0.5 rounded-full">
-            {regions.length} region{regions.length !== 1 ? 's' : ''}
-          </span>
+          {regions.length > 0 && (
+            <span className="bg-purple-600 text-white text-xs px-2 py-0.5 rounded-full">
+              {regions.length} region{regions.length !== 1 ? 's' : ''}
+            </span>
+          )}
         </div>
-        <label className="flex items-center gap-1.5 text-xs text-gray-400 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={e => onEnabledChange(e.target.checked)}
-            className="accent-purple-500"
-          />
-          Replace in embroidery
-        </label>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={handleAddOnImage}
+            className="text-xs text-purple-300 border border-purple-500/40 px-2 py-0.5 rounded hover:bg-purple-500/20 transition-colors"
+          >
+            + Replace Text
+          </button>
+          <button
+            type="button"
+            onClick={handleAddBelow}
+            className="text-xs text-purple-300 border border-purple-500/40 px-2 py-0.5 rounded hover:bg-purple-500/20 transition-colors"
+          >
+            + Add Below
+          </button>
+          {regions.length > 0 && (
+            <label className="flex items-center gap-1.5 text-xs text-gray-400 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enabled}
+                onChange={e => onEnabledChange(e.target.checked)}
+                className="accent-purple-500"
+              />
+              Replace in embroidery
+            </label>
+          )}
+        </div>
       </div>
+
+      {/* Image overlay for positioning */}
+      {imageData && (
+        <div className="px-3 pt-3">
+          <p className="text-[10px] text-gray-500 mb-1.5">
+            Drag boxes to cover old text. New text renders in the same position.
+          </p>
+          <TextRegionOverlay
+            imageData={imageData}
+            regions={regions}
+            onRegionsChange={onRegionsChange}
+          />
+        </div>
+      )}
+
+      {regions.length === 0 && !imageData && (
+        <div className="px-3 py-3 text-center">
+          <p className="text-xs text-gray-500">Add text to overlay on your embroidery design.</p>
+        </div>
+      )}
 
       {/* Regions */}
       {regions.map((region, i) => (
         <div
           key={region.id}
-          className={`px-3 py-3 ${i < regions.length - 1 ? 'border-b border-gray-700/50' : ''}`}
+          className={`px-3 py-3 ${i < regions.length - 1 ? 'border-b border-gray-700/50' : ''} ${i === 0 ? 'border-t border-gray-700/50' : ''}`}
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs uppercase tracking-wider text-gray-500">
