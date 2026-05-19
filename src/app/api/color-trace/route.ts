@@ -266,27 +266,38 @@ export async function POST(request: NextRequest) {
 
       // Bias chromatic pixels (saturation > 0.2) away from dark-achromatic
       // palette entries, so shadows on coloured regions stay with their parent
-      // colour instead of leaking into the "black" bucket.
+      // colour instead of leaking into the "black" bucket. Raw RGB distance
+      // is heavily biased toward black for dark-but-saturated pixels —
+      // e.g. rgb(50,5,5) is 16× closer to (0,0,0) than to bright red
+      // (229,16,20). Numerical distance lies about perceptual identity.
       const pxMx = Math.max(r, g, b);
       const pxMn = Math.min(r, g, b);
       const pxSat = pxMx > 0 ? (pxMx - pxMn) / pxMx : 0;
       const isChromaticPixel = pxSat > 0.2;
 
-      let bestIdx = 0;
-      let bestDist = Infinity;
+      // First pass: find nearest chromatic palette entry and nearest overall.
+      let bestChromaticIdx = -1;
+      let bestChromaticDist = Infinity;
+      let bestAnyIdx = 0;
+      let bestAnyDist = Infinity;
       for (let c = 0; c < palette.length; c++) {
-        let dist = colorDistanceSq(r, g, b, palette[c][0], palette[c][1], palette[c][2]);
-        if (isChromaticPixel && isDarkAchromaticPaletteIdx[c]) {
-          // Penalty factor of 4 = a chromatic pixel only lands in the black
-          // bucket if the nearest chromatic candidate is more than 2× farther.
-          dist *= 4;
+        const dist = colorDistanceSq(r, g, b, palette[c][0], palette[c][1], palette[c][2]);
+        if (dist < bestAnyDist) {
+          bestAnyDist = dist;
+          bestAnyIdx = c;
         }
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestIdx = c;
+        if (!isDarkAchromaticPaletteIdx[c] && dist < bestChromaticDist) {
+          bestChromaticDist = dist;
+          bestChromaticIdx = c;
         }
       }
-      assignment[i] = bestIdx;
+
+      // Chromatic pixels prefer their nearest chromatic palette entry over
+      // black, even if black is closer in raw RGB distance. They only fall
+      // back to dark-achromatic when no chromatic candidate exists.
+      assignment[i] = isChromaticPixel && bestChromaticIdx !== -1
+        ? bestChromaticIdx
+        : bestAnyIdx;
     }
 
     // ── Grey anti-alias cleanup ────────────────────────────────────
