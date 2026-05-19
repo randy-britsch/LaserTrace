@@ -77,17 +77,8 @@ function drawBlock(
   const runBreaks = sts.reduce((count, s) => count + (s.cmd === STITCH ? 0 : 1), 0);
   const isFillBlock = runBreaks > 20;
   const rowGap = estimateRowGap(sts, layout);
-
-  // Render thread at physical thickness (~0.4mm) so adjacent fill rows show the
-  // real gap rather than visually merging via oversized strokes + shadows. If
-  // the row gap is wider than the thread, the preview will show the same
-  // stripes a machine produces — that's the honest mirror users need to judge
-  // whether the chosen row spacing will actually produce solid coverage.
-  // Outline strokes (non-fill blocks) keep the larger lineWidth so they remain
-  // visible at small scales.
-  const realThreadW = Math.max(0.6, Math.min(3.0, 0.4 * layout.scale));
   const threadW = isFillBlock && rowGap
-    ? Math.min(realThreadW, rowGap * 0.85)
+    ? Math.max(0.75, Math.min(2.4, rowGap * 0.82))
     : lineWidth;
 
   const shadowShade = lowContrast ? -70 : -45;
@@ -103,9 +94,7 @@ function drawBlock(
   const highlightW = Math.max(0.45, threadW * (lowContrast ? 0.35 : 0.28));
   const grooveW = Math.max(0.35, threadW * (lowContrast ? 0.28 : 0.2));
 
-  // Shadow width matches threadW (was 1.25× before) so adjacent fill rows don't
-  // bleed shadows into each other and create a faux-solid appearance.
-  strokeSegments(ctx, block, layout, shadow, threadW, {
+  strokeSegments(ctx, block, layout, shadow, threadW * 1.25, {
     yOffset: threadW * 0.18,
   });
   strokeSegments(ctx, block, layout, block.color, threadW);
