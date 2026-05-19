@@ -225,6 +225,20 @@ export async function POST(request: NextRequest) {
     // Check if white is in the palette (don't skip white pixels if so)
     const hasWhiteThread = palette.some(([r, g, b]) => r > 240 && g > 240 && b > 240);
 
+    // Pre-compute which palette entries are dark-and-achromatic (black/near-black).
+    // Used during pixel classification to bias chromatic pixels away from these
+    // entries — otherwise dark-red-shadow pixels (e.g. rgb(50,5,5)) land closer
+    // to pure black than to bright red by raw RGB distance, ballooning the
+    // "black" region in cartoon-style images (Knuckles is the canonical case:
+    // black wins 60%+ of pixels and overdraws the bright body color).
+    const isDarkAchromaticPaletteIdx = palette.map(([r, g, b]) => {
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      const sat = mx > 0 ? (mx - mn) / mx : 0;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      return lum < 60 && sat < 0.2;
+    });
+
     // Classify every pixel to its nearest thread color
     const pathGroups: string[] = [];
     const assignment = new Uint8Array(w * h);
@@ -250,10 +264,23 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
+      // Bias chromatic pixels (saturation > 0.2) away from dark-achromatic
+      // palette entries, so shadows on coloured regions stay with their parent
+      // colour instead of leaking into the "black" bucket.
+      const pxMx = Math.max(r, g, b);
+      const pxMn = Math.min(r, g, b);
+      const pxSat = pxMx > 0 ? (pxMx - pxMn) / pxMx : 0;
+      const isChromaticPixel = pxSat > 0.2;
+
       let bestIdx = 0;
       let bestDist = Infinity;
       for (let c = 0; c < palette.length; c++) {
-        const dist = colorDistanceSq(r, g, b, palette[c][0], palette[c][1], palette[c][2]);
+        let dist = colorDistanceSq(r, g, b, palette[c][0], palette[c][1], palette[c][2]);
+        if (isChromaticPixel && isDarkAchromaticPaletteIdx[c]) {
+          // Penalty factor of 4 = a chromatic pixel only lands in the black
+          // bucket if the nearest chromatic candidate is more than 2× farther.
+          dist *= 4;
+        }
         if (dist < bestDist) {
           bestDist = dist;
           bestIdx = c;
