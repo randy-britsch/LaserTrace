@@ -239,6 +239,23 @@ export async function POST(request: NextRequest) {
       return lum < 60 && sat < 0.2;
     });
 
+    // Dominant-channel identity for each palette entry. RGB-distance-only
+    // matching breaks when comparing dark colours of different hues — dark
+    // red rgb(80,10,10) is numerically closer to dark green (41,79,31) than
+    // to bright red (229,16,20), because the green channel weight dominates
+    // the distance for both candidates. Bucketing by dominant channel keeps
+    // shadowed reds with the red family instead of leaking into green/blue.
+    // Returns 0=R, 1=G, 2=B, -1=achromatic (no clear dominant channel).
+    const paletteDominant = palette.map(([r, g, b]) => {
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      const sat = mx > 0 ? (mx - mn) / mx : 0;
+      if (sat < 0.15) return -1;
+      if (r >= g && r >= b) return 0;
+      if (g >= b) return 1;
+      return 2;
+    });
+
     // Classify every pixel to its nearest thread color
     const pathGroups: string[] = [];
     const assignment = new Uint8Array(w * h);
@@ -265,17 +282,21 @@ export async function POST(request: NextRequest) {
       }
 
       // Bias chromatic pixels (saturation > 0.2) away from dark-achromatic
-      // palette entries, so shadows on coloured regions stay with their parent
-      // colour instead of leaking into the "black" bucket. Raw RGB distance
-      // is heavily biased toward black for dark-but-saturated pixels —
-      // e.g. rgb(50,5,5) is 16× closer to (0,0,0) than to bright red
-      // (229,16,20). Numerical distance lies about perceptual identity.
+      // palette entries, and prefer palette entries that share the pixel's
+      // dominant colour channel. Raw RGB distance is heavily biased toward
+      // black for dark-but-saturated pixels — e.g. rgb(50,5,5) is closer to
+      // (0,0,0) and to (41,79,31) than to bright red (229,16,20). Bucketing
+      // by dominant channel forces a dark-red shadow into the red family.
       const pxMx = Math.max(r, g, b);
       const pxMn = Math.min(r, g, b);
       const pxSat = pxMx > 0 ? (pxMx - pxMn) / pxMx : 0;
       const isChromaticPixel = pxSat > 0.2;
+      const pxDominant = isChromaticPixel
+        ? (r >= g && r >= b ? 0 : g >= b ? 1 : 2)
+        : -1;
 
-      // First pass: find nearest chromatic palette entry and nearest overall.
+      let bestSameHueIdx = -1;
+      let bestSameHueDist = Infinity;
       let bestChromaticIdx = -1;
       let bestChromaticDist = Infinity;
       let bestAnyIdx = 0;
@@ -290,13 +311,24 @@ export async function POST(request: NextRequest) {
           bestChromaticDist = dist;
           bestChromaticIdx = c;
         }
+        if (
+          isChromaticPixel
+          && paletteDominant[c] === pxDominant
+          && dist < bestSameHueDist
+        ) {
+          bestSameHueDist = dist;
+          bestSameHueIdx = c;
+        }
       }
 
-      // Chromatic pixels prefer their nearest chromatic palette entry over
-      // black, even if black is closer in raw RGB distance. They only fall
-      // back to dark-achromatic when no chromatic candidate exists.
-      assignment[i] = isChromaticPixel && bestChromaticIdx !== -1
-        ? bestChromaticIdx
+      // Priority for chromatic pixels: same-hue chromatic > any chromatic >
+      // dark-achromatic. Achromatic pixels just take the nearest overall.
+      assignment[i] = isChromaticPixel
+        ? (bestSameHueIdx !== -1
+          ? bestSameHueIdx
+          : bestChromaticIdx !== -1
+            ? bestChromaticIdx
+            : bestAnyIdx)
         : bestAnyIdx;
     }
 
