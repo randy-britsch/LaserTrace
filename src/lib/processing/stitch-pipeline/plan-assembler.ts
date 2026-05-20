@@ -1,5 +1,5 @@
 import type { StitchElement, StitchBlock, Stitch } from './types';
-import { STITCH, JUMP, TRIM, COLOR_CHANGE } from './types';
+import { STITCH, JUMP, TRIM } from './types';
 import type { EmbroiderySettings } from '../../types';
 import { hexLuminance } from './element-factory';
 

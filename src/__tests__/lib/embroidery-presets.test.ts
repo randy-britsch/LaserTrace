@@ -1,5 +1,4 @@
 import { STITCH_TYPE_OPTIONS, EMBROIDERY_PRESETS } from '@/lib/embroidery-presets';
-import type { EmbroideryPreset } from '@/lib/embroidery-presets';
 import type { EmbroideryStitchType } from '@/lib/types';
 
 const ALL_STITCH_TYPES: EmbroideryStitchType[] = [

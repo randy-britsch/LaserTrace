@@ -6,6 +6,16 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import EmbroideryExport from '@/components/EmbroideryExport';
+import { detectText } from '@/lib/text-detection';
+import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
+import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
+import { digitize } from '@/lib/processing/stitch';
+
+const detectTextMock = detectText as jest.MockedFunction<typeof detectText>;
+const renderTextToSvgPathsMock = renderTextToSvgPaths as jest.MockedFunction<typeof renderTextToSvgPaths>;
+const defaultFontForTextMock = defaultFontForText as jest.MockedFunction<typeof defaultFontForText>;
+const mergeSvgWithTextPathsMock = mergeSvgWithTextPaths as jest.MockedFunction<typeof mergeSvgWithTextPaths>;
+const digitizeMock = digitize as jest.MockedFunction<typeof digitize>;
 
 const SVG_CONTENT = '<svg viewBox="0 0 100 100"><path d="M0 0 L20 20"/></svg>';
 const MULTI_COLOR_SVG = `
@@ -69,8 +79,7 @@ describe('EmbroideryExport', () => {
     });
 
     // Re-establish mock implementations after resetAllMocks clears them
-    const { detectText } = require('@/lib/text-detection');
-    detectText.mockResolvedValue({
+    detectTextMock.mockResolvedValue({
       regions: [
         {
           id: 'text-region-0',
@@ -85,16 +94,13 @@ describe('EmbroideryExport', () => {
       imageHeight: 100,
     });
 
-    const { renderTextToSvgPaths, defaultFontForText } = require('@/lib/text-renderer');
-    renderTextToSvgPaths.mockResolvedValue('<path d="M10 20 L30 20" fill="none" stroke="black"/>');
-    defaultFontForText.mockReturnValue('dancing-script');
+    renderTextToSvgPathsMock.mockResolvedValue('<path d="M10 20 L30 20" fill="none" stroke="black"/>');
+    defaultFontForTextMock.mockReturnValue('dancing-script');
 
-    const { mergeSvgWithTextPaths } = require('@/lib/svg-merge');
-    mergeSvgWithTextPaths.mockImplementation((svg: string, _paths: string) => svg);
+    mergeSvgWithTextPathsMock.mockImplementation((svg: string) => svg);
 
-    const { digitize } = require('@/lib/processing/stitch');
     const actualStitch = jest.requireActual('@/lib/processing/stitch');
-    digitize.mockImplementation(actualStitch.digitize);
+    digitizeMock.mockImplementation(actualStitch.digitize);
   });
 
   afterEach(() => {
@@ -468,6 +474,45 @@ describe('EmbroideryExport', () => {
     expect(requestBody.settings.centerLine).toBe(true);
   });
 
+  it('passes cartoon-render and logo artwork styles through to color tracing', async () => {
+    const fetchMock = jest.fn(() => Promise.resolve({
+      ok: true,
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        svg: MULTI_COLOR_SVG,
+        detectedColors: ['#ff0000', '#0000ff'],
+      }),
+    }));
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" defaultOpen />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fetchMock.mockClear();
+
+    fireEvent.change(screen.getByLabelText('Artwork style'), {
+      target: { value: 'cartoon_render' },
+    });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    let requestBody = JSON.parse(fetchMock.mock.calls.at(-1)?.[1]?.body as string);
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('/api/color-trace');
+    expect(requestBody.artworkStyle).toBe('cartoon_render');
+
+    fetchMock.mockClear();
+    fireEvent.change(screen.getByLabelText('Artwork style'), {
+      target: { value: 'logo' },
+    });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    requestBody = JSON.parse(fetchMock.mock.calls.at(-1)?.[1]?.body as string);
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('/api/color-trace');
+    expect(requestBody.artworkStyle).toBe('logo');
+  });
+
   it('White on White remaps every generated block to white thread', async () => {
     const onStitchPlanChange = jest.fn();
 
@@ -545,19 +590,16 @@ describe('EmbroideryExport', () => {
     }));
     Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
 
-    const { renderTextToSvgPaths } = require('@/lib/text-renderer');
-    renderTextToSvgPaths.mockResolvedValue(TEXT_PATH_MARKER);
+    renderTextToSvgPathsMock.mockResolvedValue(TEXT_PATH_MARKER);
 
-    const { mergeSvgWithTextPaths } = require('@/lib/svg-merge');
-    mergeSvgWithTextPaths.mockImplementation((svg: string, paths: string) => {
+    mergeSvgWithTextPathsMock.mockImplementation((svg: string, paths: string) => {
       if (!paths || paths.trim().length === 0) return svg;
       return svg.replace('</svg>', `${paths}</svg>`);
     });
 
     // Force digitize to return null so onColorSvgChange receives the raw
     // colorSvg state (otherwise the parent would see stitchPlanToSvg output).
-    const { digitize } = require('@/lib/processing/stitch');
-    digitize.mockReturnValue(null);
+    digitizeMock.mockReturnValue(null);
 
     const colorSvgHistory: (string | null)[] = [];
     const onColorSvgChange = jest.fn((svg: string | null) => {

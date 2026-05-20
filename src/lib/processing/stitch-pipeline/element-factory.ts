@@ -26,21 +26,6 @@ class StrokeLineworkElement implements StitchElement {
   }
 }
 
-const TEXT_SATIN_ROW_SPACING = 0.08;
-
-class TextSatinElement implements StitchElement {
-  type = 'satin-column';
-
-  constructor(public polylines: Point[][], public color: string) {}
-
-  digitize(settings: EmbroiderySettings) {
-    return new SatinColumnElement(this.polylines, this.color).digitize({
-      ...settings,
-      rowSpacing: TEXT_SATIN_ROW_SPACING,
-    });
-  }
-}
-
 // Denser-than-default row+stitch lengths so small letterforms read as solid
 // glyphs instead of striped/jagged shapes. Capped at the user's settings so a
 // user explicitly choosing larger spacing isn't overridden upward. 0.25mm row
@@ -137,11 +122,11 @@ export function createElements(
       elements.push(new RunningStitchElement(polylines, color));
     } else {
       const element = createElementForStitchType(settings.stitchType, polylines, color, fillOptions);
-      // Solid-fill plans need dense rows to produce a continuous filled look on
-      // fabric. At the legacy 0.7mm default, adjacent fill rows leave a visible
-      // gap and the sewn output looks like horizontal stripes instead of a
-      // solid color region. Wrap the element to cap row spacing only for plans
-      // the user picked to mean "solid fill". Sparse-by-design plans
+      // Solid-fill plans need fairly dense rows to produce a continuous filled
+      // look on fabric. At the legacy 0.7mm default, adjacent fill rows can
+      // look stripey, but the previous 0.4mm cap over-densified large traced
+      // cartoons. Wrap the element to cap row spacing only for plans the user
+      // picked to mean "solid fill". Sparse-by-design plans
       // (outline_light_fill, whitework) are NOT wrapped because their
       // sparseness is intentional.
       elements.push(isSolidFillPlan(settings.stitchType) ? new SolidFillRowCapElement(element) : element);
@@ -151,7 +136,7 @@ export function createElements(
   return elements;
 }
 
-const SOLID_FILL_ROW_SPACING_MAX = 0.4;
+const SOLID_FILL_ROW_SPACING_MAX = 0.55;
 
 function isSolidFillPlan(stitchType: string): boolean {
   return stitchType === 'auto_fill' || stitchType === 'auto_fill_outline';

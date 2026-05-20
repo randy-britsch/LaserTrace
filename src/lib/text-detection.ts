@@ -29,8 +29,8 @@ export function estimateFontSize(bbox: { width: number; height: number }): numbe
 
 export function filterAndGroupWords(
   words: TesseractWord[],
-  imageWidth: number,
-  imageHeight: number,
+  _imageWidth: number,
+  _imageHeight: number,
 ): TextRegion[] {
   const filtered = words.filter(
     w => w.confidence >= MIN_CONFIDENCE

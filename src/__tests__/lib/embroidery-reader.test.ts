@@ -1,5 +1,5 @@
 import { readPes, readDst } from '@/lib/processing/embroidery-reader';
-import { STITCH, JUMP, COLOR_CHANGE, END } from '@/lib/processing/stitch-pipeline/types';
+import { STITCH, JUMP } from '@/lib/processing/stitch-pipeline/types';
 import type { StitchPlan } from '@/lib/processing/stitch-pipeline/types';
 
 // ---------------------------------------------------------------------------
@@ -48,10 +48,6 @@ function buildPesFile(options: {
 
   const pecOffset = 12; // PEC block starts right after header
   const colorChangeCount = Math.max(0, colorIndices.length - 1);
-
-  // PEC header size up to the start of color indices area
-  const pecHeaderFixedSize = 20 + 12 + 4 + 12 + 1; // = 49
-  const pecHeaderWithColors = pecHeaderFixedSize + colorIndices.length;
 
   // Stitch data starts at pecOffset + 512
   const stitchDataStart = pecOffset + 512;

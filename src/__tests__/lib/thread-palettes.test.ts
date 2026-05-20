@@ -14,8 +14,6 @@ import {
   COATS_CLARK,
   METTLER_POLYSHEEN,
   GUTERMANN_SULKY,
-  type ThreadColor,
-  type ThreadPalette,
 } from '@/lib/processing/thread-palettes';
 
 describe('findNearestThread', () => {

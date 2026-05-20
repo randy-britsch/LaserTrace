@@ -1,11 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StitchPlan } from '@/lib/processing/stitch';
-import { STITCH, JUMP } from '@/lib/processing/stitch';
+import { STITCH } from '@/lib/processing/stitch';
 
 interface AnimatedStitchPreviewProps {
   plan: StitchPlan | null;
+}
+
+interface FlatStitch {
+  x: number;
+  y: number;
+  cmd: number;
+  color: string;
 }
 
 /**
@@ -17,34 +24,36 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animFrameRef = useRef<number>(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [speed, setSpeed] = useState(5); // stitches per frame
-  const [progress, setProgress] = useState(0); // 0–1
-  const progressRef = useRef(0);
-  const currentStitchRef = useRef(0);
+  const [speed, setSpeed] = useState(5);
+  const [currentStitch, setCurrentStitch] = useState(0);
+  const [trackedPlan, setTrackedPlan] = useState(plan);
 
-  // Flatten all stitches across blocks into a single indexed list
-  const flatStitches = useRef<{ x: number; y: number; cmd: number; color: string }[]>([]);
+  // Reset playhead during render when a new plan arrives — this is the
+  // React-recommended derive-from-prop pattern and avoids the cascading-render
+  // cost of doing it in an effect.
+  if (plan !== trackedPlan) {
+    setTrackedPlan(plan);
+    setCurrentStitch(0);
+  }
 
-  useEffect(() => {
-    if (!plan) { flatStitches.current = []; return; }
-    const flat: { x: number; y: number; cmd: number; color: string }[] = [];
-    // Reverse block order: smallest/foreground blocks first, largest/background last.
-    // Matches real embroidery: fill colors first, outline/background last.
+  // Flatten all stitches across blocks into a single indexed list.
+  // Reverse block order: smallest/foreground blocks first, largest/background last.
+  // Matches real embroidery: fill colors first, outline/background last.
+  const flatStitches = useMemo<FlatStitch[]>(() => {
+    if (!plan) return [];
+    const flat: FlatStitch[] = [];
     const ordered = [...plan.blocks].reverse();
     for (const block of ordered) {
       for (const s of block.stitches) {
         flat.push({ x: s.x, y: s.y, cmd: s.cmd, color: block.color });
       }
     }
-    flatStitches.current = flat;
-    currentStitchRef.current = 0;
-    progressRef.current = 0;
-    setProgress(0);
+    return flat;
   }, [plan]);
 
-  const drawFrame = useCallback(() => {
+  const drawFrame = useCallback((upTo: number) => {
     const canvas = canvasRef.current;
-    if (!canvas || !plan || flatStitches.current.length === 0) return;
+    if (!canvas || flatStitches.length === 0) return;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -57,14 +66,12 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
     canvas.height = displayHeight * dpr;
     ctx.scale(dpr, dpr);
 
-    // Clear
     ctx.fillStyle = '#fafafa';
     ctx.fillRect(0, 0, displayWidth, displayHeight);
 
-    const all = flatStitches.current;
+    const all = flatStitches;
     if (all.length === 0) return;
 
-    // Compute bounds
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const s of all) {
       if (s.x < minX) minX = s.x;
@@ -85,8 +92,6 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
     const tx = (x: number) => x * scale + offsetX;
     const ty = (y: number) => y * scale + offsetY;
 
-    const drawUpTo = currentStitchRef.current;
-
     // Draw on offscreen canvas with destination-over so foreground colors
     // (drawn first) take priority over background colors (drawn last).
     const offscreen = document.createElement('canvas');
@@ -100,7 +105,7 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
     let lastX = all[0].x;
     let lastY = all[0].y;
 
-    for (let i = 1; i <= drawUpTo && i < all.length; i++) {
+    for (let i = 1; i <= upTo && i < all.length; i++) {
       const s = all[i];
 
       if (s.cmd === STITCH) {
@@ -118,27 +123,30 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
       lastY = s.y;
     }
 
-    // Composite stitches onto main canvas
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(offscreen, 0, 0);
     ctx.restore();
 
-    // Draw current needle position on top
-    if (drawUpTo > 0 && drawUpTo < all.length) {
-      const needle = all[drawUpTo];
+    if (upTo > 0 && upTo < all.length) {
+      const needle = all[upTo];
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
       ctx.arc(tx(needle.x), ty(needle.y), 3, 0, Math.PI * 2);
       ctx.fill();
     }
-  }, [plan]);
+  }, [flatStitches]);
+
+  // Redraw whenever the playhead or stitch data changes (slider, animation, reset)
+  useEffect(() => {
+    drawFrame(currentStitch);
+  }, [drawFrame, currentStitch]);
 
   // Animation loop
   useEffect(() => {
     if (!isPlaying) return;
 
-    const total = flatStitches.current.length;
+    const total = flatStitches.length;
     if (total === 0) return;
 
     let lastTime = performance.now();
@@ -147,20 +155,16 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
       const dt = now - lastTime;
       lastTime = now;
 
-      // Advance by speed stitches per 16ms frame
       const stitchesPerMs = speed * 0.5;
       const advance = Math.max(1, Math.round(stitchesPerMs * dt / 16));
 
-      currentStitchRef.current = Math.min(currentStitchRef.current + advance, total - 1);
-      progressRef.current = currentStitchRef.current / (total - 1);
-      setProgress(progressRef.current);
-
-      drawFrame();
-
-      if (currentStitchRef.current >= total - 1) {
-        setIsPlaying(false);
-        return;
-      }
+      setCurrentStitch((prev) => {
+        const next = Math.min(prev + advance, total - 1);
+        if (next >= total - 1) {
+          setIsPlaying(false);
+        }
+        return next;
+      });
 
       animFrameRef.current = requestAnimationFrame(animate);
     };
@@ -170,47 +174,34 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     };
-  }, [isPlaying, speed, drawFrame]);
-
-  // Draw on progress change (manual slider)
-  useEffect(() => {
-    drawFrame();
-  }, [drawFrame, progress]);
+  }, [isPlaying, speed, flatStitches]);
 
   const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = parseFloat(e.target.value);
-    const total = flatStitches.current.length;
-    currentStitchRef.current = Math.round(val * (total - 1));
-    progressRef.current = val;
-    setProgress(val);
-    drawFrame();
+    const total = flatStitches.length;
+    setCurrentStitch(Math.round(val * (total - 1)));
   };
 
   const handlePlayPause = () => {
-    if (!isPlaying && progressRef.current >= 1) {
-      // Reset if at end
-      currentStitchRef.current = 0;
-      progressRef.current = 0;
-      setProgress(0);
+    const total = flatStitches.length;
+    if (!isPlaying && total > 0 && currentStitch >= total - 1) {
+      setCurrentStitch(0);
     }
     setIsPlaying(!isPlaying);
   };
 
   const handleReset = () => {
     setIsPlaying(false);
-    currentStitchRef.current = 0;
-    progressRef.current = 0;
-    setProgress(0);
-    drawFrame();
+    setCurrentStitch(0);
   };
 
   if (!plan || plan.blocks.length === 0) return null;
 
-  const currentIdx = currentStitchRef.current;
-  const total = flatStitches.current.length;
-  const currentColor = total > 0 && currentIdx < total
-    ? flatStitches.current[currentIdx].color
+  const total = flatStitches.length;
+  const currentColor = total > 0 && currentStitch < total
+    ? flatStitches[currentStitch].color
     : '#000000';
+  const progress = total > 1 ? currentStitch / (total - 1) : 0;
 
   return (
     <div className="space-y-2">
@@ -223,7 +214,7 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
             className="w-3 h-3 rounded-sm border border-border-subtle"
             style={{ backgroundColor: currentColor }}
           />
-          <span>{currentIdx.toLocaleString()} / {total.toLocaleString()}</span>
+          <span>{currentStitch.toLocaleString()} / {total.toLocaleString()}</span>
         </div>
       </div>
 

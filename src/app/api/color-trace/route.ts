@@ -14,11 +14,20 @@ import {
   getGreyNearBlackAbsorptionMask,
 } from '@/lib/color-trace-cleanup';
 import {
+  applyPaletteIndexMap,
+  createCartoonRenderPaletteMap,
   hexToRgb,
   colorDistanceSq,
+  createPaletteClassifier,
   detectEdgeBackground,
   extractDominantColors,
+  isLikelyCartoonRenderTrace,
+  isLikelyFlatColorCartoonTrace,
+  isLikelyLogoOrFlatGraphicTrace,
   shouldSkipNearWhitePixel,
+  smoothCartoonRenderColorAssignment,
+  smoothFlatCartoonColorAssignment,
+  smoothFlatGraphicColorAssignment,
   smoothShadedColorAssignment,
 } from '@/lib/color-quantization';
 
@@ -28,6 +37,9 @@ const MAX_BODY_SIZE = 10 * 1024 * 1024;
 const PHOTO_COLOR_MERGE_THRESHOLD = 6000;
 const PHOTO_WHITE_MIN_RATIO = 0.005;
 const SHADED_TRACE_SMOOTH_RADIUS = 7;
+const CARTOON_RENDER_TRACE_SMOOTH_RADIUS = 11;
+const FLAT_COLOR_TRACE_SMOOTH_RADIUS = 3;
+const FLAT_GRAPHIC_TRACE_SMOOTH_RADIUS = 1;
 
 interface TextMask {
   x: number;
@@ -42,35 +54,16 @@ interface ColorTraceRequest {
   threadColors?: string[];   // optional override — auto-detects if empty/absent
   hoopWidth: number;
   hoopHeight: number;
+  artworkStyle?: 'auto' | 'line_art' | 'logo' | 'cartoon_render' | 'shaded';
   textMasks?: TextMask[];    // regions to white out before tracing (text replacement)
 }
 
-function splitCompoundPath(pathElement: string): string[] {
-  const dMatch = pathElement.match(/\bd="([^"]*)"/i);
-  if (!dMatch) return [pathElement];
-
-  const subpaths = dMatch[1]
-    .match(/[Mm][^Mm]*/g)
-    ?.map(subpath => subpath.trim())
-    .filter(Boolean) ?? [];
-
-  if (subpaths.length <= 1) return [pathElement];
-
-  return subpaths.map(subpath =>
-    pathElement.replace(/\bd="[^"]*"/i, `d="${subpath}"`),
-  );
-}
-
-function colorizePath(pathElement: string, color: string, fillMode?: 'solid'): string {
+function colorizePath(pathElement: string, color: string): string {
   let next = pathElement;
   if (next.includes('fill=')) {
     next = next.replace(/fill="[^"]*"/, `fill="${color}"`);
   } else {
     next = next.replace('<path', `<path fill="${color}"`);
-  }
-
-  if (fillMode === 'solid' && !/\bdata-fill-mode\s*=/.test(next)) {
-    next = next.replace('<path', '<path data-fill-mode="solid"');
   }
 
   return next;
@@ -225,36 +218,7 @@ export async function POST(request: NextRequest) {
     // Check if white is in the palette (don't skip white pixels if so)
     const hasWhiteThread = palette.some(([r, g, b]) => r > 240 && g > 240 && b > 240);
 
-    // Pre-compute which palette entries are dark-and-achromatic (black/near-black).
-    // Used during pixel classification to bias chromatic pixels away from these
-    // entries — otherwise dark-red-shadow pixels (e.g. rgb(50,5,5)) land closer
-    // to pure black than to bright red by raw RGB distance, ballooning the
-    // "black" region in cartoon-style images (Knuckles is the canonical case:
-    // black wins 60%+ of pixels and overdraws the bright body color).
-    const isDarkAchromaticPaletteIdx = palette.map(([r, g, b]) => {
-      const mx = Math.max(r, g, b);
-      const mn = Math.min(r, g, b);
-      const sat = mx > 0 ? (mx - mn) / mx : 0;
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      return lum < 60 && sat < 0.2;
-    });
-
-    // Dominant-channel identity for each palette entry. RGB-distance-only
-    // matching breaks when comparing dark colours of different hues — dark
-    // red rgb(80,10,10) is numerically closer to dark green (41,79,31) than
-    // to bright red (229,16,20), because the green channel weight dominates
-    // the distance for both candidates. Bucketing by dominant channel keeps
-    // shadowed reds with the red family instead of leaking into green/blue.
-    // Returns 0=R, 1=G, 2=B, -1=achromatic (no clear dominant channel).
-    const paletteDominant = palette.map(([r, g, b]) => {
-      const mx = Math.max(r, g, b);
-      const mn = Math.min(r, g, b);
-      const sat = mx > 0 ? (mx - mn) / mx : 0;
-      if (sat < 0.15) return -1;
-      if (r >= g && r >= b) return 0;
-      if (g >= b) return 1;
-      return 2;
-    });
+    const classifyPixel = createPaletteClassifier(palette);
 
     // Classify every pixel to its nearest thread color
     const pathGroups: string[] = [];
@@ -281,55 +245,7 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
-      // Bias chromatic pixels (saturation > 0.2) away from dark-achromatic
-      // palette entries, and prefer palette entries that share the pixel's
-      // dominant colour channel. Raw RGB distance is heavily biased toward
-      // black for dark-but-saturated pixels — e.g. rgb(50,5,5) is closer to
-      // (0,0,0) and to (41,79,31) than to bright red (229,16,20). Bucketing
-      // by dominant channel forces a dark-red shadow into the red family.
-      const pxMx = Math.max(r, g, b);
-      const pxMn = Math.min(r, g, b);
-      const pxSat = pxMx > 0 ? (pxMx - pxMn) / pxMx : 0;
-      const isChromaticPixel = pxSat > 0.2;
-      const pxDominant = isChromaticPixel
-        ? (r >= g && r >= b ? 0 : g >= b ? 1 : 2)
-        : -1;
-
-      let bestSameHueIdx = -1;
-      let bestSameHueDist = Infinity;
-      let bestChromaticIdx = -1;
-      let bestChromaticDist = Infinity;
-      let bestAnyIdx = 0;
-      let bestAnyDist = Infinity;
-      for (let c = 0; c < palette.length; c++) {
-        const dist = colorDistanceSq(r, g, b, palette[c][0], palette[c][1], palette[c][2]);
-        if (dist < bestAnyDist) {
-          bestAnyDist = dist;
-          bestAnyIdx = c;
-        }
-        if (!isDarkAchromaticPaletteIdx[c] && dist < bestChromaticDist) {
-          bestChromaticDist = dist;
-          bestChromaticIdx = c;
-        }
-        if (
-          isChromaticPixel
-          && paletteDominant[c] === pxDominant
-          && dist < bestSameHueDist
-        ) {
-          bestSameHueDist = dist;
-          bestSameHueIdx = c;
-        }
-      }
-
-      // Priority for chromatic pixels: same-hue chromatic > any chromatic >
-      // dark-achromatic. Achromatic pixels just take the nearest overall.
-      assignment[i] = isChromaticPixel
-        ? (bestSameHueIdx !== -1
-          ? bestSameHueIdx
-          : bestChromaticIdx !== -1
-            ? bestChromaticIdx
-            : bestAnyIdx)
-        : bestAnyIdx;
+      assignment[i] = classifyPixel(r, g, b);
     }
 
     // ── Grey anti-alias cleanup ────────────────────────────────────
@@ -364,10 +280,12 @@ export async function POST(request: NextRequest) {
     let totalOpaque = 0;
     let totalGreyPixels = 0;
     let blackPixelCount = 0;
+    const assignedPixelCounts = new Array(palette.length).fill(0);
     const greyPixelCounts = new Array(palette.length).fill(0);
     for (let i = 0; i < w * h; i++) {
       if (assignment[i] === 255) continue;
       totalOpaque++;
+      assignedPixelCounts[assignment[i]]++;
       if (isGreyIdx[assignment[i]]) {
         greyPixelCounts[assignment[i]]++;
         totalGreyPixels++;
@@ -556,9 +474,65 @@ export async function POST(request: NextRequest) {
       absorbGreyIdx: absorbGreyNearBlackIdx,
     });
 
+    const requestedStyle = body.artworkStyle ?? 'auto';
+    const likelyFlatCartoon = isLikelyFlatColorCartoonTrace(palette, assignedPixelCounts, totalOpaque);
+    const likelyFlatGraphic = isLikelyLogoOrFlatGraphicTrace(palette, assignedPixelCounts, totalOpaque);
+    const likelyCartoonRender = isLikelyCartoonRenderTrace(palette, assignedPixelCounts, totalOpaque);
+    const useFlatGraphicTrace = !isLineArt && (
+      requestedStyle === 'logo'
+      || requestedStyle === 'line_art'
+      || (requestedStyle === 'auto' && (likelyFlatCartoon || likelyFlatGraphic))
+    );
+    const useCartoonRenderTrace = !isLineArt && !useFlatGraphicTrace && (
+      requestedStyle === 'cartoon_render'
+      || (requestedStyle === 'auto' && likelyCartoonRender)
+    );
+
+    if (useCartoonRenderTrace && !usingProvidedColors) {
+      const paletteMap = createCartoonRenderPaletteMap(palette, assignedPixelCounts, totalOpaque);
+      applyPaletteIndexMap(assignment, paletteMap);
+    }
+
+    const preserveFlatColorDetails = useFlatGraphicTrace;
+    const preserveCartoonDetails = palette.map(([r, g, b]) => {
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      return lum < 45 || (r > 240 && g > 240 && b > 240);
+    });
     const traceAssignment = isLineArt
       ? assignment
-      : smoothShadedColorAssignment(assignment, w, h, palette.length, SHADED_TRACE_SMOOTH_RADIUS);
+      : preserveFlatColorDetails
+        ? likelyFlatCartoon && requestedStyle !== 'logo'
+          ? smoothFlatCartoonColorAssignment(
+            assignment,
+            w,
+            h,
+            palette.length,
+            FLAT_COLOR_TRACE_SMOOTH_RADIUS,
+            isBlackIdx,
+          )
+          : smoothFlatGraphicColorAssignment(
+            assignment,
+            w,
+            h,
+            palette.length,
+            FLAT_GRAPHIC_TRACE_SMOOTH_RADIUS,
+          )
+        : useCartoonRenderTrace
+          ? smoothCartoonRenderColorAssignment(
+            assignment,
+            w,
+            h,
+            palette.length,
+            CARTOON_RENDER_TRACE_SMOOTH_RADIUS,
+            preserveCartoonDetails,
+          )
+          : smoothShadedColorAssignment(
+            assignment,
+            w,
+            h,
+            palette.length,
+            SHADED_TRACE_SMOOTH_RADIUS,
+          );
 
     // Trace each color mask
     const activeColorIndices: number[] = [];
@@ -630,7 +604,15 @@ export async function POST(request: NextRequest) {
         .png()
         .toBuffer();
 
-      const turdSize = isLineArt ? 2 : 0;
+      const turdSize = isLineArt
+        ? 2
+        : preserveFlatColorDetails && isBlackIdx[c]
+          ? 1
+          : preserveFlatColorDetails
+            ? 5
+            : useCartoonRenderTrace
+              ? 20
+              : 0;
 
       // Trace with Potrace
       const svg: string = await new Promise((resolve, reject) => {
@@ -653,8 +635,7 @@ export async function POST(request: NextRequest) {
       if (paths.length > 0) {
         activeColorIndices.push(c);
         const coloredPaths = paths
-          .flatMap(path => isLineArt ? [path] : splitCompoundPath(path))
-          .map(path => colorizePath(path, threadColors[c], isLineArt ? undefined : 'solid'));
+          .map(path => colorizePath(path, threadColors[c]));
         pathGroups.push(
           `  <g id="color-${c}" data-thread-color="${threadColors[c]}">\n${coloredPaths.join('\n')}\n  </g>`
         );

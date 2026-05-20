@@ -122,14 +122,10 @@ export function circularFill(
 
     // Clip circle to polygon — only stitch segments inside the polygon
     let inside = false;
-    let segStart: Point | null = null;
-
     for (const pt of circlePoints) {
       const isInside = pointInPolygon(pt, closed);
 
       if (isInside && !inside) {
-        // Entering polygon
-        segStart = pt;
         if (stitches.length > 0) {
           stitches.push({ x: pt.x, y: pt.y, cmd: JUMP });
         }
@@ -164,7 +160,7 @@ export function circularFill(
 export function meanderFill(
   polygon: Point[],
   density: number = 0.8,
-  stitchLength: number = 3.0,
+  _stitchLength: number = 3.0,
 ): Stitch[] {
   const stitches: Stitch[] = [];
   if (polygon.length < 3) return stitches;

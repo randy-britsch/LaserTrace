@@ -1,5 +1,6 @@
 'use client';
 
+import NextImage from 'next/image';
 import { useRef, useState, useEffect } from 'react';
 import type { EditableTextRegion } from './TextEditor';
 
@@ -142,9 +143,12 @@ export default function TextRegionOverlay({
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
       >
-        <img
+        <NextImage
           src={imageData}
           alt="Position text regions"
+          width={Math.max(1, Math.round(displayW))}
+          height={Math.max(1, Math.round(displayImgH))}
+          unoptimized
           className="absolute top-0 left-0"
           style={{ width: displayW, height: displayImgH }}
           draggable={false}

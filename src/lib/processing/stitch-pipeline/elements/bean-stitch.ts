@@ -1,5 +1,5 @@
 import type { Point } from '../../svg-path';
-import { STITCH, JUMP, TRIM } from '../types';
+import { STITCH } from '../types';
 import type { Stitch, StitchElement, EmbroiderySettings } from '../types';
 import { RunningStitchElement } from './running-stitch';
 

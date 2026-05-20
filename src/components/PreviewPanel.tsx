@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/lib/types';
 import type { StitchPlan } from '@/lib/processing/stitch';
 import StitchPreview from './StitchPreview';
@@ -38,10 +39,13 @@ export default function PreviewPanel({
         </div>
         <div className="p-4 flex items-center justify-center min-h-[300px] bg-white">
           {originalImage ? (
-            <img
+            <Image
               src={originalImage}
               alt="Original"
-              className="max-w-full max-h-[400px] object-contain animate-scale-in"
+              width={400}
+              height={400}
+              unoptimized
+              className="max-w-full max-h-[400px] object-contain w-auto h-auto animate-scale-in"
             />
           ) : embroideryPreview ? (
             <div className="text-center">

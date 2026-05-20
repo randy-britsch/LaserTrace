@@ -1,6 +1,5 @@
 import { RunningStitchElement } from '@/lib/processing/stitch-pipeline/elements/running-stitch';
 import { STITCH, JUMP, TRIM } from '@/lib/processing/stitch-pipeline/types';
-import type { Stitch } from '@/lib/processing/stitch-pipeline/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { Point } from '@/lib/processing/svg-path';
 

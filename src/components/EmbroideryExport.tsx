@@ -10,7 +10,6 @@ import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
 import { writeExp } from '@/lib/processing/exp-writer';
 import { readPes, readDst } from '@/lib/processing/embroidery-reader';
-import { STITCH as STITCH_CMD } from '@/lib/processing/stitch';
 import AnimatedStitchPreview from './AnimatedStitchPreview';
 import ThreadPaletteSelector from './ThreadPaletteSelector';
 import NumberField from './embroidery/NumberField';
@@ -106,7 +105,11 @@ function shouldUseCenterlineTrace(settings: EmbroiderySettings): boolean {
   if (settings.artworkStyle === 'line_art') {
     return !FILL_ONLY_TYPES.has(settings.stitchType);
   }
-  if (settings.artworkStyle === 'shaded') {
+  if (
+    settings.artworkStyle === 'logo'
+    || settings.artworkStyle === 'cartoon_render'
+    || settings.artworkStyle === 'shaded'
+  ) {
     return false;
   }
   return ALWAYS_CENTERLINE_TYPES.has(settings.stitchType);
@@ -154,30 +157,54 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
   const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpen);
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
-  const [colorSvg, _setColorSvg] = useState<string | null>(null);
+  const [mergedSvg, setMergedSvg] = useState<{ for: string; svg: string } | null>(null);
   const [isColorTracing, _setIsColorTracing] = useState(false);
   const [traceError, setTraceError] = useState<string | null>(null);
   const [showPaletteSelector, setShowPaletteSelector] = useState(false);
   const [showAnimated, setShowAnimated] = useState(false);
   const [importedPlan, setImportedPlan] = useState<StitchPlan | null>(initialPlan ?? null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
-  const [edgeStitchData, setEdgeStitchData] = useState<{ stitches: { x: number; y: number; cmd: number }[]; width: number; height: number } | null>(null);
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [textRegions, setTextRegions] = useState<EditableTextRegion[]>([]);
   const [textReplaceEnabled, setTextReplaceEnabled] = useState(false);
-  const [isDetectingText, setIsDetectingText] = useState(false);
   const [ocrImageDims, setOcrImageDims] = useState<{ w: number; h: number } | null>(null);
   const [tracedBaseSvg, setTracedBaseSvg] = useState<string | null>(null);
+  const [userEditedColors, setUserEditedColors] = useState(false);
+  const [trackedImportedPlan, setTrackedImportedPlan] = useState(importedPlan);
+  const [trackedImageData, setTrackedImageData] = useState(imageData);
+  const [trackedIsOpen, setTrackedIsOpen] = useState(isOpen);
 
-  // Sync thread colors from imported plan into settings
-  useEffect(() => {
+  // Sync thread colors from a newly imported plan — derive during render so we
+  // don't pay the cascading-render cost of doing it in an effect.
+  if (importedPlan !== trackedImportedPlan) {
+    setTrackedImportedPlan(importedPlan);
     if (importedPlan) {
       const uniqueColors = [...new Set(importedPlan.blocks.map(b => b.color))];
       if (uniqueColors.length > 0) {
         setSettings(current => ({ ...current, threadColors: uniqueColors }));
       }
     }
-  }, [importedPlan]);
+  }
+
+  // Clear traced SVG when the image disappears or the panel collapses — derive
+  // on change so the trace effect doesn't need a setState reset path.
+  if (imageData !== trackedImageData || isOpen !== trackedIsOpen) {
+    setTrackedImageData(imageData);
+    setTrackedIsOpen(isOpen);
+    if (!imageData || !isOpen) {
+      setTracedBaseSvg(null);
+      setMergedSvg(null);
+    }
+  }
+
+  // The visible color-traced SVG: the merged-with-text variant when it matches
+  // the current trace, otherwise the traced SVG directly. Deriving instead of
+  // storing avoids cascading-render and the bug where a re-trace returning the
+  // same string would wipe a previously-merged text overlay.
+  const showTextOverlay = textReplaceEnabled && textRegions.length > 0;
+  const colorSvg = showTextOverlay && mergedSvg?.for === tracedBaseSvg
+    ? mergedSvg.svg
+    : tracedBaseSvg;
 
   // Wrap setIsColorTracing to notify parent
   const setIsColorTracing = (v: boolean) => {
@@ -185,16 +212,17 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     onProcessingChange?.(v);
   };
 
-  // Wrap setColorSvg to store raw value (preview injection happens in useEffect)
-  const setColorSvg = (svg: string | null) => {
-    _setColorSvg(svg);
-  };
-  const userEditedColors = useRef(false);
   const userEditedStitchType = useRef(false);
   const autoDetectedForImage = useRef<string | null>(null);
   const settingsBeforePreset = useRef<EmbroiderySettings | null>(null);
   const userEditedColorsBeforePreset = useRef(false);
   const traceCounter = useRef(0);
+  // Latest-value ref synced from state, so async effects see the user's
+  // current edit status without depending on userEditedColors and re-running.
+  // The render-time assignment is the React-recommended "latest ref" pattern.
+  const userEditedColorsRef = useRef(userEditedColors);
+  // eslint-disable-next-line react-hooks/refs
+  userEditedColorsRef.current = userEditedColors;
   // Serialize threadColors for stable dependency
   const threadColorsKey = settings.threadColors.join(',');
   // Mask key only changes when bbox positions change (not font/text edits) to avoid re-tracing
@@ -206,13 +234,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   // Fetch color-traced SVG — auto-detects colors on first call for a new image
   // Routes line art through centerline tracing for clean shapes, color art through color-trace.
+  // (Reset-on-missing-input is handled by the derive-on-change block above.)
   useEffect(() => {
-    if (!imageData || !isOpen) {
-      setColorSvg(null);
-      return;
-    }
+    if (!imageData || !isOpen) return;
 
     const currentTrace = ++traceCounter.current;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsColorTracing(true);
     setTraceError(null);
 
@@ -262,8 +289,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           imageData: resizedImage,
           hoopWidth: settings.hoopWidth,
           hoopHeight: settings.hoopHeight,
+          artworkStyle: settings.artworkStyle,
         };
-        if (userEditedColors.current && hasMultipleThreadColors(settings.threadColors)) {
+        if (userEditedColorsRef.current && hasMultipleThreadColors(settings.threadColors)) {
           body.threadColors = settings.threadColors;
         }
         if (colorTextMasks) {
@@ -289,7 +317,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             // means the merge effect doesn't re-fire), and would also race
             // against the merge effect's own setColorSvg.
             setTracedBaseSvg(data.svg);
-            if (data.detectedColors?.length > 0 && !userEditedColors.current) {
+            if (data.detectedColors?.length > 0 && !userEditedColorsRef.current) {
               setSettings(current => ({ ...current, threadColors: data.detectedColors }));
             }
           } else if (data.error) {
@@ -368,7 +396,6 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     };
     img.src = imageData.startsWith('data:') ? imageData : `data:image/png;base64,${imageData}`;
 
-    setIsDetectingText(true);
     detectText(imageData)
       .then(result => {
         if (cancelled) return;
@@ -383,21 +410,17 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       })
       .catch((err) => {
         console.warn('[text detection] OCR failed:', err);
-      })
-      .finally(() => {
-        if (!cancelled) setIsDetectingText(false);
       });
 
     return () => { cancelled = true; };
   }, [imageData, isOpen]);
 
-  // Re-render text overlay when font/text/size changes (no server re-trace needed)
+  // Async-render the text overlay into mergedSvg. The displayed colorSvg is
+  // derived above and falls back to tracedBaseSvg when no merged version exists
+  // for the current trace, so the no-overlay case needs no effect work here.
   useEffect(() => {
     if (!tracedBaseSvg) return;
-    if (!textReplaceEnabled || textRegions.length === 0) {
-      setColorSvg(tracedBaseSvg);
-      return;
-    }
+    if (!textReplaceEnabled || textRegions.length === 0) return;
 
     let cancelled = false;
     (async () => {
@@ -442,10 +465,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         );
         const expandHeight = maxBottom > vbH ? Math.round(maxBottom - vbH + vbH * 0.03) : 0;
 
-        setColorSvg(mergeSvgWithTextPaths(tracedBaseSvg, textPaths.join('\n'), expandHeight));
+        setMergedSvg({
+          for: tracedBaseSvg,
+          svg: mergeSvgWithTextPaths(tracedBaseSvg, textPaths.join('\n'), expandHeight),
+        });
       } catch (err) {
         console.warn('[text render] failed, using traced SVG as-is:', err);
-        if (!cancelled) setColorSvg(tracedBaseSvg);
       }
     })();
     return () => { cancelled = true; };
@@ -476,66 +501,22 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     return digitize(svgForDigitize, settings);
   }, [colorSvg, svgContent, settings, importedPlan]);
 
-  // Edge stitches disabled — OutlineOnlyElement generates outlines directly
-  // from SVG paths. The Sobel overlay created a duplicate larger outline.
-  useEffect(() => {
-    setEdgeStitchData(null);
-  }, [settings.outlineOnly, imageData]);
-
-  // Merge edge stitches into the base plan (maps pixel coords → plan mm coords)
-  const enrichedPlan: StitchPlan | null = useMemo(() => {
-    if (!basePlan) return null;
-    if (!edgeStitchData || edgeStitchData.stitches.length === 0) return basePlan;
-
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const block of basePlan.blocks) {
-      for (const s of block.stitches) {
-        if (s.x < minX) minX = s.x;
-        if (s.y < minY) minY = s.y;
-        if (s.x > maxX) maxX = s.x;
-        if (s.y > maxY) maxY = s.y;
-      }
-    }
-    const planW = (maxX - minX) || 1;
-    const planH = (maxY - minY) || 1;
-    const scX = planW / (edgeStitchData.width || 1);
-    const scY = planH / (edgeStitchData.height || 1);
-
-    const mapped = edgeStitchData.stitches.map(s => ({
-      x: minX + s.x * scX,
-      y: minY + s.y * scY,
-      cmd: s.cmd,
-    }));
-
-    const edgeBlock = {
-      stitches: mapped,
-      color: basePlan.blocks[0]?.color ?? '#000000',
-    };
-    const edgeStitchCount = mapped.filter(s => s.cmd === STITCH_CMD).length;
-
-    return {
-      ...basePlan,
-      blocks: [...basePlan.blocks, edgeBlock],
-      stitchCount: basePlan.stitchCount + edgeStitchCount,
-    };
-  }, [basePlan, edgeStitchData]);
-
   // Apply user-edited thread colors to the plan's blocks.
   // When the user hasn't edited colors, skip remapping — the plan blocks already
   // have correct colors from the color-traced SVG. The old index-based mapping
   // broke when block colors (sorted by luminance) were in a different order than
   // the API-detected threadColors.
   const stitchPlan: StitchPlan | null = useMemo(() => {
-    if (!enrichedPlan) return null;
-    if (!userEditedColors.current) return enrichedPlan;
+    if (!basePlan) return null;
+    if (!userEditedColors) return basePlan;
     const sc = singleThreadColor(settings.threadColors);
     if (sc) {
-      if (enrichedPlan.blocks.every((block) => block.color.toLowerCase() === sc.toLowerCase())) {
-        return enrichedPlan;
+      if (basePlan.blocks.every((block) => block.color.toLowerCase() === sc.toLowerCase())) {
+        return basePlan;
       }
       return {
-        ...enrichedPlan,
-        blocks: enrichedPlan.blocks.map(block => ({
+        ...basePlan,
+        blocks: basePlan.blocks.map(block => ({
           ...block,
           color: sc,
         })),
@@ -543,7 +524,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     }
 
     const threadColors = validThreadColors(settings.threadColors);
-    const uniqueColors = [...new Set(enrichedPlan.blocks.map(b => b.color))];
+    const uniqueColors = [...new Set(basePlan.blocks.map(b => b.color))];
     const colorMap = new Map<string, string>();
     uniqueColors.forEach((c, i) => {
       if (i < threadColors.length) {
@@ -552,16 +533,16 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     });
     // If no remapping needed, return as-is
     if (uniqueColors.every((c, i) => i >= threadColors.length || c.toLowerCase() === threadColors[i].toLowerCase())) {
-      return enrichedPlan;
+      return basePlan;
     }
     return {
-      ...enrichedPlan,
-      blocks: enrichedPlan.blocks.map(block => ({
+      ...basePlan,
+      blocks: basePlan.blocks.map(block => ({
         ...block,
         color: colorMap.get(block.color) ?? block.color,
       })),
     };
-  }, [enrichedPlan, settings.threadColors]);
+  }, [basePlan, userEditedColors, settings.threadColors]);
 
   // Notify parent when stitch plan changes
   useEffect(() => {
@@ -599,7 +580,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   };
 
   const updateThreadColor = (index: number, color: string) => {
-    userEditedColors.current = true;
+    setUserEditedColors(true);
     clearActivePreset();
     setSettings((current) => ({
       ...current,
@@ -609,7 +590,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   };
 
   const addThreadColor = () => {
-    userEditedColors.current = true;
+    setUserEditedColors(true);
     clearActivePreset();
     setSettings((current) => ({
       ...current,
@@ -619,7 +600,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   };
 
   const removeThreadColor = (index: number) => {
-    userEditedColors.current = true;
+    setUserEditedColors(true);
     clearActivePreset();
     setSettings((current) => ({
       ...current,
@@ -629,7 +610,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   };
 
   const handlePaletteColorSelect = (index: number, hex: string, _thread: ThreadColor) => {
-    userEditedColors.current = true;
+    setUserEditedColors(true);
     clearActivePreset();
     setSettings((current) => ({
       ...current,
@@ -639,7 +620,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   };
 
   const setAllThreadColors = (color: string) => {
-    userEditedColors.current = true;
+    setUserEditedColors(true);
     clearActivePreset();
     setSettings((current) => ({
       ...current,
@@ -654,7 +635,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       const previousUserEditedColors = userEditedColorsBeforePreset.current;
       settingsBeforePreset.current = null;
       userEditedColorsBeforePreset.current = false;
-      userEditedColors.current = previousUserEditedColors;
+      setUserEditedColors(previousUserEditedColors);
       setActivePreset(null);
       if (previousSettings) {
         setSettings(previousSettings);
@@ -665,10 +646,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
     if (!activePreset) {
       settingsBeforePreset.current = settings;
-      userEditedColorsBeforePreset.current = userEditedColors.current;
+      userEditedColorsBeforePreset.current = userEditedColors;
     }
 
-    userEditedColors.current = true;
+    setUserEditedColors(true);
     userEditedStitchType.current = true;
     setActivePreset(preset.label);
     setSettings((current) => ({
@@ -920,14 +901,20 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 >
                   <option value="auto">Auto-detect</option>
                   <option value="line_art">Line art (outlines, text, clean drawings)</option>
-                  <option value="shaded">Shaded / detailed (illustrations, photos)</option>
+                  <option value="logo">Logo / flat graphic (crisp regions)</option>
+                  <option value="cartoon_render">Cartoon render / plush character</option>
+                  <option value="shaded">Shaded / photo (detailed texture)</option>
                 </select>
                 <p className="text-[10px] text-text-muted mt-0.5">
                   {settings.artworkStyle === 'auto'
-                    ? 'Automatically detects whether to use centerline or fill tracing.'
+                    ? 'Automatically chooses line, logo, character, or shaded tracing.'
                     : settings.artworkStyle === 'line_art'
                     ? 'Centerline for outline stitches; fill tracing for filled lettering.'
-                    : 'Fill-based tracing — best for shaded illustrations and photos.'}
+                    : settings.artworkStyle === 'logo'
+                    ? 'Keeps hard color edges and removes stray pixels.'
+                    : settings.artworkStyle === 'cartoon_render'
+                    ? 'Simplifies soft renders into larger stitchable color regions.'
+                    : 'Keeps more source texture for detailed images and photos.'}
                 </p>
               </div>
 

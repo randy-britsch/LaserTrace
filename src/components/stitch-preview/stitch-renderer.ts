@@ -15,6 +15,12 @@ export function rgbLuminance(r: number, g: number, b: number): number {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
 }
 
+function rgbSaturation(r: number, g: number, b: number): number {
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  return mx > 0 ? (mx - mn) / mx : 0;
+}
+
 export function contrastRatio(lum1: number, lum2: number): number {
   return Math.abs(lum1 - lum2);
 }
@@ -42,6 +48,8 @@ export function renderFabricStitches(
   const threadW = Math.max(1.2, Math.min(4.5, 0.8 * layout.scale));
   const { r: fr, g: fg, b: fb } = hexToRgb(fabricColor);
   const fabricLum = rgbLuminance(fr, fg, fb);
+  const fabricSat = rgbSaturation(fr, fg, fb);
+  const isWhiteFabric = fabricLum > 0.97 && fabricSat < 0.08;
 
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
@@ -55,12 +63,18 @@ export function renderFabricStitches(
 
     const { r, g, b } = hexToRgb(block.color);
     const threadLum = rgbLuminance(r, g, b);
+    const threadSat = rgbSaturation(r, g, b);
     const blockLowContrast = contrastRatio(threadLum, fabricLum) < 0.2;
+    const isNearWhiteThread = threadLum > 0.92 && threadSat < 0.08;
+    const softenWhitePreview = blockLowContrast && isNearWhiteThread && !isWhiteFabric;
     if (blockLowContrast) {
       hasLowContrast = true;
     }
 
-    drawBlock(ctx, block, layout, threadW, blockLowContrast);
+    drawBlock(ctx, block, layout, threadW, {
+      lowContrast: blockLowContrast,
+      softenWhitePreview,
+    });
   }
 
   return { hasLowContrast };
@@ -71,8 +85,9 @@ function drawBlock(
   block: StitchPlan['blocks'][number],
   layout: StitchLayout,
   lineWidth: number,
-  lowContrast = false,
+  options: { lowContrast?: boolean; softenWhitePreview?: boolean } = {},
 ): void {
+  const { lowContrast = false, softenWhitePreview = false } = options;
   const sts = block.stitches;
   const runBreaks = sts.reduce((count, s) => count + (s.cmd === STITCH ? 0 : 1), 0);
   const isFillBlock = runBreaks > 20;
@@ -81,18 +96,20 @@ function drawBlock(
     ? Math.max(0.75, Math.min(2.4, rowGap * 0.82))
     : lineWidth;
 
-  const shadowShade = lowContrast ? -70 : -45;
-  const shadowAlpha = lowContrast ? 0.6 : 0.45;
-  const grooveShade = lowContrast ? -55 : -32;
-  const grooveAlpha = lowContrast ? 0.55 : 0.45;
+  const shadowShade = softenWhitePreview ? -22 : lowContrast ? -70 : -45;
+  const shadowAlpha = softenWhitePreview ? 0.22 : lowContrast ? 0.6 : 0.45;
+  const grooveShade = softenWhitePreview ? -14 : lowContrast ? -55 : -32;
+  const grooveAlpha = softenWhitePreview ? 0.2 : lowContrast ? 0.55 : 0.45;
 
   const shadow = rgba(shadeHex(block.color, shadowShade), shadowAlpha);
   const lowlight = rgba(shadeHex(block.color, grooveShade), grooveAlpha);
-  const light = lowContrast
+  const light = softenWhitePreview
+    ? 'rgba(255, 255, 255, 0.82)'
+    : lowContrast
     ? 'rgba(235, 225, 200, 0.5)'
     : rgba(shadeHex(block.color, 36), 0.72);
-  const highlightW = Math.max(0.45, threadW * (lowContrast ? 0.35 : 0.28));
-  const grooveW = Math.max(0.35, threadW * (lowContrast ? 0.28 : 0.2));
+  const highlightW = Math.max(0.45, threadW * (softenWhitePreview ? 0.42 : lowContrast ? 0.35 : 0.28));
+  const grooveW = Math.max(0.35, threadW * (softenWhitePreview ? 0.18 : lowContrast ? 0.28 : 0.2));
 
   strokeSegments(ctx, block, layout, shadow, threadW * 1.25, {
     yOffset: threadW * 0.18,
@@ -106,7 +123,10 @@ function drawBlock(
   });
 
   if (isFillBlock) {
-    drawNeedlePoints(ctx, block, layout, rgba(shadeHex(block.color, -55), 0.28), threadW);
+    const needlePointFill = softenWhitePreview
+      ? rgba(shadeHex(block.color, -25), 0.14)
+      : rgba(shadeHex(block.color, -55), 0.28);
+    drawNeedlePoints(ctx, block, layout, needlePointFill, threadW);
   }
 }
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import ImageUpload from '@/components/ImageUpload';
 import SettingsPanel from '@/components/SettingsPanel';
@@ -314,7 +315,7 @@ export default function Home() {
                     }}
                     className="card-hover group flex flex-col items-center gap-1 p-2 rounded-lg border border-border-subtle bg-surface hover:border-accent/50 transition-colors"
                   >
-                    <img src={sample.src} alt={sample.label} className="w-12 h-12 object-contain rounded" />
+                    <Image src={sample.src} alt={sample.label} width={48} height={48} className="w-12 h-12 object-contain rounded" />
                     <span className="text-[10px] text-text-muted group-hover:text-accent">{sample.label}</span>
                   </button>
                 ))}

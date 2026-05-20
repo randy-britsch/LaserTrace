@@ -5,7 +5,7 @@
  * for display and re-export.
  */
 
-import { STITCH, JUMP, TRIM, COLOR_CHANGE, END, type StitchBlock, type StitchPlan } from './stitch';
+import { STITCH, JUMP, COLOR_CHANGE, END, type StitchBlock, type StitchPlan } from './stitch';
 
 // Standard Brother PEC palette (same as pes-writer.ts)
 const PEC_COLORS: [number, number, number][] = [
@@ -235,11 +235,6 @@ function buildStitchPlan(rawStitches: RawStitch[], colorIndices: number[]): Stit
  */
 export function readDst(data: Uint8Array): StitchPlan {
   if (data.length < 512) throw new Error('File too small to be a DST file');
-
-  // Parse header to get color count
-  const headerStr = new TextDecoder('ascii').decode(data.slice(0, 512));
-  const coMatch = headerStr.match(/CO:\s*(\d+)/);
-  const colorCount = coMatch ? parseInt(coMatch[1], 10) : 0;
 
   // Decode stitch data starting at byte 512
   const rawStitches = decodeDstStitches(data, 512);

@@ -393,45 +393,6 @@ async function vectorizeCenterLine(
   };
 }
 
-function morphologicalOpen(mask: Uint8Array, width: number, height: number, passes: number): void {
-  for (let p = 0; p < passes; p++) {
-    const remove: number[] = [];
-    for (let y = 1; y < height - 1; y++) {
-      for (let x = 1; x < width - 1; x++) {
-        const i = y * width + x;
-        if (!mask[i]) continue;
-        if (
-          !mask[(y - 1) * width + x] ||
-          !mask[(y + 1) * width + x] ||
-          !mask[y * width + x - 1] ||
-          !mask[y * width + x + 1]
-        ) {
-          remove.push(i);
-        }
-      }
-    }
-    for (const i of remove) mask[i] = 0;
-  }
-  for (let p = 0; p < passes; p++) {
-    const add: number[] = [];
-    for (let y = 1; y < height - 1; y++) {
-      for (let x = 1; x < width - 1; x++) {
-        const i = y * width + x;
-        if (mask[i]) continue;
-        if (
-          mask[(y - 1) * width + x] ||
-          mask[(y + 1) * width + x] ||
-          mask[y * width + x - 1] ||
-          mask[y * width + x + 1]
-        ) {
-          add.push(i);
-        }
-      }
-    }
-    for (const i of add) mask[i] = 1;
-  }
-}
-
 function removeSmallComponents(
   mask: Uint8Array,
   width: number,

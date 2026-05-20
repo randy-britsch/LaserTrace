@@ -6,7 +6,6 @@ import {
   findNearestThread,
   getPaletteOptions,
   type ThreadColor,
-  type ThreadPalette,
 } from '@/lib/processing/thread-palettes';
 
 interface ThreadPaletteSelectorProps {

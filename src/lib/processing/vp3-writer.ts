@@ -105,7 +105,6 @@ function writeColorSection(
   buf: Vp3Buffer,
   stitches: { x: number; y: number; cmd: number }[],
   color: string,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   _index: number,
 ): void {
   // Color section start marker

@@ -1,5 +1,5 @@
 import { FillStitchElement } from '@/lib/processing/stitch-pipeline/elements/fill-stitch';
-import { STITCH, JUMP } from '@/lib/processing/stitch-pipeline/types';
+import { STITCH } from '@/lib/processing/stitch-pipeline/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { Point } from '@/lib/processing/svg-path';
 

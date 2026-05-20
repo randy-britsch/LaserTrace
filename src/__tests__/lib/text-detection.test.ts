@@ -1,5 +1,4 @@
 import { filterAndGroupWords, estimateFontSize } from '@/lib/text-detection';
-import type { TextRegion } from '@/lib/text-detection';
 
 describe('text-detection', () => {
   describe('filterAndGroupWords', () => {

@@ -19,6 +19,11 @@ const TWO_COLOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" heig
   <path d="M 60 60 L 90 60 L 90 90 L 60 90 Z" fill="none" stroke="#0000ff"/>
 </svg>`;
 
+const COMPOUND_TRACE_HOLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+  <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z M 35 35 L 35 65 L 65 65 L 65 35 Z" fill="#e51014" stroke="none"/>
+  <path d="M 35 35 L 65 35 L 65 65 L 35 65 Z" fill="#f89a4f" stroke="none"/>
+</svg>`;
+
 const OUTLINE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
   <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#111111" stroke="none"/>
 </svg>`;
@@ -193,6 +198,30 @@ describe('digitize (integration)', () => {
 
     expect(plan.blocks.length).toBe(2);
     expect(plan.colorChanges).toBe(1);
+  });
+
+  it('preserves compound color-trace holes so larger regions do not overfill details', () => {
+    const plan = digitize(COMPOUND_TRACE_HOLE_SVG, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      threadColors: ['#e51014', '#f89a4f'],
+      hoopWidth: 100,
+      hoopHeight: 100,
+      pullCompensation: 0,
+      rowSpacing: 2,
+      fillStitchLength: 2,
+      satinBorder: false,
+    });
+
+    const redBlock = plan.blocks.find(block => block.color.toLowerCase() === '#e51014');
+    const orangeBlock = plan.blocks.find(block => block.color.toLowerCase() === '#f89a4f');
+    const isCenterStitch = (stitch: { x: number; y: number; cmd: number }) =>
+      stitch.cmd === STITCH && stitch.x > 42 && stitch.x < 58 && stitch.y > 42 && stitch.y < 58;
+
+    expect(redBlock).toBeDefined();
+    expect(orangeBlock).toBeDefined();
+    expect(redBlock!.stitches.some(isCenterStitch)).toBe(false);
+    expect(orangeBlock!.stitches.some(isCenterStitch)).toBe(true);
   });
 
   it('outlineOnly mode produces stitches with all-finite coordinates (regression)', () => {

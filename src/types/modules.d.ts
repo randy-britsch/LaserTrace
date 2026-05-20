@@ -53,6 +53,8 @@ declare module 'imagetracerjs' {
     blurradius?: number;
   }
 
-  function imagedataToSVG(imageData: ImageData, options?: Options): string;
-  export default { imagedataToSVG };
+  const imageTracer: {
+    imagedataToSVG: (imageData: ImageData, options?: Options) => string;
+  };
+  export default imageTracer;
 }

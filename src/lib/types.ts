@@ -284,7 +284,7 @@ export const EMBROIDERY_FORMAT_OPTIONS: EmbroideryFormatOption[] = [
   { value: 'tbf', label: 'TBF', machineHint: 'Tajima binary format' },
 ];
 
-export type ArtworkStyle = 'auto' | 'line_art' | 'shaded';
+export type ArtworkStyle = 'auto' | 'line_art' | 'logo' | 'cartoon_render' | 'shaded';
 
 export interface EmbroiderySettings {
   targetFormat: EmbroideryFormat;

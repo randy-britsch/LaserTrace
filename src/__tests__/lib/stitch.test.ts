@@ -1,4 +1,4 @@
-import { digitize, STITCH, JUMP, TRIM } from '@/lib/processing/stitch';
+import { digitize, STITCH } from '@/lib/processing/stitch';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 

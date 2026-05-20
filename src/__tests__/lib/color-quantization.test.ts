@@ -2,11 +2,21 @@ import {
   hexToRgb,
   rgbToHex,
   colorDistanceSq,
+  classifyPixelToPalette,
+  createPaletteClassifier,
   simpleColorDistanceSq,
   medianCut,
   detectEdgeBackground,
+  applyPaletteIndexMap,
+  createCartoonRenderPaletteMap,
   extractDominantColors,
+  isLikelyCartoonRenderTrace,
+  isLikelyFlatColorCartoonTrace,
+  isLikelyLogoOrFlatGraphicTrace,
   shouldSkipNearWhitePixel,
+  smoothCartoonRenderColorAssignment,
+  smoothFlatCartoonColorAssignment,
+  smoothFlatGraphicColorAssignment,
   smoothShadedColorAssignment,
 } from '@/lib/color-quantization';
 
@@ -110,6 +120,220 @@ describe('simpleColorDistanceSq', () => {
     const d1 = simpleColorDistanceSq(255, 0, 0, 0, 255, 0);
     const d2 = simpleColorDistanceSq(0, 255, 0, 255, 0, 0);
     expect(d1).toBe(d2);
+  });
+});
+
+describe('classifyPixelToPalette', () => {
+  const knucklesPalette = [
+    '#ffffff',
+    '#c0c4cb',
+    '#f89a4f',
+    '#5e626a',
+    '#e51014',
+    '#294f1f',
+    '#000000',
+  ].map(hexToRgb);
+  const orangeIdx = 2;
+  const redIdx = 4;
+  const greenIdx = 5;
+  const blackIdx = 6;
+
+  it('routes dark red shadows to red instead of black or green', () => {
+    const classify = createPaletteClassifier(knucklesPalette);
+
+    expect(classify(50, 5, 5)).toBe(redIdx);
+    expect(classify(80, 10, 10)).toBe(redIdx);
+  });
+
+  it('uses low-luminance hue tint for dark low-saturation red pixels', () => {
+    expect(classifyPixelToPalette(20, 18, 18, knucklesPalette)).toBe(redIdx);
+    expect(classifyPixelToPalette(50, 45, 45, knucklesPalette)).toBe(redIdx);
+  });
+
+  it('keeps neutral black outline pixels black', () => {
+    expect(classifyPixelToPalette(0, 0, 0, knucklesPalette)).toBe(blackIdx);
+    expect(classifyPixelToPalette(20, 20, 20, knucklesPalette)).toBe(blackIdx);
+    expect(classifyPixelToPalette(20, 19, 19, knucklesPalette)).toBe(blackIdx);
+  });
+
+  it('keeps near-white glove and eye pixels in the white thread', () => {
+    const whiteIdx = 0;
+
+    expect(classifyPixelToPalette(225, 226, 225, knucklesPalette)).toBe(whiteIdx);
+    expect(classifyPixelToPalette(238, 238, 236, knucklesPalette)).toBe(whiteIdx);
+  });
+
+  it('uses hue to keep dark tan muzzle pixels in the orange family', () => {
+    expect(classifyPixelToPalette(45, 40, 37, knucklesPalette)).toBe(orangeIdx);
+  });
+
+  it('keeps low-saturation green-tinted shoe greys in the grey family', () => {
+    const darkGreyIdx = 3;
+
+    expect(classifyPixelToPalette(55, 65, 58, knucklesPalette)).toBe(darkGreyIdx);
+    expect(classifyPixelToPalette(75, 84, 78, knucklesPalette)).toBe(darkGreyIdx);
+    expect(classifyPixelToPalette(120, 142, 130, knucklesPalette)).toBe(darkGreyIdx);
+  });
+
+  it('keeps blue-tinted grey pixels grey when there is no matching blue palette family', () => {
+    const darkGreyIdx = 3;
+
+    expect(classifyPixelToPalette(80, 86, 92, knucklesPalette)).toBe(darkGreyIdx);
+  });
+
+  it('still maps green-tinted shadow pixels to the green palette family', () => {
+    expect(classifyPixelToPalette(20, 24, 18, knucklesPalette)).toBe(greenIdx);
+  });
+});
+
+describe('isLikelyFlatColorCartoonTrace', () => {
+  const knucklesPalette = [
+    '#ffffff',
+    '#c0c4cb',
+    '#f89a4f',
+    '#5e626a',
+    '#e51014',
+    '#294f1f',
+    '#000000',
+  ].map(hexToRgb);
+
+  it('detects flat-color cartoon artwork with saturated regions and black outlines', () => {
+    const counts = [
+      12_000,
+      4_000,
+      5_000,
+      4_000,
+      35_000,
+      3_000,
+      8_000,
+    ];
+
+    expect(isLikelyFlatColorCartoonTrace(knucklesPalette, counts, 71_000)).toBe(true);
+  });
+
+  it('does not treat mostly monochrome line art as flat-color cartoon', () => {
+    const palette = ['#ffffff', '#222222'].map(hexToRgb);
+    const counts = [2_000, 30_000];
+
+    expect(isLikelyFlatColorCartoonTrace(palette, counts, 32_000)).toBe(false);
+  });
+
+  it('does not trigger when there is no outline-like dark achromatic color', () => {
+    const palette = ['#ffffff', '#e51014', '#f89a4f', '#294f1f'].map(hexToRgb);
+    const counts = [10_000, 35_000, 5_000, 3_000];
+
+    expect(isLikelyFlatColorCartoonTrace(palette, counts, 53_000)).toBe(false);
+  });
+
+  it('does not treat shaded character art with small dark details as flat cartoon', () => {
+    const floydLikePalette = [
+      '#e65da9',
+      '#933b68',
+      '#8fb0c2',
+      '#56646c',
+      '#222222',
+      '#f7f4ef',
+      '#5b70c7',
+    ].map(hexToRgb);
+    const counts = [
+      18_000,
+      12_000,
+      11_000,
+      3_000,
+      1_500,
+      1_000,
+      1_500,
+    ];
+
+    expect(isLikelyFlatColorCartoonTrace(floydLikePalette, counts, 48_000)).toBe(false);
+  });
+
+  it('does not treat same-hue shaded color families as flat cartoon even with enough dark pixels', () => {
+    const shadedMagentaPalette = [
+      '#f06ab6',
+      '#8a355f',
+      '#8fb0c2',
+      '#222222',
+      '#ffffff',
+    ].map(hexToRgb);
+    const counts = [
+      18_000,
+      10_000,
+      12_000,
+      4_000,
+      2_000,
+    ];
+
+    expect(isLikelyFlatColorCartoonTrace(shadedMagentaPalette, counts, 46_000)).toBe(false);
+  });
+});
+
+describe('isLikelyLogoOrFlatGraphicTrace', () => {
+  it('detects logos and flat graphics without requiring black outlines', () => {
+    const palette = ['#ffffff', '#e51014', '#2563eb', '#16a34a'].map(hexToRgb);
+    const counts = [8_000, 20_000, 12_000, 10_000];
+
+    expect(isLikelyLogoOrFlatGraphicTrace(palette, counts, 50_000)).toBe(true);
+  });
+
+  it('does not treat same-hue character shading as a flat logo', () => {
+    const palette = ['#e65da9', '#933b68', '#8fb0c2', '#56646c', '#222222', '#f7f4ef'].map(hexToRgb);
+    const counts = [18_000, 12_000, 11_000, 3_000, 1_500, 1_000];
+
+    expect(isLikelyLogoOrFlatGraphicTrace(palette, counts, 46_500)).toBe(false);
+  });
+});
+
+describe('isLikelyCartoonRenderTrace', () => {
+  it('detects plush or rendered character art with same-hue shaded color families', () => {
+    const floydLikePalette = [
+      '#e65da9',
+      '#933b68',
+      '#8fb0c2',
+      '#56646c',
+      '#222222',
+      '#f7f4ef',
+      '#5b70c7',
+    ].map(hexToRgb);
+    const counts = [
+      18_000,
+      12_000,
+      11_000,
+      3_000,
+      1_500,
+      1_000,
+      1_500,
+    ];
+
+    expect(isLikelyCartoonRenderTrace(floydLikePalette, counts, 48_000)).toBe(true);
+  });
+
+  it('does not route ordinary flat logos through the character simplifier', () => {
+    const palette = ['#ffffff', '#e51014', '#2563eb', '#16a34a'].map(hexToRgb);
+    const counts = [8_000, 20_000, 12_000, 10_000];
+
+    expect(isLikelyCartoonRenderTrace(palette, counts, 50_000)).toBe(false);
+  });
+});
+
+describe('createCartoonRenderPaletteMap', () => {
+  it('collapses same-hue texture shades to the dominant thread color', () => {
+    const palette = ['#e65da9', '#933b68', '#8fb0c2', '#56646c', '#222222'].map(hexToRgb);
+    const counts = [18_000, 12_000, 11_000, 3_000, 1_500];
+    const map = createCartoonRenderPaletteMap(palette, counts, 45_500);
+
+    expect(map[1]).toBe(0);
+    expect(map[0]).toBe(0);
+    expect(map[2]).toBe(2);
+    expect(map[4]).toBe(4);
+  });
+
+  it('can remap an assignment in-place while preserving background pixels', () => {
+    const assignment = new Uint8Array([0, 1, 255, 2]);
+
+    applyPaletteIndexMap(assignment, [0, 0, 2]);
+
+    expect([...assignment]).toEqual([0, 0, 255, 2]);
   });
 });
 
@@ -276,7 +500,7 @@ describe('extractDominantColors', () => {
     const pixels = makeUniformPixels(100, 200, 50, 50);
     const result = extractDominantColors(pixels, 100);
     expect(result.length).toBeGreaterThanOrEqual(1);
-    const [r, g, b] = hexToRgb(result[0]);
+    const [r, g] = hexToRgb(result[0]);
     expect(r).toBeGreaterThan(150);
     expect(g).toBeLessThan(100);
   });
@@ -496,5 +720,84 @@ describe('smoothShadedColorAssignment', () => {
 
     expect(smoothed[4]).toBe(1);
     expect(smoothed[0]).toBe(255);
+  });
+});
+
+describe('smoothFlatCartoonColorAssignment', () => {
+  it('preserves connected black linework while still removing isolated specks', () => {
+    const width = 7;
+    const height = 5;
+    const red = 1;
+    const black = 0;
+    const assignment = new Uint8Array(width * height).fill(red);
+    assignment[0] = black;
+
+    for (let x = 1; x <= 5; x++) {
+      assignment[2 * width + x] = black;
+    }
+
+    const smoothed = smoothFlatCartoonColorAssignment(
+      assignment,
+      width,
+      height,
+      2,
+      2,
+      [true, false],
+    );
+
+    expect(smoothed[0]).toBe(red);
+    expect(smoothed[2 * width + 3]).toBe(black);
+    expect(smoothed[2 * width + 1]).toBe(black);
+  });
+});
+
+describe('smoothFlatGraphicColorAssignment', () => {
+  it('preserves connected logo color regions while removing isolated specks', () => {
+    const width = 6;
+    const height = 5;
+    const red = 0;
+    const blue = 1;
+    const assignment = new Uint8Array(width * height).fill(red);
+
+    assignment[0] = blue;
+    for (let y = 1; y <= 3; y++) {
+      for (let x = 3; x <= 5; x++) {
+        assignment[y * width + x] = blue;
+      }
+    }
+
+    const smoothed = smoothFlatGraphicColorAssignment(assignment, width, height, 2, 1);
+
+    expect(smoothed[0]).toBe(red);
+    expect(smoothed[2 * width + 4]).toBe(blue);
+    expect(smoothed[1 * width + 3]).toBe(blue);
+  });
+});
+
+describe('smoothCartoonRenderColorAssignment', () => {
+  it('smooths soft texture while preserving connected dark facial details', () => {
+    const width = 7;
+    const height = 5;
+    const pink = 0;
+    const darkPink = 1;
+    const black = 2;
+    const assignment = new Uint8Array(width * height).fill(pink);
+
+    assignment[2 * width + 2] = darkPink;
+    assignment[1 * width + 4] = black;
+    assignment[1 * width + 5] = black;
+
+    const smoothed = smoothCartoonRenderColorAssignment(
+      assignment,
+      width,
+      height,
+      3,
+      1,
+      [false, false, true],
+    );
+
+    expect(smoothed[2 * width + 2]).toBe(pink);
+    expect(smoothed[1 * width + 4]).toBe(black);
+    expect(smoothed[1 * width + 5]).toBe(black);
   });
 });
