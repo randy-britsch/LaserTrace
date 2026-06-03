@@ -115,6 +115,200 @@ export function writePes(pattern: EncodedPattern): Uint8Array {
   return buf.toUint8Array();
 }
 
+// ─── PES v6 (truncated) Writer ──────────────────────────────────────────────
+
+/**
+ * Per-thread metadata for PES v6 thread chart entries.
+ * All fields optional; when supplied they are embedded as length-prefixed
+ * UTF-8 strings inside the PES v6 thread table so machines / software like
+ * PE-Design can display the original thread brand/catalog code instead of
+ * just the nearest PEC palette color.
+ */
+export interface PesThreadInfo {
+  catalogNumber?: string;
+  description?: string;
+  brand?: string;
+  chart?: string;
+}
+
+/**
+ * Options for writing a PES v6 truncated file.
+ *
+ * "Truncated" v6 means: full v6 header (with design metadata + thread
+ * chart) + PEC block + minimal v6 addendum, but no CEmbOne/CSewSeg
+ * vector blocks. This is the smallest delta from v1 that surfaces the
+ * design name + thread label strings to compatible readers, while
+ * keeping the PEC stitch data byte-for-byte identical.
+ */
+export interface PesV6Options {
+  designName?: string;
+  category?: string;
+  author?: string;
+  keywords?: string;
+  comments?: string;
+  /** One entry per `pattern.colors` color, in order. Missing entries get defaults. */
+  threads?: PesThreadInfo[];
+}
+
+/**
+ * Write an encoded pattern to PES v6 truncated format.
+ *
+ * Compatible readers will surface the embedded design name and per-thread
+ * brand/code/description strings. The PEC stitch block produced is byte
+ * identical to `writePes` for the same pattern, so visual output is
+ * unchanged — this only adds metadata.
+ */
+export function writePesV6(
+  pattern: EncodedPattern,
+  options: PesV6Options = {},
+): Uint8Array {
+  const buf = new GrowableBuffer();
+
+  // Signature
+  buf.writeString('#PES0060');
+
+  // Placeholder for PEC block offset (patched after header)
+  const pecOffsetPos = buf.position;
+  buf.writeUint32LE(0);
+
+  // PES v6 header (distinct_block_objects = 0 for truncated)
+  writePesHeaderV6(buf, pattern, options);
+
+  // 5 zero bytes + 2 + 2 (matches pyembroidery write_truncated_version_6)
+  buf.writeBytes(new Uint8Array(5));
+  buf.writeUint16LE(0x0000);
+  buf.writeUint16LE(0x0000);
+
+  // Patch PEC offset to point here
+  const pecStart = buf.position;
+  buf.patchUint32LE(pecOffsetPos, pecStart);
+
+  // PEC block (identical to v1)
+  writePec(buf, pattern);
+
+  // PES addendum — truncated path uses placeholder ([0xFF], [])
+  // 1 byte 0xFF + 127 bytes 0x20 fill = 128 bytes total
+  buf.writeUint8(0xFF);
+  buf.writeBytes(new Uint8Array(127).fill(0x20));
+
+  // Trailing 0x0000 (v6-only; not present in v5/v4)
+  buf.writeUint16LE(0x0000);
+
+  return buf.toUint8Array();
+}
+
+function writePesHeaderV6(
+  buf: GrowableBuffer,
+  pattern: EncodedPattern,
+  options: PesV6Options,
+): void {
+  // Hoop selector
+  buf.writeUint16LE(0x01);
+
+  // 2-digit ASCII version sub-tag
+  buf.writeString('02');
+
+  // Design metadata (length-prefixed UTF-8 strings, max 255 bytes each)
+  writePesString8(buf, options.designName);
+  writePesString8(buf, options.category);
+  writePesString8(buf, options.author);
+  writePesString8(buf, options.keywords);
+  writePesString8(buf, options.comments);
+
+  // Page / hoop layout fields (defaults from pyembroidery)
+  buf.writeUint16LE(0);       // OptimizeHoopChange = false
+  buf.writeUint16LE(0);       // Design Page Is Custom = false
+  buf.writeUint16LE(0x64);    // Hoop Width  (100 mm)
+  buf.writeUint16LE(0x64);    // Hoop Height (100 mm)
+  buf.writeUint16LE(0);       // Use Existing Design Area = false
+  buf.writeUint16LE(0xC8);    // designWidth  (200)
+  buf.writeUint16LE(0xC8);    // designHeight (200)
+  buf.writeUint16LE(0x64);    // designPageSectionWidth
+  buf.writeUint16LE(0x64);    // designPageSectionHeight
+  buf.writeUint16LE(0x64);    // p6
+  buf.writeUint16LE(0x07);    // designPageBackgroundColor
+  buf.writeUint16LE(0x13);    // designPageForegroundColor
+  buf.writeUint16LE(0x01);    // ShowGrid
+  buf.writeUint16LE(0x01);    // WithAxes
+  buf.writeUint16LE(0x00);    // SnapToGrid
+  buf.writeUint16LE(100);     // GridInterval
+  buf.writeUint16LE(0x01);    // curves
+  buf.writeUint16LE(0x00);    // OptimizeEntryExitPoints
+
+  // fromImageStringLength = 0 (no FromImageFilename string)
+  buf.writeUint8(0);
+
+  // 6 floats: affine matrix (identity + zero translation)
+  buf.writeFloat32LE(1);
+  buf.writeFloat32LE(0);
+  buf.writeFloat32LE(0);
+  buf.writeFloat32LE(1);
+  buf.writeFloat32LE(0);
+  buf.writeFloat32LE(0);
+
+  // Pattern counts (none of these are used in truncated form)
+  buf.writeUint16LE(0); // numberOfProgrammableFillPatterns
+  buf.writeUint16LE(0); // numberOfMotifPatterns
+  buf.writeUint16LE(0); // featherPatternCount
+
+  // Thread chart
+  const threadCount = pattern.colors.length;
+  buf.writeUint16LE(threadCount);
+  for (let i = 0; i < threadCount; i++) {
+    const hex = pattern.colors[i];
+    const info = options.threads?.[i];
+    writePesThread(buf, hex, info);
+  }
+
+  // distinct_block_objects = 0 for truncated path
+  buf.writeUint16LE(0);
+}
+
+function writePesThread(
+  buf: GrowableBuffer,
+  hex: string,
+  info: PesThreadInfo | undefined,
+): void {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+
+  writePesString8(buf, info?.catalogNumber);
+  buf.writeUint8(r);
+  buf.writeUint8(g);
+  buf.writeUint8(b);
+  buf.writeUint8(0);          // unknown
+  buf.writeUint32LE(0xA);     // 0xA = custom color marker
+  writePesString8(buf, info?.description);
+  writePesString8(buf, info?.brand);
+  writePesString8(buf, info?.chart);
+}
+
+const TEXT_ENCODER: { current: TextEncoder | null } = { current: null };
+
+function encodeUtf8(value: string): Uint8Array {
+  if (TEXT_ENCODER.current === null) {
+    TEXT_ENCODER.current = new TextEncoder();
+  }
+  return TEXT_ENCODER.current.encode(value);
+}
+
+function writePesString8(
+  buf: GrowableBuffer,
+  value: string | undefined,
+): void {
+  if (value === undefined || value === null || value.length === 0) {
+    buf.writeUint8(0);
+    return;
+  }
+  let bytes = encodeUtf8(value);
+  if (bytes.length > 255) {
+    bytes = bytes.slice(0, 255);
+  }
+  buf.writeUint8(bytes.length);
+  buf.writeBytes(bytes);
+}
+
 // ─── PEC Writer ─────────────────────────────────────────────────────────────
 
 function writePec(buf: GrowableBuffer, pattern: EncodedPattern): void {
@@ -299,20 +493,144 @@ function findNearestPecColor(hex: string): number {
   const r = parseInt(hex.slice(1, 3), 16);
   const g = parseInt(hex.slice(3, 5), 16);
   const b = parseInt(hex.slice(5, 7), 16);
+  const source = colorStats(r, g, b);
+
+  if (source.luminance > 232 && source.saturation < 0.16) return 29; // White
+  if (source.luminance < 38 && source.chroma < 24) return 20; // Black
+  if (
+    source.hue !== null
+    && source.hue >= 15
+    && source.hue < 38
+    && source.luminance < 105
+    && source.saturation < 0.5
+  ) {
+    return 24; // Dark Brown, keeps muted cartoon clothing shadows from turning gold.
+  }
+
+  const candidateIndices = getPecCandidateIndices(r, g, b, source);
+  return findBestPecCandidate(r, g, b, source, candidateIndices);
+}
+
+function getPecCandidateIndices(
+  r: number,
+  g: number,
+  b: number,
+  source: ColorStats,
+): number[] | undefined {
+  if (source.saturation < 0.16 || source.hue === null || source.chroma < 16) {
+    return [16, 19, 20, 23, 29, 39, 40];
+  }
+
+  const h = source.hue;
+
+  if (r >= g && g >= b && h >= 15 && h < 38) {
+    if (source.luminance > 190 && source.saturation < 0.65) {
+      return [33, 34, 35, 42, 47, 52, 57, 62, 63, 64];
+    }
+    if (source.saturation > 0.45) {
+      return [6, 11, 12, 26, 33, 35, 36, 47, 52, 62];
+    }
+    return [6, 17, 24, 26, 35, 36, 47];
+  }
+
+  if (r >= g && g >= b && h >= 38 && h <= 70) {
+    if (source.luminance < 90) {
+      return [11, 15, 17, 24, 35, 41, 50, 58];
+    }
+    if (source.saturation > 0.35 || source.luminance > 170) {
+      return [11, 12, 13, 15, 18, 33, 34, 35, 47, 58, 60, 62, 63];
+    }
+    return [6, 17, 24, 26, 35, 36, 47];
+  }
+
+  if (h >= 175 && h <= 255) {
+    return [1, 2, 4, 21, 32, 38, 46, 53, 59];
+  }
+
+  if (h >= 255 && h < 320) {
+    return [7, 8, 9, 22, 30, 45, 46, 55];
+  }
+
+  if (h >= 320 || h < 15) {
+    return [5, 7, 25, 27, 28, 43, 48, 49, 51, 57];
+  }
+
+  if (h >= 65 && h <= 175) {
+    return [3, 10, 14, 37, 38, 41, 44, 50, 54, 56, 61];
+  }
+
+  return undefined;
+}
+
+interface ColorStats {
+  hue: number | null;
+  saturation: number;
+  luminance: number;
+  chroma: number;
+}
+
+function colorStats(r: number, g: number, b: number): ColorStats {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const chroma = max - min;
+  const saturation = max > 0 ? chroma / max : 0;
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+
+  if (chroma === 0) {
+    return { hue: null, saturation, luminance, chroma };
+  }
+
+  let hue: number;
+  if (max === r) {
+    hue = ((g - b) / chroma) % 6;
+  } else if (max === g) {
+    hue = (b - r) / chroma + 2;
+  } else {
+    hue = (r - g) / chroma + 4;
+  }
+  hue *= 60;
+  if (hue < 0) hue += 360;
+
+  return { hue, saturation, luminance, chroma };
+}
+
+function findBestPecCandidate(
+  r: number,
+  g: number,
+  b: number,
+  source: ColorStats,
+  candidateIndices?: readonly number[],
+): number {
+  const candidates = candidateIndices ?? PEC_COLORS.map((_, i) => i + 1);
 
   let bestIndex = 0;
-  let bestDist = Infinity;
+  let bestScore = Infinity;
 
-  for (let i = 0; i < PEC_COLORS.length; i++) {
-    const [pr, pg, pb] = PEC_COLORS[i];
-    const dist = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2;
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestIndex = i;
+  for (const index of candidates) {
+    const [pr, pg, pb] = PEC_COLORS[index - 1];
+    const target = colorStats(pr, pg, pb);
+    const rgbDistance = Math.sqrt((r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2);
+    const huePenalty = source.hue !== null && target.hue !== null
+      ? hueDistance(source.hue, target.hue) * 6
+      : 0;
+    const score =
+      rgbDistance * 0.7
+      + Math.abs(source.luminance - target.luminance) * 2
+      + Math.abs(source.saturation - target.saturation) * 45
+      + huePenalty;
+
+    if (score < bestScore) {
+      bestScore = score;
+      bestIndex = index - 1;
     }
   }
 
   return bestIndex + 1; // PEC indices are 1-based
+}
+
+function hueDistance(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 360;
+  return Math.min(diff, 360 - diff);
 }
 
 // ─── Bounds ─────────────────────────────────────────────────────────────────
@@ -363,6 +681,13 @@ class GrowableBuffer {
     this.data.push((value >> 8) & 0xFF);
     this.data.push((value >> 16) & 0xFF);
     this.data.push((value >> 24) & 0xFF);
+  }
+
+  writeFloat32LE(value: number): void {
+    const ab = new ArrayBuffer(4);
+    new DataView(ab).setFloat32(0, value, true);
+    const bytes = new Uint8Array(ab);
+    this.data.push(bytes[0], bytes[1], bytes[2], bytes[3]);
   }
 
   writeString(s: string): void {
