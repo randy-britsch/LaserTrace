@@ -300,6 +300,15 @@ export interface EmbroiderySettings {
   fabricColor: string;         // Hex color for preview fabric background
   outlineOnly?: boolean;       // Skip fill, satin outlines only (tone-on-tone embroidery)
   satinBorder?: boolean;       // Legacy/no-op; outline-only handles its own edge border
+  /**
+   * PES file format variant for direct export. `'v1'` (default) writes the
+   * minimal PES v1 truncated file. `'v6'` writes a PES v6 truncated file
+   * which embeds the design name + per-thread brand/code/description
+   * metadata visible in PE-Design and on Brother machines that surface
+   * thread labels. PEC stitch data is byte-identical between the two.
+   * Has no effect when `targetFormat` is not `'pes'`.
+   */
+  pesVersion?: 'v1' | 'v6';
 }
 
 export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {

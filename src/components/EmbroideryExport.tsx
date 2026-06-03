@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { prepareEmbroiderySvg } from '@/lib/embroidery';
 import { digitize, stitchPlanToSvg, type StitchPlan } from '@/lib/processing/stitch';
 import { encode } from '@/lib/processing/stitch-encoder';
-import { writePes } from '@/lib/processing/pes-writer';
+import { writePes, writePesV6, type PesThreadInfo } from '@/lib/processing/pes-writer';
 import { writeDst } from '@/lib/processing/dst-writer';
 import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
@@ -740,11 +740,23 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         ext = 'exp';
         mimeType = 'application/octet-stream';
         break;
-      default:
-        data = writePes(encoded);
+      default: {
+        if (settings.pesVersion === 'v6') {
+          const threads: PesThreadInfo[] = encoded.colors.map((hex) => ({
+            description: hexToThreadName(hex),
+          }));
+          data = writePesV6(encoded, {
+            designName: safeFileName(fileName),
+            author: 'LaserTrace',
+            threads,
+          });
+        } else {
+          data = writePes(encoded);
+        }
         ext = 'pes';
         mimeType = 'application/octet-stream';
         break;
+      }
     }
 
     const blob = new Blob([data.buffer as ArrayBuffer], { type: mimeType });
@@ -822,6 +834,26 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   {selectedFormat.machineHint}. Export the final .{settings.targetFormat} from Inkscape with Ink/Stitch.
                 </p>
               </div>
+
+              {settings.targetFormat === 'pes' && (
+                <div>
+                  <label className="text-xs font-medium text-text-secondary block mb-1">
+                    PES Version
+                  </label>
+                  <select
+                    value={settings.pesVersion ?? 'v1'}
+                    onChange={(e) => update('pesVersion', e.target.value as 'v1' | 'v6')}
+                    className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
+                    aria-label="PES file version"
+                  >
+                    <option value="v1">PES v1 (compatibility)</option>
+                    <option value="v6">PES v6 (with design + thread names)</option>
+                  </select>
+                  <p className="text-[10px] text-text-muted mt-0.5">
+                    v6 embeds the design name + thread labels for PE-Design and recent Brother machines. Stitch data is identical to v1.
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label className="text-xs font-medium text-text-secondary block mb-1">
