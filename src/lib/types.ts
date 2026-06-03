@@ -323,6 +323,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   rowSpacing: 0.7,
   pullCompensation: 0.1,
   fabricColor: '#ede8df',
+  pesVersion: 'v6',
 };
 
 // ─── API Types ──────────────────────────────────────────────────────────────
