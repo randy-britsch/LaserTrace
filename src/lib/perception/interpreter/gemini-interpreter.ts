@@ -1,0 +1,204 @@
+/**
+ * Gemini-backed Interpreter.
+ *
+ * Calls Google AI Studio's Gemini 2.0 Flash with structured-output via
+ * `responseSchema`. Every failure mode returns FAIL_OPEN_VERDICT (never throws).
+ *
+ * Caching: an LRU keyed on (record-hash, proposedCategory, image-hash) — same
+ * input returns the cached verdict without a network round-trip.
+ */
+
+import {
+  GoogleGenerativeAI,
+  HarmCategory,
+  HarmBlockThreshold,
+} from '@google/generative-ai';
+
+import type { Category } from '../types/category';
+import type {
+  Interpreter,
+  InterpreterInput,
+  InterpretationResult,
+} from './types';
+import {
+  resolveEffectivePolicy,
+  shouldRun,
+  loadPolicyEnv,
+} from './policy';
+import { FAIL_OPEN_VERDICT } from './fail-open';
+import { buildResponseSchema, buildPromptText, SYSTEM_INSTRUCTION } from './prompt';
+import { computeCacheKey, makeVerdictCache, type VerdictCache } from './cache';
+import { emitLog, recordVerdict } from './telemetry';
+
+const GEMINI_ID = 'gemini-flash@v1';
+const DEFAULT_MODEL = 'gemini-2.0-flash';
+const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_LOW_CONFIDENCE_THRESHOLD = 0.65;
+const DEFAULT_CACHE_TTL_MS = 60 * 60 * 1000;
+const DEFAULT_CACHE_MAX = 256;
+
+function envNumber(key: string, fallback: number): number {
+  const raw = process.env[key];
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export class GeminiInterpreter implements Interpreter {
+  readonly id = GEMINI_ID;
+  private client: GoogleGenerativeAI;
+  private cache: VerdictCache;
+  private modelName: string;
+  private timeoutMs: number;
+  private threshold: number;
+  private envPolicies = loadPolicyEnv();
+
+  constructor(apiKey: string) {
+    this.client = new GoogleGenerativeAI(apiKey);
+    this.modelName = process.env.INTERPRETER_MODEL || DEFAULT_MODEL;
+    this.timeoutMs = envNumber('INTERPRETER_TIMEOUT_MS', DEFAULT_TIMEOUT_MS);
+    this.threshold = envNumber('INTERPRETER_LOW_CONFIDENCE_THRESHOLD', DEFAULT_LOW_CONFIDENCE_THRESHOLD);
+    this.cache = makeVerdictCache({
+      max: envNumber('INTERPRETER_CACHE_MAX', DEFAULT_CACHE_MAX),
+      ttlMs: envNumber('INTERPRETER_CACHE_TTL_SEC', DEFAULT_CACHE_TTL_MS / 1000) * 1000,
+    });
+  }
+
+  shouldRun(category: Category, detectorConfidence: number): boolean {
+    const policy = resolveEffectivePolicy(category, this.envPolicies);
+    return shouldRun(policy, detectorConfidence, this.threshold);
+  }
+
+  async interpret(input: InterpreterInput): Promise<InterpretationResult> {
+    const cacheKey = computeCacheKey(input.record, input.proposedCategory, input.originalImagePng);
+    const cached = this.cache.get(cacheKey);
+    if (cached) return cached;
+
+    const start = Date.now();
+    let verdict: InterpretationResult;
+    try {
+      verdict = await this.callGemini(input);
+    } catch (err: unknown) {
+      const code = classifyError(err);
+      emitLog(code, { error: String((err as Error)?.message ?? err) });
+      verdict = FAIL_OPEN_VERDICT(input, code);
+    }
+    const duration = Date.now() - start;
+    recordVerdict(
+      verdict,
+      {
+        proposedCategory: input.proposedCategory,
+        detectorConfidence: input.detectorConfidence,
+        featureCount: input.record.features.length,
+      },
+      duration,
+    );
+    this.cache.set(cacheKey, verdict);
+    return verdict;
+  }
+
+  private async callGemini(input: InterpreterInput): Promise<InterpretationResult> {
+    // The Gemini SDK accepts a plain JSON-schema object for responseSchema;
+    // its exported type name has shifted across SDK versions, so we cast to
+    // unknown rather than couple to a specific type alias.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const schema = buildResponseSchema() as any;
+    const model = this.client.getGenerativeModel({
+      model: this.modelName,
+      systemInstruction: SYSTEM_INSTRUCTION,
+      generationConfig: {
+        temperature: 0,
+        responseMimeType: 'application/json',
+        responseSchema: schema,
+      },
+      safetySettings: [
+        { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_NONE },
+        { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_NONE },
+        { category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold: HarmBlockThreshold.BLOCK_NONE },
+        { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_NONE },
+      ],
+    });
+
+    const promptText = buildPromptText({
+      record: input.record,
+      proposedCategory: input.proposedCategory,
+      detectorConfidence: input.detectorConfidence,
+    });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const result = await model.generateContent({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: promptText },
+              { inlineData: { mimeType: 'image/png', data: input.originalImagePng.toString('base64') } },
+            ],
+          },
+        ],
+      });
+      clearTimeout(timer);
+      const text = result.response.text();
+      const parsed = parseAndValidate(text);
+      return {
+        accepted: parsed.accepted,
+        semanticCategory: parsed.semanticCategory,
+        featureLabels: parsed.featureLabels,
+        confidence: parsed.confidence,
+        rationale: parsed.rationale,
+        suggestedRedirect: parsed.suggestedRedirect,
+        interpreterId: GEMINI_ID,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+interface ParsedResponse {
+  accepted: boolean;
+  semanticCategory: Category;
+  featureLabels: Array<{ featureId: string; label: string; confidence: number }>;
+  confidence: number;
+  rationale: string;
+  suggestedRedirect?: Category;
+}
+
+function parseAndValidate(text: string): ParsedResponse {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    throw new MalformedResponseError('JSON.parse failed');
+  }
+  if (!obj || typeof obj !== 'object') throw new MalformedResponseError('not an object');
+  const o = obj as Record<string, unknown>;
+  if (typeof o.accepted !== 'boolean') throw new MalformedResponseError('accepted missing');
+  if (typeof o.semanticCategory !== 'string') throw new MalformedResponseError('semanticCategory missing');
+  if (typeof o.confidence !== 'number') throw new MalformedResponseError('confidence missing');
+  if (typeof o.rationale !== 'string') throw new MalformedResponseError('rationale missing');
+  if (!Array.isArray(o.featureLabels)) throw new MalformedResponseError('featureLabels missing');
+  return {
+    accepted: o.accepted,
+    semanticCategory: o.semanticCategory,
+    featureLabels: o.featureLabels as ParsedResponse['featureLabels'],
+    confidence: o.confidence,
+    rationale: o.rationale,
+    suggestedRedirect: typeof o.suggestedRedirect === 'string' ? o.suggestedRedirect : undefined,
+  };
+}
+
+class MalformedResponseError extends Error {
+  readonly kind = 'malformed';
+}
+
+function classifyError(err: unknown): string {
+  if (err instanceof MalformedResponseError) return 'interpreter.malformed-response';
+  const msg = String((err as Error)?.message ?? err);
+  if (/abort/i.test(msg)) return 'interpreter.network-error';
+  if (/429|rate/i.test(msg)) return 'interpreter.rate-limited';
+  if (/5\d\d/.test(msg)) return 'interpreter.upstream-error';
+  return 'interpreter.network-error';
+}

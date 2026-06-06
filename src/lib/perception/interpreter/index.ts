@@ -1,8 +1,8 @@
 /**
  * Interpreter barrel + factory.
  *
- * Task 8 (this commit): the factory always returns FailOpenInterpreter.
- * Task 10 swaps in GeminiInterpreter when GOOGLE_GENERATIVE_AI_API_KEY is set.
+ * Task 8: factory always returns FailOpenInterpreter.
+ * Task 10: factory branches on GOOGLE_GENERATIVE_AI_API_KEY — returns GeminiInterpreter when set.
  */
 
 export type {
@@ -27,15 +27,14 @@ export { computeCacheKey, makeVerdictCache } from './cache';
 export { recordVerdict, emitLog } from './telemetry';
 export { buildResponseSchema, buildPromptText, SYSTEM_INSTRUCTION } from './prompt';
 export { FAIL_OPEN_VERDICT, FAIL_OPEN_ID, FailOpenInterpreter } from './fail-open';
+export { GeminiInterpreter } from './gemini-interpreter';
 
 import { FailOpenInterpreter } from './fail-open';
+import { GeminiInterpreter } from './gemini-interpreter';
 import type { Interpreter } from './types';
 
-/**
- * Construct the runtime Interpreter. The Gemini implementation lands in Task 10;
- * until then the factory always returns FailOpenInterpreter so the rest of the
- * pipeline can integrate against the contract without committing to network IO.
- */
 export function makeInterpreter(): Interpreter {
-  return new FailOpenInterpreter();
+  const key = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  if (!key) return new FailOpenInterpreter();
+  return new GeminiInterpreter(key);
 }
