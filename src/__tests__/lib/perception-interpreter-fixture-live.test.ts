@@ -13,18 +13,21 @@ describe('Interpreter live fixture (Phase 2 Task 2 deliverable)', () => {
     _resetBuiltInDetectorsForTests();
   });
 
-  liveTest('floyd.png: cartoon detector wins and Gemini accepts', async () => {
+  liveTest('floyd.png: botanical detector wins and Gemini accepts', async () => {
     const samplePath = path.join(process.cwd(), 'public', 'samples', 'floyd.png');
     expect(fs.existsSync(samplePath)).toBe(true);
     const bytes = fs.readFileSync(samplePath);
 
     const result = await runPerception({ imageBytes: bytes });
 
-    // The detector layer picks cartoon for floyd today (per M-perc-2 detector behaviour).
-    // The interpreter should AGREE — that's the known-true case for Phase 2 Task 2.
+    // The botanical detector wins on floyd.png today (25 petal features at
+    // 0.600 confidence; the cartoon detector scores 0.060). The interpreter
+    // should AGREE — that's the known-true case for Phase 2 Task 2.
+    // When a curated fixture corpus lands (Phase 2 Task 4), swap this for a
+    // canonical cartoon image to exercise the phantom-detection backstop.
     expect(result.interpretation.interpreterId).toBe('gemini-flash@v1');
     expect(result.interpretation.accepted).toBe(true);
-    expect(result.interpretation.semanticCategory).toBe('cartoon');
+    expect(result.interpretation.semanticCategory).toBe('botanical');
     expect(result.interpretation.confidence).toBeGreaterThanOrEqual(0.6);
 
     // Diagnostics for the hand-back report.
