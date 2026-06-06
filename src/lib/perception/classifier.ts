@@ -82,6 +82,8 @@ export interface ClassificationCandidate {
   validation: ValidationResult;
   /** Feature count produced by this detector. */
   featureCount: number;
+  /** The FeatureRecord produced by this detector. */
+  record: FeatureRecord;
 }
 
 export interface ClassificationOutcome {
@@ -139,6 +141,7 @@ export async function classifyImage(
       score: record.diagnostics.confidence,
       validation: result,
       featureCount: record.features.length,
+      record,         // NEW
     };
     return { category: det.category, candidates: [cand], featureRecord: record, validation: result };
   }
@@ -162,6 +165,7 @@ export async function classifyImage(
       score: baseConfidence * validationMultiplier * specificity + bonus,
       validation: result,
       featureCount: record.features.length,
+      record,         // NEW
     };
   });
 
