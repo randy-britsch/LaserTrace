@@ -25,6 +25,9 @@ import {
   type ClassificationCandidate,
   type ClassifyOptions,
 } from './classifier';
+import type { InterpretationResult } from './interpreter/types';
+import { makeInterpreter } from './interpreter';
+import { interpretCandidates } from './interpreter/interpret-candidates';
 
 export interface PerceptionInput {
   /** Raw image bytes (PNG/JPEG/WebP). Decoded by the ingestion stage. */
@@ -44,6 +47,7 @@ export interface PerceptionInput {
 export interface PerceptionResult {
   featureRecord: FeatureRecord;
   validation: ValidationResult;
+  interpretation: InterpretationResult;   // NEW
   /** All classification candidates, sorted by score desc. Includes losers. */
   candidates: ClassificationCandidate[];
   /** Diagnostic PNG with detected features overlaid on the source. M-perc-8+. */
@@ -99,9 +103,40 @@ export async function runPerception(input: PerceptionInput): Promise<PerceptionR
   };
   const outcome = await classifyImage(image, override, classifyOpts);
 
+  // 'unknown' verdicts skip the interpreter — there's no semantic claim to validate.
+  if (outcome.category === 'unknown') {
+    const skippedVerdict: InterpretationResult = {
+      accepted: true,
+      semanticCategory: 'unknown',
+      featureLabels: [],
+      confidence: 0,
+      rationale: 'policy: unknown classification',
+      interpreterId: 'policy-skipped@v1',
+    };
+    return {
+      featureRecord: outcome.featureRecord,
+      validation: outcome.validation,
+      interpretation: skippedVerdict,
+      candidates: outcome.candidates,
+    };
+  }
+
+  const interpreter = makeInterpreter();
+  // Pre-Phase-3: every detector's category is its own builder once Phase 3 lands.
+  // For now, treat everything except 'unknown' as routable so the interpreter
+  // can accept any category the registry knows about.
+  const hasBuilder = (c: string) => c !== 'unknown';
+  const { candidate, interpretation } = await interpretCandidates(
+    outcome.candidates,
+    input.imageBytes,
+    interpreter,
+    hasBuilder,
+  );
+
   return {
-    featureRecord: outcome.featureRecord,
-    validation: outcome.validation,
+    featureRecord: candidate.record,
+    validation: candidate.validation,
+    interpretation,
     candidates: outcome.candidates,
   };
 }
