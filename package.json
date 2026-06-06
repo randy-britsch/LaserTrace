@@ -13,7 +13,9 @@
     "test:e2e:ui": "playwright test --ui"
   },
   "dependencies": {
+    "@google/generative-ai": "^0.24.1",
     "imagetracerjs": "^1.2.6",
+    "lru-cache": "^11.5.1",
     "next": "16.2.4",
     "opentype.js": "^2.0.0",
     "potrace": "^2.1.8",
