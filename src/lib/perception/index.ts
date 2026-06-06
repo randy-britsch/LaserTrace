@@ -127,3 +127,32 @@ export { BotanicalDetector } from './detectors/botanical/index';
 export { ArchitectureDetector } from './detectors/architecture/index';
 export { FigureDetector } from './detectors/figure/index';
 export { LogoDetector } from './detectors/logo/index';
+
+// ─── Interpreter (M-perc-8) ─────────────────────────────────────────────────
+export type {
+  FeatureId,
+  FeatureLabel,
+  Interpreter,
+  InterpreterInput,
+  InterpreterPolicy,
+  InterpretationResult,
+} from './interpreter';
+export {
+  DEFAULT_POLICY,
+  STEADY_STATE_POLICY,
+  resolveEffectivePolicy,
+  shouldRun,
+  loadPolicyEnv,
+  deriveFeatureIds,
+  computeCacheKey,
+  makeVerdictCache,
+  recordVerdict,
+  emitLog,
+  buildResponseSchema,
+  buildPromptText,
+  SYSTEM_INSTRUCTION,
+  FAIL_OPEN_VERDICT,
+  FAIL_OPEN_ID,
+  FailOpenInterpreter,
+  makeInterpreter,
+} from './interpreter';

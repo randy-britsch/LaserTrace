@@ -51,7 +51,7 @@ describe('interpreter/policy', () => {
       INTERPRETER_POLICY_LOGO: 'off',
       INTERPRETER_POLICY_GARBAGE: 'banana',
       SOMETHING_ELSE: 'always',
-    } as NodeJS.ProcessEnv);
+    } as unknown as NodeJS.ProcessEnv);
     expect(out).toEqual({ botanical: 'low_confidence_only', logo: 'off' });
   });
 });
