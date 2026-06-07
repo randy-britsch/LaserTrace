@@ -173,3 +173,6 @@ export {
   installBuiltInBuilders,
   _resetBuiltInBuildersForTests,
 } from './builders';
+
+// ─── Bridge (M-perc-9) ──────────────────────────────────────────────────────
+export { buildLayeredSvg } from './bridge';
