@@ -27,6 +27,7 @@ import {
 } from './classifier';
 import type { InterpretationResult } from './interpreter/types';
 import { makeInterpreter } from './interpreter';
+import { installBuiltInBuilders, getBuilder } from './builders';
 import { interpretCandidates } from './interpreter/interpret-candidates';
 
 export interface PerceptionInput {
@@ -122,10 +123,8 @@ export async function runPerception(input: PerceptionInput): Promise<PerceptionR
   }
 
   const interpreter = makeInterpreter();
-  // Pre-Phase-3: every detector's category is its own builder once Phase 3 lands.
-  // For now, treat everything except 'unknown' as routable so the interpreter
-  // can accept any category the registry knows about.
-  const hasBuilder = (c: string) => c !== 'unknown';
+  installBuiltInBuilders();
+  const hasBuilder = (c: string) => getBuilder(c) !== undefined;
   const { candidate, interpretation } = await interpretCandidates(
     outcome.candidates,
     input.imageBytes,
