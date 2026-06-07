@@ -103,9 +103,12 @@ export class GeminiInterpreter implements Interpreter {
   private async callGemini(input: InterpreterInput): Promise<InterpretationResult> {
     // The Gemini SDK accepts a plain JSON-schema object for responseSchema;
     // its exported type name has shifted across SDK versions, so we cast to
-    // unknown rather than couple to a specific type alias.
+    // unknown rather than couple to a specific type alias. The schema is
+    // built per-category so detection-enabled categories (cartoon) ask
+    // the LLM to find features and others get a thinner schema that
+    // keeps latency bounded.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const schema = buildResponseSchema() as any;
+    const schema = buildResponseSchema(input.proposedCategory) as any;
     const model = this.client.getGenerativeModel({
       model: this.modelName,
       systemInstruction: SYSTEM_INSTRUCTION,

@@ -77,63 +77,98 @@ const DETECTED_FEATURE_KINDS = [
 ] as const;
 
 /**
+ * Categories where the prompt asks the LLM to do feature detection.
+ * Adding a category here costs ~3x Gemini call latency on that path
+ * (the model spends time finding features in addition to validating
+ * the category). Only enable for categories whose builder actually
+ * consumes the merged features.
+ *
+ *   cartoon ON    : CartoonBuilder produces eye_whites + pupils +
+ *                   eyebrows + mouth + face_outline from LLM features.
+ *   others OFF    : their CV detectors produce enough features for
+ *                   their builders. Re-enable per-category as those
+ *                   builders evolve to want richer LLM-sourced features.
+ */
+const DETECTION_ENABLED_CATEGORIES = new Set<Category>(['cartoon']);
+
+export function isFeatureDetectionEnabled(category: Category): boolean {
+  return DETECTION_ENABLED_CATEGORIES.has(category);
+}
+
+/**
  * Build the Gemini responseSchema from the detector registry.
  * Categories track the registry — adding a new detector tomorrow does
- * not require editing this file.
+ * not require editing this file. The `detectedFeatures` field is only
+ * included for categories where detection is enabled (see
+ * DETECTION_ENABLED_CATEGORIES), which keeps latency bounded.
  */
-export function buildResponseSchema(): ResponseSchema {
+export function buildResponseSchema(proposedCategory?: Category): ResponseSchema {
   const allCategories = listCategories();
   const redirectTargets = allCategories.filter((c) => c !== 'unknown');
-  return {
-    type: 'object',
+  const includeDetection = proposedCategory !== undefined && isFeatureDetectionEnabled(proposedCategory);
+  const base = {
+    type: 'object' as const,
     required: ['accepted', 'semanticCategory', 'featureLabels', 'confidence', 'rationale'],
     properties: {
-      accepted: { type: 'boolean' },
-      semanticCategory: { type: 'string', enum: allCategories },
+      accepted: { type: 'boolean' as const },
+      semanticCategory: { type: 'string' as const, enum: allCategories },
       featureLabels: {
-        type: 'array',
+        type: 'array' as const,
         items: {
-          type: 'object',
+          type: 'object' as const,
           required: ['featureId', 'label', 'confidence'],
           properties: {
-            featureId: { type: 'string' },
-            label: { type: 'string' },
-            confidence: { type: 'number' },
+            featureId: { type: 'string' as const },
+            label: { type: 'string' as const },
+            confidence: { type: 'number' as const },
           },
         },
       },
-      detectedFeatures: {
-        type: 'array',
-        items: {
-          type: 'object',
-          required: ['kind', 'bbox', 'confidence'],
-          properties: {
-            kind: { type: 'string', enum: DETECTED_FEATURE_KINDS },
-            side: { type: 'string', enum: ['left', 'right'] },
-            name: { type: 'string' },
-            bbox: {
-              type: 'object',
-              required: ['x', 'y', 'width', 'height'],
+      detectedFeatures: includeDetection
+        ? {
+            type: 'array' as const,
+            items: {
+              type: 'object' as const,
+              required: ['kind', 'bbox', 'confidence'],
               properties: {
-                x: { type: 'number' },
-                y: { type: 'number' },
-                width: { type: 'number' },
-                height: { type: 'number' },
+                kind: { type: 'string' as const, enum: DETECTED_FEATURE_KINDS },
+                side: { type: 'string' as const, enum: ['left' as const, 'right' as const] },
+                name: { type: 'string' as const },
+                bbox: {
+                  type: 'object' as const,
+                  required: ['x', 'y', 'width', 'height'],
+                  properties: {
+                    x: { type: 'number' as const },
+                    y: { type: 'number' as const },
+                    width: { type: 'number' as const },
+                    height: { type: 'number' as const },
+                  },
+                },
+                confidence: { type: 'number' as const },
               },
             },
-            confidence: { type: 'number' },
-          },
-        },
-      },
-      confidence: { type: 'number' },
-      rationale: { type: 'string' },
-      suggestedRedirect: { type: 'string', enum: redirectTargets },
+          }
+        : { type: 'array' as const, items: { type: 'object' as const, required: [], properties: {} } },
+      confidence: { type: 'number' as const },
+      rationale: { type: 'string' as const },
+      suggestedRedirect: { type: 'string' as const, enum: redirectTargets },
     },
   };
+  return base as unknown as ResponseSchema;
 }
 
 /** Per-category prompt fragment telling the LLM which feature kinds to detect. */
 function detectionGuidanceForCategory(category: Category): string {
+  if (!isFeatureDetectionEnabled(category)) {
+    return [
+      'DETECTION:',
+      '  - SKIP feature detection for this category. Return an EMPTY',
+      '    detectedFeatures array. The deterministic CV layer produces',
+      '    sufficient features for the builder downstream; spending',
+      '    inference time on visual feature detection here only adds',
+      '    latency without changing the output.',
+    ].join('\n');
+  }
   const head = [
     'DETECTION:',
     '  - Use normalized [0,1] image-relative coordinates throughout.',
