@@ -1,0 +1,85 @@
+import type {
+  SpireFeature,
+  ColumnFeature,
+  RooflineFeature,
+} from '../types/feature-record';
+import type { SemanticSVGBuilder, SemanticSVGBuilderInput, LayeredSVG } from './types';
+import { emitLayeredSvg, type LayerDraft } from './utils/svg-emit';
+import { ringToD } from './utils/polygon-to-d';
+
+const COLOR_BLACK = '#000000';
+
+function spireToD(s: SpireFeature): string {
+  return ringToD([s.baseline, s.apex]);
+}
+
+function columnToD(c: ColumnFeature): string {
+  const { x, y, width, height } = c.bbox;
+  return ringToD([
+    { x, y },
+    { x: x + width, y },
+    { x: x + width, y: y + height },
+    { x, y: y + height },
+  ]);
+}
+
+export class ArchitectureBuilder implements SemanticSVGBuilder {
+  readonly category = 'architecture' as const;
+  readonly id = 'architecture@v1';
+
+  async build(input: SemanticSVGBuilderInput): Promise<LayeredSVG> {
+    const { record } = input;
+    const layers: LayerDraft[] = [];
+
+    const spires = record.features.filter((f): f is SpireFeature => f.kind === 'spire');
+    spires.forEach((s, i) => {
+      layers.push({
+        id: `spires_${i}`,
+        threadColor: COLOR_BLACK,
+        stitchOrder: 30 + i,
+        sourceFeatureIds: [`spire-${i}`],
+        paths: [{ d: spireToD(s), strokeOnly: true, strokeWidth: 1 }],
+      });
+    });
+
+    const columns = record.features.filter((f): f is ColumnFeature => f.kind === 'column');
+    if (columns.length > 0) {
+      layers.push({
+        id: 'columns',
+        threadColor: COLOR_BLACK,
+        stitchOrder: 20,
+        sourceFeatureIds: columns.map((_, i) => `column-${i}`),
+        paths: columns.map((c) => ({ d: columnToD(c), strokeOnly: true, strokeWidth: 1 })),
+      });
+    }
+
+    const rooflines = record.features.filter((f): f is RooflineFeature => f.kind === 'roofline');
+    if (rooflines.length > 0) {
+      layers.push({
+        id: 'base_outline',
+        threadColor: COLOR_BLACK,
+        stitchOrder: 10,
+        sourceFeatureIds: rooflines.map((_, i) => `roofline-${i}`),
+        paths: rooflines.map((r) => ({ d: ringToD(r.polyline), strokeOnly: true, strokeWidth: 1 })),
+      });
+    }
+
+    return emitLayeredSvg(
+      layers,
+      { widthPx: record.imageMeta.widthPx, heightPx: record.imageMeta.heightPx },
+      input.hoopMm,
+      'architecture',
+    );
+  }
+}
+
+let registered = false;
+export function registerArchitectureBuilder(register: (b: SemanticSVGBuilder) => void): void {
+  if (registered) return;
+  register(new ArchitectureBuilder());
+  registered = true;
+}
+
+export function _resetArchitectureBuilderRegistration(): void {
+  registered = false;
+}

@@ -26,6 +26,7 @@ export {
 import { registerBuilder as _registerBuilder } from './registry';
 import { registerLogoBuilder, _resetLogoBuilderRegistration } from './logo-builder';
 import { registerCartoonBuilder, _resetCartoonBuilderRegistration } from './cartoon-builder';
+import { registerArchitectureBuilder, _resetArchitectureBuilderRegistration } from './architecture-builder';
 
 let installed = false;
 
@@ -35,6 +36,7 @@ export function installBuiltInBuilders(): void {
   installed = true;
   registerLogoBuilder(_registerBuilder);
   registerCartoonBuilder(_registerBuilder);
+  registerArchitectureBuilder(_registerBuilder);
 }
 
 /** Test-only reset. */
@@ -42,4 +44,5 @@ export function _resetBuiltInBuildersForTests(): void {
   installed = false;
   _resetLogoBuilderRegistration();
   _resetCartoonBuilderRegistration();
+  _resetArchitectureBuilderRegistration();
 }
