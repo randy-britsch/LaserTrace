@@ -5,7 +5,7 @@ import type {
 } from '../types/feature-record';
 import type { SemanticSVGBuilder, SemanticSVGBuilderInput, LayeredSVG } from './types';
 import { emitLayeredSvg, type LayerDraft } from './utils/svg-emit';
-import { ringToD } from './utils/polygon-to-d';
+import { ringToD, polygonToD } from './utils/polygon-to-d';
 
 const COLOR_BLACK = '#000000';
 
@@ -30,6 +30,21 @@ export class ArchitectureBuilder implements SemanticSVGBuilder {
   async build(input: SemanticSVGBuilderInput): Promise<LayeredSVG> {
     const { record } = input;
     const layers: LayerDraft[] = [];
+
+    // Color-region fills first (beneath the architectural line-art).
+    // For monochrome line drawings this typically yields zero or one
+    // region — harmless. For painted/photo buildings it yields the sky,
+    // walls, roof, etc.
+    const regions = record.colorRegions ?? [];
+    regions.forEach((r, i) => {
+      layers.push({
+        id: `region_${r.id}`,
+        threadColor: `#${r.rgb.map((n) => n.toString(16).padStart(2, '0')).join('')}`,
+        stitchOrder: 1 + i,
+        sourceFeatureIds: [],
+        paths: [{ d: polygonToD(r.polygon) }],
+      });
+    });
 
     const spires = record.features.filter((f): f is SpireFeature => f.kind === 'spire');
     spires.forEach((s, i) => {

@@ -40,6 +40,7 @@ import type { ThresholdProfile } from '../../config/thresholds';
 import { rgbaToGray } from '../../cv/grayscale';
 import { otsuThreshold, thresholdBinary } from '../../cv/threshold';
 import { connectedComponents, type ComponentStats } from '../../cv/connected-components';
+import { extractColorRegions } from '../../cv/extract-color-regions';
 
 const DETECTOR_ID = 'figure@pure-js-v1';
 
@@ -284,6 +285,21 @@ function finalize(
   confidence: number,
   thresholds: ThresholdProfile,
 ): FeatureRecord {
+  // Same pixel-faithful color-region trace cartoon uses. Figures benefit
+  // when they have meaningful color information (the Moroni statue's gold,
+  // a painted sculpture, a colored robe). Monochrome figures produce a
+  // single tonal region or none, which is harmless.
+  let colorRegions: FeatureRecord['colorRegions'];
+  try {
+    colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
+      k: 10,
+      minAreaFraction: 0.005,
+      contourTolerance: 1.0,
+      maxRegionsPerCluster: 2,
+    });
+  } catch (err) {
+    warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);
+  }
   return {
     schemaVersion: 1,
     category: 'figure',
@@ -293,9 +309,10 @@ function finalize(
       physicalMm: image.physicalMm,
     },
     features,
+    ...(colorRegions && colorRegions.length > 0 ? { colorRegions } : {}),
     provenance: {
       detectorId: DETECTOR_ID,
-      cvTechniques: ['grayscale', 'otsu', 'connected-components', 'scanline-polygon', 'midpoint-spine'],
+      cvTechniques: ['grayscale', 'otsu', 'connected-components', 'scanline-polygon', 'midpoint-spine', 'k-means-quantize', 'contour-trace'],
       thresholds: { ...thresholds },
     },
     diagnostics: { confidence, warnings },

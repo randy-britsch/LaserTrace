@@ -369,12 +369,21 @@ function finalize(
   // CC + contour trace → pixel-faithful regions of hair / body / shirt /
   // etc. with actual sampled RGB. This is what makes the cartoon output
   // look like the character; LLM polygons can't match this fidelity.
+  //
+  // Tuning notes from live testing on Floyd:
+  //   - k=8: undershoots — hair-shadow lumps with body
+  //   - k=12: cleanly separates hair, hair-shadow, body, shorts, shadows
+  //   - k=16: starts over-segmenting; similar colors split into noise
+  //   - contourTolerance 0.8: crisper region edges, ~3x vertex count
+  //   - maxRegionsPerCluster 3: catches separated patches of the same
+  //     color (e.g. shoes on a body of the same color as the shirt)
   let colorRegions: FeatureRecord['colorRegions'];
   try {
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
-      k: 8,
-      minAreaFraction: 0.005,
-      contourTolerance: 1.5,
+      k: 12,
+      minAreaFraction: 0.004,
+      contourTolerance: 0.8,
+      maxRegionsPerCluster: 3,
     });
   } catch (err) {
     warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);

@@ -37,6 +37,7 @@ import {
   type ComponentStats,
   type ConnectedComponentsResult,
 } from '../../cv/connected-components';
+import { extractColorRegions } from '../../cv/extract-color-regions';
 import { sobelEdges } from '../../cv/edges';
 import { houghLines } from '../../cv/hough-lines';
 
@@ -673,6 +674,20 @@ function finalize(
   confidence: number,
   thresholds: ThresholdProfile,
 ): FeatureRecord {
+  // Color-region trace for architecture too — useful for painted/photo
+  // buildings (the sunset temple painting). Line-art-only inputs produce
+  // few regions, which the builder handles fine.
+  let colorRegions: FeatureRecord['colorRegions'];
+  try {
+    colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
+      k: 8,
+      minAreaFraction: 0.01,
+      contourTolerance: 1.5,
+      maxRegionsPerCluster: 2,
+    });
+  } catch (err) {
+    warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);
+  }
   return {
     schemaVersion: 1,
     category: 'architecture',
@@ -682,9 +697,10 @@ function finalize(
       physicalMm: image.physicalMm,
     },
     features,
+    ...(colorRegions && colorRegions.length > 0 ? { colorRegions } : {}),
     provenance: {
       detectorId: DETECTOR_ID,
-      cvTechniques: ['grayscale', 'otsu', 'connected-components', 'sobel', 'hough-lines'],
+      cvTechniques: ['grayscale', 'otsu', 'connected-components', 'sobel', 'hough-lines', 'k-means-quantize', 'contour-trace'],
       thresholds: { ...thresholds },
     },
     diagnostics: { confidence, warnings },

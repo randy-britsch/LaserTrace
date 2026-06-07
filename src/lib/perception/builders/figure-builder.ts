@@ -77,6 +77,22 @@ export class FigureBuilder implements SemanticSVGBuilder {
     const labels = buildLabelMap(interpretation.featureLabels);
     const layers: LayerDraft[] = [];
 
+    // Color-region fills FIRST so they appear beneath the silhouette/
+    // sub-feature line-art. Order 1..N for the regions; silhouette and
+    // sub-features start at 10+. The same pattern the cartoon builder
+    // uses; consumes record.colorRegions populated by the figure
+    // detector's extractColorRegions call.
+    const regions = record.colorRegions ?? [];
+    regions.forEach((r, i) => {
+      layers.push({
+        id: `region_${r.id}`,
+        threadColor: rgbToHex({ r: r.rgb[0], g: r.rgb[1], b: r.rgb[2] }),
+        stitchOrder: 1 + i,
+        sourceFeatureIds: [],
+        paths: [{ d: polygonToD(r.polygon) }],
+      });
+    });
+
     const sils = record.features.filter((f): f is SilhouetteFeature => f.kind === 'silhouette');
     if (sils.length > 0) {
       const c = centroidOfRing(sils[0].polygon.outer);
