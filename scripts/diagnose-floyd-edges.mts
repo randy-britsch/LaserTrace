@@ -68,6 +68,14 @@ async function main(): Promise<void> {
   }
   console.log('');
 
+  console.log('━━━ Color regions on record ━━━');
+  const regions = result.featureRecord.colorRegions ?? [];
+  console.log(`  Count: ${regions.length}`);
+  for (const r of regions) {
+    console.log(`    ${r.id.padEnd(18)} rgb=(${r.rgb[0]},${r.rgb[1]},${r.rgb[2]})  ${r.polygon.outer.length}pts`);
+  }
+  console.log('');
+
   console.log('━━━ LayeredSVG output ━━━');
   console.log(`  Category:  ${layered.category}`);
   console.log(`  Layers:    ${Object.keys(layered.metadata).length}`);

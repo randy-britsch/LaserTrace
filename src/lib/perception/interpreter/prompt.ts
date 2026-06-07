@@ -314,6 +314,9 @@ function detectionGuidanceForCategory(category: Category): string {
         '',
         'If a bucket has no visible items, return an empty array — not omitted.',
         'Coordinate accuracy MATTERS — these become real embroidery stitches.',
+        '',
+        'Color regions (hair, body, etc.) are computed deterministically',
+        'from pixel data downstream — do NOT include them in your response.',
       ].join('\n');
     case 'architecture':
       return [

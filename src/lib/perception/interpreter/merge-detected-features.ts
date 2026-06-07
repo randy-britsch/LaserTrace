@@ -36,11 +36,16 @@ import type {
   FlowerCenterFeature,
   SubFeature,
   LogoMarkFeature,
+  ColorRegion,
   PolygonWithHoles,
   Vec2,
   BBox,
 } from '../types/feature-record';
-import type { DetectedFeature, NormalizedBBox, NormalizedPoint } from './types';
+import type {
+  DetectedFeature,
+  NormalizedBBox,
+  NormalizedPoint,
+} from './types';
 
 function denormalize(bbox: NormalizedBBox, widthPx: number, heightPx: number): BBox {
   return {

@@ -38,6 +38,7 @@ import {
   type ComponentStats,
 } from '../../cv/connected-components';
 import { traceComponentContour, simplifyContour } from '../../cv/contours';
+import { extractColorRegions } from '../../cv/extract-color-regions';
 
 const DETECTOR_ID = 'cartoon@pure-js-v1';
 
@@ -364,6 +365,20 @@ function finalize(
   confidence: number,
   thresholds: ThresholdProfile,
 ): FeatureRecord {
+  // Deterministic color regions for cartoon fills. K-means + per-cluster
+  // CC + contour trace → pixel-faithful regions of hair / body / shirt /
+  // etc. with actual sampled RGB. This is what makes the cartoon output
+  // look like the character; LLM polygons can't match this fidelity.
+  let colorRegions: FeatureRecord['colorRegions'];
+  try {
+    colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
+      k: 8,
+      minAreaFraction: 0.005,
+      contourTolerance: 1.5,
+    });
+  } catch (err) {
+    warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);
+  }
   return {
     schemaVersion: 1,
     category: 'cartoon',
@@ -373,9 +388,10 @@ function finalize(
       physicalMm: image.physicalMm,
     },
     features,
+    ...(colorRegions && colorRegions.length > 0 ? { colorRegions } : {}),
     provenance: {
       detectorId: DETECTOR_ID,
-      cvTechniques: ['grayscale', 'otsu', 'connected-components'],
+      cvTechniques: ['grayscale', 'otsu', 'connected-components', 'k-means-quantize', 'contour-trace'],
       thresholds: { ...thresholds },
     },
     diagnostics: { confidence, warnings },

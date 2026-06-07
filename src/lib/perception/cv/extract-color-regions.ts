@@ -1,0 +1,198 @@
+/**
+ * Deterministic color-region extraction.
+ *
+ * Quantize the image to a small palette (k-means), assign every pixel to
+ * its nearest centroid, then for each non-background cluster: build a
+ * binary mask, run connected components, take the largest CC(s), and
+ * trace the contour. Result: a list of pixel-accurate ColorRegion[]
+ * with the centroid RGB as the region's thread color.
+ *
+ * This is what produces the actual character fills — pink hair, skin
+ * tone, body color — that make a cartoon output recognizable as the
+ * source character. It's deterministic CV, not LLM, because LLM
+ * polygons are too coarse for pixel-faithful regions.
+ */
+
+import type { BinaryImage } from './threshold';
+import type { ColorRegion, PolygonWithHoles } from '../types/feature-record';
+import { quantizePalette } from './palette';
+import { connectedComponents } from './connected-components';
+import { traceComponentContour, simplifyContour } from './contours';
+
+export interface ColorRegionExtractionOptions {
+  /** Target palette size for k-means. Default 8. */
+  k?: number;
+  /** Pixel stride for k-means sampling. Default 4. */
+  sampleStride?: number;
+  /**
+   * Minimum CC area as a fraction of total image pixels for a region to
+   * be emitted. Filters out tiny noise blobs. Default 0.005 (0.5%).
+   */
+  minAreaFraction?: number;
+  /**
+   * Max regions to emit per cluster. Most clusters have one large CC
+   * that captures the region; some (e.g. a checkered shirt across two
+   * separated body parts) have multiple. Default 2.
+   */
+  maxRegionsPerCluster?: number;
+  /** Douglas-Peucker simplification tolerance, in pixels. Default 2.0. */
+  contourTolerance?: number;
+  /**
+   * Alpha threshold; pixels below this are treated as background and
+   * excluded from both the palette sample and the region masks.
+   * Default 16 (matches quantizePalette default).
+   */
+  alphaThreshold?: number;
+}
+
+/** Assign every pixel to its nearest centroid. Returns labels[width*height]. */
+function assignPixels(
+  rgba: Buffer,
+  width: number,
+  height: number,
+  centroids: readonly [number, number, number][],
+  alphaMin: number,
+): Int32Array {
+  const labels = new Int32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const p = y * width + x;
+      const i = p * 4;
+      if (rgba[i + 3] < alphaMin) {
+        labels[p] = -1;       // transparent → no cluster
+        continue;
+      }
+      const r = rgba[i];
+      const g = rgba[i + 1];
+      const b = rgba[i + 2];
+      let bestK = 0;
+      let bestD = Infinity;
+      for (let c = 0; c < centroids.length; c++) {
+        const dr = r - centroids[c][0];
+        const dg = g - centroids[c][1];
+        const db = b - centroids[c][2];
+        const d = dr * dr + dg * dg + db * db;
+        if (d < bestD) { bestD = d; bestK = c; }
+      }
+      labels[p] = bestK;
+    }
+  }
+  return labels;
+}
+
+/**
+ * Identify which cluster owns the image corners — that cluster is the
+ * background. Sampled at 4 corners + 4 edge midpoints; the cluster
+ * with the most votes wins. Returns -1 if no cluster has a clear
+ * majority (which means the image probably doesn't have a single
+ * background color and we shouldn't skip anything).
+ */
+function identifyBackgroundCluster(
+  labels: Int32Array,
+  width: number,
+  height: number,
+  numClusters: number,
+): number {
+  const samples: number[] = [
+    labels[0],
+    labels[width - 1],
+    labels[(height - 1) * width],
+    labels[(height - 1) * width + (width - 1)],
+    labels[Math.floor(width / 2)],                              // top edge mid
+    labels[(height - 1) * width + Math.floor(width / 2)],       // bottom edge mid
+    labels[Math.floor(height / 2) * width],                     // left edge mid
+    labels[Math.floor(height / 2) * width + (width - 1)],       // right edge mid
+  ].filter((l) => l >= 0);
+  if (samples.length === 0) return -1;
+  const tally = new Int32Array(numClusters);
+  for (const s of samples) tally[s]++;
+  let bestIdx = -1;
+  let bestVal = 0;
+  for (let i = 0; i < numClusters; i++) {
+    if (tally[i] > bestVal) { bestVal = tally[i]; bestIdx = i; }
+  }
+  // Require a majority (≥5 of 8 sample points) for confident identification.
+  return bestVal >= 5 ? bestIdx : -1;
+}
+
+/** Build a 0/1 binary mask for pixels assigned to the target cluster. */
+function buildMaskForCluster(
+  labels: Int32Array,
+  clusterIdx: number,
+  width: number,
+  height: number,
+): BinaryImage {
+  const data = new Uint8Array(width * height);
+  for (let p = 0; p < labels.length; p++) {
+    data[p] = labels[p] === clusterIdx ? 1 : 0;
+  }
+  return { data, width, height };
+}
+
+export function extractColorRegions(
+  rgba: Buffer,
+  width: number,
+  height: number,
+  options: ColorRegionExtractionOptions = {},
+): ColorRegion[] {
+  const k = options.k ?? 8;
+  const minAreaFraction = options.minAreaFraction ?? 0.005;
+  const maxRegionsPerCluster = options.maxRegionsPerCluster ?? 2;
+  const contourTolerance = options.contourTolerance ?? 2.0;
+  const alphaMin = options.alphaThreshold ?? 16;
+
+  const palette = quantizePalette(rgba, width, height, {
+    k,
+    sampleStride: options.sampleStride ?? 4,
+    alphaThreshold: alphaMin,
+  });
+  if (palette.centroids.length === 0) return [];
+
+  const labels = assignPixels(rgba, width, height, palette.centroids, alphaMin);
+  const bgCluster = identifyBackgroundCluster(labels, width, height, palette.centroids.length);
+
+  const totalPixels = width * height;
+  const minArea = Math.max(50, Math.round(totalPixels * minAreaFraction));
+
+  const out: ColorRegion[] = [];
+  for (let c = 0; c < palette.centroids.length; c++) {
+    if (c === bgCluster) continue;
+    const mask = buildMaskForCluster(labels, c, width, height);
+    const cc = connectedComponents(mask);
+    if (cc.components.length === 0) continue;
+
+    // Largest N components by area.
+    const sorted = [...cc.components].sort((a, b) => b.area - a.area).slice(0, maxRegionsPerCluster);
+    let regionIdx = 0;
+    for (const comp of sorted) {
+      if (comp.area < minArea) continue;
+      const raw = traceComponentContour(cc, comp.label);
+      const simplified = simplifyContour(raw, contourTolerance);
+      if (simplified.length < 3) continue;
+      const polygon: PolygonWithHoles = { outer: simplified, holes: [] };
+      const id = regionIdx === 0 ? `cluster_${c}` : `cluster_${c}_${regionIdx + 1}`;
+      regionIdx += 1;
+      out.push({
+        id,
+        rgb: palette.centroids[c],
+        polygon,
+      });
+    }
+  }
+
+  // Sort by area descending so larger regions (hair, body) get stitch
+  // order priority. CartoonBuilder uses the array order for stitchOrder.
+  out.sort((a, b) => {
+    const aArea = a.polygon.outer.reduce((s, p, i, arr) => {
+      const j = (i + 1) % arr.length;
+      return s + (arr[i].x * arr[j].y - arr[j].x * arr[i].y);
+    }, 0);
+    const bArea = b.polygon.outer.reduce((s, p, i, arr) => {
+      const j = (i + 1) % arr.length;
+      return s + (arr[i].x * arr[j].y - arr[j].x * arr[i].y);
+    }, 0);
+    return Math.abs(bArea) - Math.abs(aArea);
+  });
+
+  return out;
+}

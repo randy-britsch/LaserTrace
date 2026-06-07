@@ -14,6 +14,16 @@ const COLOR_PUPIL = '#000000';
 const COLOR_BROW = '#000000';
 const COLOR_MOUTH = '#8b1a1a';
 
+// Stitch-order baseline for color-region fills. They go BELOW the
+// face-feature layers so the line-art draws on top of the color body.
+// Hair / body / etc. start at order=1; face features start at 10.
+const COLOR_REGION_BASE_ORDER = 1;
+
+function rgbToHex(rgb: readonly [number, number, number]): string {
+  const hh = (n: number): string => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${hh(rgb[0])}${hh(rgb[1])}${hh(rgb[2])}`;
+}
+
 export class CartoonBuilder implements SemanticSVGBuilder {
   readonly category = 'cartoon' as const;
   readonly id = 'cartoon@v1';
@@ -21,6 +31,19 @@ export class CartoonBuilder implements SemanticSVGBuilder {
   async build(input: SemanticSVGBuilderInput): Promise<LayeredSVG> {
     const { record } = input;
     const layers: LayerDraft[] = [];
+
+    // Color-region fills FIRST so they appear beneath the line-art face
+    // features in the rendered SVG (stitch order: low = first = behind).
+    const regions = record.colorRegions ?? [];
+    regions.forEach((r, i) => {
+      layers.push({
+        id: `region_${r.id}`,
+        threadColor: rgbToHex(r.rgb),
+        stitchOrder: COLOR_REGION_BASE_ORDER + i,
+        sourceFeatureIds: [],
+        paths: [{ d: polygonToD(r.polygon) }],
+      });
+    });
 
     const outlines = record.features.filter((f): f is OutlineFeature => f.kind === 'outline');
     if (outlines.length > 0) {
