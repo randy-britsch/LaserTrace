@@ -156,3 +156,20 @@ export {
   FailOpenInterpreter,
   makeInterpreter,
 } from './interpreter';
+
+// ─── Builders (M-perc-9) ────────────────────────────────────────────────────
+export type {
+  LayerMetadata,
+  LayeredSVG,
+  SemanticSVGBuilder,
+  SemanticSVGBuilderInput,
+} from './builders';
+export {
+  registerBuilder,
+  getBuilder,
+  listBuilders,
+  listBuilderCategories,
+  clearBuilders,
+  installBuiltInBuilders,
+  _resetBuiltInBuildersForTests,
+} from './builders';
