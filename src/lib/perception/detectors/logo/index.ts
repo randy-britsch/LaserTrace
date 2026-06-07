@@ -35,7 +35,8 @@ import type {
 import type { Detector, NormalizedImage } from '../../types/detector';
 import type { ThresholdProfile } from '../../config/thresholds';
 import { rgbaToGray } from '../../cv/grayscale';
-import { connectedComponents, type ComponentStats } from '../../cv/connected-components';
+import { connectedComponents, type ComponentStats, type ConnectedComponentsResult } from '../../cv/connected-components';
+import { traceComponentContour, simplifyContour } from '../../cv/contours';
 import { edgeSharpnessScore, quantizePalette } from '../../cv/palette';
 
 const DETECTOR_ID = 'logo@pure-js-v1';
@@ -163,9 +164,15 @@ export class LogoDetector implements Detector {
       if (!dominant) continue;
 
       // Emit one LogoMarkFeature per CC ≥ minArea.
+      // Boundary-traced + Douglas-Peucker simplified, NOT scanline hull:
+      // scanline hull fills the entire bbox between leftmost and rightmost
+      // foreground per row, which on multi-shape CCs (e.g. a wordmark
+      // where every letter is connected to its neighbours via anti-alias
+      // bridges) paints a giant rectangle over everything underneath.
+      // Real contour tracing follows the actual boundary of each CC.
       for (const co of cc.components) {
         if (co.area < minArea) continue;
-        const polygon = scanlinePolygon(cc.labels, W, co);
+        const polygon = traceCCPolygon(cc, co);
         const mark: LogoMarkFeature = {
           kind: 'logo-mark',
           bbox: { ...co.bbox },
@@ -180,7 +187,7 @@ export class LogoDetector implements Detector {
       // gets one polygon-with-holes per color band; per-CC outlines are
       // already exposed via LogoMarkFeature.
       regionCounter++;
-      const regionPolygon = scanlinePolygon(cc.labels, W, dominant);
+      const regionPolygon = traceCCPolygon(cc, dominant);
       colorRegions.push({
         id: `logo-color-${regionCounter}`,
         associatedFeatureKind: 'logo-mark',
@@ -220,28 +227,28 @@ export class LogoDetector implements Detector {
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 /**
- * Build a closed scanline polygon from a connected component: walk down
- * the left edge, then up the right edge. No holes in v1 — most logo
- * marks are simply-connected. This matches the figure detector's
- * approach for consistency.
+ * Trace the real boundary of a single CC via Moore-neighbor walking,
+ * then Douglas-Peucker simplify to keep the vertex count tractable on
+ * large logos. Falls back to a bbox rectangle if the trace degenerates
+ * (single pixel / impossible shape) so we always emit a valid polygon.
+ *
+ * Tolerance 1.0px keeps logo edges crisp — these are flat-art shapes
+ * with sharp corners, so heavier simplification rounds them off.
  */
-function scanlinePolygon(labels: Int32Array, width: number, c: ComponentStats): PolygonWithHoles {
-  const lefts: Vec2[] = [];
-  const rights: Vec2[] = [];
-  for (let y = c.bbox.y; y < c.bbox.y + c.bbox.height; y++) {
-    let leftX = -1;
-    let rightX = -1;
-    for (let x = c.bbox.x; x < c.bbox.x + c.bbox.width; x++) {
-      if (labels[y * width + x] === c.label) {
-        if (leftX === -1) leftX = x;
-        rightX = x;
-      }
-    }
-    if (leftX === -1) continue;
-    lefts.push({ x: leftX, y });
-    rights.push({ x: rightX, y });
+function traceCCPolygon(cc: ConnectedComponentsResult, c: ComponentStats): PolygonWithHoles {
+  const raw = traceComponentContour(cc, c.label);
+  const simplified = simplifyContour(raw, 1.0);
+  if (simplified.length >= 3) {
+    return { outer: simplified, holes: [] };
   }
-  return { outer: [...lefts, ...rights.reverse()], holes: [] };
+  const { x, y, width, height } = c.bbox;
+  const outer: Vec2[] = [
+    { x, y },
+    { x: x + width, y },
+    { x: x + width, y: y + height },
+    { x, y: y + height },
+  ];
+  return { outer, holes: [] };
 }
 
 function num(v: unknown, fallback: number): number {
