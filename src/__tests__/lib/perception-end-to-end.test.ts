@@ -8,6 +8,7 @@ import {
   _resetBuiltInDetectorsForTests,
   _resetBuiltInBuildersForTests,
   clearBuilders,
+  clearRegistry,
 } from '@/lib/perception';
 
 /** Live end-to-end test: runPerception → buildLayeredSvg. Network-gated. */
@@ -26,9 +27,10 @@ const CASES: CategoryCase[] = [
 
 describe('Phase 3 end-to-end (perception → bridge → LayeredSVG)', () => {
   beforeEach(() => {
+    clearRegistry();
+    clearBuilders();
     _resetBuiltInDetectorsForTests();
     _resetBuiltInBuildersForTests();
-    clearBuilders();
     installBuiltInDetectors();
     installBuiltInBuilders();
   });
