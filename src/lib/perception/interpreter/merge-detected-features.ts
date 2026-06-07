@@ -40,7 +40,7 @@ import type {
   Vec2,
   BBox,
 } from '../types/feature-record';
-import type { DetectedFeature, NormalizedBBox } from './types';
+import type { DetectedFeature, NormalizedBBox, NormalizedPoint } from './types';
 
 function denormalize(bbox: NormalizedBBox, widthPx: number, heightPx: number): BBox {
   return {
@@ -49,6 +49,13 @@ function denormalize(bbox: NormalizedBBox, widthPx: number, heightPx: number): B
     width: Math.max(1, Math.round(bbox.width * widthPx)),
     height: Math.max(1, Math.round(bbox.height * heightPx)),
   };
+}
+
+function denormalizePoints(pts: readonly NormalizedPoint[], widthPx: number, heightPx: number): Vec2[] {
+  return pts.map((p) => ({
+    x: Math.round(p.x * widthPx),
+    y: Math.round(p.y * heightPx),
+  }));
 }
 
 function bboxToPolygon(b: BBox): PolygonWithHoles {
@@ -62,9 +69,6 @@ function bboxToPolygon(b: BBox): PolygonWithHoles {
 }
 
 function bboxToPolyline(b: BBox): Vec2[] {
-  // For mouth/eyebrow stroke paths: a simple horizontal line across the
-  // bbox at the vertical midpoint. The builder uses it as a stroke,
-  // not a polygon, so a straight segment is the minimum-viable shape.
   const midY = b.y + Math.round(b.height / 2);
   return [
     { x: b.x, y: midY },
@@ -78,6 +82,28 @@ function bboxToCircle(b: BBox): { cx: number; cy: number; r: number } {
     cy: b.y + Math.round(b.height / 2),
     r: Math.max(1, Math.round(Math.min(b.width, b.height) / 2)),
   };
+}
+
+/**
+ * Get the best polygon for a filled feature: prefer LLM-provided polygon
+ * when present, fall back to bbox-as-rectangle.
+ */
+function pickPolygon(d: DetectedFeature, bbox: BBox, widthPx: number, heightPx: number): PolygonWithHoles {
+  if (d.polygon && d.polygon.length >= 3) {
+    return { outer: denormalizePoints(d.polygon, widthPx, heightPx), holes: [] };
+  }
+  return bboxToPolygon(bbox);
+}
+
+/**
+ * Get the best polyline for a stroke feature: prefer LLM-provided polyline,
+ * fall back to a 2-point horizontal line across the bbox.
+ */
+function pickPolyline(d: DetectedFeature, bbox: BBox, widthPx: number, heightPx: number): Vec2[] {
+  if (d.polyline && d.polyline.length >= 2) {
+    return denormalizePoints(d.polyline, widthPx, heightPx);
+  }
+  return bboxToPolyline(bbox);
 }
 
 /**
@@ -102,7 +128,8 @@ function synthFeature(d: DetectedFeature, widthPx: number, heightPx: number): Fe
         kind: 'eye',
         side: d.side,
         bbox,
-        sclera: bboxToPolygon(bbox),
+        // Prefer the LLM's polygon (almond/oval shape); fall back to bbox rect.
+        sclera: pickPolygon(d, bbox, widthPx, heightPx),
         pupil: bboxToCircle(pupilB),
       };
       return feature;
@@ -112,14 +139,14 @@ function synthFeature(d: DetectedFeature, widthPx: number, heightPx: number): Fe
       const feature: EyebrowFeature = {
         kind: 'eyebrow',
         side: d.side,
-        polyline: bboxToPolyline(bbox),
+        polyline: pickPolyline(d, bbox, widthPx, heightPx),
       };
       return feature;
     }
     case 'mouth': {
       const feature: MouthFeature = {
         kind: 'mouth',
-        polyline: bboxToPolyline(bbox),
+        polyline: pickPolyline(d, bbox, widthPx, heightPx),
       };
       return feature;
     }
@@ -157,36 +184,43 @@ function synthFeature(d: DetectedFeature, widthPx: number, heightPx: number): Fe
     case 'roofline': {
       const feature: RooflineFeature = {
         kind: 'roofline',
-        polyline: bboxToPolyline(bbox),
+        polyline: pickPolyline(d, bbox, widthPx, heightPx),
       };
       return feature;
     }
     case 'petal': {
       const feature: PetalFeature = {
         kind: 'petal',
-        polygon: bboxToPolygon(bbox),
+        polygon: pickPolygon(d, bbox, widthPx, heightPx),
       };
       return feature;
     }
     case 'leaf': {
       const feature: LeafFeature = {
         kind: 'leaf',
-        polygon: bboxToPolygon(bbox),
+        polygon: pickPolygon(d, bbox, widthPx, heightPx),
       };
       return feature;
     }
     case 'stem': {
       const feature: StemFeature = {
         kind: 'stem',
-        polyline: bboxToPolyline(bbox),
+        polyline: pickPolyline(d, bbox, widthPx, heightPx),
       };
       return feature;
     }
     case 'flower-center': {
-      const feature: FlowerCenterFeature = {
-        kind: 'flower-center',
-        circle: bboxToCircle(bbox),
-      };
+      // If the LLM provided a polygon, use it; otherwise inscribe a circle in the bbox.
+      const feature: FlowerCenterFeature = d.polygon && d.polygon.length >= 3
+        ? {
+            kind: 'flower-center',
+            circle: bboxToCircle(bbox),
+            polygon: pickPolygon(d, bbox, widthPx, heightPx),
+          }
+        : {
+            kind: 'flower-center',
+            circle: bboxToCircle(bbox),
+          };
       return feature;
     }
     case 'sub-feature': {
@@ -198,10 +232,11 @@ function synthFeature(d: DetectedFeature, widthPx: number, heightPx: number): Fe
       return feature;
     }
     case 'logo-mark': {
+      const polygon = pickPolygon(d, bbox, widthPx, heightPx);
       const feature: LogoMarkFeature = {
         kind: 'logo-mark',
         bbox,
-        polygon: bboxToPolygon(bbox),
+        polygon,
         rgb: [0, 0, 0],
         areaPx: bbox.width * bbox.height,
       };

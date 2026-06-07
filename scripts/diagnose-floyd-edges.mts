@@ -55,6 +55,17 @@ async function main(): Promise<void> {
   console.log(`  ${result.interpretation.interpreterId}: ${result.interpretation.accepted ? 'ACCEPTED' : 'REJECTED'}`);
   console.log(`  semanticCategory: ${result.interpretation.semanticCategory}`);
   console.log(`  rationale: ${result.interpretation.rationale}`);
+  console.log(`  detectedFeatures (raw from LLM): ${(result.interpretation.detectedFeatures ?? []).length}`);
+  for (const f of result.interpretation.detectedFeatures ?? []) {
+    const parts: string[] = [`kind=${f.kind}`];
+    if (f.side) parts.push(`side=${f.side}`);
+    if (f.name) parts.push(`name=${f.name}`);
+    parts.push(`bbox=[${f.bbox.x.toFixed(2)},${f.bbox.y.toFixed(2)},${f.bbox.width.toFixed(2)}x${f.bbox.height.toFixed(2)}]`);
+    if (f.polyline) parts.push(`polyline=${f.polyline.length}pts`);
+    if (f.polygon) parts.push(`polygon=${f.polygon.length}pts`);
+    parts.push(`conf=${f.confidence.toFixed(2)}`);
+    console.log(`    ${parts.join(' ')}`);
+  }
   console.log('');
 
   console.log('━━━ LayeredSVG output ━━━');

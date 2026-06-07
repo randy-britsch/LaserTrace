@@ -62,11 +62,27 @@ export interface NormalizedBBox {
   height: number;
 }
 
+/** Normalized 2D point in [0,1] image-relative coordinates. */
+export interface NormalizedPoint {
+  x: number;
+  y: number;
+}
+
 /**
  * A feature the LLM identified visually. Coordinates are normalized
  * to [0,1] image-relative so the LLM doesn't need to know the image's
  * pixel dimensions. The pipeline converts these to pixel coordinates
  * (using `FeatureRecord.imageMeta`) before merging into the record.
+ *
+ * One of `bbox`, `polyline`, or `polygon` should be populated — the
+ * LLM chooses the shape representation appropriate to the kind:
+ *
+ *   - face, pupil, column, logo-mark, sub-feature: bbox is enough
+ *   - eyebrow, mouth, stem, roofline: polyline along the curve
+ *   - eye, petal, leaf, flower-center: polygon outlining the shape
+ *
+ * When multiple are present the synthesizer prefers polygon > polyline >
+ * bbox; bbox is always synthesizable as a fallback even when omitted.
  */
 export interface DetectedFeature {
   kind: DetectedFeatureKind;
@@ -77,7 +93,12 @@ export interface DetectedFeature {
    * ("trumpet", "raised-arm", "robe-fold", etc.). Ignored on other kinds.
    */
   name?: string;
+  /** Always present — defines the feature's bounding region. */
   bbox: NormalizedBBox;
+  /** Polyline along the feature (used for stroke features). */
+  polyline?: NormalizedPoint[];
+  /** Outline polygon (used for filled features). */
+  polygon?: NormalizedPoint[];
   /** 0..1; LLM's confidence that this feature is correctly identified. */
   confidence: number;
 }

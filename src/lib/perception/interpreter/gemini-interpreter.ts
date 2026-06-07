@@ -187,6 +187,23 @@ const VALID_DETECTED_KINDS = new Set<string>([
   'logo-mark',
 ]);
 
+function parsePointArray(raw: unknown): import('./types').NormalizedPoint[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: import('./types').NormalizedPoint[] = [];
+  for (const p of raw) {
+    if (!p || typeof p !== 'object') continue;
+    const po = p as Record<string, unknown>;
+    const x = typeof po.x === 'number' ? po.x : NaN;
+    const y = typeof po.y === 'number' ? po.y : NaN;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    out.push({
+      x: Math.max(0, Math.min(1, x)),
+      y: Math.max(0, Math.min(1, y)),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function parseDetectedFeature(raw: unknown): import('./types').DetectedFeature | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
@@ -199,7 +216,6 @@ function parseDetectedFeature(raw: unknown): import('./types').DetectedFeature |
   const width = typeof b.width === 'number' ? b.width : NaN;
   const height = typeof b.height === 'number' ? b.height : NaN;
   if (![x, y, width, height].every((v) => Number.isFinite(v))) return null;
-  // Clamp bbox coords into [0,1] in case the LLM produced slightly OOB values.
   const cx = Math.max(0, Math.min(1, x));
   const cy = Math.max(0, Math.min(1, y));
   const cw = Math.max(0, Math.min(1 - cx, width));
@@ -210,11 +226,19 @@ function parseDetectedFeature(raw: unknown): import('./types').DetectedFeature |
     : 0.5;
   const side = o.side === 'left' || o.side === 'right' ? o.side : undefined;
   const name = typeof o.name === 'string' ? o.name : undefined;
+  const polyline = parsePointArray(o.polyline);
+  // Only keep polylines with ≥ 2 points and polygons with ≥ 3 points;
+  // anything degenerate would emit garbage geometry.
+  const polylineOk = polyline && polyline.length >= 2 ? polyline : undefined;
+  const polygonRaw = parsePointArray(o.polygon);
+  const polygonOk = polygonRaw && polygonRaw.length >= 3 ? polygonRaw : undefined;
   return {
     kind: o.kind as import('./types').DetectedFeatureKind,
     side,
     name,
     bbox: { x: cx, y: cy, width: cw, height: ch },
+    polyline: polylineOk,
+    polygon: polygonOk,
     confidence,
   };
 }

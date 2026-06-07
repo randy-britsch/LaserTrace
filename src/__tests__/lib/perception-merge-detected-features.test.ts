@@ -145,6 +145,124 @@ describe('mergeDetectedFeatures', () => {
     });
   });
 
+  describe('rich geometry (LLM polylines / polygons)', () => {
+    it('eye uses LLM-provided polygon for sclera when present (almond shape)', () => {
+      const rec = emptyRecord('cartoon', 1000, 800);
+      const polygon = [
+        { x: 0.30, y: 0.43 },
+        { x: 0.35, y: 0.40 },
+        { x: 0.40, y: 0.43 },
+        { x: 0.40, y: 0.47 },
+        { x: 0.35, y: 0.50 },
+        { x: 0.30, y: 0.47 },
+      ];
+      const detected: DetectedFeature[] = [
+        {
+          kind: 'eye',
+          side: 'left',
+          bbox: { x: 0.30, y: 0.40, width: 0.10, height: 0.10 },
+          polygon,
+          confidence: 0.9,
+        },
+      ];
+      const out = mergeDetectedFeatures(rec, detected);
+      const eye = out.features[0] as { kind: 'eye'; sclera: { outer: Array<{ x: number; y: number }> } };
+      // 6 vertices from the LLM polygon, NOT 4 from the bbox.
+      expect(eye.sclera.outer).toHaveLength(6);
+      // First vertex denormalized to pixels: (0.30*1000, 0.43*800) = (300, 344)
+      expect(eye.sclera.outer[0]).toEqual({ x: 300, y: 344 });
+    });
+
+    it('falls back to bbox rectangle when polygon is missing', () => {
+      const rec = emptyRecord('cartoon');
+      const detected: DetectedFeature[] = [
+        { kind: 'eye', side: 'left', bbox: { x: 0.3, y: 0.3, width: 0.1, height: 0.05 }, confidence: 0.9 },
+      ];
+      const out = mergeDetectedFeatures(rec, detected);
+      const eye = out.features[0] as { sclera: { outer: Array<{ x: number; y: number }> } };
+      expect(eye.sclera.outer).toHaveLength(4);
+    });
+
+    it('eyebrow uses LLM-provided polyline (curve) when present', () => {
+      const rec = emptyRecord('cartoon', 1000, 800);
+      const polyline = [
+        { x: 0.30, y: 0.35 },
+        { x: 0.32, y: 0.33 },
+        { x: 0.35, y: 0.32 },
+        { x: 0.38, y: 0.33 },
+        { x: 0.40, y: 0.35 },
+      ];
+      const detected: DetectedFeature[] = [
+        {
+          kind: 'eyebrow',
+          side: 'left',
+          bbox: { x: 0.30, y: 0.32, width: 0.10, height: 0.04 },
+          polyline,
+          confidence: 0.85,
+        },
+      ];
+      const out = mergeDetectedFeatures(rec, detected);
+      const brow = out.features[0] as { polyline: Array<{ x: number; y: number }> };
+      expect(brow.polyline).toHaveLength(5);
+      // Mid-vertex denormalized: (0.35*1000, 0.32*800) = (350, 256)
+      expect(brow.polyline[2]).toEqual({ x: 350, y: 256 });
+    });
+
+    it('mouth uses LLM polyline (smile/frown curve) when present', () => {
+      const rec = emptyRecord('cartoon', 1000, 800);
+      const polyline = [
+        { x: 0.40, y: 0.70 },
+        { x: 0.45, y: 0.74 },
+        { x: 0.50, y: 0.75 },
+        { x: 0.55, y: 0.74 },
+        { x: 0.60, y: 0.70 },
+      ];
+      const detected: DetectedFeature[] = [
+        {
+          kind: 'mouth',
+          bbox: { x: 0.40, y: 0.68, width: 0.20, height: 0.10 },
+          polyline,
+          confidence: 0.9,
+        },
+      ];
+      const out = mergeDetectedFeatures(rec, detected);
+      const mouth = out.features[0] as { polyline: Array<{ x: number; y: number }> };
+      expect(mouth.polyline).toHaveLength(5);
+    });
+
+    it('drops a degenerate polyline (< 2 points) and falls back to bbox-as-line', () => {
+      const rec = emptyRecord('cartoon');
+      const detected: DetectedFeature[] = [
+        {
+          kind: 'mouth',
+          bbox: { x: 0.4, y: 0.7, width: 0.2, height: 0.05 },
+          polyline: [{ x: 0.5, y: 0.5 }],     // only 1 point — degenerate
+          confidence: 0.8,
+        },
+      ];
+      const out = mergeDetectedFeatures(rec, detected);
+      const mouth = out.features[0] as { polyline: Array<{ x: number; y: number }> };
+      // Falls back to bbox-derived 2-point horizontal line.
+      expect(mouth.polyline).toHaveLength(2);
+    });
+
+    it('drops a degenerate polygon (< 3 vertices) and falls back to bbox rectangle', () => {
+      const rec = emptyRecord('cartoon');
+      const detected: DetectedFeature[] = [
+        {
+          kind: 'eye',
+          side: 'left',
+          bbox: { x: 0.3, y: 0.3, width: 0.1, height: 0.05 },
+          polygon: [{ x: 0.3, y: 0.3 }, { x: 0.4, y: 0.4 }],   // 2 points — degenerate
+          confidence: 0.9,
+        },
+      ];
+      const out = mergeDetectedFeatures(rec, detected);
+      const eye = out.features[0] as { sclera: { outer: Array<{ x: number; y: number }> } };
+      expect(eye.sclera.outer).toHaveLength(4);
+    });
+  });
+
   describe('merge semantics', () => {
     it('appends to existing features (does not replace)', () => {
       const rec: FeatureRecord = {

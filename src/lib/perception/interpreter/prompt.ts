@@ -144,6 +144,28 @@ export function buildResponseSchema(proposedCategory?: Category): ResponseSchema
                     height: { type: 'number' as const },
                   },
                 },
+                polyline: {
+                  type: 'array' as const,
+                  items: {
+                    type: 'object' as const,
+                    required: ['x', 'y'],
+                    properties: {
+                      x: { type: 'number' as const },
+                      y: { type: 'number' as const },
+                    },
+                  },
+                },
+                polygon: {
+                  type: 'array' as const,
+                  items: {
+                    type: 'object' as const,
+                    required: ['x', 'y'],
+                    properties: {
+                      x: { type: 'number' as const },
+                      y: { type: 'number' as const },
+                    },
+                  },
+                },
                 confidence: { type: 'number' as const },
               },
             },
@@ -179,11 +201,39 @@ function detectionGuidanceForCategory(category: Category): string {
   switch (category) {
     case 'cartoon':
       return [
-        head,
-        '  - kinds: eye, eyebrow, mouth, pupil, face.',
-        '  - For paired features (eye, eyebrow), set side="left" or side="right"',
-        '    from the VIEWER\'s perspective (not the character\'s).',
-        '  - Pupils only when distinct from the eye whites; otherwise omit.',
+        'DETECTION — REQUIRED OUTPUT FORMATS:',
+        '',
+        'Each detected feature MUST be reported with the correct shape representation',
+        'for its kind. Returning ONLY a bbox for kinds below that need polyline/polygon',
+        'is WRONG and will be discarded downstream. Side annotation (left/right) is',
+        'from the VIEWER\'s perspective. All coordinates are normalized [0,1]',
+        'image-relative (x=0 left, x=1 right, y=0 top, y=1 bottom).',
+        '',
+        '  EYE  — required: { kind:"eye", side, bbox, polygon, confidence }',
+        '         polygon MUST have 6–12 vertices outlining the sclera as an',
+        '         almond/oval shape. Order vertices clockwise starting from',
+        '         the inner-corner. NOT four corners of the bbox.',
+        '',
+        '  EYEBROW — required: { kind:"eyebrow", side, bbox, polyline, confidence }',
+        '         polyline MUST have 5–10 vertices sampling the brow curve,',
+        '         from inner end (near nose) to outer end. NOT just two',
+        '         endpoints. Capture the arch.',
+        '',
+        '  MOUTH — required: { kind:"mouth", bbox, polyline, confidence }',
+        '         polyline MUST have 6–12 vertices tracing the lip line,',
+        '         left to right. Capture the smile/frown/open curvature.',
+        '         NOT a straight segment.',
+        '',
+        '  PUPIL — required: { kind:"pupil", side, bbox, confidence }',
+        '         bbox only — we render as an inscribed circle.',
+        '         Only when visually distinct from the eye whites.',
+        '',
+        '  FACE  — required: { kind:"face", bbox, confidence }',
+        '         bbox only — used for landmark positioning, not drawn.',
+        '',
+        'Coordinate accuracy MATTERS — these become real embroidery stitches.',
+        'Confidence ≥ 0.7 for clearly visible; 0.4–0.7 for partial/ambiguous.',
+        'Omit features that are not actually present in the image.',
       ].join('\n');
     case 'architecture':
       return [
