@@ -154,6 +154,7 @@ export class GeminiInterpreter implements Interpreter {
         accepted: parsed.accepted,
         semanticCategory: parsed.semanticCategory,
         featureLabels: parsed.featureLabels,
+        detectedFeatures: parsed.detectedFeatures,
         confidence: parsed.confidence,
         rationale: parsed.rationale,
         suggestedRedirect: parsed.suggestedRedirect,
@@ -169,9 +170,50 @@ interface ParsedResponse {
   accepted: boolean;
   semanticCategory: Category;
   featureLabels: Array<{ featureId: string; label: string; confidence: number }>;
+  detectedFeatures: import('./types').DetectedFeature[];
   confidence: number;
   rationale: string;
   suggestedRedirect?: Category;
+}
+
+const VALID_DETECTED_KINDS = new Set<string>([
+  'eye', 'eyebrow', 'mouth', 'pupil', 'face',
+  'spire', 'column', 'roofline',
+  'petal', 'leaf', 'stem', 'flower-center',
+  'sub-feature',
+  'logo-mark',
+]);
+
+function parseDetectedFeature(raw: unknown): import('./types').DetectedFeature | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.kind !== 'string' || !VALID_DETECTED_KINDS.has(o.kind)) return null;
+  const bboxRaw = o.bbox;
+  if (!bboxRaw || typeof bboxRaw !== 'object') return null;
+  const b = bboxRaw as Record<string, unknown>;
+  const x = typeof b.x === 'number' ? b.x : NaN;
+  const y = typeof b.y === 'number' ? b.y : NaN;
+  const width = typeof b.width === 'number' ? b.width : NaN;
+  const height = typeof b.height === 'number' ? b.height : NaN;
+  if (![x, y, width, height].every((v) => Number.isFinite(v))) return null;
+  // Clamp bbox coords into [0,1] in case the LLM produced slightly OOB values.
+  const cx = Math.max(0, Math.min(1, x));
+  const cy = Math.max(0, Math.min(1, y));
+  const cw = Math.max(0, Math.min(1 - cx, width));
+  const ch = Math.max(0, Math.min(1 - cy, height));
+  if (cw === 0 || ch === 0) return null;
+  const confidence = typeof o.confidence === 'number' && Number.isFinite(o.confidence)
+    ? Math.max(0, Math.min(1, o.confidence))
+    : 0.5;
+  const side = o.side === 'left' || o.side === 'right' ? o.side : undefined;
+  const name = typeof o.name === 'string' ? o.name : undefined;
+  return {
+    kind: o.kind as import('./types').DetectedFeatureKind,
+    side,
+    name,
+    bbox: { x: cx, y: cy, width: cw, height: ch },
+    confidence,
+  };
 }
 
 function parseAndValidate(text: string): ParsedResponse {
@@ -188,10 +230,17 @@ function parseAndValidate(text: string): ParsedResponse {
   if (typeof o.confidence !== 'number') throw new MalformedResponseError('confidence missing');
   if (typeof o.rationale !== 'string') throw new MalformedResponseError('rationale missing');
   if (!Array.isArray(o.featureLabels)) throw new MalformedResponseError('featureLabels missing');
+  // detectedFeatures is OPTIONAL — the LLM may omit it for categories
+  // where it has no detection guidance, or simply return an empty array.
+  const detectedRaw = Array.isArray(o.detectedFeatures) ? o.detectedFeatures : [];
+  const detectedFeatures = detectedRaw
+    .map(parseDetectedFeature)
+    .filter((f): f is import('./types').DetectedFeature => f !== null);
   return {
     accepted: o.accepted,
     semanticCategory: o.semanticCategory,
     featureLabels: o.featureLabels as ParsedResponse['featureLabels'],
+    detectedFeatures,
     confidence: o.confidence,
     rationale: o.rationale,
     suggestedRedirect: typeof o.suggestedRedirect === 'string' ? o.suggestedRedirect : undefined,

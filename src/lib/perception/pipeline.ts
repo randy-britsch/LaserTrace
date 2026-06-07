@@ -28,6 +28,7 @@ import {
 import type { InterpretationResult } from './interpreter/types';
 import { makeInterpreter } from './interpreter';
 import { installBuiltInBuilders, getBuilder } from './builders';
+import { mergeDetectedFeatures } from './interpreter/merge-detected-features';
 import { interpretCandidates } from './interpreter/interpret-candidates';
 
 export interface PerceptionInput {
@@ -132,8 +133,18 @@ export async function runPerception(input: PerceptionInput): Promise<PerceptionR
     hasBuilder,
   );
 
+  // Merge LLM-detected features into the record before returning. The
+  // LLM is allowed to find features the CV layer missed (eyes, mouth,
+  // spires, sub-features, etc.); this is where its findings join the
+  // deterministic side. Coords are converted from normalized [0,1] to
+  // pixel space using the record's imageMeta.
+  const augmentedRecord = mergeDetectedFeatures(
+    candidate.record,
+    interpretation.detectedFeatures,
+  );
+
   return {
-    featureRecord: candidate.record,
+    featureRecord: augmentedRecord,
     validation: candidate.validation,
     interpretation,
     candidates: outcome.candidates,
