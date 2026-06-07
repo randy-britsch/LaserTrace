@@ -150,6 +150,13 @@ async function main(): Promise<void> {
   const escalations = results.filter((r) => r.interpreterId === 'escalation@v1');
   const policySkipped = results.filter((r) => r.interpreterId === 'policy-skipped@v1');
 
+  // Latency percentiles across all successful runs
+  const durations = results.filter((r) => !r.error).map((r) => r.durationMs).sort((a, b) => a - b);
+  const pct50 = durations.length > 0 ? durations[Math.floor(durations.length * 0.5)] : 0;
+  const pct95 = durations.length > 0 ? durations[Math.floor(durations.length * 0.95)] : 0;
+  const max = durations[durations.length - 1] ?? 0;
+  const totalMs = durations.reduce((s, d) => s + d, 0);
+
   // Phantom rate: final-routed != ground-truth on Gemini path
   const phantoms = gemini.filter((r) => r.finalCategory !== r.groundTruth);
 
@@ -203,6 +210,11 @@ async function main(): Promise<void> {
   console.log(`  Phantom-recovery rate:          ${phantomRecovered.length} / ${knownPhantomCases.length} = ` +
     `${pct(phantomRecovered.length, knownPhantomCases.length)}  ` +
     `(percent of known-bad detector calls that LLM successfully redirected)`);
+  console.log('');
+  console.log(`  Latency p50:                    ${pct50}ms`);
+  console.log(`  Latency p95:                    ${pct95}ms`);
+  console.log(`  Latency max:                    ${max}ms`);
+  console.log(`  Total wall time:                ${(totalMs / 1000).toFixed(1)}s  (avg ${Math.round(totalMs / Math.max(durations.length, 1))}ms/img)`);
 
   if (phantoms.length > 0) {
     console.log('');

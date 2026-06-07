@@ -29,6 +29,7 @@ import { FAIL_OPEN_VERDICT } from './fail-open';
 import { buildResponseSchema, buildPromptText, SYSTEM_INSTRUCTION } from './prompt';
 import { computeCacheKey, makeVerdictCache, type VerdictCache } from './cache';
 import { emitLog, recordVerdict } from './telemetry';
+import { resizeForLlm, DEFAULT_MAX_LLM_IMAGE_DIM } from './resize-for-llm';
 
 const GEMINI_ID = 'gemini-flash@v1';
 const DEFAULT_MODEL = 'gemini-2.5-flash';
@@ -51,6 +52,7 @@ export class GeminiInterpreter implements Interpreter {
   private modelName: string;
   private timeoutMs: number;
   private threshold: number;
+  private maxImageDim: number;
   private envPolicies = loadPolicyEnv();
 
   constructor(apiKey: string) {
@@ -58,6 +60,7 @@ export class GeminiInterpreter implements Interpreter {
     this.modelName = process.env.INTERPRETER_MODEL || DEFAULT_MODEL;
     this.timeoutMs = envNumber('INTERPRETER_TIMEOUT_MS', DEFAULT_TIMEOUT_MS);
     this.threshold = envNumber('INTERPRETER_LOW_CONFIDENCE_THRESHOLD', DEFAULT_LOW_CONFIDENCE_THRESHOLD);
+    this.maxImageDim = envNumber('INTERPRETER_MAX_IMAGE_DIM', DEFAULT_MAX_LLM_IMAGE_DIM);
     this.cache = makeVerdictCache({
       max: envNumber('INTERPRETER_CACHE_MAX', DEFAULT_CACHE_MAX),
       ttlMs: envNumber('INTERPRETER_CACHE_TTL_SEC', DEFAULT_CACHE_TTL_MS / 1000) * 1000,
@@ -125,6 +128,11 @@ export class GeminiInterpreter implements Interpreter {
       detectorConfidence: input.detectorConfidence,
     });
 
+    // Downsize the image before sending to Gemini. Reduces upload bytes
+    // and Google-side preprocessing; doesn't affect the CV detector
+    // which works off ingestImage's own resize.
+    const resizedPng = await resizeForLlm(input.originalImagePng, { maxDim: this.maxImageDim });
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
@@ -134,7 +142,7 @@ export class GeminiInterpreter implements Interpreter {
             role: 'user',
             parts: [
               { text: promptText },
-              { inlineData: { mimeType: 'image/png', data: input.originalImagePng.toString('base64') } },
+              { inlineData: { mimeType: 'image/png', data: resizedPng.toString('base64') } },
             ],
           },
         ],
