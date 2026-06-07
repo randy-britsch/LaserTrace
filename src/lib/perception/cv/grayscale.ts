@@ -24,6 +24,17 @@ export function rgbaToGray(rgba: Uint8Array | Buffer, width: number, height: num
   }
   const out = new Uint8Array(width * height);
   for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+    const a = rgba[i + 3];
+    // Treat transparent pixels as white. PNG decoders (and sharp.ensureAlpha)
+    // can store arbitrary RGB at alpha=0 — typically (0,0,0) — which would
+    // otherwise be classified as "dark foreground" by Otsu thresholding and
+    // pollute every downstream connected-component step. Treating
+    // alpha < 16 as white makes transparent backgrounds behave like real
+    // white-paper backgrounds.
+    if (a < 16) {
+      out[j] = 255;
+      continue;
+    }
     // Integer luma — avoids a float multiply per pixel.
     out[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29 + 128) >>> 8;
   }

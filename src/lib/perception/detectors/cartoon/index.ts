@@ -37,6 +37,7 @@ import {
   connectedComponents,
   type ComponentStats,
 } from '../../cv/connected-components';
+import { traceComponentContour, simplifyContour } from '../../cv/contours';
 
 const DETECTOR_ID = 'cartoon@pure-js-v1';
 
@@ -102,6 +103,29 @@ function bboxToPolygon(bbox: BBox): PolygonWithHoles {
   return { outer, holes: [] };
 }
 
+/**
+ * If the binary threshold landed with corners on the foreground side
+ * (the image has a dark/colored background), invert. Borders are
+ * assumed to be background. Same trick as the figure detector — keeps
+ * the largest CC pointed at the subject, not the backdrop.
+ */
+function ensureForegroundIsSubject(mask: { data: Uint8Array; width: number; height: number }) {
+  const { data, width, height } = mask;
+  const corners = [
+    data[0],
+    data[width - 1],
+    data[(height - 1) * width],
+    data[(height - 1) * width + (width - 1)],
+  ];
+  const sum = corners.reduce((a: number, b: number) => a + b, 0);
+  if (sum >= 3) {
+    const inv = new Uint8Array(data.length);
+    for (let i = 0; i < data.length; i++) inv[i] = data[i] ? 0 : 1;
+    return { data: inv, width, height };
+  }
+  return mask;
+}
+
 function compactness(c: ComponentStats): number {
   // Area / bbox-area ∈ (0, 1]. Round/filled blobs → ~1, thin spikes → small.
   return c.area / Math.max(1, c.bbox.width * c.bbox.height);
@@ -130,7 +154,15 @@ export class CartoonDetector implements Detector {
     const t = fixedThresholdStr.length > 0
       ? Math.max(0, Math.min(255, Number(fixedThresholdStr)))
       : otsuThreshold(gray);
-    const mask = thresholdBinary(gray, t);
+    let mask = thresholdBinary(gray, t);
+    // Polarity check: if the corners land on the foreground side, the
+    // image has a dark/colored background and the threshold picked the
+    // wrong polarity. Invert so the FIGURE (not the background) is
+    // foreground. Same trick the figure detector uses. Without this,
+    // dark-background cartoons (e.g. Floyd's solid-black background)
+    // get classified as "the largest CC is the whole-image background"
+    // and the outline collapses to the image's bounding box.
+    mask = ensureForegroundIsSubject(mask);
     const cc = connectedComponents(mask);
 
     const features: Feature[] = [];
@@ -173,9 +205,18 @@ export class CartoonDetector implements Detector {
     // fail both signals.
     const outlineCompactness = outlineCandidate.area / Math.max(1, faceBBox.width * faceBBox.height);
 
+    // Real contour trace, not a bounding-box rectangle. Moore-neighbor
+    // boundary tracing on the outline component, then Douglas-Peucker
+    // simplification to keep the vertex count manageable. Tolerance ~1.5px
+    // produces clean silhouettes on 1000px-wide images with a few hundred
+    // vertices — good for embroidery/laser tracing.
+    const rawContour = traceComponentContour(cc, outlineCandidate.label);
+    const simplified = simplifyContour(rawContour, 1.5);
     const outline: OutlineFeature = {
       kind: 'outline',
-      polygon: bboxToPolygon(faceBBox),
+      polygon: simplified.length >= 3
+        ? { outer: simplified, holes: [] }
+        : bboxToPolygon(faceBBox),  // fallback for degenerate cases
     };
     features.push(outline);
 
