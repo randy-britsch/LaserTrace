@@ -1,0 +1,30 @@
+{
+  "$schema": "./manifest.schema.json",
+  "description": "Labeled fixture corpus for measuring perception-interpreter acceptance criteria. Files are referenced by name; the directory is set via LASER_TRACE_FIXTURES_DIR (defaults to c:/tmp). Labels were established in the 23-image batch run on 2026-06-07 with Gemini 2.5 Flash. Phantom-detection cases are noted where the deterministic detector picked a different category than the human-confirmed ground truth.",
+  "version": 1,
+  "fixtures": [
+    { "file": "BYU_Cougars_logo.svg.png",                                    "groundTruth": "logo",         "knownPhantom": null },
+    { "file": "Floyd.png",                                                   "groundTruth": "cartoon",      "knownPhantom": "botanical" },
+    { "file": "Laie-Temple.png",                                             "groundTruth": "architecture", "knownPhantom": null },
+    { "file": "NiCE-logo.png",                                               "groundTruth": "logo",         "knownPhantom": null, "notes": "All-candidate-rejection case: the LLM rejected logo (noisy detector output) plus every redirect; pipeline escalated correctly." },
+    { "file": "Screenshot 2026-06-01 094126.png",                            "groundTruth": "cartoon",      "knownPhantom": "botanical", "notes": "Minnie Mouse" },
+    { "file": "Screenshot 2026-06-01 094155.png",                            "groundTruth": "botanical",    "knownPhantom": "architecture", "notes": "Cartoon tulips; stems look like columns" },
+    { "file": "Screenshot 2026-06-01 094220.png",                            "groundTruth": "botanical",    "knownPhantom": "architecture", "notes": "Floral embroidery; petals + stem confused architecture detector" },
+    { "file": "Screenshot 2026-06-01 100016.png",                            "groundTruth": "architecture", "knownPhantom": "figure",       "notes": "Temple w/ Moroni statue on top; LLM correctly weighted building over figure" },
+    { "file": "Screenshot 2026-06-01 100102.png",                            "groundTruth": "architecture", "knownPhantom": null },
+    { "file": "WSlanted.png",                                                "groundTruth": "logo",         "knownPhantom": null },
+    { "file": "brigham-young-cougars-1-logo-png-transparent.png",            "groundTruth": "logo",         "knownPhantom": "botanical", "notes": "Cougar logo's flat shapes matched petal heuristic" },
+    { "file": "eternal-family-transparent.png",                              "groundTruth": "unknown",      "knownPhantom": null, "notes": "Classifier returned 'unknown' before LLM ran — pipeline correctly short-circuited" },
+    { "file": "hibiscus.png",                                                "groundTruth": "botanical",    "knownPhantom": "figure",       "notes": "Flower silhouette looked like a body to figure detector" },
+    { "file": "images.jpg",                                                  "groundTruth": "logo",         "knownPhantom": "architecture", "notes": "Westlake Thunder mascot; upright shapes triggered architecture" },
+    { "file": "knuckles.png",                                                "groundTruth": "cartoon",      "knownPhantom": "logo",         "notes": "Sonic franchise character; flat bold colors fooled logo detector" },
+    { "file": "plumeria.png",                                                "groundTruth": "botanical",    "knownPhantom": "logo" },
+    { "file": "saratoga-springs-temple-sunrise-cold-wax-and-oil-painting.png", "groundTruth": "architecture", "knownPhantom": null },
+    { "file": "saratoga_springs_utah_temple_exteriors.jpg",                  "groundTruth": "architecture", "knownPhantom": null },
+    { "file": "sstemple-current-white.png",                                  "groundTruth": "architecture", "knownPhantom": "figure" },
+    { "file": "sstemple.png",                                                "groundTruth": "architecture", "knownPhantom": "figure" },
+    { "file": "temple.png",                                                  "groundTruth": "architecture", "knownPhantom": null },
+    { "file": "timp-temple.jpg",                                             "groundTruth": "architecture", "knownPhantom": null },
+    { "file": "westlake-logo.png",                                           "groundTruth": "logo",         "knownPhantom": null }
+  ]
+}
