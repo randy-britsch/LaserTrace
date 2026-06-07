@@ -31,7 +31,7 @@ import { computeCacheKey, makeVerdictCache, type VerdictCache } from './cache';
 import { emitLog, recordVerdict } from './telemetry';
 
 const GEMINI_ID = 'gemini-flash@v1';
-const DEFAULT_MODEL = 'gemini-2.0-flash';
+const DEFAULT_MODEL = 'gemini-2.5-flash';
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_LOW_CONFIDENCE_THRESHOLD = 0.65;
 const DEFAULT_CACHE_TTL_MS = 60 * 60 * 1000;
@@ -198,7 +198,8 @@ function classifyError(err: unknown): string {
   if (err instanceof MalformedResponseError) return 'interpreter.malformed-response';
   const msg = String((err as Error)?.message ?? err);
   if (/abort/i.test(msg)) return 'interpreter.network-error';
-  if (/429|rate/i.test(msg)) return 'interpreter.rate-limited';
-  if (/5\d\d/.test(msg)) return 'interpreter.upstream-error';
+  // Word-boundary anchors prevent false matches like "rate" inside "generateContent".
+  if (/\b429\b|\brate[\s-]?limit/i.test(msg)) return 'interpreter.rate-limited';
+  if (/\b[45]\d{2}\b/.test(msg)) return 'interpreter.upstream-error';
   return 'interpreter.network-error';
 }
