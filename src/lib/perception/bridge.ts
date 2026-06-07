@@ -8,18 +8,21 @@
  * when neither category has a builder — that's a registry-drift bug.
  */
 
-import { installBuiltInBuilders, getBuilder } from './builders';
+import { getBuilder } from './builders';
 import { emitLog } from './interpreter/telemetry';
 import type { PerceptionResult } from './pipeline';
 import type { LayeredSVG } from './builders/types';
 
+/**
+ * Caller is responsible for `installBuiltInBuilders()`. The pipeline already
+ * does it; tests that want explicit control over the registry can register
+ * their own fakes without this function clobbering them.
+ */
 export async function buildLayeredSvg(
   result: PerceptionResult,
   hoopMm: { widthMm: number; heightMm: number },
   originalImagePng: Buffer,
 ): Promise<LayeredSVG> {
-  installBuiltInBuilders();
-
   // Route on the authoritative category. interpretation.semanticCategory
   // is the corrected category after a redirect; otherwise equals
   // featureRecord.category.
