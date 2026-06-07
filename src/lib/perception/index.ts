@@ -175,4 +175,5 @@ export {
 } from './builders';
 
 // ─── Bridge (M-perc-9) ──────────────────────────────────────────────────────
-export { buildLayeredSvg } from './bridge';
+export { buildLayeredSvg, runPerceptionToStitchPlan } from './bridge';
+export type { PerceptionStitchOutput } from './bridge';

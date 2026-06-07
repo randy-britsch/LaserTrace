@@ -8,10 +8,14 @@
  * when neither category has a builder — that's a registry-drift bug.
  */
 
-import { getBuilder } from './builders';
+import { getBuilder, installBuiltInBuilders } from './builders';
 import { emitLog } from './interpreter/telemetry';
+import { runPerception } from './pipeline';
 import type { PerceptionResult } from './pipeline';
 import type { LayeredSVG } from './builders/types';
+import { digitize } from '../processing/stitch';
+import type { StitchPlan } from '../processing/stitch';
+import type { EmbroiderySettings } from '../types';
 
 /**
  * Caller is responsible for `installBuiltInBuilders()`. The pipeline already
@@ -59,4 +63,38 @@ export async function buildLayeredSvg(
     originalImagePng,
     hoopMm,
   });
+}
+
+/**
+ * End-to-end convenience: image bytes → StitchPlan via the perception
+ * pipeline. Wires runPerception → buildLayeredSvg → digitize (the
+ * existing v1 stitch pipeline that consumes flat SVG).
+ *
+ * This is the entry point for image-byte callers. The existing
+ * `digitizeWithEngine(svgContent, settings)` dispatcher cannot route to
+ * perception because its input is SVG; use this instead.
+ *
+ * Returns the StitchPlan plus the intermediate LayeredSVG and
+ * PerceptionResult so callers can introspect what happened (e.g., surface
+ * the LLM rationale or the layer breakdown in the UI).
+ */
+export interface PerceptionStitchOutput {
+  stitchPlan: StitchPlan;
+  layered: LayeredSVG;
+  perception: PerceptionResult;
+}
+
+export async function runPerceptionToStitchPlan(
+  imageBytes: Buffer,
+  settings: EmbroiderySettings,
+): Promise<PerceptionStitchOutput> {
+  installBuiltInBuilders();
+  const perception = await runPerception({ imageBytes });
+  const layered = await buildLayeredSvg(
+    perception,
+    { widthMm: settings.hoopWidth, heightMm: settings.hoopHeight },
+    imageBytes,
+  );
+  const stitchPlan = digitize(layered.svgXml, settings);
+  return { stitchPlan, layered, perception };
 }
