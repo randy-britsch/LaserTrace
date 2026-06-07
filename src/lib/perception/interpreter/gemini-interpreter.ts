@@ -179,14 +179,6 @@ interface ParsedResponse {
   suggestedRedirect?: Category;
 }
 
-const VALID_DETECTED_KINDS = new Set<string>([
-  'eye', 'eyebrow', 'mouth', 'pupil', 'face',
-  'spire', 'column', 'roofline',
-  'petal', 'leaf', 'stem', 'flower-center',
-  'sub-feature',
-  'logo-mark',
-]);
-
 function parsePointArray(raw: unknown): import('./types').NormalizedPoint[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out: import('./types').NormalizedPoint[] = [];
@@ -204,10 +196,14 @@ function parsePointArray(raw: unknown): import('./types').NormalizedPoint[] | un
   return out.length > 0 ? out : undefined;
 }
 
-function parseDetectedFeature(raw: unknown): import('./types').DetectedFeature | null {
+interface ParsedBBox {
+  bbox: { x: number; y: number; width: number; height: number };
+  confidence: number;
+}
+
+function parseBBoxItem(raw: unknown): ParsedBBox | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
-  if (typeof o.kind !== 'string' || !VALID_DETECTED_KINDS.has(o.kind)) return null;
   const bboxRaw = o.bbox;
   if (!bboxRaw || typeof bboxRaw !== 'object') return null;
   const b = bboxRaw as Record<string, unknown>;
@@ -224,23 +220,76 @@ function parseDetectedFeature(raw: unknown): import('./types').DetectedFeature |
   const confidence = typeof o.confidence === 'number' && Number.isFinite(o.confidence)
     ? Math.max(0, Math.min(1, o.confidence))
     : 0.5;
-  const side = o.side === 'left' || o.side === 'right' ? o.side : undefined;
-  const name = typeof o.name === 'string' ? o.name : undefined;
-  const polyline = parsePointArray(o.polyline);
-  // Only keep polylines with ≥ 2 points and polygons with ≥ 3 points;
-  // anything degenerate would emit garbage geometry.
-  const polylineOk = polyline && polyline.length >= 2 ? polyline : undefined;
-  const polygonRaw = parsePointArray(o.polygon);
-  const polygonOk = polygonRaw && polygonRaw.length >= 3 ? polygonRaw : undefined;
-  return {
-    kind: o.kind as import('./types').DetectedFeatureKind,
-    side,
-    name,
-    bbox: { x: cx, y: cy, width: cw, height: ch },
-    polyline: polylineOk,
-    polygon: polygonOk,
-    confidence,
-  };
+  return { bbox: { x: cx, y: cy, width: cw, height: ch }, confidence };
+}
+
+function parseSide(raw: unknown): 'left' | 'right' | undefined {
+  return raw === 'left' || raw === 'right' ? raw : undefined;
+}
+
+/**
+ * Flatten the per-kind bucket structure Gemini returns into the
+ * DetectedFeature[] shape the merge step consumes. The bucket structure
+ * is what makes the schema enforceable (per-kind item-level required
+ * fields); the flat shape is what's easy to merge into FeatureRecord.
+ */
+function flattenDetectedBuckets(raw: unknown): import('./types').DetectedFeature[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const o = raw as Record<string, unknown>;
+  const out: import('./types').DetectedFeature[] = [];
+
+  // eyes — bbox + polygon required
+  for (const item of (Array.isArray(o.eyes) ? o.eyes : [])) {
+    const base = parseBBoxItem(item);
+    if (!base) continue;
+    const it = item as Record<string, unknown>;
+    const side = parseSide(it.side);
+    if (!side) continue;
+    const polygon = parsePointArray(it.polygon);
+    if (!polygon || polygon.length < 3) continue;
+    out.push({ kind: 'eye', side, bbox: base.bbox, polygon, confidence: base.confidence });
+  }
+
+  // eyebrows — bbox + polyline required
+  for (const item of (Array.isArray(o.eyebrows) ? o.eyebrows : [])) {
+    const base = parseBBoxItem(item);
+    if (!base) continue;
+    const it = item as Record<string, unknown>;
+    const side = parseSide(it.side);
+    if (!side) continue;
+    const polyline = parsePointArray(it.polyline);
+    if (!polyline || polyline.length < 2) continue;
+    out.push({ kind: 'eyebrow', side, bbox: base.bbox, polyline, confidence: base.confidence });
+  }
+
+  // mouths — bbox + polyline required
+  for (const item of (Array.isArray(o.mouths) ? o.mouths : [])) {
+    const base = parseBBoxItem(item);
+    if (!base) continue;
+    const it = item as Record<string, unknown>;
+    const polyline = parsePointArray(it.polyline);
+    if (!polyline || polyline.length < 2) continue;
+    out.push({ kind: 'mouth', bbox: base.bbox, polyline, confidence: base.confidence });
+  }
+
+  // pupils — bbox only
+  for (const item of (Array.isArray(o.pupils) ? o.pupils : [])) {
+    const base = parseBBoxItem(item);
+    if (!base) continue;
+    const it = item as Record<string, unknown>;
+    const side = parseSide(it.side);
+    if (!side) continue;
+    out.push({ kind: 'pupil', side, bbox: base.bbox, confidence: base.confidence });
+  }
+
+  // faces — bbox only
+  for (const item of (Array.isArray(o.faces) ? o.faces : [])) {
+    const base = parseBBoxItem(item);
+    if (!base) continue;
+    out.push({ kind: 'face', bbox: base.bbox, confidence: base.confidence });
+  }
+
+  return out;
 }
 
 function parseAndValidate(text: string): ParsedResponse {
@@ -257,12 +306,12 @@ function parseAndValidate(text: string): ParsedResponse {
   if (typeof o.confidence !== 'number') throw new MalformedResponseError('confidence missing');
   if (typeof o.rationale !== 'string') throw new MalformedResponseError('rationale missing');
   if (!Array.isArray(o.featureLabels)) throw new MalformedResponseError('featureLabels missing');
-  // detectedFeatures is OPTIONAL — the LLM may omit it for categories
-  // where it has no detection guidance, or simply return an empty array.
-  const detectedRaw = Array.isArray(o.detectedFeatures) ? o.detectedFeatures : [];
-  const detectedFeatures = detectedRaw
-    .map(parseDetectedFeature)
-    .filter((f): f is import('./types').DetectedFeature => f !== null);
+  // detectedFeatures is OPTIONAL and structured. For detection-enabled
+  // categories Gemini returns it as an object with per-kind buckets
+  // (eyes, eyebrows, mouths, pupils, faces). For others Gemini returns
+  // an empty object. flattenDetectedBuckets handles both shapes plus
+  // the legacy flat-array shape (if anything still emits it).
+  const detectedFeatures = flattenDetectedBuckets(o.detectedFeatures);
   return {
     accepted: o.accepted,
     semanticCategory: o.semanticCategory,

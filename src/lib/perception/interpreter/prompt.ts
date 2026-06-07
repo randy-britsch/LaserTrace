@@ -95,6 +95,127 @@ export function isFeatureDetectionEnabled(category: Category): boolean {
   return DETECTION_ENABLED_CATEGORIES.has(category);
 }
 
+// ─── Per-kind schema fragments ─────────────────────────────────────────────
+// Each fragment declares the shape Gemini MUST produce for that kind.
+// `required` lists drive the structured-output enforcement: fields listed
+// here are not optional. This is the lever for guaranteed-rich geometry.
+
+const POINT_SCHEMA = {
+  type: 'object' as const,
+  required: ['x', 'y'],
+  properties: {
+    x: { type: 'number' as const },
+    y: { type: 'number' as const },
+  },
+} as const;
+
+const BBOX_SCHEMA = {
+  type: 'object' as const,
+  required: ['x', 'y', 'width', 'height'],
+  properties: {
+    x: { type: 'number' as const },
+    y: { type: 'number' as const },
+    width: { type: 'number' as const },
+    height: { type: 'number' as const },
+  },
+} as const;
+
+const POLYLINE_SCHEMA = {
+  type: 'array' as const,
+  items: POINT_SCHEMA,
+} as const;
+
+const POLYGON_SCHEMA = {
+  type: 'array' as const,
+  items: POINT_SCHEMA,
+} as const;
+
+const CONFIDENCE_SCHEMA = { type: 'number' as const } as const;
+const SIDE_SCHEMA = { type: 'string' as const, enum: ['left' as const, 'right' as const] } as const;
+
+/**
+ * Per-category detection schema. Each kind gets its own bucket array so we
+ * can declare its rich-geometry field (polygon for filled, polyline for
+ * stroke) as REQUIRED at the item level. That forces Gemini to comply —
+ * the model can't shortcut the way it does with a flat optional field.
+ */
+function detectionSchemaForCategory(category: Category): Record<string, unknown> {
+  switch (category) {
+    case 'cartoon':
+      return {
+        type: 'object' as const,
+        required: ['eyes', 'eyebrows', 'mouths', 'pupils', 'faces'],
+        properties: {
+          eyes: {
+            type: 'array' as const,
+            items: {
+              type: 'object' as const,
+              required: ['side', 'bbox', 'polygon', 'confidence'],
+              properties: {
+                side: SIDE_SCHEMA,
+                bbox: BBOX_SCHEMA,
+                polygon: POLYGON_SCHEMA,
+                confidence: CONFIDENCE_SCHEMA,
+              },
+            },
+          },
+          eyebrows: {
+            type: 'array' as const,
+            items: {
+              type: 'object' as const,
+              required: ['side', 'bbox', 'polyline', 'confidence'],
+              properties: {
+                side: SIDE_SCHEMA,
+                bbox: BBOX_SCHEMA,
+                polyline: POLYLINE_SCHEMA,
+                confidence: CONFIDENCE_SCHEMA,
+              },
+            },
+          },
+          mouths: {
+            type: 'array' as const,
+            items: {
+              type: 'object' as const,
+              required: ['bbox', 'polyline', 'confidence'],
+              properties: {
+                bbox: BBOX_SCHEMA,
+                polyline: POLYLINE_SCHEMA,
+                confidence: CONFIDENCE_SCHEMA,
+              },
+            },
+          },
+          pupils: {
+            type: 'array' as const,
+            items: {
+              type: 'object' as const,
+              required: ['side', 'bbox', 'confidence'],
+              properties: {
+                side: SIDE_SCHEMA,
+                bbox: BBOX_SCHEMA,
+                confidence: CONFIDENCE_SCHEMA,
+              },
+            },
+          },
+          faces: {
+            type: 'array' as const,
+            items: {
+              type: 'object' as const,
+              required: ['bbox', 'confidence'],
+              properties: {
+                bbox: BBOX_SCHEMA,
+                confidence: CONFIDENCE_SCHEMA,
+              },
+            },
+          },
+        },
+      };
+    // Other categories are gated off in DETECTION_ENABLED_CATEGORIES; if
+    // they become enabled, define their per-kind buckets here.
+    default:
+      return { type: 'object' as const, required: [], properties: {} };
+  }
+}
+
 /**
  * Build the Gemini responseSchema from the detector registry.
  * Categories track the registry — adding a new detector tomorrow does
@@ -125,52 +246,8 @@ export function buildResponseSchema(proposedCategory?: Category): ResponseSchema
         },
       },
       detectedFeatures: includeDetection
-        ? {
-            type: 'array' as const,
-            items: {
-              type: 'object' as const,
-              required: ['kind', 'bbox', 'confidence'],
-              properties: {
-                kind: { type: 'string' as const, enum: DETECTED_FEATURE_KINDS },
-                side: { type: 'string' as const, enum: ['left' as const, 'right' as const] },
-                name: { type: 'string' as const },
-                bbox: {
-                  type: 'object' as const,
-                  required: ['x', 'y', 'width', 'height'],
-                  properties: {
-                    x: { type: 'number' as const },
-                    y: { type: 'number' as const },
-                    width: { type: 'number' as const },
-                    height: { type: 'number' as const },
-                  },
-                },
-                polyline: {
-                  type: 'array' as const,
-                  items: {
-                    type: 'object' as const,
-                    required: ['x', 'y'],
-                    properties: {
-                      x: { type: 'number' as const },
-                      y: { type: 'number' as const },
-                    },
-                  },
-                },
-                polygon: {
-                  type: 'array' as const,
-                  items: {
-                    type: 'object' as const,
-                    required: ['x', 'y'],
-                    properties: {
-                      x: { type: 'number' as const },
-                      y: { type: 'number' as const },
-                    },
-                  },
-                },
-                confidence: { type: 'number' as const },
-              },
-            },
-          }
-        : { type: 'array' as const, items: { type: 'object' as const, required: [], properties: {} } },
+        ? detectionSchemaForCategory(proposedCategory!)
+        : { type: 'object' as const, required: [], properties: {} },
       confidence: { type: 'number' as const },
       rationale: { type: 'string' as const },
       suggestedRedirect: { type: 'string' as const, enum: redirectTargets },
@@ -201,39 +278,42 @@ function detectionGuidanceForCategory(category: Category): string {
   switch (category) {
     case 'cartoon':
       return [
-        'DETECTION — REQUIRED OUTPUT FORMATS:',
+        'DETECTION:',
         '',
-        'Each detected feature MUST be reported with the correct shape representation',
-        'for its kind. Returning ONLY a bbox for kinds below that need polyline/polygon',
-        'is WRONG and will be discarded downstream. Side annotation (left/right) is',
-        'from the VIEWER\'s perspective. All coordinates are normalized [0,1]',
-        'image-relative (x=0 left, x=1 right, y=0 top, y=1 bottom).',
+        'The response schema requires populating five arrays under',
+        'detectedFeatures: eyes, eyebrows, mouths, pupils, faces. Each item',
+        'inside these arrays has its own required shape — fields listed as',
+        'required in the schema MUST be present and correctly sampled. The',
+        'schema enforcement is your contract.',
         '',
-        '  EYE  — required: { kind:"eye", side, bbox, polygon, confidence }',
-        '         polygon MUST have 6–12 vertices outlining the sclera as an',
-        '         almond/oval shape. Order vertices clockwise starting from',
-        '         the inner-corner. NOT four corners of the bbox.',
+        'Side annotation (left/right) is from the VIEWER\'s perspective.',
+        'All coordinates are normalized [0,1] image-relative (x=0 left,',
+        'x=1 right, y=0 top, y=1 bottom). Confidence ≥ 0.7 for clearly',
+        'visible features; 0.4–0.7 for partial/ambiguous.',
         '',
-        '  EYEBROW — required: { kind:"eyebrow", side, bbox, polyline, confidence }',
-        '         polyline MUST have 5–10 vertices sampling the brow curve,',
-        '         from inner end (near nose) to outer end. NOT just two',
-        '         endpoints. Capture the arch.',
+        '  eyes[]      — every item REQUIRED: side, bbox, polygon, confidence',
+        '                polygon: 6–12 vertices outlining the sclera as an',
+        '                almond/oval shape. Order vertices clockwise from',
+        '                the inner corner. NOT the four corners of the bbox.',
         '',
-        '  MOUTH — required: { kind:"mouth", bbox, polyline, confidence }',
-        '         polyline MUST have 6–12 vertices tracing the lip line,',
-        '         left to right. Capture the smile/frown/open curvature.',
-        '         NOT a straight segment.',
+        '  eyebrows[]  — every item REQUIRED: side, bbox, polyline, confidence',
+        '                polyline: 5–10 vertices sampling the brow curve,',
+        '                from inner end (near nose) to outer end.',
         '',
-        '  PUPIL — required: { kind:"pupil", side, bbox, confidence }',
-        '         bbox only — we render as an inscribed circle.',
-        '         Only when visually distinct from the eye whites.',
+        '  mouths[]    — every item REQUIRED: bbox, polyline, confidence',
+        '                polyline: 6–12 vertices tracing the lip line,',
+        '                left to right. Capture smile/frown/open curvature.',
         '',
-        '  FACE  — required: { kind:"face", bbox, confidence }',
-        '         bbox only — used for landmark positioning, not drawn.',
+        '  pupils[]    — every item REQUIRED: side, bbox, confidence',
+        '                bbox is enough; rendered as an inscribed circle.',
+        '                Only when visually distinct from the eye whites.',
         '',
+        '  faces[]     — every item REQUIRED: bbox, confidence',
+        '                bbox is enough; used for landmark positioning,',
+        '                not drawn.',
+        '',
+        'If a bucket has no visible items, return an empty array — not omitted.',
         'Coordinate accuracy MATTERS — these become real embroidery stitches.',
-        'Confidence ≥ 0.7 for clearly visible; 0.4–0.7 for partial/ambiguous.',
-        'Omit features that are not actually present in the image.',
       ].join('\n');
     case 'architecture':
       return [
