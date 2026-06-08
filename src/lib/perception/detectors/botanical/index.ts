@@ -338,11 +338,19 @@ function finalize(
   //     details (Floyd's hand, foot) while still filtering noise.
   let colorRegions: FeatureRecord['colorRegions'];
   try {
+    // Emit every CC ≥ ~50 pixels (the extract-color-regions floor)
+    // for every non-background cluster. The previous maxRegionsPerCluster
+    // limit dropped small CCs — hair-tip strands, eye details, the
+    // gaps between feathered hair strokes — leaving white holes where
+    // those subject pixels should have rendered. For a misrouted-
+    // cartoon use case (Floyd-without-LLM) we want full coverage; the
+    // resulting region count is higher (~50-100 layers) but the
+    // output actually looks like the source.
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
       k: 16,
-      minAreaFraction: 0.0005,
+      minAreaFraction: 0.00004,
       contourTolerance: 0.8,
-      maxRegionsPerCluster: 8,
+      maxRegionsPerCluster: 200,
     });
   } catch (err) {
     warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);
