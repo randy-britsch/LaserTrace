@@ -18,6 +18,7 @@ import {
   type LayeredSVG,
   type InterpretationResult,
   type ClassificationCandidate,
+  type CategoryOverride,
 } from '@/lib/perception';
 
 export const runtime = 'nodejs';
@@ -27,11 +28,28 @@ export interface PerceptionDemoResponse {
   interpretation: InterpretationResult;
   candidates: Array<Pick<ClassificationCandidate, 'category' | 'confidence' | 'score' | 'featureCount'>>;
   finalCategory: string;
+  /** Echoed back when the caller forced a specific category. `null` for auto-classify. */
+  forcedCategory: string | null;
   durationMs: number;
 }
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+
+/**
+ * Built-in categories the demo route accepts as a forced override. `auto`
+ * (or omitted) routes through the auto-classifier. Any other value is rejected
+ * with HTTP 400 — open `Category` strings are still permitted at the pipeline
+ * layer but exposing them to anonymous form posts is YAGNI.
+ */
+const ALLOWED_FORCE_CATEGORIES: ReadonlySet<string> = new Set([
+  'cartoon',
+  'architecture',
+  'botanical',
+  'figure',
+  'logo',
+  'unknown',
+]);
 
 export async function POST(request: Request): Promise<Response> {
   const start = Date.now();
@@ -60,9 +78,28 @@ export async function POST(request: Request): Promise<Response> {
     const hoopWidthMm = clampNumber(form.get('hoopWidthMm'), 50, 300, 100);
     const hoopHeightMm = clampNumber(form.get('hoopHeightMm'), 50, 300, 100);
 
+    // Optional `category` form field: when set to one of the built-in
+    // categories, bypass the auto-classifier with a force override. `auto`
+    // (or omitted) preserves the previous behaviour. Anything else → 400.
+    const rawCategory = form.get('category');
+    let override: CategoryOverride | undefined;
+    let forcedCategory: string | null = null;
+    if (typeof rawCategory === 'string' && rawCategory.length > 0 && rawCategory !== 'auto') {
+      if (!ALLOWED_FORCE_CATEGORIES.has(rawCategory)) {
+        return NextResponse.json(
+          {
+            error: `unsupported category: ${rawCategory}. Allowed: ${[...ALLOWED_FORCE_CATEGORIES].join(', ')}, auto`,
+          },
+          { status: 400 },
+        );
+      }
+      override = { kind: 'force', category: rawCategory };
+      forcedCategory = rawCategory;
+    }
+
     const buf = Buffer.from(await file.arrayBuffer());
     installBuiltInBuilders();
-    const perception = await runPerception({ imageBytes: buf });
+    const perception = await runPerception({ imageBytes: buf, override });
     const layered = await buildLayeredSvg(
       perception,
       { widthMm: hoopWidthMm, heightMm: hoopHeightMm },
@@ -79,6 +116,7 @@ export async function POST(request: Request): Promise<Response> {
         featureCount: c.featureCount,
       })),
       finalCategory: perception.featureRecord.category,
+      forcedCategory,
       durationMs: Date.now() - start,
     };
     return NextResponse.json(body);

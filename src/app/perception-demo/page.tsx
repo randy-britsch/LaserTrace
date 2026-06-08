@@ -25,14 +25,30 @@ interface DemoResponse {
   interpretation: InterpretationResult;
   candidates: Array<{ category: string; confidence: number; score: number; featureCount: number }>;
   finalCategory: string;
+  /** `null` for auto-classify, otherwise the category the caller forced. */
+  forcedCategory: string | null;
   durationMs: number;
 }
+
+/** Mirrors ALLOWED_FORCE_CATEGORIES in src/app/api/perception-demo/route.ts. */
+const CATEGORY_OPTIONS = [
+  { value: 'auto', label: 'Auto (classify)' },
+  { value: 'cartoon', label: 'Cartoon' },
+  { value: 'architecture', label: 'Architecture' },
+  { value: 'botanical', label: 'Botanical' },
+  { value: 'figure', label: 'Figure' },
+  { value: 'logo', label: 'Logo' },
+  { value: 'unknown', label: 'Unknown (skip detectors)' },
+] as const;
 
 export default function PerceptionDemoPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [response, setResponse] = useState<DemoResponse | null>(null);
   const [overrides, setOverrides] = useState<OverrideMap>({});
+  const [hoopWidthMm, setHoopWidthMm] = useState(100);
+  const [hoopHeightMm, setHoopHeightMm] = useState(100);
+  const [forceCategory, setForceCategory] = useState<string>('auto');
 
   const onUpload = useCallback(async (file: File) => {
     setBusy(true);
@@ -42,6 +58,13 @@ export default function PerceptionDemoPage() {
     try {
       const body = new FormData();
       body.append('image', file);
+      body.append('hoopWidthMm', String(hoopWidthMm));
+      body.append('hoopHeightMm', String(hoopHeightMm));
+      // Only pass `category` when forcing — omitting it (or 'auto') keeps
+      // the API on the auto-classifier path with no override constructed.
+      if (forceCategory && forceCategory !== 'auto') {
+        body.append('category', forceCategory);
+      }
       const res = await fetch('/api/perception-demo', { method: 'POST', body });
       if (!res.ok) {
         const text = await res.text();
@@ -54,7 +77,7 @@ export default function PerceptionDemoPage() {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [hoopWidthMm, hoopHeightMm, forceCategory]);
 
   const adjusted = useMemo(
     () => (response ? applyOverrides(response.layered, overrides) : null),
@@ -84,6 +107,57 @@ export default function PerceptionDemoPage() {
       </header>
 
       <section className="mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+          <label className="block">
+            <span className="text-sm font-medium text-gray-700">Hoop width (mm)</span>
+            <input
+              type="range"
+              min={50}
+              max={300}
+              step={5}
+              value={hoopWidthMm}
+              disabled={busy}
+              onChange={(e) => setHoopWidthMm(Number(e.target.value))}
+              className="mt-1 block w-full"
+              data-testid="hoop-width"
+            />
+            <span className="text-xs text-gray-500">{hoopWidthMm} mm</span>
+          </label>
+          <label className="block">
+            <span className="text-sm font-medium text-gray-700">Hoop height (mm)</span>
+            <input
+              type="range"
+              min={50}
+              max={300}
+              step={5}
+              value={hoopHeightMm}
+              disabled={busy}
+              onChange={(e) => setHoopHeightMm(Number(e.target.value))}
+              className="mt-1 block w-full"
+              data-testid="hoop-height"
+            />
+            <span className="text-xs text-gray-500">{hoopHeightMm} mm</span>
+          </label>
+          <label className="block">
+            <span className="text-sm font-medium text-gray-700">Category</span>
+            <select
+              value={forceCategory}
+              disabled={busy}
+              onChange={(e) => setForceCategory(e.target.value)}
+              className="mt-1 block w-full text-sm border border-gray-300 rounded px-2 py-1"
+              data-testid="force-category"
+            >
+              {CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <span className="text-xs text-gray-500">
+              Auto runs the classifier; any other choice bypasses it.
+            </span>
+          </label>
+        </div>
         <label className="block">
           <span className="text-sm font-medium text-gray-700">Upload image (PNG / JPEG / WebP, max 10MB)</span>
           <input
@@ -126,6 +200,14 @@ export default function PerceptionDemoPage() {
             <div className="border border-gray-200 rounded p-3 bg-white text-sm space-y-1">
               <div>
                 <span className="font-semibold">Final category:</span> {response.finalCategory}
+                {response.forcedCategory && (
+                  <span
+                    className="ml-2 inline-block text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800"
+                    data-testid="forced-badge"
+                  >
+                    forced: {response.forcedCategory}
+                  </span>
+                )}
               </div>
               <div>
                 <span className="font-semibold">Interpreter:</span> {response.interpretation.interpreterId}
