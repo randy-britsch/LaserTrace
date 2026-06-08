@@ -306,23 +306,19 @@ export function extractColorRegions(
       const perimeterScale = Math.sqrt(comp.area) / 16;
       const effectiveTolerance = Math.min(contourTolerance, Math.max(0.5, perimeterScale));
 
-      let polygon: PolygonWithHoles;
-      if (isOutlineMesh) {
-        // For outline-mesh CCs (line-art ink), trace BOTH the outer
-        // boundary AND interior holes (the white spaces between
-        // columns, friezes, windows). When stroked, every hole's
-        // contour also draws — giving us the full interior detail
-        // of the source line work, not just the outer silhouette.
-        polygon = traceCCWithHoles(cc, comp, effectiveTolerance, 32);
-        if (polygon.outer.length < 3) continue;
-      } else {
-        const raw = traceComponentContour(cc, comp.label);
-        const simplified = simplifyContour(raw, effectiveTolerance);
-        if (simplified.length < 3) continue;
-        const smoothed = smoothingIterations > 0
-          ? smoothContour(simplified, smoothingIterations)
-          : simplified;
-        polygon = { outer: smoothed, holes: [] };
+      // Always trace with holes. For detailed line-art that just
+      // misses the outline-mesh fillRatio gate (Salt Lake temple
+      // line drawings sit at ~22% fill, my threshold is 20%), the
+      // fill path used to lose every interior cutout — windows,
+      // arches, gaps between columns — and render as a solid
+      // silhouette. With holes, fill-rule=evenodd cuts those out and
+      // reproduces the line work directly. For genuinely solid CCs
+      // (painted-temple sky, hibiscus petals) there are no enclosed
+      // holes so the polygon comes out the same as outer-only.
+      const polygon: PolygonWithHoles = traceCCWithHoles(cc, comp, effectiveTolerance, 32);
+      if (polygon.outer.length < 3) continue;
+      if (!isOutlineMesh && smoothingIterations > 0) {
+        polygon.outer = smoothContour(polygon.outer, smoothingIterations);
       }
       const id = regionIdx === 0 ? `cluster_${c}` : `cluster_${c}_${regionIdx + 1}`;
       regionIdx += 1;

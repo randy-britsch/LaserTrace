@@ -703,10 +703,18 @@ function finalize(
   let colorRegions: FeatureRecord['colorRegions'];
   try {
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
-      k: 8,
-      minAreaFraction: 0.01,
+      // 1%-minArea + maxRegions=2 was tuned for painted/photo subjects
+      // with a few large color regions (sky, walls). Pen-and-ink
+      // line drawings (Salt Lake Temple line art) fragment into many
+      // small CCs, none individually reaching 1% — so they produced
+      // blank output. Loosened to match the figure detector's tuning
+      // so detailed line work survives. Painted subjects still
+      // produce the same few big regions (their tiny CCs were
+      // dropped before and still aren't visually important).
+      k: 12,
+      minAreaFraction: 0.0008,
       contourTolerance: 1.5,
-      maxRegionsPerCluster: 2,
+      maxRegionsPerCluster: 100,
     });
   } catch (err) {
     warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);

@@ -73,5 +73,6 @@ async function diag(file: string): Promise<void> {
   }
 }
 
+await diag('slc-temple.png');
 await diag('temple.png');
 await diag('sstemple.png');
