@@ -39,6 +39,7 @@ import {
   connectedComponents,
   type ComponentStats,
 } from '../../cv/connected-components';
+import { extractColorRegions } from '../../cv/extract-color-regions';
 
 const DETECTOR_ID = 'botanical@pure-js-v1';
 
@@ -319,6 +320,23 @@ function finalize(
   confidence: number,
   thresholds: ThresholdProfile,
 ): FeatureRecord {
+  // Same pixel-faithful k-means color-region trace cartoon / figure /
+  // architecture all use. Flowers are inherently colourful, so this
+  // restores the petal colors that pure-HSV feature detection alone
+  // cannot place precisely. k=10 captures multi-shade petals; the
+  // tolerance is a touch tighter (0.8) than the figure profile to
+  // keep curved petal edges crisp.
+  let colorRegions: FeatureRecord['colorRegions'];
+  try {
+    colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
+      k: 10,
+      minAreaFraction: 0.005,
+      contourTolerance: 0.8,
+      maxRegionsPerCluster: 3,
+    });
+  } catch (err) {
+    warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);
+  }
   return {
     schemaVersion: 1,
     category: 'botanical',
@@ -328,9 +346,10 @@ function finalize(
       physicalMm: image.physicalMm,
     },
     features,
+    ...(colorRegions && colorRegions.length > 0 ? { colorRegions } : {}),
     provenance: {
       detectorId: DETECTOR_ID,
-      cvTechniques: ['hsv', 'hue-range-mask', 'connected-components'],
+      cvTechniques: ['hsv', 'hue-range-mask', 'connected-components', 'k-means-quantize', 'contour-trace'],
       thresholds: { ...thresholds },
     },
     diagnostics: { confidence, warnings },

@@ -1,8 +1,9 @@
 /**
  * Botanical builder. Thread colors come from centroid-pixel sampling
- * on the original image (median over 5×5 patch). `record.colorRegions`
- * is NOT populated by the current botanical detector — centroid sampling
- * is the universal fallback and primary source.
+ * on the original image (median over 5×5 patch). The detector also
+ * populates `record.colorRegions` via k-means tracing — rendered
+ * beneath the petal/leaf line-art so flower colors survive when the
+ * pure HSV feature pass produces few or no matched shapes.
  */
 
 import type {
@@ -43,6 +44,19 @@ export class BotanicalBuilder implements SemanticSVGBuilder {
     const { record } = input;
     const image = await decodeImageToRgba(input.originalImagePng);
     const layers: LayerDraft[] = [];
+
+    // Color-region fills FIRST so they appear beneath the petal /
+    // leaf line-art. Same pattern as cartoon / figure / architecture.
+    const regions = record.colorRegions ?? [];
+    regions.forEach((r, i) => {
+      layers.push({
+        id: `region_${r.id}`,
+        threadColor: rgbToHex({ r: r.rgb[0], g: r.rgb[1], b: r.rgb[2] }),
+        stitchOrder: 1 + i,
+        sourceFeatureIds: [],
+        paths: [{ d: polygonToD(r.polygon) }],
+      });
+    });
 
     const petals = record.features.filter((f): f is PetalFeature => f.kind === 'petal');
     if (petals.length > 0) {

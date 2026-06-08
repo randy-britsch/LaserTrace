@@ -39,7 +39,8 @@ import type { Detector, NormalizedImage } from '../../types/detector';
 import type { ThresholdProfile } from '../../config/thresholds';
 import { rgbaToGray } from '../../cv/grayscale';
 import { otsuThreshold, thresholdBinary } from '../../cv/threshold';
-import { connectedComponents, type ComponentStats } from '../../cv/connected-components';
+import { connectedComponents, type ComponentStats, type ConnectedComponentsResult } from '../../cv/connected-components';
+import { traceComponentContour, simplifyContour } from '../../cv/contours';
 import { extractColorRegions } from '../../cv/extract-color-regions';
 
 const DETECTOR_ID = 'figure@pure-js-v1';
@@ -92,7 +93,7 @@ export class FigureDetector implements Detector {
     // Per-row foreground extents within the figure CC.
     const rows = scanRows(cc.labels, cc.width, figure);
 
-    const silhouette = buildSilhouette(rows, figure.bbox.y);
+    const silhouette = buildSilhouette(rows, cc, figure);
     if (!silhouette) {
       warnings.push('silhouette has no rows with foreground');
       return finalize(image, [], warnings, 0.1, thresholds);
@@ -242,11 +243,26 @@ function scanRows(labels: Int32Array, width: number, c: ComponentStats): RowExte
   return out;
 }
 
-function buildSilhouette(rows: RowExtent[], _topY: number): SilhouetteFeature | null {
+function buildSilhouette(
+  rows: RowExtent[],
+  cc: ConnectedComponentsResult,
+  figure: ComponentStats,
+): SilhouetteFeature | null {
   if (rows.length === 0) return null;
+  // Moore-neighbor boundary tracing + Douglas-Peucker simplification.
+  // Replaces the older scanline polygon (down the left edge, up the
+  // right) which produced stair-step diagonals on any non-vertical
+  // contour. Tolerance 1.0px keeps the silhouette crisp on small
+  // figures while keeping vertex counts tractable on larger ones.
+  const raw = traceComponentContour(cc, figure.label);
+  const simplified = simplifyContour(raw, 1.0);
+  if (simplified.length >= 3) {
+    return { kind: 'silhouette', polygon: { outer: simplified, holes: [] } };
+  }
+  // Degenerate trace — fall back to the old scanline approach so the
+  // detector still produces a valid silhouette feature.
   const lefts: Vec2[] = rows.map((r) => ({ x: r.leftX, y: r.y }));
   const rights: Vec2[] = rows.map((r) => ({ x: r.rightX, y: r.y }));
-  // Outer ring: down the left edge, up the right edge.
   const outer: Vec2[] = [...lefts, ...rights.reverse()];
   const polygon: PolygonWithHoles = { outer, holes: [] };
   return { kind: 'silhouette', polygon };
