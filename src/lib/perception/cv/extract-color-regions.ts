@@ -17,7 +17,7 @@ import type { BinaryImage } from './threshold';
 import type { ColorRegion, PolygonWithHoles } from '../types/feature-record';
 import { quantizePalette } from './palette';
 import { connectedComponents } from './connected-components';
-import { traceComponentContour, simplifyContour, smoothContour } from './contours';
+import { traceComponentContour, simplifyContour, smoothContour, traceCCWithHoles } from './contours';
 
 export interface ColorRegionExtractionOptions {
   /** Target palette size for k-means. Default 8. */
@@ -294,22 +294,29 @@ export function extractColorRegions(
       const fillRatio = bboxArea > 0 ? comp.area / bboxArea : 0;
       const bboxCoverage = bboxArea / totalPixels;
       const isOutlineMesh = fillRatio < 0.2 && bboxCoverage > 0.2;
-      const raw = traceComponentContour(cc, comp.label);
-      // Per-CC adaptive tolerance: big CCs (hair, body) can take the
-      // configured tolerance for smooth silhouettes; small CCs (mouth,
-      // eye, belt buckle) would be distorted by aggressive simplify,
-      // so we clamp tolerance to a fraction of sqrt(area). At area=64
-      // (8x8) tolerance maxes at 1.0; at area=10000 (100x100) at 6.25.
-      // This keeps small features recognisable without giving up the
-      // big-shape smoothness.
+
+      // Per-CC adaptive tolerance for non-outline regions.
       const perimeterScale = Math.sqrt(comp.area) / 16;
       const effectiveTolerance = Math.min(contourTolerance, Math.max(0.5, perimeterScale));
-      const simplified = simplifyContour(raw, effectiveTolerance);
-      if (simplified.length < 3) continue;
-      const smoothed = smoothingIterations > 0
-        ? smoothContour(simplified, smoothingIterations)
-        : simplified;
-      const polygon: PolygonWithHoles = { outer: smoothed, holes: [] };
+
+      let polygon: PolygonWithHoles;
+      if (isOutlineMesh) {
+        // For outline-mesh CCs (line-art ink), trace BOTH the outer
+        // boundary AND interior holes (the white spaces between
+        // columns, friezes, windows). When stroked, every hole's
+        // contour also draws — giving us the full interior detail
+        // of the source line work, not just the outer silhouette.
+        polygon = traceCCWithHoles(cc, comp, effectiveTolerance, 32);
+        if (polygon.outer.length < 3) continue;
+      } else {
+        const raw = traceComponentContour(cc, comp.label);
+        const simplified = simplifyContour(raw, effectiveTolerance);
+        if (simplified.length < 3) continue;
+        const smoothed = smoothingIterations > 0
+          ? smoothContour(simplified, smoothingIterations)
+          : simplified;
+        polygon = { outer: smoothed, holes: [] };
+      }
       const id = regionIdx === 0 ? `cluster_${c}` : `cluster_${c}_${regionIdx + 1}`;
       regionIdx += 1;
       out.push({
