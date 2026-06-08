@@ -136,11 +136,20 @@ export class ArchitectureDetector implements Detector {
     const mask = thresholdBinary(gray, t);
     const cc = connectedComponents(mask);
 
-    const candidates = cc.components.filter((c) => c.area >= minArea);
-    if (candidates.length === 0) {
+    const allCandidates = cc.components.filter((c) => c.area >= minArea);
+    if (allCandidates.length === 0) {
       warnings.push('no connected components met minComponentArea');
       return finalize(image, [], warnings, 0.1, thresholds);
     }
+
+    // The largest CC is the main structure (temple, building, etc.).
+    // Reject features built from CCs that lie wholly below it — those
+    // are text captions, watermarks, signatures, or other annotations
+    // appearing under the architecture, NOT building features.
+    const sortedByArea = [...allCandidates].sort((a, b) => b.area - a.area);
+    const main = sortedByArea[0];
+    const mainBottom = main.bbox.y + main.bbox.height;
+    const candidates = allCandidates.filter((c) => c.bbox.y < mainBottom);
 
     const features: Feature[] = [];
     let spireCount = 0;
