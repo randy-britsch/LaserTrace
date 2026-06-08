@@ -44,19 +44,31 @@ export class BotanicalBuilder implements SemanticSVGBuilder {
     const { record } = input;
     const image = await decodeImageToRgba(input.originalImagePng);
     const layers: LayerDraft[] = [];
-
-    // Color-region fills FIRST so they appear beneath the petal /
-    // leaf line-art. Same pattern as cartoon / figure / architecture.
     const regions = record.colorRegions ?? [];
-    regions.forEach((r, i) => {
+    const hasRegions = regions.length > 0;
+
+    // When deterministic color regions are present they are the
+    // primary signal — they're pixel-accurate. The petal/center/leaf
+    // features are HSV-heuristic shapes that mislabel any non-flower
+    // (cartoons, statues, anything with no real flower center) as a
+    // flower, with a giant spurious "center" patch that paints over
+    // the regions. So we draw features FIRST (back) and regions ON
+    // TOP (front) whenever regions exist. With no regions, fall back
+    // to the historical order where features render last.
+    const featureBaseOrder = hasRegions ? 1 : 50;
+    const regionBaseOrder = hasRegions ? 100 : 1;
+
+    const stems = record.features.filter((f): f is StemFeature => f.kind === 'stem');
+    if (stems.length > 0) {
+      const sampleColor = colorAt(image, midpoint(stems[0].polyline));
       layers.push({
-        id: `region_${r.id}`,
-        threadColor: rgbToHex({ r: r.rgb[0], g: r.rgb[1], b: r.rgb[2] }),
-        stitchOrder: 1 + i,
-        sourceFeatureIds: [],
-        paths: [{ d: polygonToD(r.polygon) }],
+        id: 'stem',
+        threadColor: sampleColor,
+        stitchOrder: featureBaseOrder + 1,
+        sourceFeatureIds: stems.map((_, i) => `stem-${i}`),
+        paths: stems.map((s) => ({ d: ringToD(s.polyline), strokeOnly: true, strokeWidth: 2 })),
       });
-    });
+    }
 
     const petals = record.features.filter((f): f is PetalFeature => f.kind === 'petal');
     if (petals.length > 0) {
@@ -64,7 +76,7 @@ export class BotanicalBuilder implements SemanticSVGBuilder {
       layers.push({
         id: 'petals_outer',
         threadColor: sampleColor,
-        stitchOrder: 10,
+        stitchOrder: featureBaseOrder + 2,
         sourceFeatureIds: petals.map((_, i) => `petal-${i}`),
         paths: petals.map((p) => ({ d: polygonToD(p.polygon) })),
       });
@@ -76,7 +88,7 @@ export class BotanicalBuilder implements SemanticSVGBuilder {
       layers.push({
         id: 'leaves',
         threadColor: sampleColor,
-        stitchOrder: 15,
+        stitchOrder: featureBaseOrder + 3,
         sourceFeatureIds: leaves.map((_, i) => `leaf-${i}`),
         paths: leaves.map((l) => ({ d: polygonToD(l.polygon) })),
       });
@@ -89,7 +101,7 @@ export class BotanicalBuilder implements SemanticSVGBuilder {
       layers.push({
         id: 'center',
         threadColor: colorAt(image, samplePoint),
-        stitchOrder: 20,
+        stitchOrder: featureBaseOrder + 4,
         sourceFeatureIds: centers.map((_, i) => `flower-center-${i}`),
         paths: centers.map((cc) => ({
           d: cc.polygon ? polygonToD(cc.polygon) : circleToD(cc.circle),
@@ -97,17 +109,15 @@ export class BotanicalBuilder implements SemanticSVGBuilder {
       });
     }
 
-    const stems = record.features.filter((f): f is StemFeature => f.kind === 'stem');
-    if (stems.length > 0) {
-      const sampleColor = colorAt(image, midpoint(stems[0].polyline));
+    regions.forEach((r, i) => {
       layers.push({
-        id: 'stem',
-        threadColor: sampleColor,
-        stitchOrder: 5,
-        sourceFeatureIds: stems.map((_, i) => `stem-${i}`),
-        paths: stems.map((s) => ({ d: ringToD(s.polyline), strokeOnly: true, strokeWidth: 2 })),
+        id: `region_${r.id}`,
+        threadColor: rgbToHex({ r: r.rgb[0], g: r.rgb[1], b: r.rgb[2] }),
+        stitchOrder: regionBaseOrder + i,
+        sourceFeatureIds: [],
+        paths: [{ d: polygonToD(r.polygon) }],
       });
-    }
+    });
 
     return emitLayeredSvg(
       layers,
