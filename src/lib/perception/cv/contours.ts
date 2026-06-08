@@ -239,6 +239,30 @@ function bboxRing(b: BBox): Vec2[] {
   ];
 }
 
+/**
+ * Chaikin's corner-cutting algorithm. Each iteration replaces every
+ * vertex with two new points at 1/4 and 3/4 along the adjacent edges,
+ * producing a closed ring that's strictly smoother (no sharp corners
+ * remain). Two iterations on a Douglas-Peucker-simplified contour
+ * removes the pixel-aligned stair-step look while keeping the overall
+ * shape. Vertex count roughly doubles per iteration so use sparingly.
+ */
+export function smoothContour(points: readonly Vec2[], iterations: number): Vec2[] {
+  if (iterations <= 0 || points.length < 3) return [...points];
+  let current = [...points];
+  for (let iter = 0; iter < iterations; iter++) {
+    const next: Vec2[] = [];
+    for (let i = 0; i < current.length; i++) {
+      const p = current[i];
+      const q = current[(i + 1) % current.length];
+      next.push({ x: 0.75 * p.x + 0.25 * q.x, y: 0.75 * p.y + 0.25 * q.y });
+      next.push({ x: 0.25 * p.x + 0.75 * q.x, y: 0.25 * p.y + 0.75 * q.y });
+    }
+    current = next;
+  }
+  return current;
+}
+
 function perpendicularDistance(p: Vec2, a: Vec2, b: Vec2): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;

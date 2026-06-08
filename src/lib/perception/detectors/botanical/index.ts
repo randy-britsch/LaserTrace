@@ -350,6 +350,7 @@ function finalize(
       k: 16,
       minAreaFraction: 0.00004,
       contourTolerance: 2.0,
+      smoothingIterations: 2,
       maxRegionsPerCluster: 200,
     });
   } catch (err) {

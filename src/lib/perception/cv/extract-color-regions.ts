@@ -17,7 +17,7 @@ import type { BinaryImage } from './threshold';
 import type { ColorRegion, PolygonWithHoles } from '../types/feature-record';
 import { quantizePalette } from './palette';
 import { connectedComponents } from './connected-components';
-import { traceComponentContour, simplifyContour } from './contours';
+import { traceComponentContour, simplifyContour, smoothContour } from './contours';
 
 export interface ColorRegionExtractionOptions {
   /** Target palette size for k-means. Default 8. */
@@ -37,6 +37,13 @@ export interface ColorRegionExtractionOptions {
   maxRegionsPerCluster?: number;
   /** Douglas-Peucker simplification tolerance, in pixels. Default 2.0. */
   contourTolerance?: number;
+  /**
+   * Chaikin corner-cutting iterations applied AFTER simplification.
+   * 0 leaves the polygon pixel-aligned (stair-step diagonals); 2-3
+   * produces a visibly smooth curve while still hugging the source
+   * shape. Default 0 — opt-in to preserve historical behaviour.
+   */
+  smoothingIterations?: number;
   /**
    * Alpha threshold; pixels below this are treated as background and
    * excluded from both the palette sample and the region masks.
@@ -139,6 +146,7 @@ export function extractColorRegions(
   const minAreaFraction = options.minAreaFraction ?? 0.005;
   const maxRegionsPerCluster = options.maxRegionsPerCluster ?? 2;
   const contourTolerance = options.contourTolerance ?? 2.0;
+  const smoothingIterations = options.smoothingIterations ?? 0;
   const alphaMin = options.alphaThreshold ?? 16;
 
   const palette = quantizePalette(rgba, width, height, {
@@ -188,7 +196,10 @@ export function extractColorRegions(
       const main = fgCc.components[0];
       if (main && main.area >= minArea) {
         const rawSil = traceComponentContour(fgCc, main.label);
-        const sil = simplifyContour(rawSil, contourTolerance);
+        const simplifiedSil = simplifyContour(rawSil, contourTolerance);
+        const sil = smoothingIterations > 0
+          ? smoothContour(simplifiedSil, smoothingIterations)
+          : simplifiedSil;
         if (sil.length >= 3) {
           out.push({
             id: 'subject_silhouette',
@@ -222,7 +233,10 @@ export function extractColorRegions(
       const raw = traceComponentContour(cc, comp.label);
       const simplified = simplifyContour(raw, contourTolerance);
       if (simplified.length < 3) continue;
-      const polygon: PolygonWithHoles = { outer: simplified, holes: [] };
+      const smoothed = smoothingIterations > 0
+        ? smoothContour(simplified, smoothingIterations)
+        : simplified;
+      const polygon: PolygonWithHoles = { outer: smoothed, holes: [] };
       const id = regionIdx === 0 ? `cluster_${c}` : `cluster_${c}_${regionIdx + 1}`;
       regionIdx += 1;
       out.push({
