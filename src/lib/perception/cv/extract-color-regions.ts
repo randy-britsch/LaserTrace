@@ -287,13 +287,18 @@ export function extractColorRegions(
     for (const comp of sorted) {
       if (comp.area < minArea) continue;
       // Detect outline-mesh CCs: foreground pixels form a thin
-      // perimeter enclosing a big bbox. fillRatio <20% AND
-      // bbox covers >20% of the image. Solid shapes (sky, wall) have
-      // fillRatio >50%; outline meshes <30%.
+      // perimeter enclosing a big bbox. fillRatio <20% AND bbox
+      // covers >20% of the image AND the colour is near-black —
+      // that last gate stops light/saturated colours (hibiscus
+      // petals' coral whose CC has low fillRatio because it
+      // surrounds a darker inner cluster) from getting tagged as
+      // line-art ink. Real outline meshes (Laie's dark ink) are
+      // monochrome black/grey by definition.
       const bboxArea = comp.bbox.width * comp.bbox.height;
       const fillRatio = bboxArea > 0 ? comp.area / bboxArea : 0;
       const bboxCoverage = bboxArea / totalPixels;
-      const isOutlineMesh = fillRatio < 0.2 && bboxCoverage > 0.2;
+      const colorSum = palette.centroids[c][0] + palette.centroids[c][1] + palette.centroids[c][2];
+      const isOutlineMesh = fillRatio < 0.2 && bboxCoverage > 0.2 && colorSum < 100;
 
       // Per-CC adaptive tolerance for non-outline regions.
       const perimeterScale = Math.sqrt(comp.area) / 16;

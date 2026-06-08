@@ -305,10 +305,15 @@ function finalize(
   let colorRegions: FeatureRecord['colorRegions'];
   try {
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
-      k: 10,
-      minAreaFraction: 0.005,
-      contourTolerance: 1.0,
-      maxRegionsPerCluster: 2,
+      // Tuned for colourful figures (hibiscus-as-figure, painted
+      // statues, colourful subjects): keep many CCs per cluster
+      // and a low minArea so smaller sub-petals / detail regions
+      // survive instead of collapsing to a few skeleton outlines.
+      k: 12,
+      minAreaFraction: 0.0008,
+      contourTolerance: 1.5,
+      maxRegionsPerCluster: 100,
+      emitSilhouetteBase: true,
     });
   } catch (err) {
     warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);
