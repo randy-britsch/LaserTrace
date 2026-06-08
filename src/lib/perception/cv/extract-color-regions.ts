@@ -45,6 +45,14 @@ export interface ColorRegionExtractionOptions {
    */
   smoothingIterations?: number;
   /**
+   * Pixels to dilate the subject silhouette outward (each vertex
+   * moves along its outward normal). Lets the silhouette polygon
+   * extend past every per-CC region so the visible outer edge is
+   * the silhouette's smooth bezier curve, not the noisy union of
+   * many small CCs. Default 0 (no dilation).
+   */
+  silhouetteDilation?: number;
+  /**
    * Alpha threshold; pixels below this are treated as background and
    * excluded from both the palette sample and the region masks.
    * Default 16 (matches quantizePalette default).
@@ -122,6 +130,32 @@ function identifyBackgroundCluster(
   return bestVal >= 5 ? bestIdx : -1;
 }
 
+/**
+ * Move each vertex along its outward normal by `pixels`. The outward
+ * normal at vertex i is the bisector of edges (i-1,i) and (i,i+1),
+ * rotated 90° so it points away from the polygon centroid. Used to
+ * grow the silhouette so it extends past per-CC regions, giving the
+ * SVG output a single smooth outer boundary instead of the noisy
+ * union of many small CC polygons.
+ */
+function dilateRing(ring: readonly { x: number; y: number }[], pixels: number): { x: number; y: number }[] {
+  if (ring.length < 3 || pixels === 0) return [...ring];
+  let cx = 0, cy = 0;
+  for (const p of ring) { cx += p.x; cy += p.y; }
+  cx /= ring.length;
+  cy /= ring.length;
+  const out: { x: number; y: number }[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i];
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    if (len === 0) { out.push(p); continue; }
+    out.push({ x: p.x + (dx / len) * pixels, y: p.y + (dy / len) * pixels });
+  }
+  return out;
+}
+
 /** Build a 0/1 binary mask for pixels assigned to the target cluster. */
 function buildMaskForCluster(
   labels: Int32Array,
@@ -147,6 +181,7 @@ export function extractColorRegions(
   const maxRegionsPerCluster = options.maxRegionsPerCluster ?? 2;
   const contourTolerance = options.contourTolerance ?? 2.0;
   const smoothingIterations = options.smoothingIterations ?? 0;
+  const silhouetteDilation = options.silhouetteDilation ?? 0;
   const alphaMin = options.alphaThreshold ?? 16;
 
   const palette = quantizePalette(rgba, width, height, {
@@ -197,9 +232,12 @@ export function extractColorRegions(
       if (main && main.area >= minArea) {
         const rawSil = traceComponentContour(fgCc, main.label);
         const simplifiedSil = simplifyContour(rawSil, contourTolerance);
-        const sil = smoothingIterations > 0
+        let sil = smoothingIterations > 0
           ? smoothContour(simplifiedSil, smoothingIterations)
           : simplifiedSil;
+        if (silhouetteDilation > 0 && sil.length >= 3) {
+          sil = dilateRing(sil, silhouetteDilation);
+        }
         if (sil.length >= 3) {
           out.push({
             id: 'subject_silhouette',

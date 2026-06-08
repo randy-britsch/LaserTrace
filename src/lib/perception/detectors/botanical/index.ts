@@ -348,15 +348,11 @@ function finalize(
     // output actually looks like the source.
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
       k: 16,
-      minAreaFraction: 0.00004,
-      // Aggressive simplification (drop sub-8px wiggles) BEFORE the
-      // builder converts the polygon to cubic Bezier curves. Chaikin
-      // iterations are no longer the smoothing mechanism — the
-      // browser's Bezier rendering is — so we want the input polygon
-      // to have only the big shape vertices, not pixel-aligned noise.
+      minAreaFraction: 0.0003,
       contourTolerance: 8.0,
       smoothingIterations: 0,
-      maxRegionsPerCluster: 200,
+      maxRegionsPerCluster: 100,
+      silhouetteDilation: 5,
     });
   } catch (err) {
     warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);
