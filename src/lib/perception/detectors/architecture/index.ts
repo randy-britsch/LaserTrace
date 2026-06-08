@@ -592,14 +592,24 @@ function findSkylinePeaks(
  * width (or the image bottom, whichever comes first) is the baseline.
  */
 function findSkylineBaselineY(tops: Int32Array, peakX: number, height: number, radius: number): number {
-  // We don't have a per-row mask here; the cheapest fallback is to walk
-  // x outward at the peak's y and find where two adjacent columns sit at
-  // or above the peak. For now return image bottom — the validation rule
-  // doesn't use baseline.y and downstream renderers only need the apex.
-  void tops;
-  void peakX;
-  void radius;
-  return height;
+  // Use the median top across the surrounding window — that's roughly
+  // the building's roof level, which is where the spire shaft meets
+  // the body. Without this baseline, spire features render as a line
+  // from the peak all the way down to the image bottom (the previous
+  // stub returned `height`), producing a long vertical line under
+  // the temple. The window radius is fixed in callers (~the body's
+  // half-width); we just clamp to image bounds.
+  if (tops.length === 0) return height;
+  const x0 = Math.max(0, peakX - radius);
+  const x1 = Math.min(tops.length - 1, peakX + radius);
+  const samples: number[] = [];
+  for (let x = x0; x <= x1; x++) {
+    const t = tops[x];
+    if (t >= 0 && t < height) samples.push(t);
+  }
+  if (samples.length === 0) return height;
+  samples.sort((a, b) => a - b);
+  return samples[samples.length >> 1];
 }
 
 function median(values: number[]): number {
