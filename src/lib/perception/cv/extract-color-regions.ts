@@ -288,17 +288,19 @@ export function extractColorRegions(
       if (comp.area < minArea) continue;
       // Detect outline-mesh CCs: foreground pixels form a thin
       // perimeter enclosing a big bbox. fillRatio <20% AND bbox
-      // covers >20% of the image AND the colour is near-black —
-      // that last gate stops light/saturated colours (hibiscus
-      // petals' coral whose CC has low fillRatio because it
-      // surrounds a darker inner cluster) from getting tagged as
-      // line-art ink. Real outline meshes (Laie's dark ink) are
-      // monochrome black/grey by definition.
+      // covers >20% of the image AND the colour is unsaturated
+      // grayscale (line-art ink, regardless of darkness — black ink,
+      // pencil mid-gray, faded sepia all qualify). The saturation
+      // gate stops saturated subject colours (hibiscus's coral
+      // surrounding a darker inner red) from being tagged as ink.
       const bboxArea = comp.bbox.width * comp.bbox.height;
       const fillRatio = bboxArea > 0 ? comp.area / bboxArea : 0;
       const bboxCoverage = bboxArea / totalPixels;
-      const colorSum = palette.centroids[c][0] + palette.centroids[c][1] + palette.centroids[c][2];
-      const isOutlineMesh = fillRatio < 0.2 && bboxCoverage > 0.2 && colorSum < 100;
+      const cR = palette.centroids[c][0];
+      const cG = palette.centroids[c][1];
+      const cB = palette.centroids[c][2];
+      const saturation = Math.max(cR, cG, cB) - Math.min(cR, cG, cB);
+      const isOutlineMesh = fillRatio < 0.2 && bboxCoverage > 0.2 && saturation < 30;
 
       // Per-CC adaptive tolerance for non-outline regions.
       const perimeterScale = Math.sqrt(comp.area) / 16;
@@ -324,9 +326,21 @@ export function extractColorRegions(
       }
       const id = regionIdx === 0 ? `cluster_${c}` : `cluster_${c}_${regionIdx + 1}`;
       regionIdx += 1;
+      // Outline-mesh strokes get a high-contrast version of the
+      // cluster colour. Source pencil sketches (Saratoga Springs
+      // temple) often quantise as mid-grey ~(150,150,150); rendering
+      // that pale grey as a stroke is barely visible. Force the
+      // darker channel-min for outline meshes — black for true ink,
+      // dark grey for pencil. Real fills keep their original colour.
+      const strokeRgb: [number, number, number] = (() => {
+        if (!isOutlineMesh) return [cR, cG, cB];
+        const minCh = Math.min(cR, cG, cB);
+        const darkened = Math.min(minCh, 60);
+        return [darkened, darkened, darkened];
+      })();
       out.push({
         id,
-        rgb: palette.centroids[c],
+        rgb: strokeRgb,
         polygon,
         renderAs: isOutlineMesh ? 'stroke' : 'fill',
       });

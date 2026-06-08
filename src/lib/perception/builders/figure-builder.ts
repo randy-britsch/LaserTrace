@@ -94,10 +94,23 @@ export class FigureBuilder implements SemanticSVGBuilder {
       });
     });
 
+    // Pencil-sketch subjects (Saratoga Springs temple as figure) have
+    // unsaturated mid-grey centroid colours that render strokes as
+    // barely-visible pale lines. For low-saturation samples, fall
+    // back to a high-contrast dark grey so the line work reads.
+    const inkifyStroke = (sampled: { r: number; g: number; b: number }): string => {
+      const sat = Math.max(sampled.r, sampled.g, sampled.b) - Math.min(sampled.r, sampled.g, sampled.b);
+      if (sat < 30) {
+        const dark = Math.min(60, Math.min(sampled.r, sampled.g, sampled.b));
+        return rgbToHex({ r: dark, g: dark, b: dark });
+      }
+      return rgbToHex(sampled);
+    };
+
     const sils = record.features.filter((f): f is SilhouetteFeature => f.kind === 'silhouette');
     if (sils.length > 0) {
       const c = centroidOfRing(sils[0].polygon.outer);
-      const color = rgbToHex(sampleMedianRgb(image, c, 2));
+      const color = inkifyStroke(sampleMedianRgb(image, c, 2));
       layers.push({
         id: 'body_outline',
         threadColor: color,
@@ -113,7 +126,7 @@ export class FigureBuilder implements SemanticSVGBuilder {
         sils.length > 0
           ? centroidOfRing(sils[0].polygon.outer)
           : skels[0].polylines[0]?.[Math.floor((skels[0].polylines[0]?.length ?? 0) / 2)] ?? { x: 0, y: 0 };
-      const color = rgbToHex(sampleMedianRgb(image, samplePoint, 2));
+      const color = inkifyStroke(sampleMedianRgb(image, samplePoint, 2));
       layers.push({
         id: 'fill_axis',
         threadColor: color,
