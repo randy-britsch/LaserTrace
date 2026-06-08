@@ -11,8 +11,13 @@
  * with no information. This module replaces that placeholder.
  */
 
-import type { Vec2 } from '../types/feature-record';
-import type { ConnectedComponentsResult } from './connected-components';
+import type { PolygonWithHoles, Vec2 } from '../types/feature-record';
+import type { BBox } from '../types/feature-record';
+import {
+  connectedComponents,
+  type ComponentStats,
+  type ConnectedComponentsResult,
+} from './connected-components';
 
 /**
  * Moore-neighbor boundary tracing.
@@ -166,6 +171,72 @@ function dpSimplify(points: readonly Vec2[], lo: number, hi: number, tol: number
   const right = dpSimplify(points, maxIdx, hi, tol);
   // Drop the duplicated pivot vertex at the seam.
   return [...left.slice(0, -1), ...right];
+}
+
+/**
+ * Trace a connected component AND its enclosed holes into a
+ * PolygonWithHoles. A "hole" is a connected region of non-foreground
+ * pixels that lies entirely inside the CC's bbox (does not touch any
+ * edge of the bbox). For shapes like a CC representing the dark-navy
+ * badge of a logo, the letters cut into the badge by lighter paint
+ * are holes — without them, fill paints over the letters.
+ *
+ * Returns the outer boundary at the given simplification tolerance and
+ * each detected hole at the same tolerance. Falls back to the bbox
+ * rectangle when the outer trace produces fewer than 3 vertices.
+ */
+export function traceCCWithHoles(
+  cc: ConnectedComponentsResult,
+  c: ComponentStats,
+  tolerance: number,
+  minHoleArea = 16,
+): PolygonWithHoles {
+  const rawOuter = traceComponentContour(cc, c.label);
+  const outer = simplifyContour(rawOuter, tolerance);
+  const fallbackOuter = outer.length >= 3 ? outer : bboxRing(c.bbox);
+
+  // Build an inverse mask scoped to the CC's bbox: 1 where the pixel
+  // is NOT this CC, 0 otherwise. CCs of that inverse: each region of
+  // "background" pixels inside the bbox. Holes are the ones that do
+  // not touch any edge of the bbox — fully enclosed by the CC.
+  const { labels, width: imgW } = cc;
+  const { x: bx, y: by, width: bw, height: bh } = c.bbox;
+  const bgMask = new Uint8Array(bw * bh);
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const lab = labels[(by + y) * imgW + (bx + x)];
+      bgMask[y * bw + x] = lab !== c.label ? 1 : 0;
+    }
+  }
+  const bgCc = connectedComponents({ data: bgMask, width: bw, height: bh });
+
+  const holes: Vec2[][] = [];
+  for (const bgComp of bgCc.components) {
+    if (bgComp.area < minHoleArea) continue;
+    const b = bgComp.bbox;
+    const touchesEdge =
+      b.x === 0 ||
+      b.y === 0 ||
+      b.x + b.width >= bw ||
+      b.y + b.height >= bh;
+    if (touchesEdge) continue;
+    const rawHole = traceComponentContour(bgCc, bgComp.label);
+    const hole = simplifyContour(rawHole, tolerance);
+    if (hole.length < 3) continue;
+    // Translate the hole from bbox-local coords back to image coords.
+    holes.push(hole.map((p) => ({ x: p.x + bx, y: p.y + by })));
+  }
+
+  return { outer: fallbackOuter, holes };
+}
+
+function bboxRing(b: BBox): Vec2[] {
+  return [
+    { x: b.x, y: b.y },
+    { x: b.x + b.width, y: b.y },
+    { x: b.x + b.width, y: b.y + b.height },
+    { x: b.x, y: b.y + b.height },
+  ];
 }
 
 function perpendicularDistance(p: Vec2, a: Vec2, b: Vec2): number {

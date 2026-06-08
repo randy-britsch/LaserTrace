@@ -36,7 +36,7 @@ import type { Detector, NormalizedImage } from '../../types/detector';
 import type { ThresholdProfile } from '../../config/thresholds';
 import { rgbaToGray } from '../../cv/grayscale';
 import { connectedComponents, type ComponentStats, type ConnectedComponentsResult } from '../../cv/connected-components';
-import { traceComponentContour, simplifyContour } from '../../cv/contours';
+import { traceCCWithHoles } from '../../cv/contours';
 import { edgeSharpnessScore, quantizePalette } from '../../cv/palette';
 
 const DETECTOR_ID = 'logo@pure-js-v1';
@@ -227,28 +227,22 @@ export class LogoDetector implements Detector {
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 /**
- * Trace the real boundary of a single CC via Moore-neighbor walking,
- * then Douglas-Peucker simplify to keep the vertex count tractable on
- * large logos. Falls back to a bbox rectangle if the trace degenerates
- * (single pixel / impossible shape) so we always emit a valid polygon.
+ * Trace a CC into a PolygonWithHoles: outer boundary via Moore-neighbor
+ * walking + Douglas-Peucker simplification, plus any enclosed holes
+ * (regions of non-foreground pixels fully inside the bbox).
+ *
+ * Holes matter for logos with wordmarks: the dark badge background +
+ * lighter wordmark letters form one CC per color, but the dark CC has
+ * letter-shaped cutouts that the lighter color paints into. Without
+ * holes, fill on the dark CC paints over the letters.
  *
  * Tolerance 1.0px keeps logo edges crisp — these are flat-art shapes
- * with sharp corners, so heavier simplification rounds them off.
+ * with sharp corners. minHoleArea=24 matches the detector's
+ * minComponentArea so we don't trace cutouts smaller than the marks
+ * the detector itself ignores.
  */
 function traceCCPolygon(cc: ConnectedComponentsResult, c: ComponentStats): PolygonWithHoles {
-  const raw = traceComponentContour(cc, c.label);
-  const simplified = simplifyContour(raw, 1.0);
-  if (simplified.length >= 3) {
-    return { outer: simplified, holes: [] };
-  }
-  const { x, y, width, height } = c.bbox;
-  const outer: Vec2[] = [
-    { x, y },
-    { x: x + width, y },
-    { x: x + width, y: y + height },
-    { x, y: y + height },
-  ];
-  return { outer, holes: [] };
+  return traceCCWithHoles(cc, c, 1.0, 24);
 }
 
 function num(v: unknown, fallback: number): number {

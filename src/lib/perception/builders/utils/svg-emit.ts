@@ -45,7 +45,10 @@ function emitPath(p: PathDraft, color: string): string {
     const sw = p.strokeWidth ?? 1;
     return `<path d="${escapeAttr(p.d)}" stroke="${color}" stroke-width="${sw}" fill="none" />`;
   }
-  return `<path d="${escapeAttr(p.d)}" fill="${color}" />`;
+  // fill-rule="evenodd": any sub-path enclosed by another is treated
+  // as a hole regardless of winding direction. Lets detectors emit
+  // PolygonWithHoles where the outer + holes share orientation.
+  return `<path d="${escapeAttr(p.d)}" fill="${color}" fill-rule="evenodd" />`;
 }
 
 function emitGroup(layer: LayerDraft): string {

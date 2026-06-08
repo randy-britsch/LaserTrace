@@ -40,7 +40,7 @@ import type { ThresholdProfile } from '../../config/thresholds';
 import { rgbaToGray } from '../../cv/grayscale';
 import { otsuThreshold, thresholdBinary } from '../../cv/threshold';
 import { connectedComponents, type ComponentStats, type ConnectedComponentsResult } from '../../cv/connected-components';
-import { traceComponentContour, simplifyContour } from '../../cv/contours';
+import { traceCCWithHoles } from '../../cv/contours';
 import { extractColorRegions } from '../../cv/extract-color-regions';
 
 const DETECTOR_ID = 'figure@pure-js-v1';
@@ -249,23 +249,20 @@ function buildSilhouette(
   figure: ComponentStats,
 ): SilhouetteFeature | null {
   if (rows.length === 0) return null;
-  // Moore-neighbor boundary tracing + Douglas-Peucker simplification.
-  // Replaces the older scanline polygon (down the left edge, up the
-  // right) which produced stair-step diagonals on any non-vertical
-  // contour. Tolerance 1.0px keeps the silhouette crisp on small
-  // figures while keeping vertex counts tractable on larger ones.
-  const raw = traceComponentContour(cc, figure.label);
-  const simplified = simplifyContour(raw, 1.0);
-  if (simplified.length >= 3) {
-    return { kind: 'silhouette', polygon: { outer: simplified, holes: [] } };
+  // Moore-neighbor boundary tracing + Douglas-Peucker simplification,
+  // plus enclosed holes. Holes matter for silhouettes with gaps
+  // (figures with negative space — e.g. arms held out from the body).
+  // Tolerance 1.0px keeps the silhouette crisp on small figures.
+  const polygon = traceCCWithHoles(cc, figure, 1.0);
+  if (polygon.outer.length >= 3) {
+    return { kind: 'silhouette', polygon };
   }
   // Degenerate trace — fall back to the old scanline approach so the
   // detector still produces a valid silhouette feature.
   const lefts: Vec2[] = rows.map((r) => ({ x: r.leftX, y: r.y }));
   const rights: Vec2[] = rows.map((r) => ({ x: r.rightX, y: r.y }));
   const outer: Vec2[] = [...lefts, ...rights.reverse()];
-  const polygon: PolygonWithHoles = { outer, holes: [] };
-  return { kind: 'silhouette', polygon };
+  return { kind: 'silhouette', polygon: { outer, holes: [] } };
 }
 
 function medianOf(values: number[]): number {
