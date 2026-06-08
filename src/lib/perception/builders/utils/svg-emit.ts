@@ -45,10 +45,14 @@ function emitPath(p: PathDraft, color: string): string {
     const sw = p.strokeWidth ?? 1;
     return `<path d="${escapeAttr(p.d)}" stroke="${color}" stroke-width="${sw}" fill="none" />`;
   }
-  // fill-rule="evenodd": any sub-path enclosed by another is treated
-  // as a hole regardless of winding direction. Lets detectors emit
-  // PolygonWithHoles where the outer + holes share orientation.
-  return `<path d="${escapeAttr(p.d)}" fill="${color}" fill-rule="evenodd" />`;
+  // fill-rule="evenodd" only when the path actually contains multiple
+  // sub-paths (outer + holes). Heuristic: count "M" commands. A single
+  // sub-path uses default nonzero — important for Douglas-Peucker-
+  // simplified outlines which can have spurious self-intersections
+  // that evenodd would turn into phantom cutouts.
+  const subPaths = (p.d.match(/M/g) ?? []).length;
+  const fillRule = subPaths > 1 ? ' fill-rule="evenodd"' : '';
+  return `<path d="${escapeAttr(p.d)}" fill="${color}"${fillRule} />`;
 }
 
 function emitGroup(layer: LayerDraft): string {
