@@ -84,12 +84,13 @@ export class FigureBuilder implements SemanticSVGBuilder {
     // detector's extractColorRegions call.
     const regions = record.colorRegions ?? [];
     regions.forEach((r, i) => {
+      const strokeOnly = r.renderAs === 'stroke';
       layers.push({
         id: `region_${r.id}`,
         threadColor: rgbToHex({ r: r.rgb[0], g: r.rgb[1], b: r.rgb[2] }),
-        stitchOrder: 1 + i,
+        stitchOrder: strokeOnly ? 100 + i : 1 + i,
         sourceFeatureIds: [],
-        paths: [{ d: polygonToD(r.polygon) }],
+        paths: [{ d: polygonToD(r.polygon), strokeOnly, strokeWidth: 1 }],
       });
     });
 

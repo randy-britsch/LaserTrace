@@ -107,6 +107,7 @@ export class BotanicalBuilder implements SemanticSVGBuilder {
     }
 
     regions.forEach((r, i) => {
+      const strokeOnly = r.renderAs === 'stroke';
       layers.push({
         id: `region_${r.id}`,
         threadColor: rgbToHex({ r: r.rgb[0], g: r.rgb[1], b: r.rgb[2] }),
@@ -116,7 +117,7 @@ export class BotanicalBuilder implements SemanticSVGBuilder {
         // mathematical curves, anti-aliased — no pixel-aligned
         // line-segment artefacts. This is what finally makes the
         // silhouette read as smooth at any zoom.
-        paths: [{ d: polygonToBezierD(r.polygon) }],
+        paths: [{ d: polygonToBezierD(r.polygon), strokeOnly, strokeWidth: 1 }],
       });
     });
 

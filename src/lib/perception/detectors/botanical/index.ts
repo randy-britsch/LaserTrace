@@ -349,13 +349,15 @@ function finalize(
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
       k: 16,
       // Low threshold lets the eye iris, mouth, and other small face
-      // features survive. The silhouette dilation keeps the outer
-      // edge smooth even though many tiny CCs are rendered.
+      // features survive. emitSilhouetteBase fills white quantisation
+      // gaps inside the subject — only safe for subjects with a real
+      // fill (cartoons, painted figures); line-art subjects route
+      // through architecture, not here.
       minAreaFraction: 0.00008,
       contourTolerance: 8.0,
       smoothingIterations: 0,
       maxRegionsPerCluster: 150,
-      silhouetteDilation: 0,
+      emitSilhouetteBase: true,
     });
   } catch (err) {
     warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);

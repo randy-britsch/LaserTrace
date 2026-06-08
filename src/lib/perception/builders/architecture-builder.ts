@@ -37,12 +37,16 @@ export class ArchitectureBuilder implements SemanticSVGBuilder {
     // walls, roof, etc.
     const regions = record.colorRegions ?? [];
     regions.forEach((r, i) => {
+      const strokeOnly = r.renderAs === 'stroke';
       layers.push({
         id: `region_${r.id}`,
         threadColor: `#${r.rgb.map((n) => n.toString(16).padStart(2, '0')).join('')}`,
-        stitchOrder: 1 + i,
+        // Stroke (outline-mesh / line-art trace) renders ON TOP of
+        // every other layer so the line work isn't covered by
+        // architectural feature strokes.
+        stitchOrder: strokeOnly ? 100 + i : 1 + i,
         sourceFeatureIds: [],
-        paths: [{ d: polygonToD(r.polygon) }],
+        paths: [{ d: polygonToD(r.polygon), strokeOnly, strokeWidth: 1 }],
       });
     });
 

@@ -53,6 +53,16 @@ export interface ColorRegionExtractionOptions {
    */
   silhouetteDilation?: number;
   /**
+   * When true, emit a 'subject_silhouette' region as a base layer
+   * (mean foreground colour, traced from the union of all non-bg
+   * pixels). Fills white quantisation gaps inside subjects with
+   * solid fills (cartoons, painted figures). DO NOT enable for
+   * line-art inputs where the foreground is just the outline ink —
+   * the silhouette base then paints the line-art mass as a solid
+   * dark blob, hiding the actual line work. Default false.
+   */
+  emitSilhouetteBase?: boolean;
+  /**
    * Alpha threshold; pixels below this are treated as background and
    * excluded from both the palette sample and the region masks.
    * Default 16 (matches quantizePalette default).
@@ -182,6 +192,7 @@ export function extractColorRegions(
   const contourTolerance = options.contourTolerance ?? 2.0;
   const smoothingIterations = options.smoothingIterations ?? 0;
   const silhouetteDilation = options.silhouetteDilation ?? 0;
+  const emitSilhouetteBase = options.emitSilhouetteBase ?? false;
   const alphaMin = options.alphaThreshold ?? 16;
 
   const palette = quantizePalette(rgba, width, height, {
@@ -204,11 +215,11 @@ export function extractColorRegions(
   // subject (hair anti-alias edges, eye sclera, gradient gaps) shows
   // through as white because there's no region painted there. With
   // this, the silhouette covers every foreground pixel using the
-  // dominant non-background cluster's colour; per-cluster regions
-  // paint on top, so the only place the base colour shows through is
-  // where no other region matches — which is exactly where you want
-  // a fallback fill rather than white.
-  if (bgCluster >= 0) {
+  // mean foreground cluster colour; per-cluster regions paint on
+  // top. Opt-in: harmful for line-art inputs where the foreground
+  // is just outline ink (the silhouette base would render that ink
+  // as a solid dark blob, hiding the line work).
+  if (emitSilhouetteBase && bgCluster >= 0) {
     const fgMask = new Uint8Array(width * height);
     let fgPixelCount = 0;
     let sumR = 0, sumG = 0, sumB = 0;
@@ -261,20 +272,28 @@ export function extractColorRegions(
     const cc = connectedComponents(mask);
     if (cc.components.length === 0) continue;
 
-    // For the identified background cluster, skip ONLY its single
-    // largest CC — that's the actual canvas background. Smaller CCs
-    // of the same colour are subject pixels that happened to quantise
-    // to background (anti-alias halos in hair, highlights in skin,
-    // etc.) and should still render so the subject isn't punched
-    // through with white holes.
+    // For the identified background cluster: if we're emitting a
+    // silhouette base layer for subject coverage, also keep the
+    // smaller BG-coloured CCs inside the subject (highlight islands
+    // — anti-alias halos in hair, eye sclera, etc.). Otherwise drop
+    // the whole BG cluster (line-art inputs would otherwise render
+    // background-coloured noise inside the subject).
     let candidates = [...cc.components].sort((a, b) => b.area - a.area);
-    if (c === bgCluster && candidates.length > 0) {
-      candidates = candidates.slice(1);
+    if (c === bgCluster) {
+      candidates = emitSilhouetteBase ? candidates.slice(1) : [];
     }
     const sorted = candidates.slice(0, maxRegionsPerCluster);
     let regionIdx = 0;
     for (const comp of sorted) {
       if (comp.area < minArea) continue;
+      // Detect outline-mesh CCs: foreground pixels form a thin
+      // perimeter enclosing a big bbox. fillRatio <20% AND
+      // bbox covers >20% of the image. Solid shapes (sky, wall) have
+      // fillRatio >50%; outline meshes <30%.
+      const bboxArea = comp.bbox.width * comp.bbox.height;
+      const fillRatio = bboxArea > 0 ? comp.area / bboxArea : 0;
+      const bboxCoverage = bboxArea / totalPixels;
+      const isOutlineMesh = fillRatio < 0.2 && bboxCoverage > 0.2;
       const raw = traceComponentContour(cc, comp.label);
       // Per-CC adaptive tolerance: big CCs (hair, body) can take the
       // configured tolerance for smooth silhouettes; small CCs (mouth,
@@ -297,6 +316,7 @@ export function extractColorRegions(
         id,
         rgb: palette.centroids[c],
         polygon,
+        renderAs: isOutlineMesh ? 'stroke' : 'fill',
       });
     }
   }

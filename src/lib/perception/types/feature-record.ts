@@ -204,6 +204,13 @@ export interface ColorRegion {
   associatedFeatureKind?: Feature['kind'];
   rgb: [number, number, number];
   polygon: PolygonWithHoles;
+  /**
+   * Render hint. 'fill' (default) paints the polygon solid; 'stroke'
+   * draws the polygon's outline only. Used for outline-mesh CCs
+   * (line-art subjects' dark ink) so they render as thin lines
+   * tracing the source instead of a solid blob fill.
+   */
+  renderAs?: 'fill' | 'stroke';
 }
 
 // ─── Provenance + diagnostics ──────────────────────────────────────────────

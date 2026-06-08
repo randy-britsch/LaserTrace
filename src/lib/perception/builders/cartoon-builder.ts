@@ -36,12 +36,13 @@ export class CartoonBuilder implements SemanticSVGBuilder {
     // features in the rendered SVG (stitch order: low = first = behind).
     const regions = record.colorRegions ?? [];
     regions.forEach((r, i) => {
+      const strokeOnly = r.renderAs === 'stroke';
       layers.push({
         id: `region_${r.id}`,
         threadColor: rgbToHex(r.rgb),
-        stitchOrder: COLOR_REGION_BASE_ORDER + i,
+        stitchOrder: strokeOnly ? 100 + i : COLOR_REGION_BASE_ORDER + i,
         sourceFeatureIds: [],
-        paths: [{ d: polygonToD(r.polygon) }],
+        paths: [{ d: polygonToD(r.polygon), strokeOnly, strokeWidth: 1 }],
       });
     });
 
