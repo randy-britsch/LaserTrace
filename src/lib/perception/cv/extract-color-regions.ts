@@ -155,6 +155,51 @@ export function extractColorRegions(
   const minArea = Math.max(50, Math.round(totalPixels * minAreaFraction));
 
   const out: ColorRegion[] = [];
+
+  // Subject silhouette base layer. Without this, any pixel that
+  // k-means quantises to the background colour but lies inside the
+  // subject (hair anti-alias edges, eye sclera, gradient gaps) shows
+  // through as white because there's no region painted there. With
+  // this, the silhouette covers every foreground pixel using the
+  // dominant non-background cluster's colour; per-cluster regions
+  // paint on top, so the only place the base colour shows through is
+  // where no other region matches — which is exactly where you want
+  // a fallback fill rather than white.
+  if (bgCluster >= 0) {
+    const fgMask = new Uint8Array(width * height);
+    const clusterCounts = new Int32Array(palette.centroids.length);
+    for (let p = 0; p < labels.length; p++) {
+      const lab = labels[p];
+      if (lab >= 0 && lab !== bgCluster) {
+        fgMask[p] = 1;
+        clusterCounts[lab]++;
+      }
+    }
+    let dominantCluster = -1;
+    let dominantCount = 0;
+    for (let c = 0; c < clusterCounts.length; c++) {
+      if (clusterCounts[c] > dominantCount) {
+        dominantCount = clusterCounts[c];
+        dominantCluster = c;
+      }
+    }
+    if (dominantCluster >= 0) {
+      const fgCc = connectedComponents({ data: fgMask, width, height });
+      const main = fgCc.components[0];
+      if (main && main.area >= minArea) {
+        const rawSil = traceComponentContour(fgCc, main.label);
+        const sil = simplifyContour(rawSil, contourTolerance);
+        if (sil.length >= 3) {
+          out.push({
+            id: 'subject_silhouette',
+            rgb: palette.centroids[dominantCluster],
+            polygon: { outer: sil, holes: [] },
+          });
+        }
+      }
+    }
+  }
+
   for (let c = 0; c < palette.centroids.length; c++) {
     const mask = buildMaskForCluster(labels, c, width, height);
     const cc = connectedComponents(mask);
