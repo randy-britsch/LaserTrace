@@ -300,25 +300,29 @@ export function extractColorRegions(
       const cG = palette.centroids[c][1];
       const cB = palette.centroids[c][2];
       const saturation = Math.max(cR, cG, cB) - Math.min(cR, cG, cB);
-      const isOutlineMesh = fillRatio < 0.2 && bboxCoverage > 0.2 && saturation < 30;
+      // Threshold raised to 0.25 so slc-temple ink (21.6% fill) is caught
+      // while cartoon/figure solid fills (typically 50-90%) are unaffected.
+      const isOutlineMesh = fillRatio < 0.25 && bboxCoverage > 0.2 && saturation < 30;
 
       // Per-CC adaptive tolerance for non-outline regions.
       const perimeterScale = Math.sqrt(comp.area) / 16;
       const effectiveTolerance = Math.min(contourTolerance, Math.max(0.5, perimeterScale));
 
-      // Always trace with holes. For detailed line-art that just
-      // misses the outline-mesh fillRatio gate (Salt Lake temple
-      // line drawings sit at ~22% fill, my threshold is 20%), the
-      // fill path used to lose every interior cutout — windows,
-      // arches, gaps between columns — and render as a solid
-      // silhouette. With holes, fill-rule=evenodd cuts those out and
-      // reproduces the line work directly. For genuinely solid CCs
-      // (painted-temple sky, hibiscus petals) there are no enclosed
-      // holes so the polygon comes out the same as outer-only.
-      const polygon: PolygonWithHoles = traceCCWithHoles(cc, comp, effectiveTolerance, 32);
-      if (polygon.outer.length < 3) continue;
-      if (!isOutlineMesh && smoothingIterations > 0) {
-        polygon.outer = smoothContour(polygon.outer, smoothingIterations);
+      // Outline-mesh CCs (line-art ink, pencil strokes) get hole tracing so
+      // interior cutouts (windows, arches, gaps) survive via evenodd fill-rule.
+      // Solid fill CCs (cartoon hair, skin, petals) use outer-only tracing —
+      // applying traceCCWithHoles to them cuts Swiss-cheese holes wherever
+      // an adjacent cluster's pixels fall inside the bbox.
+      let polygon: PolygonWithHoles;
+      if (isOutlineMesh) {
+        polygon = traceCCWithHoles(cc, comp, effectiveTolerance, 32);
+        if (polygon.outer.length < 3) continue;
+      } else {
+        const raw = traceComponentContour(cc, comp.label);
+        const simplified = simplifyContour(raw, effectiveTolerance);
+        if (simplified.length < 3) continue;
+        const smoothed = smoothingIterations > 0 ? smoothContour(simplified, smoothingIterations) : simplified;
+        polygon = { outer: smoothed, holes: [] };
       }
       const id = regionIdx === 0 ? `cluster_${c}` : `cluster_${c}_${regionIdx + 1}`;
       regionIdx += 1;
