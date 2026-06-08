@@ -339,10 +339,10 @@ function finalize(
   let colorRegions: FeatureRecord['colorRegions'];
   try {
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
-      k: 12,
-      minAreaFraction: 0.002,
+      k: 16,
+      minAreaFraction: 0.0005,
       contourTolerance: 0.8,
-      maxRegionsPerCluster: 6,
+      maxRegionsPerCluster: 8,
     });
   } catch (err) {
     warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);

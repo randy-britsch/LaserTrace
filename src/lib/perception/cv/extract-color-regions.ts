@@ -156,13 +156,21 @@ export function extractColorRegions(
 
   const out: ColorRegion[] = [];
   for (let c = 0; c < palette.centroids.length; c++) {
-    if (c === bgCluster) continue;
     const mask = buildMaskForCluster(labels, c, width, height);
     const cc = connectedComponents(mask);
     if (cc.components.length === 0) continue;
 
-    // Largest N components by area.
-    const sorted = [...cc.components].sort((a, b) => b.area - a.area).slice(0, maxRegionsPerCluster);
+    // For the identified background cluster, skip ONLY its single
+    // largest CC — that's the actual canvas background. Smaller CCs
+    // of the same colour are subject pixels that happened to quantise
+    // to background (anti-alias halos in hair, highlights in skin,
+    // etc.) and should still render so the subject isn't punched
+    // through with white holes.
+    let candidates = [...cc.components].sort((a, b) => b.area - a.area);
+    if (c === bgCluster && candidates.length > 0) {
+      candidates = candidates.slice(1);
+    }
+    const sorted = candidates.slice(0, maxRegionsPerCluster);
     let regionIdx = 0;
     for (const comp of sorted) {
       if (comp.area < minArea) continue;
