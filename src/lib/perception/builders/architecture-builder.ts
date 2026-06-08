@@ -36,6 +36,12 @@ export class ArchitectureBuilder implements SemanticSVGBuilder {
     // region — harmless. For painted/photo buildings it yields the sky,
     // walls, roof, etc.
     const regions = record.colorRegions ?? [];
+    // Stroke width scales with image size so the outline reads at
+    // any source resolution. Laie temple at 2048x2048 needs a ~5px
+    // stroke in SVG-coords to render visibly when displayed at
+    // typical viewing sizes; a small 400x400 image needs only ~2px.
+    const maxDim = Math.max(record.imageMeta.widthPx, record.imageMeta.heightPx);
+    const outlineStrokeWidth = Math.max(2, Math.round(maxDim / 400));
     regions.forEach((r, i) => {
       const strokeOnly = r.renderAs === 'stroke';
       layers.push({
@@ -46,7 +52,11 @@ export class ArchitectureBuilder implements SemanticSVGBuilder {
         // architectural feature strokes.
         stitchOrder: strokeOnly ? 100 + i : 1 + i,
         sourceFeatureIds: [],
-        paths: [{ d: polygonToD(r.polygon), strokeOnly, strokeWidth: 1 }],
+        paths: [{
+          d: polygonToD(r.polygon),
+          strokeOnly,
+          strokeWidth: strokeOnly ? outlineStrokeWidth : 1,
+        }],
       });
     });
 
@@ -57,7 +67,7 @@ export class ArchitectureBuilder implements SemanticSVGBuilder {
         threadColor: COLOR_BLACK,
         stitchOrder: 30 + i,
         sourceFeatureIds: [`spire-${i}`],
-        paths: [{ d: spireToD(s), strokeOnly: true, strokeWidth: 1 }],
+        paths: [{ d: spireToD(s), strokeOnly: true, strokeWidth: outlineStrokeWidth }],
       });
     });
 
@@ -68,7 +78,7 @@ export class ArchitectureBuilder implements SemanticSVGBuilder {
         threadColor: COLOR_BLACK,
         stitchOrder: 20,
         sourceFeatureIds: columns.map((_, i) => `column-${i}`),
-        paths: columns.map((c) => ({ d: columnToD(c), strokeOnly: true, strokeWidth: 1 })),
+        paths: columns.map((c) => ({ d: columnToD(c), strokeOnly: true, strokeWidth: outlineStrokeWidth })),
       });
     }
 
@@ -79,7 +89,7 @@ export class ArchitectureBuilder implements SemanticSVGBuilder {
         threadColor: COLOR_BLACK,
         stitchOrder: 10,
         sourceFeatureIds: rooflines.map((_, i) => `roofline-${i}`),
-        paths: rooflines.map((r) => ({ d: ringToD(r.polyline), strokeOnly: true, strokeWidth: 1 })),
+        paths: rooflines.map((r) => ({ d: ringToD(r.polyline), strokeOnly: true, strokeWidth: outlineStrokeWidth })),
       });
     }
 
