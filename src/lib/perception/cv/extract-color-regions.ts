@@ -231,7 +231,16 @@ export function extractColorRegions(
     for (const comp of sorted) {
       if (comp.area < minArea) continue;
       const raw = traceComponentContour(cc, comp.label);
-      const simplified = simplifyContour(raw, contourTolerance);
+      // Per-CC adaptive tolerance: big CCs (hair, body) can take the
+      // configured tolerance for smooth silhouettes; small CCs (mouth,
+      // eye, belt buckle) would be distorted by aggressive simplify,
+      // so we clamp tolerance to a fraction of sqrt(area). At area=64
+      // (8x8) tolerance maxes at 1.0; at area=10000 (100x100) at 6.25.
+      // This keeps small features recognisable without giving up the
+      // big-shape smoothness.
+      const perimeterScale = Math.sqrt(comp.area) / 16;
+      const effectiveTolerance = Math.min(contourTolerance, Math.max(0.5, perimeterScale));
+      const simplified = simplifyContour(raw, effectiveTolerance);
       if (simplified.length < 3) continue;
       const smoothed = smoothingIterations > 0
         ? smoothContour(simplified, smoothingIterations)
