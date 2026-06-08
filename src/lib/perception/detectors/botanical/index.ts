@@ -348,10 +348,13 @@ function finalize(
     // output actually looks like the source.
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
       k: 16,
-      minAreaFraction: 0.0003,
+      // Low threshold lets the eye iris, mouth, and other small face
+      // features survive. The silhouette dilation keeps the outer
+      // edge smooth even though many tiny CCs are rendered.
+      minAreaFraction: 0.00008,
       contourTolerance: 8.0,
       smoothingIterations: 0,
-      maxRegionsPerCluster: 100,
+      maxRegionsPerCluster: 150,
       silhouetteDilation: 5,
     });
   } catch (err) {
