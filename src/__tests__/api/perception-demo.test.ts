@@ -65,10 +65,17 @@ function makeRequest(form: FormData): Request {
 }
 
 describe('POST /api/perception-demo', () => {
-  let pngBytes: Buffer;
+  let pngBytes: Uint8Array<ArrayBuffer>;
 
   beforeAll(async () => {
-    pngBytes = await smileyPng();
+    // Copy into a fresh ArrayBuffer-backed Uint8Array so the Blob
+    // constructor accepts it under TS strict (Buffer's underlying
+    // ArrayBufferLike is too loose for `BlobPart`).
+    const buf = await smileyPng();
+    const ab = new ArrayBuffer(buf.byteLength);
+    const view = new Uint8Array(ab);
+    view.set(buf);
+    pngBytes = view;
   });
 
   it('returns 400 when no image field is present', async () => {
