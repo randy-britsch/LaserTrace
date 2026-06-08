@@ -349,8 +349,13 @@ function finalize(
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
       k: 16,
       minAreaFraction: 0.00004,
-      contourTolerance: 3.0,
-      smoothingIterations: 4,
+      // Aggressive simplification (drop sub-8px wiggles) BEFORE the
+      // builder converts the polygon to cubic Bezier curves. Chaikin
+      // iterations are no longer the smoothing mechanism — the
+      // browser's Bezier rendering is — so we want the input polygon
+      // to have only the big shape vertices, not pixel-aligned noise.
+      contourTolerance: 8.0,
+      smoothingIterations: 0,
       maxRegionsPerCluster: 200,
     });
   } catch (err) {

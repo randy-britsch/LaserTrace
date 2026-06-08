@@ -16,7 +16,7 @@ import type {
 } from '../types/feature-record';
 import type { SemanticSVGBuilder, SemanticSVGBuilderInput, LayeredSVG } from './types';
 import { emitLayeredSvg, type LayerDraft } from './utils/svg-emit';
-import { polygonToD, ringToD, circleToD } from './utils/polygon-to-d';
+import { polygonToD, polygonToBezierD, ringToD, circleToD } from './utils/polygon-to-d';
 import { decodeImageToRgba, sampleMedianRgb, rgbToHex, type RgbaImage } from './utils/sample-thread-color';
 
 function centroidOfRing(r: Ring): Vec2 {
@@ -112,7 +112,11 @@ export class BotanicalBuilder implements SemanticSVGBuilder {
         threadColor: rgbToHex({ r: r.rgb[0], g: r.rgb[1], b: r.rgb[2] }),
         stitchOrder: 100 + i,
         sourceFeatureIds: [],
-        paths: [{ d: polygonToD(r.polygon) }],
+        // Cubic-Bezier-from-polygon so the browser renders true
+        // mathematical curves, anti-aliased — no pixel-aligned
+        // line-segment artefacts. This is what finally makes the
+        // silhouette read as smooth at any zoom.
+        paths: [{ d: polygonToBezierD(r.polygon) }],
       });
     });
 
