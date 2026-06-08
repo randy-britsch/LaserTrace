@@ -712,7 +712,7 @@ function finalize(
       // produce the same few big regions (their tiny CCs were
       // dropped before and still aren't visually important).
       k: 12,
-      minAreaFraction: 0.0008,
+      minAreaFraction: 0.0002,
       contourTolerance: 1.5,
       maxRegionsPerCluster: 100,
     });
