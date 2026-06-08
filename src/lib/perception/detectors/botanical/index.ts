@@ -349,7 +349,7 @@ function finalize(
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
       k: 16,
       minAreaFraction: 0.00004,
-      contourTolerance: 0.8,
+      contourTolerance: 2.0,
       maxRegionsPerCluster: 200,
     });
   } catch (err) {
