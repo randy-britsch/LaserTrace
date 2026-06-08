@@ -321,18 +321,28 @@ function finalize(
   thresholds: ThresholdProfile,
 ): FeatureRecord {
   // Same pixel-faithful k-means color-region trace cartoon / figure /
-  // architecture all use. Flowers are inherently colourful, so this
-  // restores the petal colors that pure-HSV feature detection alone
-  // cannot place precisely. k=10 captures multi-shade petals; the
-  // tolerance is a touch tighter (0.8) than the figure profile to
-  // keep curved petal edges crisp.
+  // architecture all use. This must hold up not only for actual
+  // flowers but also for non-flowers misrouted through the botanical
+  // detector (Floyd-as-cartoon-without-LLM). The earlier k=10,
+  // maxRegionsPerCluster=3, minAreaFraction=0.005 left huge gaps on
+  // smoothly-shaded subjects — Floyd's light-blue skin gradient
+  // shattered into many small CCs that got filtered out, so most of
+  // the body was missing from the output.
+  //
+  // Bumped to:
+  //   - k=12: matches cartoon's verified-good tuning, separates more
+  //     shades of skin / hair / body.
+  //   - maxRegionsPerCluster=6: catches scattered same-colour CCs
+  //     (arms, hands, legs all from the body cluster).
+  //   - minAreaFraction=0.002: ~0.2% of the image — keeps small
+  //     details (Floyd's hand, foot) while still filtering noise.
   let colorRegions: FeatureRecord['colorRegions'];
   try {
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
-      k: 10,
-      minAreaFraction: 0.005,
+      k: 12,
+      minAreaFraction: 0.002,
       contourTolerance: 0.8,
-      maxRegionsPerCluster: 3,
+      maxRegionsPerCluster: 6,
     });
   } catch (err) {
     warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);
