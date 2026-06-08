@@ -29,6 +29,7 @@ import { registerCartoonBuilder, _resetCartoonBuilderRegistration } from './cart
 import { registerArchitectureBuilder, _resetArchitectureBuilderRegistration } from './architecture-builder';
 import { registerBotanicalBuilder, _resetBotanicalBuilderRegistration } from './botanical-builder';
 import { registerFigureBuilder, _resetFigureBuilderRegistration } from './figure-builder';
+import { registerUnknownBuilder, _resetUnknownBuilderRegistration } from './unknown-builder';
 
 let installed = false;
 
@@ -41,6 +42,7 @@ export function installBuiltInBuilders(): void {
   registerArchitectureBuilder(_registerBuilder);
   registerBotanicalBuilder(_registerBuilder);
   registerFigureBuilder(_registerBuilder);
+  registerUnknownBuilder(_registerBuilder);
 }
 
 /** Test-only reset. */
@@ -51,4 +53,5 @@ export function _resetBuiltInBuildersForTests(): void {
   _resetArchitectureBuilderRegistration();
   _resetBotanicalBuilderRegistration();
   _resetFigureBuilderRegistration();
+  _resetUnknownBuilderRegistration();
 }
