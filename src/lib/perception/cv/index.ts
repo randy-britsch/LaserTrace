@@ -26,6 +26,9 @@ export { hsvMask, saturatedMask, hueRangeMask } from './color-mask';
 export type { SobelOptions } from './edges';
 export { sobelEdges } from './edges';
 
+export type { EdgeRegionExtractionOptions } from './extract-edge-regions';
+export { extractEdgeRegions } from './extract-edge-regions';
+
 export type { HoughLine, HoughOptions } from './hough-lines';
 export { houghLines } from './hough-lines';
 
