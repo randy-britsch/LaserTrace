@@ -355,7 +355,7 @@ function finalize(
       contourTolerance: 8.0,
       smoothingIterations: 0,
       maxRegionsPerCluster: 150,
-      silhouetteDilation: 2,
+      silhouetteDilation: 0,
     });
   } catch (err) {
     warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);
