@@ -143,13 +143,17 @@ export class ArchitectureDetector implements Detector {
     }
 
     // The largest CC is the main structure (temple, building, etc.).
-    // Reject features built from CCs that lie wholly below it — those
-    // are text captions, watermarks, signatures, or other annotations
-    // appearing under the architecture, NOT building features.
+    // Reject features built from CCs that sit in a clear vertical gap
+    // below it — those are text captions, watermarks, signatures, or
+    // other annotations. Use a margin of max(20px, 5% of image
+    // height) so adjacent building features (columns flush against
+    // the roofline, base elements abutting walls) aren't mistakenly
+    // filtered while a captioned image's text rows ARE.
     const sortedByArea = [...allCandidates].sort((a, b) => b.area - a.area);
     const main = sortedByArea[0];
     const mainBottom = main.bbox.y + main.bbox.height;
-    const candidates = allCandidates.filter((c) => c.bbox.y < mainBottom);
+    const captionGap = Math.max(15, Math.round(image.heightPx * 0.025));
+    const candidates = allCandidates.filter((c) => c.bbox.y <= mainBottom + captionGap);
 
     const features: Feature[] = [];
     let spireCount = 0;
