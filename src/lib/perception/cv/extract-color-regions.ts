@@ -210,23 +210,30 @@ export function extractColorRegions(
   // a fallback fill rather than white.
   if (bgCluster >= 0) {
     const fgMask = new Uint8Array(width * height);
-    const clusterCounts = new Int32Array(palette.centroids.length);
+    let fgPixelCount = 0;
+    let sumR = 0, sumG = 0, sumB = 0;
     for (let p = 0; p < labels.length; p++) {
       const lab = labels[p];
       if (lab >= 0 && lab !== bgCluster) {
         fgMask[p] = 1;
-        clusterCounts[lab]++;
+        fgPixelCount++;
+        sumR += palette.centroids[lab][0];
+        sumG += palette.centroids[lab][1];
+        sumB += palette.centroids[lab][2];
       }
     }
-    let dominantCluster = -1;
-    let dominantCount = 0;
-    for (let c = 0; c < clusterCounts.length; c++) {
-      if (clusterCounts[c] > dominantCount) {
-        dominantCount = clusterCounts[c];
-        dominantCluster = c;
-      }
-    }
-    if (dominantCluster >= 0) {
+    if (fgPixelCount > 0) {
+      // Mean foreground colour, NOT the dominant cluster's. Using the
+      // dominant cluster paints a halo of one specific colour (Floyd's
+      // magenta hair colour) around the whole subject — wrong wherever
+      // the body is a different colour. The mean is closer to a neutral
+      // middle-ground and reads as a soft edge instead of a coloured
+      // halo. Cast to int per channel.
+      const fgRgb: [number, number, number] = [
+        Math.round(sumR / fgPixelCount),
+        Math.round(sumG / fgPixelCount),
+        Math.round(sumB / fgPixelCount),
+      ];
       const fgCc = connectedComponents({ data: fgMask, width, height });
       const main = fgCc.components[0];
       if (main && main.area >= minArea) {
@@ -241,7 +248,7 @@ export function extractColorRegions(
         if (sil.length >= 3) {
           out.push({
             id: 'subject_silhouette',
-            rgb: palette.centroids[dominantCluster],
+            rgb: fgRgb,
             polygon: { outer: sil, holes: [] },
           });
         }
