@@ -129,7 +129,7 @@ describe('LogoDetector (M-perc-6.5)', () => {
     }
     const record = await detector.detect({ rgba: buf, widthPx: W, heightPx: H }, EMPTY_PROFILE);
     expect(record.diagnostics.warnings.some((w) => w.includes('edge sharpness'))).toBe(true);
-    expect(record.diagnostics.confidence).toBeLessThanOrEqual(0.6);
+    expect(record.diagnostics.confidence).toBeLessThanOrEqual(0.75);
   });
 });
 

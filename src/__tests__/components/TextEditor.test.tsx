@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import userEvent from '@testing-library/user-event';
 import TextEditor from '@/components/TextEditor';
@@ -140,5 +140,53 @@ describe('TextEditor', () => {
     const selects = screen.getAllByRole('combobox');
     // 2 regions × 2 selects each (font + size) = 4
     expect(selects.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('shows a real-font preview for each editable region', () => {
+    render(
+      <TextEditor
+        regions={[{ ...mockRegions[0], fontId: 'dancing-script' }]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('text-editor-font-faces')).toHaveTextContent('/fonts/DancingScript-Regular.ttf');
+    const preview = screen.getByTestId('text-preview-text-region-0');
+    expect(preview).toHaveTextContent('Laie, Hawaii Temple');
+    expect(preview).toHaveStyle({ fontFamily: '"LaserTraceText-dancing-script", cursive' });
+  });
+
+  it('renders a color picker using the default text color', () => {
+    render(
+      <TextEditor
+        regions={[mockRegions[0]]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+        defaultTextColor="#ffffff"
+      />,
+    );
+
+    expect(screen.getByLabelText('Text color for region 1')).toHaveValue('#ffffff');
+    expect(screen.getByTestId('text-preview-text-region-0')).toHaveStyle({ color: '#ffffff' });
+  });
+
+  it('calls onRegionsChange when text color is changed', async () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[mockRegions[0]]}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Text color for region 1'), { target: { value: '#123456' } });
+
+    const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
+    expect(lastCall[0]).toMatchObject({ textColor: '#123456' });
   });
 });

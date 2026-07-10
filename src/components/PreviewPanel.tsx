@@ -5,6 +5,53 @@ import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/
 import type { StitchPlan } from '@/lib/processing/stitch';
 import StitchPreview from './StitchPreview';
 
+/**
+ * The modern logo-flat preview payload. When present, the panel renders this SVG
+ * (and its stitch/color counts) instead of the legacy stitch-plan preview. This is
+ * only populated when the canonical beta gate routes logo-flat to the modern output.
+ */
+export interface EmbroideryModernPreview {
+  /** Which non-legacy preview source produced this payload. Defaults to logo-flat for older callers. */
+  source?: EmbroideryPreviewSource;
+  /** The modern preview SVG markup (XML declaration already stripped for HTML injection). */
+  svg: string;
+  /** Stitch count from the modern coordinate plan. */
+  stitchCount: number;
+  /** Distinct thread-color count from the modern coordinate plan. */
+  colorCount: number;
+}
+
+export type EmbroideryPreviewSource = 'modern-logo-flat' | 'modern-patch' | 'source-faithful-line-art' | 'legacy' | 'blocked' | 'none';
+
+/**
+ * Operator-facing diagnosis of the embroidery preview routing decision. Drives the
+ * visible "preview source" indicator and the small debug panel near the preview
+ * header so the UI explains exactly what it is rendering and why. This is display
+ * metadata only — it changes no embroidery behavior, writer, or default export.
+ */
+export interface PreviewDiagnostics {
+  /** The decided preview status from the canonical gate. */
+  status: 'modern-logo-flat' | 'modern-patch' | 'source-faithful-line-art' | 'legacy' | 'blocked' | 'unknown';
+  /** Why this status was chosen. */
+  reason: string;
+  /** The exact operator action needed to reach modern-logo-flat, or null. */
+  actionNeeded: string | null;
+  /** Analyze result: recommended pipeline. */
+  recommendedPipeline: string;
+  /** Canonical fixture family derived from the analysis. */
+  detectedFamily: string;
+  /** Canonical logo-flat beta verdict. */
+  betaVerdict: string;
+  /** Whether the modern pipeline opt-in toggle is enabled. */
+  modernOptIn: boolean;
+  /** Whether a modern preview payload has been generated. */
+  modernPreviewAvailable: boolean;
+  /** Legacy stitch-plan stitch count, if any. */
+  legacyStitchCount: number | null;
+  /** Modern coordinate-plan stitch count, if any. */
+  modernStitchCount: number | null;
+}
+
 interface PreviewPanelProps {
   originalImage: string | null;
   svgContent: string | null;
@@ -12,6 +59,11 @@ interface PreviewPanelProps {
   stats: ConversionResult | null;
   embroideryPreview?: string | null;
   embroideryStitchPlan?: StitchPlan | null;
+  /** Modern logo-flat preview. When set, it overrides the legacy stitch-plan preview. */
+  embroideryModernPreview?: EmbroideryModernPreview | null;
+  /** Routing diagnosis backing the visible preview-source indicator / debug panel. */
+  previewDiagnostics?: PreviewDiagnostics | null;
+  isEmbroideryMode?: boolean;
   /** Fabric background color for embroidery preview (hex). */
   fabricColor?: string;
 }
@@ -23,10 +75,25 @@ export default function PreviewPanel({
   stats,
   embroideryPreview,
   embroideryStitchPlan,
+  embroideryModernPreview,
+  previewDiagnostics,
+  isEmbroideryMode = false,
   fabricColor,
 }: PreviewPanelProps) {
-  const isEmbroideryMode = embroideryStitchPlan !== undefined && embroideryStitchPlan !== null;
-  
+  const showEmbroideryPreview = isEmbroideryMode || Boolean(embroideryStitchPlan || embroideryPreview || embroideryModernPreview);
+
+  // The source the panel ACTUALLY renders below, derived from the same branch order
+  // used in the preview body. This is the single source of truth for the visible
+  // indicator and the stitch-count badge, so they can never disagree with the image.
+  const isBlockedPreview = previewDiagnostics?.status === 'blocked' && previewDiagnostics.recommendedPipeline === 'manual-review';
+  const renderedSource: EmbroideryPreviewSource = isBlockedPreview
+    ? 'blocked'
+    : embroideryModernPreview
+    ? (embroideryModernPreview.source ?? 'modern-logo-flat')
+    : embroideryStitchPlan
+      ? 'legacy'
+      : 'none';
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* Original Image */}
@@ -64,11 +131,20 @@ export default function PreviewPanel({
       {/* SVG Preview */}
       <div className="border border-border-subtle rounded-xl overflow-hidden bg-surface shadow-sm">
         <div className="px-4 py-2 border-b border-border-subtle bg-background flex items-center justify-between">
-          <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>
-            {embroideryStitchPlan || embroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
-          </h3>
-          {embroideryStitchPlan && (
-            <span className="text-[10px] text-text-muted font-mono">
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>
+              {showEmbroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
+            </h3>
+            {showEmbroideryPreview && (
+              <PreviewSourceIndicator source={renderedSource} />
+            )}
+          </div>
+          {embroideryModernPreview ? (
+            <span className="text-[10px] text-text-muted font-mono" data-testid="embroidery-preview-stats" data-preview-source={renderedSource}>
+              {embroideryModernPreview.stitchCount.toLocaleString()} stitches &bull; {embroideryModernPreview.colorCount} {embroideryModernPreview.colorCount === 1 ? 'color' : 'colors'}
+            </span>
+          ) : embroideryStitchPlan && !isBlockedPreview && (
+            <span className="text-[10px] text-text-muted font-mono" data-testid="embroidery-preview-stats" data-preview-source="legacy">
               {embroideryStitchPlan.stitchCount.toLocaleString()} stitches &bull; {new Set(embroideryStitchPlan.blocks.map(b => b.color)).size} {new Set(embroideryStitchPlan.blocks.map(b => b.color)).size === 1 ? 'color' : 'colors'}
             </span>
           )}
@@ -78,7 +154,10 @@ export default function PreviewPanel({
             </span>
           )}
         </div>
-        <div className={`p-4 flex items-center justify-center min-h-[300px] ${embroideryStitchPlan || embroideryPreview || (isProcessing && isEmbroideryMode) ? '' : 'bg-white'}`}>
+        {showEmbroideryPreview && previewDiagnostics && (
+          <PreviewSourceDebugPanel diagnostics={previewDiagnostics} renderedSource={renderedSource} />
+        )}
+        <div className={`p-4 flex items-center justify-center min-h-[300px] ${showEmbroideryPreview || (isProcessing && isEmbroideryMode) ? '' : 'bg-white'}`}>
           {isProcessing ? (
             <div className="flex flex-col items-center gap-4">
               <div className="relative h-12 w-12">
@@ -100,6 +179,31 @@ export default function PreviewPanel({
                 <p className="text-sm font-semibold text-foreground">{isEmbroideryMode ? 'Processing...' : 'Converting...'}</p>
                 <p className="text-xs text-text-muted mt-0.5">{isEmbroideryMode ? 'Detecting colors and tracing embroidery regions' : 'Analyzing image quality and tracing vector paths'}</p>
               </div>
+            </div>
+          ) : isBlockedPreview ? (
+            <div className="w-full max-w-md rounded-lg border border-amber-300/70 bg-amber-50 px-5 py-4 text-center text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100" data-testid="embroidery-blocked-preview">
+              <p className="text-sm font-semibold">Automatic embroidery preview is disabled for this source.</p>
+              <p className="mt-2 text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+                {previewDiagnostics?.reason || 'This image needs cleanup or manual digitizing before a machine preview would be meaningful.'}
+              </p>
+              <p className="mt-2 text-xs leading-relaxed text-amber-800/80 dark:text-amber-200/80">
+                Use a simplified embroidery-ready image, clean up the artwork first, or switch to Ink/Stitch Handoff for manual digitizing.
+              </p>
+            </div>
+          ) : embroideryModernPreview ? (
+            <div className="w-full" data-testid="embroidery-modern-preview" data-preview-source={renderedSource}>
+              <div
+                className={`max-w-full max-h-[400px] overflow-auto animate-scale-in mx-auto flex items-center justify-center [&_svg]:max-h-[400px] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto ${renderedSource === 'source-faithful-line-art' ? 'bg-white' : ''}`}
+                data-testid="embroidery-modern-preview-canvas"
+                dangerouslySetInnerHTML={{ __html: embroideryModernPreview.svg }}
+              />
+              <p className="text-[10px] text-text-muted text-center mt-2 opacity-70">
+                {renderedSource === 'modern-patch'
+                  ? 'Cartoon trace preview — legacy export remains unchanged.'
+                  : renderedSource === 'source-faithful-line-art'
+                    ? 'Line-art stitch preview — PES export uses this same no-trim source-ink plan.'
+                  : 'Modern logo-flat preview (beta) — legacy export remains unchanged.'}
+              </p>
             </div>
           ) : embroideryStitchPlan ? (
             <div className="w-full">
@@ -126,6 +230,72 @@ export default function PreviewPanel({
             </div>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function PreviewSourceIndicator({ source }: { source: EmbroideryPreviewSource }) {
+  const styles: Record<typeof source, string> = {
+    'modern-logo-flat': 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/50',
+    'modern-patch': 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/50',
+    'source-faithful-line-art': 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/50 dark:text-cyan-300 dark:border-cyan-800/50',
+    legacy: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/50',
+    blocked: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/50',
+    none: 'bg-background text-text-muted border-border-subtle',
+  };
+  const label = source === 'none' ? 'no preview' : source;
+  return (
+    <span
+      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${styles[source]}`}
+      data-testid="preview-source-indicator"
+      data-preview-source={source}
+      title="The output currently rendered in the preview panel"
+    >
+      source: {label}
+    </span>
+  );
+}
+
+function PreviewSourceDebugPanel({
+  diagnostics,
+  renderedSource,
+}: {
+  diagnostics: PreviewDiagnostics;
+  renderedSource: EmbroideryPreviewSource;
+}) {
+  const rows: Array<[string, string]> = [
+    ['rendered', renderedSource],
+    ['decision', diagnostics.status],
+    ['pipeline', diagnostics.recommendedPipeline],
+    ['family', diagnostics.detectedFamily],
+    ['beta verdict', diagnostics.betaVerdict],
+    ['modern opt-in', diagnostics.modernOptIn ? 'on' : 'off'],
+    ['modern payload', diagnostics.modernPreviewAvailable ? 'present' : 'none'],
+    ['legacy stitches', diagnostics.legacyStitchCount?.toLocaleString() ?? '—'],
+    ['modern stitches', diagnostics.modernStitchCount?.toLocaleString() ?? '—'],
+  ];
+  return (
+    <div
+      className="border-b border-border-subtle bg-background px-4 py-2 text-[10px] text-text-muted"
+      data-testid="preview-source-debug"
+      data-decision={diagnostics.status}
+      data-rendered={renderedSource}
+    >
+      <p className="font-mono text-text-secondary" data-testid="preview-source-reason">
+        {diagnostics.reason}
+      </p>
+      {diagnostics.actionNeeded && (
+        <p className="mt-1 font-semibold text-accent" data-testid="preview-source-action">
+          Action: {diagnostics.actionNeeded}
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 font-mono">
+        {rows.map(([key, value]) => (
+          <span key={key}>
+            <span className="opacity-60">{key}:</span> {value}
+          </span>
+        ))}
       </div>
     </div>
   );

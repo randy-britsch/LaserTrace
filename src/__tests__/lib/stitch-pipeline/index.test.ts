@@ -48,6 +48,10 @@ const STROKED_LINEWORK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="100
   <path d="M 5 10 C 25 2 35 18 50 10 S 75 2 95 10" fill="none" stroke="#ffffff"/>
 </svg>`;
 
+const CARTOON_PATCH_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path data-trace-mode="cartoon_render" data-fill-mode="solid" d="M 15 15 L 85 15 L 85 85 L 15 85 Z" fill="#76a5bd" stroke="none"/>
+</svg>`;
+
 const settings: EmbroiderySettings = {
   ...DEFAULT_EMBROIDERY_SETTINGS,
   stitchType: 'running_stitch',
@@ -97,6 +101,20 @@ describe('digitize (integration)', () => {
     expect(plan.blocks).toHaveLength(1);
     expect(plan.stitchCount).toBeGreaterThan(0);
     expect(jumps.length).toBeLessThanOrEqual(2);
+  });
+
+  it('does not add a synthetic silhouette border for generated cartoon auto-fill patches', () => {
+    const plan = digitize(CARTOON_PATCH_SVG, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      artworkStyle: 'cartoon_render',
+      stitchType: 'auto_fill',
+      threadColors: ['#76a5bd', '#050605'],
+      runningStitchLength: 2.5,
+      rowSpacing: 0.7,
+    });
+    const darkBlock = plan.blocks.find(block => block.color.toLowerCase() === '#050605');
+
+    expect(darkBlock).toBeUndefined();
   });
 
   it('uses running stitch length for whitework stroke linework (bean stitch)', () => {

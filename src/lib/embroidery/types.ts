@@ -1,0 +1,62 @@
+export type EmbroideryImageType = 'logo' | 'line-art' | 'illustration' | 'photo';
+
+export type EmbroideryPipelineRecommendation =
+  | 'logo-fill'
+  | 'line-running'
+  | 'patch-simplified'
+  | 'manual-review';
+
+export interface EmbroideryAnalysis {
+  detectedType: EmbroideryImageType;
+  recommendedPipeline: EmbroideryPipelineRecommendation;
+  confidence: number;
+  /**
+   * Short machine-readable reason for the chosen pipeline (diagnostic only).
+   * e.g. 'flat-wordmark-logo', 'logo-signals', 'line-art-signals', 'complex-source'.
+   */
+  classificationReason?: string;
+  image: {
+    width: number;
+    height: number;
+    format?: string;
+    hasAlpha: boolean;
+    hasTransparentBackground: boolean;
+  };
+  color: {
+    estimatedColorCount: number;
+    dominantColors: string[];
+    hasGradients: boolean;
+    isMostlyMonochrome: boolean;
+  };
+  geometry: {
+    edgeDensity: number;
+    tinyDetailScore: number;
+    connectedComponentCount?: number;
+  };
+  stitchability: {
+    score: number;
+    recommendedMinWidthMm: number;
+    warnings: string[];
+  };
+}
+
+export interface EmbroideryImageMetrics {
+  width: number;
+  height: number;
+  format?: string;
+  hasAlpha: boolean;
+  hasTransparentBackground: boolean;
+  estimatedColorCount: number;
+  dominantColors: string[];
+  hasGradients: boolean;
+  isMostlyMonochrome: boolean;
+  edgeDensity: number;
+  tinyDetailScore: number;
+  connectedComponentCount: number;
+  dominantColorCount?: number;
+  largeFlatRegionRatio?: number;
+  gradientScore?: number;
+  textOrMarkLikeShapeCount?: number;
+  aspectRatio?: number;
+  nearWhiteRatio?: number;
+}

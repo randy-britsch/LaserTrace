@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StitchPlan } from '@/lib/processing/stitch';
 import { STITCH } from '@/lib/processing/stitch';
+import { getRenderOrderedBlockIndices } from '@/lib/stitch-renderer';
 
 interface AnimatedStitchPreviewProps {
   plan: StitchPlan | null;
@@ -37,13 +38,16 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
   }
 
   // Flatten all stitches across blocks into a single indexed list.
-  // Reverse block order: smallest/foreground blocks first, largest/background last.
-  // Matches real embroidery: fill colors first, outline/background last.
+  // Render Z-order: largest stitch counts first (background), smallest last
+  // (foreground). With default source-over compositing, smaller highlight
+  // blocks (eye whites, accents) end up painted on top of the dominant
+  // outline pass instead of being buried under it.
   const flatStitches = useMemo<FlatStitch[]>(() => {
     if (!plan) return [];
     const flat: FlatStitch[] = [];
-    const ordered = [...plan.blocks].reverse();
-    for (const block of ordered) {
+    const order = getRenderOrderedBlockIndices(plan);
+    for (const bi of order) {
+      const block = plan.blocks[bi];
       for (const s of block.stitches) {
         flat.push({ x: s.x, y: s.y, cmd: s.cmd, color: block.color });
       }
@@ -92,8 +96,9 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
     const tx = (x: number) => x * scale + offsetX;
     const ty = (y: number) => y * scale + offsetY;
 
-    // Draw on offscreen canvas with destination-over so foreground colors
-    // (drawn first) take priority over background colors (drawn last).
+    // Default source-over compositing: later strokes paint on top. Since
+    // flatStitches is ordered largest-block-first, the smaller foreground
+    // blocks come last and end up on top.
     const offscreen = document.createElement('canvas');
     offscreen.width = canvas.width;
     offscreen.height = canvas.height;
@@ -109,7 +114,6 @@ export default function AnimatedStitchPreview({ plan }: AnimatedStitchPreviewPro
       const s = all[i];
 
       if (s.cmd === STITCH) {
-        if (i > 1) octx.globalCompositeOperation = 'destination-over';
         octx.strokeStyle = s.color;
         octx.lineWidth = Math.max(1.0, Math.min(2.5, 0.4 * scale));
         octx.setLineDash([]);

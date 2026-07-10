@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { vectorize } from '@/lib/processing/vectorize';
+import { optimizeSvg } from '@/lib/processing/optimize';
 import { DEFAULT_SETTINGS } from '@/lib/types';
 import type { ConversionSettings } from '@/lib/types';
 
@@ -40,6 +41,69 @@ async function createThickHorizontalLineImage(width: number, height: number): Pr
     }
   }
   return sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
+}
+
+async function createBrokenThickHorizontalLineImage(width: number, height: number): Promise<Buffer> {
+  const pixels = Buffer.alloc(width * height, 255);
+  const y = Math.floor(height / 2);
+  for (let x = 10; x < width - 10; x++) {
+    if (x === Math.floor(width / 2)) continue;
+    pixels[y * width + x] = 0;
+  }
+  return sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
+}
+
+async function createArchitectureLineArtImage(width: number, height: number): Promise<{ image: Buffer; mask: Uint8Array }> {
+  const pixels = Buffer.alloc(width * height, 255);
+  const drawRect = (x0: number, y0: number, x1: number, y1: number) => {
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        pixels[y * width + x] = 0;
+      }
+    }
+  };
+
+  drawRect(15, 20, 18, 70);
+  drawRect(42, 12, 45, 70);
+  drawRect(62, 24, 65, 70);
+  drawRect(15, 68, 65, 71);
+  drawRect(22, 35, 35, 38);
+  drawRect(48, 36, 58, 39);
+  drawRect(28, 52, 32, 68);
+  drawRect(50, 50, 55, 68);
+
+  return {
+    image: await sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer(),
+    mask: new Uint8Array(pixels.map(value => value < 128 ? 1 : 0)),
+  };
+}
+
+async function renderSvgMask(svg: string, width: number, height: number): Promise<Uint8Array> {
+  const withBackground = svg.replace(/(<svg[^>]*>)/i, '$1<rect x="0" y="0" width="100%" height="100%" fill="white"/>');
+  const { data } = await sharp(Buffer.from(withBackground))
+    .resize(width, height, { fit: 'fill' })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const mask = new Uint8Array(width * height);
+  for (let i = 0; i < mask.length; i++) {
+    const r = data[i * 3];
+    const g = data[i * 3 + 1];
+    const b = data[i * 3 + 2];
+    const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+    mask[i] = luminance < 128 ? 1 : 0;
+  }
+  return mask;
+}
+
+function maskIoU(a: Uint8Array, b: Uint8Array): number {
+  let intersection = 0;
+  let union = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] || b[i]) union++;
+    if (a[i] && b[i]) intersection++;
+  }
+  return union === 0 ? 1 : intersection / union;
 }
 
 function pathCoordinates(svg: string): Array<{ x: number; y: number }> {
@@ -377,6 +441,49 @@ describe('vectorize', () => {
       expect(result.svg).toContain('fill="none"');
       expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(40);
       expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(6);
+    }, 30000);
+
+    it('reconnects near-contiguous centerline fragments into one stroke path', async () => {
+      const img = await createBrokenThickHorizontalLineImage(80, 40);
+      const result = await vectorize(img, 80, 40, {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        centerLine: true,
+        minFeatureSize: 1,
+      });
+      const points = pathCoordinates(result.svg);
+      const xs = points.map(point => point.x);
+
+      expect(result.pathCount).toBe(1);
+      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(40);
+    }, 30000);
+  });
+
+  describe('strict source-ink line art tracing', () => {
+    it('keeps rendered black geometry close to the original source mask', async () => {
+      const { image, mask } = await createArchitectureLineArtImage(80, 80);
+      const settings: ConversionSettings = {
+        ...baseSettings,
+        engine: 'potrace',
+        mode: 'fill',
+        centerLine: false,
+        smoothing: 0,
+        threshold: 128,
+        detailLevel: 10,
+        pathSimplification: 1,
+        minFeatureSize: 1,
+        despeckle: 0,
+        lineArtStrictOutline: true,
+      };
+
+      const traced = await vectorize(image, 80, 80, settings);
+      const optimized = optimizeSvg(traced.svg, 80, 80, settings);
+      const renderedMask = await renderSvgMask(optimized, 80, 80);
+
+      expect(optimized).toContain('data-line-art-source-ink="true"');
+      expect(optimized).toContain('fill-rule="evenodd"');
+      expect(maskIoU(mask, renderedMask)).toBeGreaterThan(0.85);
     }, 30000);
   });
 

@@ -47,7 +47,7 @@ export default function StitchPreview({
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
       renderFabricStitches(ctx, plan, layout, fabricColor);
     } else {
-      ctx.fillStyle = '#fafafa';
+      ctx.fillStyle = '#e8e8e8';
       ctx.fillRect(0, 0, dw, dh);
 
       const layout = fitPlanToCanvas(plan, dw, dh, pad);

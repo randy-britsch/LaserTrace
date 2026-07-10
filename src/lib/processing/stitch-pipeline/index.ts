@@ -10,6 +10,7 @@ import { assemblePlan, computePlanStats } from './plan-assembler';
 import { fitToHoop } from './hoop-fitter';
 import { SatinColumnElement } from './elements/satin-column';
 import { BeanStitchElement } from './elements/bean-stitch';
+import { RunningStitchElement } from './elements/running-stitch';
 import { distance, flattenPath, pointsEqual, type Point } from '../svg-path';
 
 const EDGE_BORDER_REFERENCE_COLOR = '__lasertrace_edge_border_reference__';
@@ -55,6 +56,7 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     fillStitchLength: settings.fillStitchLength / hoopScale,
     runningStitchLength: settings.runningStitchLength / hoopScale,
     pullCompensation: settings.pullCompensation / hoopScale,
+    stitchScaleCompensation: 1 / hoopScale,
   } : settings;
 
   const polylinesByPath: Point[][][] = paths.map(path => {
@@ -75,13 +77,19 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
   // outline around the artwork. Only fall back to the silhouette when no
   // path outlines were produced (e.g. all paths were near-white and skipped).
   const hasNonTextBlocks = blocks.length > 0;
-  const shouldAddEdgeBorder = Boolean(settings.outlineOnly) && !hasNonTextBlocks;
+  const shouldAddCartoonEdgeBorder = false;
+  const shouldAddEdgeBorder = Boolean(settings.outlineOnly) && !hasNonTextBlocks
+    || shouldAddCartoonEdgeBorder;
   // Text overlay polylines are excluded from the silhouette — otherwise the
   // edge border traces a rectangle around the letter group, leaving a visible
   // box around the rendered text in outlineOnly mode.
-  const nonTextPolylinesByPath = polylinesByPath.filter((_, i) => !paths[i]?.isText);
+  const nonTextPolylinesByPath = polylinesByPath.filter((_, i) => {
+    const path = paths[i];
+    if (path?.isText) return false;
+    return !shouldAddCartoonEdgeBorder || path?.detailMode !== 'line';
+  });
   const rawEdgePolylines = shouldAddEdgeBorder
-    ? selectImageEdgePolylines(nonTextPolylinesByPath, geometry)
+    ? selectImageEdgePolylines(nonTextPolylinesByPath, geometry, shouldAddCartoonEdgeBorder)
     : [];
   // Drop banner-shaped silhouettes from the edge-border. When the color trace
   // captures cursive script in the source image as its own connected region,
@@ -90,7 +98,7 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
   const edgePolylines = shouldAddEdgeBorder
     ? rawEdgePolylines.filter(pl => !isBannerLikePolyline(pl))
     : [];
-  const borderColor = chooseBorderColor(blocks, paths, palette);
+  const borderColor = chooseBorderColor(blocks, paths, palette, shouldAddCartoonEdgeBorder);
   const edgeBorderBlock = createEdgeBorder(edgePolylines, borderColor, eff);
   const fitted = fitToHoop(
     edgeBorderBlock ? [...blocks, { ...edgeBorderBlock, color: EDGE_BORDER_REFERENCE_COLOR }] : blocks,
@@ -150,6 +158,7 @@ function isBannerLikePolyline(pl: Point[]): boolean {
 function selectImageEdgePolylines(
   polylinesByPath: Point[][][],
   geometry: SvgGeometry,
+  tightSilhouette: boolean = false,
 ): Point[][] {
   const contours = polylinesByPath
     .flatMap(polylines => polylines)
@@ -159,7 +168,7 @@ function selectImageEdgePolylines(
   const edgeCandidates = contours.filter(contour =>
     !isLikelySvgFrameContour(contour, contours, geometry),
   );
-  const silhouette = traceUnionSilhouette(edgeCandidates.length > 0 ? edgeCandidates : contours);
+  const silhouette = traceUnionSilhouette(edgeCandidates.length > 0 ? edgeCandidates : contours, tightSilhouette);
 
   if (silhouette.length > 0) {
     return silhouette;
@@ -201,7 +210,14 @@ function createEdgeBorder(
   if (edgePolylines.length === 0) return null;
 
   const isLineworkBorder = Boolean(settings.outlineOnly);
-  const stitches = isLineworkBorder
+  const isCartoonBorder = settings.artworkStyle === 'cartoon_render';
+  const stitches = isCartoonBorder
+    ? new RunningStitchElement(edgePolylines, borderColor).digitize({
+      ...settings,
+      pullCompensation: 0,
+      runningStitchLength: Math.max(settings.runningStitchLength, 2.5),
+    })
+    : isLineworkBorder
     ? new BeanStitchElement(edgePolylines, borderColor).digitize({
       ...settings,
       pullCompensation: 0,
@@ -213,7 +229,7 @@ function createEdgeBorder(
   return { color: borderColor, stitches };
 }
 
-function traceUnionSilhouette(contours: EdgeContour[]): Point[][] {
+function traceUnionSilhouette(contours: EdgeContour[], tightSilhouette: boolean = false): Point[][] {
   if (contours.length === 0) return [];
 
   const bbox = combinedBBox(contours);
@@ -222,9 +238,9 @@ function traceUnionSilhouette(contours: EdgeContour[]): Point[][] {
   const maxDim = Math.max(designW, designH);
   if (maxDim <= 0) return [];
 
-  const targetCells = 144;
-  const maxCells = 50000;
-  let cellSize = Math.max(0.35, maxDim / targetCells);
+  const targetCells = tightSilhouette ? 260 : 144;
+  const maxCells = tightSilhouette ? 120000 : 50000;
+  let cellSize = Math.max(tightSilhouette ? 0.18 : 0.35, maxDim / targetCells);
   let width = Math.ceil(designW / cellSize) + 6;
   let height = Math.ceil(designH / cellSize) + 6;
 
@@ -249,11 +265,12 @@ function traceUnionSilhouette(contours: EdgeContour[]): Point[][] {
     }
   }
 
-  const silhouetteMask = buildSilhouetteMask(mask, width, height, cellSize);
+  const silhouetteMask = buildSilhouetteMask(mask, width, height, cellSize, tightSilhouette);
 
   const polylines = traceMaskBoundary(silhouetteMask, width, height)
     .map(loop => gridLoopToPolyline(loop, bbox.minX, bbox.minY, pad, cellSize))
-    .map(polyline => simplifyClosedPolyline(polyline, cellSize * 1.25))
+    .map(polyline => tightSilhouette ? smoothClosedPolyline(polyline, 2) : polyline)
+    .map(polyline => simplifyClosedPolyline(polyline, tightSilhouette ? cellSize * 0.45 : cellSize * 1.25))
     .filter(polyline =>
       polyline.length >= 4
       && Math.abs(polygonArea(polyline)) >= MIN_EDGE_AREA
@@ -270,7 +287,11 @@ function chooseBorderColor(
   blocks: StitchBlock[],
   paths: SvgPathData[],
   palette: string[],
+  preferPalette: boolean = false,
 ): string {
+  const paletteColors = palette.filter(isHexColor);
+  if (preferPalette && paletteColors.length > 0) return darkestColor(paletteColors);
+
   const blockColors = blocks.map(block => block.color).filter(isHexColor);
   if (blockColors.length > 0) return darkestColor(blockColors);
 
@@ -392,8 +413,11 @@ function buildSilhouetteMask(
   width: number,
   height: number,
   cellSize: number,
+  tightSilhouette: boolean = false,
 ): boolean[] {
-  const closeRadius = Math.max(2, Math.round(2.5 / cellSize));
+  const closeRadius = tightSilhouette
+    ? Math.max(1, Math.round(0.9 / cellSize))
+    : Math.max(2, Math.round(2.5 / cellSize));
   const dilated = dilateMask(mask, width, height, closeRadius);
   const significant = keepSignificantComponents(dilated, width, height);
   return fillInteriorHoles(significant, width, height);
@@ -631,6 +655,32 @@ function gridLoopToPolyline(
 
 function gridPointKey(point: GridPoint): string {
   return `${point.x},${point.y}`;
+}
+
+function smoothClosedPolyline(points: Point[], iterations: number): Point[] {
+  let open = pointsEqual(points[0], points[points.length - 1], 0.001)
+    ? points.slice(0, -1)
+    : [...points];
+  if (open.length < 4) return points;
+
+  for (let iteration = 0; iteration < iterations; iteration++) {
+    const smoothed: Point[] = [];
+    for (let i = 0; i < open.length; i++) {
+      const current = open[i];
+      const next = open[(i + 1) % open.length];
+      smoothed.push({
+        x: current.x * 0.75 + next.x * 0.25,
+        y: current.y * 0.75 + next.y * 0.25,
+      });
+      smoothed.push({
+        x: current.x * 0.25 + next.x * 0.75,
+        y: current.y * 0.25 + next.y * 0.75,
+      });
+    }
+    open = smoothed;
+  }
+
+  return [...open, open[0]];
 }
 
 function simplifyClosedPolyline(points: Point[], tolerance: number): Point[] {

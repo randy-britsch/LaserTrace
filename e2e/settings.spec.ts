@@ -1,15 +1,36 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import path from 'path';
 
 const FIXTURE_PATH = path.resolve(__dirname, 'fixtures/checkerboard.png');
 
+async function uploadFixture(page: Page) {
+  await page.goto('/');
+  await expect(page.getByTestId('drop-zone')).toBeVisible({ timeout: 30_000 });
+  await page.waitForLoadState('networkidle');
+
+  const editorReady = page.getByRole('button', { name: 'Trace Image' });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await page.locator('#file-input').setInputFiles(FIXTURE_PATH);
+    try {
+      await expect(editorReady).toBeVisible({ timeout: 15_000 });
+      return;
+    } catch (error) {
+      if (attempt === 1) {
+        throw error;
+      }
+    }
+  }
+}
+
 test.describe('Settings panel', () => {
+  test.describe.configure({ timeout: 60_000 });
+
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-    const fileInput = page.locator('#file-input');
-    await fileInput.setInputFiles(FIXTURE_PATH);
+    await uploadFixture(page);
     // Settings is inside the Fine-Tune & Export collapsible section
-    await page.getByRole('button', { name: 'Fine-Tune & Export' }).click();
+    const fineTuneButton = page.getByRole('button', { name: 'Fine-Tune & Export' });
+    await expect(fineTuneButton).toBeVisible();
+    await fineTuneButton.click();
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   });
 

@@ -65,9 +65,13 @@ test.describe('Image upload', () => {
     const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
 
     await expect(page.getByText('Drop an image here or click to upload')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
     // The Convert section heading should not be visible after reset
     await expect(page.getByRole('heading', { name: 'Convert', exact: true, level: 2 })).not.toBeVisible();
   });

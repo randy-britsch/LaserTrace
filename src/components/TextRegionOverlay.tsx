@@ -2,12 +2,14 @@
 
 import NextImage from 'next/image';
 import { useRef, useState, useEffect } from 'react';
+import { FONT_OPTIONS } from '@/lib/text-renderer';
 import type { EditableTextRegion } from './TextEditor';
 
 interface TextRegionOverlayProps {
   imageData: string;
   regions: EditableTextRegion[];
   onRegionsChange: (regions: EditableTextRegion[]) => void;
+  defaultTextColor?: string;
 }
 
 type DragState = {
@@ -20,10 +22,15 @@ type DragState = {
 
 const MAX_DISPLAY_H = 250;
 
+function fontFamilyForFontId(fontId?: string): string {
+  return `"LaserTraceText-${fontId ?? FONT_OPTIONS[0].id}", ${FONT_OPTIONS.find(f => f.id === fontId)?.style ?? 'cursive'}`;
+}
+
 export default function TextRegionOverlay({
   imageData,
   regions,
   onRegionsChange,
+  defaultTextColor = '#000000',
 }: TextRegionOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
@@ -178,6 +185,18 @@ export default function TextRegionOverlay({
               >
                 <span className={`absolute -top-4 left-0 text-[9px] text-white px-1 rounded-t whitespace-nowrap ${isBelow ? 'bg-emerald-600' : 'bg-purple-600'}`}>
                   {region.text.length > 20 ? region.text.slice(0, 20) + '…' : region.text}
+                </span>
+                <span
+                  className="absolute inset-x-1 top-1/2 -translate-y-1/2 overflow-hidden text-center whitespace-nowrap pointer-events-none"
+                  style={{
+                    fontFamily: fontFamilyForFontId(region.fontId),
+                    fontSize: Math.max(8, Math.min(30, box.height * 0.82)),
+                    lineHeight: 1,
+                    color: region.textColor ?? defaultTextColor,
+                    textShadow: isBelow ? 'none' : '0 0 2px white, 0 0 4px white',
+                  }}
+                >
+                  {region.text}
                 </span>
                 <div
                   onMouseDown={e => handleMouseDown(e, region.id, 'resize-br')}

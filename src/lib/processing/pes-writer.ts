@@ -257,7 +257,7 @@ function writePesHeaderV6(
   for (let i = 0; i < threadCount; i++) {
     const hex = pattern.colors[i];
     const info = options.threads?.[i];
-    writePesThread(buf, hex, info);
+    writePesThread(buf, hex, info, i + 1);
   }
 
   // distinct_block_objects = 0 for truncated path
@@ -268,20 +268,37 @@ function writePesThread(
   buf: GrowableBuffer,
   hex: string,
   info: PesThreadInfo | undefined,
+  customIndex: number,
 ): void {
   const r = parseInt(hex.slice(1, 3), 16);
   const g = parseInt(hex.slice(3, 5), 16);
   const b = parseInt(hex.slice(5, 7), 16);
 
-  writePesString8(buf, info?.catalogNumber);
+  // pyembroidery-compatible defaults: viewers (incl. EZ Stitch) treat threads
+  // with empty metadata strings as malformed and fall back to the PEC palette
+  // index, which has no pure-white slot (29 = [240,240,240]) and so renders
+  // white as gray. Populating all four strings keeps viewers on the explicit
+  // RGB carried in the chart.
+  const catalogNumber = info?.catalogNumber && info.catalogNumber.length > 0
+    ? info.catalogNumber
+    : String(customIndex);
+  const description = info?.description && info.description.length > 0
+    ? info.description
+    : 'Custom';
+  const brand = info?.brand && info.brand.length > 0 ? info.brand : 'PES';
+  const chart = info?.chart && info.chart.length > 0
+    ? info.chart
+    : 'Embroidery_Thread';
+
+  writePesString8(buf, catalogNumber);
   buf.writeUint8(r);
   buf.writeUint8(g);
   buf.writeUint8(b);
   buf.writeUint8(0);          // unknown
   buf.writeUint32LE(0xA);     // 0xA = custom color marker
-  writePesString8(buf, info?.description);
-  writePesString8(buf, info?.brand);
-  writePesString8(buf, info?.chart);
+  writePesString8(buf, description);
+  writePesString8(buf, brand);
+  writePesString8(buf, chart);
 }
 
 const TEXT_ENCODER: { current: TextEncoder | null } = { current: null };
@@ -341,8 +358,11 @@ function writePecHeader(buf: GrowableBuffer, pattern: EncodedPattern): void {
   }
   buf.writeUint8(colorChangeCount);
 
-  // Map each thread color to nearest PEC palette index
-  const pecIndices = pattern.colors.map((hex) => findNearestPecColor(hex));
+  // Map thread colors to PEC palette indices. PEC has a small fixed palette;
+  // choosing the nearest color independently can collapse several source
+  // threads (e.g. cartoon magentas/browns) onto one palette slot, so prefer
+  // unique nearby indices for distinct source colors.
+  const pecIndices = findNearestPecColors(pattern.colors);
   for (const idx of pecIndices) {
     buf.writeUint8(idx);
   }
@@ -370,9 +390,6 @@ function writePecBlock(buf: GrowableBuffer, pattern: EncodedPattern): void {
   // Design center offsets (half-width/height + 350 standard needle offset)
   buf.writeUint16LE(Math.round(width / 2) + 0x9C);
   buf.writeUint16LE(Math.round(height / 2) + 0x9C);
-
-  // Initial jump to offset from origin
-  writePecJump(buf, -Math.round(bounds.minX), -Math.round(bounds.minY));
 
   // Encode stitches
   pecEncode(buf, pattern);
@@ -425,7 +442,7 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
       case JUMP:
         jumping = true;
         if (init) {
-          writePecJump(buf, dx, dy);
+          writePecTrimJump(buf, dx, dy);
         } else if (needsTrim) {
           writePecTrimJump(buf, dx, dy);
         } else {
@@ -483,11 +500,34 @@ function writePecJump(buf: GrowableBuffer, dx: number, dy: number): void {
 }
 
 function writePecTrimJump(buf: GrowableBuffer, dx: number, dy: number): void {
-  writePecValue(buf, dx, true, TRIM_CODE);
-  writePecValue(buf, dy, true, TRIM_CODE);
+  writePecValue(buf, dx, true, TRIM_CODE | JUMP_CODE);
+  writePecValue(buf, dy, true, TRIM_CODE | JUMP_CODE);
 }
 
 // ─── Color Matching ─────────────────────────────────────────────────────────
+
+function findNearestPecColors(colors: readonly string[]): number[] {
+  const used = new Set<number>();
+  const exactColorToIndex = new Map<string, number>();
+
+  return colors.map((hex) => {
+    const normalized = hex.toLowerCase();
+    const exactMatch = exactColorToIndex.get(normalized);
+    if (exactMatch !== undefined) return exactMatch;
+
+    const preferred = findNearestPecColor(hex);
+    if (!used.has(preferred)) {
+      used.add(preferred);
+      exactColorToIndex.set(normalized, preferred);
+      return preferred;
+    }
+
+    const alternative = findNearestAvailablePecColor(hex, used) ?? preferred;
+    used.add(alternative);
+    exactColorToIndex.set(normalized, alternative);
+    return alternative;
+  });
+}
 
 function findNearestPecColor(hex: string): number {
   const r = parseInt(hex.slice(1, 3), 16);
@@ -509,6 +549,41 @@ function findNearestPecColor(hex: string): number {
 
   const candidateIndices = getPecCandidateIndices(r, g, b, source);
   return findBestPecCandidate(r, g, b, source, candidateIndices);
+}
+
+function findNearestAvailablePecColor(hex: string, used: ReadonlySet<number>): number | null {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const source = colorStats(r, g, b);
+  const preferred = findNearestPecColor(hex);
+  const [preferredR, preferredG, preferredB] = PEC_COLORS[preferred - 1];
+  const preferredScore = pecColorScore(r, g, b, source, preferredR, preferredG, preferredB);
+  const candidates = getPecCandidateIndices(r, g, b, source) ?? PEC_COLORS.map((_, i) => i + 1);
+  const availableCandidates = candidates.filter(index => !used.has(index));
+  if (availableCandidates.length > 0) {
+    const alternative = findBestPecCandidate(r, g, b, source, availableCandidates);
+    const [alternativeR, alternativeG, alternativeB] = PEC_COLORS[alternative - 1];
+    const alternativeScore = pecColorScore(r, g, b, source, alternativeR, alternativeG, alternativeB);
+    if (isAcceptablePecAlternative(preferredScore, alternativeScore)) {
+      return alternative;
+    }
+    return null;
+  }
+
+  const availablePalette = PEC_COLORS.map((_, i) => i + 1).filter(index => !used.has(index));
+  if (availablePalette.length === 0) return null;
+
+  const alternative = findBestPecCandidate(r, g, b, source, availablePalette);
+  const [alternativeR, alternativeG, alternativeB] = PEC_COLORS[alternative - 1];
+  const alternativeScore = pecColorScore(r, g, b, source, alternativeR, alternativeG, alternativeB);
+  return isAcceptablePecAlternative(preferredScore, alternativeScore)
+    ? alternative
+    : null;
+}
+
+function isAcceptablePecAlternative(preferredScore: number, alternativeScore: number): boolean {
+  return alternativeScore <= preferredScore * 1.6 && alternativeScore <= preferredScore + 80;
 }
 
 function getPecCandidateIndices(
@@ -608,16 +683,7 @@ function findBestPecCandidate(
 
   for (const index of candidates) {
     const [pr, pg, pb] = PEC_COLORS[index - 1];
-    const target = colorStats(pr, pg, pb);
-    const rgbDistance = Math.sqrt((r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2);
-    const huePenalty = source.hue !== null && target.hue !== null
-      ? hueDistance(source.hue, target.hue) * 6
-      : 0;
-    const score =
-      rgbDistance * 0.7
-      + Math.abs(source.luminance - target.luminance) * 2
-      + Math.abs(source.saturation - target.saturation) * 45
-      + huePenalty;
+    const score = pecColorScore(r, g, b, source, pr, pg, pb);
 
     if (score < bestScore) {
       bestScore = score;
@@ -626,6 +692,26 @@ function findBestPecCandidate(
   }
 
   return bestIndex + 1; // PEC indices are 1-based
+}
+
+function pecColorScore(
+  r: number,
+  g: number,
+  b: number,
+  source: ColorStats,
+  pr: number,
+  pg: number,
+  pb: number,
+): number {
+  const target = colorStats(pr, pg, pb);
+  const rgbDistance = Math.sqrt((r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2);
+  const huePenalty = source.hue !== null && target.hue !== null
+    ? hueDistance(source.hue, target.hue) * 6
+    : 0;
+  return rgbDistance * 0.7
+    + Math.abs(source.luminance - target.luminance) * 2
+    + Math.abs(source.saturation - target.saturation) * 45
+    + huePenalty;
 }
 
 function hueDistance(a: number, b: number): number {

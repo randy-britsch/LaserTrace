@@ -1,6 +1,7 @@
 import type { StitchPlan } from '../../lib/processing/stitch-pipeline/types';
 import { STITCH } from '../../lib/processing/stitch-pipeline/types';
 import type { StitchLayout } from '../../lib/stitch-renderer';
+import { getRenderOrderedBlockIndices } from '../../lib/stitch-renderer';
 
 export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const num = parseInt(hex.slice(1), 16);
@@ -56,7 +57,11 @@ export function renderFabricStitches(
 
   let hasLowContrast = false;
 
-  for (let bi = 0; bi < plan.blocks.length; bi++) {
+  // Render order: largest stitch counts first (background), smallest last
+  // (foreground). Prevents the dominant black-outline pass from painting over
+  // small light highlights (eye whites, glove highlights, etc.).
+  const renderOrder = getRenderOrderedBlockIndices(plan);
+  for (const bi of renderOrder) {
     const block = plan.blocks[bi];
     const sts = block.stitches;
     if (sts.length === 0) continue;

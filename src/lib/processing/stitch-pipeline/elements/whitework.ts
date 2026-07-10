@@ -7,6 +7,14 @@ import { BeanStitchElement } from './bean-stitch';
 const WHITEWORK_FILL_SPACING_MULTIPLIER = 5;
 const MIN_WHITEWORK_FILL_SPACING = 1.2;
 
+function joinStitches(fill: Stitch[], outline: Stitch[]): Stitch[] {
+  const joined: Stitch[] = [];
+  for (const stitch of fill) joined.push(stitch);
+  joined.push({ x: outline[0].x, y: outline[0].y, cmd: JUMP });
+  for (const stitch of outline) joined.push(stitch);
+  return joined;
+}
+
 export class WhiteworkElement implements StitchElement {
   type = 'whitework';
 
@@ -36,10 +44,6 @@ export class WhiteworkElement implements StitchElement {
     if (fill.length === 0) return outline;
     if (outline.length === 0) return fill;
 
-    return [
-      ...fill,
-      { x: outline[0].x, y: outline[0].y, cmd: JUMP },
-      ...outline,
-    ];
+    return joinStitches(fill, outline);
   }
 }

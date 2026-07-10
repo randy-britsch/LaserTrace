@@ -89,6 +89,24 @@ describe('PreviewPanel', () => {
     expect(screen.getByText('Converting...')).toBeInTheDocument();
   });
 
+  it('shows embroidery preview status while embroidery processing is pending', () => {
+    render(
+      <PreviewPanel
+        originalImage="data:image/png;base64,abc"
+        svgContent="<svg></svg>"
+        isProcessing={true}
+        stats={null}
+        isEmbroideryMode={true}
+      />,
+    );
+
+    expect(screen.getByText('Embroidery Preview')).toBeInTheDocument();
+    expect(screen.getByText('Processing...')).toBeInTheDocument();
+    expect(screen.getByText('Detecting colors and tracing embroidery regions')).toBeInTheDocument();
+    expect(screen.queryByText('SVG Preview')).not.toBeInTheDocument();
+    expect(screen.queryByText('Converting...')).not.toBeInTheDocument();
+  });
+
   it('should render SVG content when available', () => {
     const svg = '<svg><circle cx="10" cy="10" r="5"/></svg>';
     render(

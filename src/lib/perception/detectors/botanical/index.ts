@@ -214,8 +214,101 @@ export class BotanicalDetector implements Detector {
       }
     }
 
+    // ── Petal-area uniformity gate ──────────────────────────────────
+    // Real flower petals have similar areas (CV < 0.8). Logo shapes
+    // masquerading as petals (text characters, mascot body parts) have
+    // wildly varying areas. When the gate fires, petals are stripped
+    // and a flag prevents the photographic-flower fallback below from
+    // re-promoting them.
+    let petalAreaRejected = false;
+    if (petalIndex >= 3) {
+      const petalAreas = petalCandidates.slice(0, petalIndex).map((p) => p.cc.area);
+      const areaMean = petalAreas.reduce((s, a) => s + a, 0) / petalAreas.length;
+      const areaVar =
+        petalAreas.reduce((s, a) => s + (a - areaMean) ** 2, 0) / petalAreas.length;
+      const areaCV = areaMean > 0 ? Math.sqrt(areaVar) / areaMean : 0;
+      const maxPetalAreaCV = 0.8;
+      if (areaCV > maxPetalAreaCV) {
+        warnings.push(
+          `petal area CV ${areaCV.toFixed(2)} exceeds maxPetalAreaCV=${maxPetalAreaCV} — sizes too varied for a real flower`,
+        );
+        // Strip petal features and reset count.
+        for (let i = features.length - 1; i >= 0; i--) {
+          if (features[i].kind === 'petal') features.splice(i, 1);
+        }
+        petalIndex = 0;
+        petalAreaRejected = true;
+      }
+    }
+
     if (petalIndex < 3) {
       warnings.push(`only ${petalIndex} petal candidates passed proximity gate (need 3)`);
+    }
+
+    // ── Photographic-flower fallback ───────────────────────────────
+    // When the standard CC-per-petal approach finds < 3 petals (but
+    // they weren't rejected by the area-uniformity gate), check if a
+    // single large saturated CC dominates the frame. Photographic
+    // flowers (hibiscus, rose, orchid) merge gradient petals into one
+    // blob. Detect petal lobes via radial distance profiling.
+    if (petalIndex < 3 && !petalAreaRejected) {
+      const imagePx = image.widthPx * image.heightPx;
+      const minSilhouetteFraction = 0.10;
+      const largestCC = candidates.reduce((a, b) => (a.area > b.area ? a : b));
+
+      if (largestCC.area > imagePx * minSilhouetteFraction) {
+        const lobes = detectRadialLobes(
+          sat,
+          largestCC.centroid.x,
+          largestCC.centroid.y,
+        );
+
+        if (lobes >= 3) {
+          warnings.push(
+            `photographic-flower fallback: ${lobes} radial lobes on dominant CC ` +
+              `(area=${largestCC.area}px, ${((largestCC.area / imagePx) * 100).toFixed(1)}% of image)`,
+          );
+
+          // Replace center feature with a synthetic one at the CC centroid.
+          const syntheticCenter: FlowerCenterFeature = {
+            kind: 'flower-center',
+            circle: {
+              cx: largestCC.centroid.x,
+              cy: largestCC.centroid.y,
+              r: Math.min(ccRadius(largestCC) * 0.15, 20),
+            },
+          };
+          const existingCenterIdx = features.findIndex((f) => f.kind === 'flower-center');
+          if (existingCenterIdx >= 0) {
+            features[existingCenterIdx] = syntheticCenter;
+          } else {
+            features.push(syntheticCenter);
+          }
+
+          // Emit synthetic petals — one per lobe, evenly distributed.
+          const petalDist = ccRadius(largestCC) * 0.6;
+          const petalR = ccRadius(largestCC) * 0.3;
+          for (let i = 0; i < lobes; i++) {
+            const angle = (i / lobes) * 2 * Math.PI;
+            const px = largestCC.centroid.x + Math.cos(angle) * petalDist;
+            const py = largestCC.centroid.y + Math.sin(angle) * petalDist;
+            features.push({
+              kind: 'petal',
+              siblingGroup: 'bloom-1',
+              polygon: {
+                outer: [
+                  { x: px - petalR, y: py - petalR },
+                  { x: px + petalR, y: py - petalR },
+                  { x: px + petalR, y: py + petalR },
+                  { x: px - petalR, y: py + petalR },
+                ],
+                holes: [],
+              },
+            } as PetalFeature);
+          }
+          petalIndex = lobes;
+        }
+      }
     }
 
     // Leaves: any green CC, anywhere in the image (leaves often sit far
@@ -292,6 +385,66 @@ function classifyByHue(
 function inHueRangeStrict(h: number, r: HueRange): boolean {
   if (r.from <= r.to) return h >= r.from && h <= r.to;
   return h >= r.from || h <= r.to;
+}
+
+/**
+ * Count radial lobes in a binary silhouette by profiling the distance
+ * from a center point to the mask boundary at evenly-spaced angles.
+ * Returns the number of lobes (≈ petal count for flower silhouettes).
+ */
+function detectRadialLobes(
+  mask: { data: Uint8Array; width: number; height: number },
+  cx: number,
+  cy: number,
+): number {
+  const nAngles = 72; // every 5°
+  const distances: number[] = [];
+  const maxR = Math.max(mask.width, mask.height);
+
+  for (let i = 0; i < nAngles; i++) {
+    const angle = (i / nAngles) * 2 * Math.PI;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+
+    let lastInMask = 0;
+    for (let r = 1; r < maxR; r++) {
+      const px = Math.round(cx + dx * r);
+      const py = Math.round(cy + dy * r);
+      if (px < 0 || px >= mask.width || py < 0 || py >= mask.height) break;
+      if (mask.data[py * mask.width + px]) lastInMask = r;
+    }
+    distances.push(lastInMask);
+  }
+
+  // Smooth with a 5-wide circular moving average.
+  const smoothed: number[] = [];
+  for (let i = 0; i < distances.length; i++) {
+    let sum = 0;
+    for (let j = -2; j <= 2; j++) {
+      sum += distances[(i + j + distances.length) % distances.length];
+    }
+    smoothed.push(sum / 5);
+  }
+
+  const meanDist = smoothed.reduce((s, d) => s + d, 0) / smoothed.length;
+  if (meanDist === 0) return 0;
+
+  const maxDist = Math.max(...smoothed);
+  // Nearly circular silhouette — no clear lobes.
+  if (maxDist < meanDist * 1.15) return 0;
+
+  // Count rising-edge transitions from below to above threshold.
+  const minDist = Math.min(...smoothed);
+  const threshold = (meanDist + minDist) / 2;
+  let lobeCount = 0;
+  let inLobe = smoothed[smoothed.length - 1] >= threshold;
+  for (const d of smoothed) {
+    const nowInLobe = d >= threshold;
+    if (nowInLobe && !inLobe) lobeCount++;
+    inLobe = nowInLobe;
+  }
+
+  return lobeCount;
 }
 
 function bboxToPolygon(c: ComponentStats): PolygonWithHoles {

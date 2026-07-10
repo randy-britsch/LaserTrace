@@ -269,6 +269,9 @@ Running stitch works best for outlines and sketch art. Auto-fill works best for 
 # Unit tests (Jest)
 npm test
 
+# Embroidery consolidation guardrails (recommended before merge)
+npm run test:embroidery-guards
+
 # Unit tests with coverage
 npm run test:coverage
 
@@ -281,6 +284,67 @@ npx eslint .
 # Type checking
 npx tsc --noEmit
 ```
+
+### Embroidery Guardrails
+
+- Run `npm run test:embroidery-guards` before merge when touching modern embroidery contracts, scoring, QA schema, or related docs.
+- This aggregate command runs both:
+    - `npm run test:embroidery-doc-contracts`
+    - `npm run test:embroidery-contracts`
+- Contract command composition:
+    - `npm run test:embroidery-core-contracts`
+    - `npm run test:embroidery-gate-b-policy`
+- Manual QA guard artifact command:
+    - `npx tsx scripts/manual-qa-pass.mts`
+- Broader evidence step:
+    - expand representative family fixtures through `src/__tests__/fixtures/embroidery-family-fixtures.ts`
+    - this is evidence-governance only and does not change embroidery routing behavior
+- Tiny edge-case stress step:
+    - keep a small stress-edge representative set per family in the same fixture manifest/policy model
+    - enforce stress floors in governance tests and score evaluation, with no routing/prepare/coordinate/writer/default-export behavior changes
+- Family beta-readiness thresholds:
+    - define explicit per-family thresholds in `src/__tests__/fixtures/embroidery-beta-readiness-policy.ts` (coverage floor, stress floor, allowed pipeline/bands, required-field maximum missing count, policy-drift maximum)
+    - readiness snapshot/scorecard surfaces these thresholds as diagnostic governance evidence only
+- Manual QA guard artifacts written by the runner:
+    - `test-results/manual-qa/qa-pass-YYYY-MM-DD.json`
+    - `test-results/manual-qa/qa-guard-summary-YYYY-MM-DD.json`
+    - `test-results/manual-qa/qa-guard-trend-YYYY-MM-DD.json`
+    - `test-results/manual-qa/qa-guard-trend-report-YYYY-MM-DD.txt`
+    - `test-results/manual-qa/qa-guard-trend-digest-YYYY-MM-DD.txt`
+    - `test-results/manual-qa/qa-family-readiness-snapshot-YYYY-MM-DD.txt`
+    - `test-results/manual-qa/qa-family-readiness-delta-YYYY-MM-DD.txt`
+    - `test-results/manual-qa/qa-family-readiness-scorecard-YYYY-MM-DD.txt`
+    - `test-results/manual-qa/qa-family-readiness-decision-matrix-YYYY-MM-DD.txt`
+    - `test-results/manual-qa/qa-family-beta-workflow-YYYY-MM-DD.txt`
+- Quickest readiness checkpoint:
+    - `test-results/manual-qa/qa-family-readiness-snapshot-YYYY-MM-DD.txt`
+- Fastest what-changed-since-last-run checkpoint:
+    - `test-results/manual-qa/qa-family-readiness-delta-YYYY-MM-DD.txt`
+- Quickest one-glance operational checkpoint:
+    - `test-results/manual-qa/qa-family-readiness-scorecard-YYYY-MM-DD.txt`
+- Family-level go/no-go checkpoint:
+    - `test-results/manual-qa/qa-family-readiness-decision-matrix-YYYY-MM-DD.txt`
+- Canonical family beta gate:
+    - the family readiness decision matrix is the canonical family beta gate and the authoritative go/no-go checkpoint per family
+    - verdict legend: `beta-ready=go`, `not-yet-ready=hold`, `blocked=no-go`, `manual-review-only=no-go by design`
+    - `logo-flat`, `line-art`, and `patch-illustration` are gated on thresholds plus readiness evidence; `photo-like/manual-review` stays blocked by design as `manual-review-only`
+    - this is a governance interpretation only and does not change embroidery routing/prepare/coordinate/writer/default-export behavior
+- logo-flat family beta path:
+    - `test-results/manual-qa/qa-family-beta-workflow-YYYY-MM-DD.txt` renders an opt-in diagnostic-first beta workflow for the strongest family (`logo-flat`)
+    - it reuses the canonical decision matrix verdicts as the go/no-go checkpoint; `logo-flat` is the active beta candidate only when its verdict is `beta-ready`
+    - the workflow stays opt-in and diagnostic-first: `analyze -> prepare -> digitize -> coordinates -> compare -> export-debug` is for diagnostics only and the default export path is unchanged
+    - no other family is promoted, and `photo-like/manual-review` stays blocked by design; this is a workflow description, not a behavior change
+- UI beta harness for logo-flat conversions:
+    - opt-in route `src/app/embroidery-beta/page.tsx` renders the thin `LogoFlatBetaHarness` component to test conversions end-to-end in the browser
+    - it reuses the existing modern pipeline (`analyze -> prepare -> compare`) and the canonical decision matrix as the go/no-go checkpoint; it is not a new conversion engine
+    - the harness is family-gated to `logo-flat` only and stays opt-in; export is unlocked only when the logo-flat beta gate verdict is `beta-ready`
+    - `logo-flat` is the only beta conversion path; `line-art` and `patch-illustration` are compare-only/manual-review evidence and are never beta conversion candidates
+    - non-logo examples like Floyd remain stress/compare evidence, not beta candidates; `photo-like/manual-review` stays blocked by design and the default/legacy export path is unchanged and primary
+- Required branch protection checks (exact job names):
+    - `core-contracts`
+    - `gate-b-policy`
+    - `docs-contract-sync`
+- CI workflow mirror: `.github/workflows/embroidery-contracts.yml`
 
 ---
 

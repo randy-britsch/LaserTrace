@@ -220,5 +220,25 @@ describe('svg-parser', () => {
       const paths = extractPathsWithColors(svg);
       expect(paths[0].fillMode).toBe('solid');
     });
+
+    it('detects sparse fill mode for generated embroidery traces', () => {
+      const svg = '<svg><path d="M 0 0 L 10 10" fill="#ff0000" data-fill-mode="sparse"/></svg>';
+      const paths = extractPathsWithColors(svg);
+      expect(paths[0].fillMode).toBe('sparse');
+    });
+
+    it('detects generated cartoon detail-line overlays', () => {
+      const svg = '<svg><path d="M 0 0 L 10 2" fill="none" stroke="#32455c" data-detail-mode="line"/></svg>';
+      const paths = extractPathsWithColors(svg);
+      expect(paths[0].color).toBe('#32455c');
+      expect(paths[0].paintType).toBe('stroke');
+      expect(paths[0].detailMode).toBe('line');
+    });
+
+    it('detects generated cartoon render paths', () => {
+      const svg = '<svg><path d="M 0 0 L 10 10" fill="#32455c" data-trace-mode="cartoon-render"/></svg>';
+      const paths = extractPathsWithColors(svg);
+      expect(paths[0].traceMode).toBe('cartoon_render');
+    });
   });
 });

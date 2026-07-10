@@ -95,3 +95,99 @@ export function absorbGreyNearBlackPixels({
     if (changed === 0) break;
   }
 }
+
+export function fillSmallMaskHoles(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  maxHolePixels: number,
+): void {
+  const visited = new Uint8Array(mask.length);
+  const neighbors = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ] as const;
+
+  for (let i = 0; i < mask.length; i++) {
+    if (visited[i] || mask[i] === 0) continue;
+
+    const component: number[] = [];
+    const stack = [i];
+    let touchesEdge = false;
+    visited[i] = 1;
+
+    while (stack.length > 0) {
+      const current = stack.pop() as number;
+      component.push(current);
+      const x = current % width;
+      const y = (current - x) / width;
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+        touchesEdge = true;
+      }
+
+      for (const [dx, dy] of neighbors) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+        const next = ny * width + nx;
+        if (visited[next] || mask[next] === 0) continue;
+        visited[next] = 1;
+        stack.push(next);
+      }
+    }
+
+    if (touchesEdge || component.length > maxHolePixels) continue;
+
+    for (const index of component) {
+      mask[index] = 0;
+    }
+  }
+}
+
+export function removeSmallMaskComponents(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  minComponentPixels: number,
+): void {
+  const visited = new Uint8Array(mask.length);
+  const neighbors = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ] as const;
+
+  for (let i = 0; i < mask.length; i++) {
+    if (visited[i] || mask[i] !== 0) continue;
+
+    const component: number[] = [];
+    const stack = [i];
+    visited[i] = 1;
+
+    while (stack.length > 0) {
+      const current = stack.pop() as number;
+      component.push(current);
+      const x = current % width;
+      const y = (current - x) / width;
+
+      for (const [dx, dy] of neighbors) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+        const next = ny * width + nx;
+        if (visited[next] || mask[next] !== 0) continue;
+        visited[next] = 1;
+        stack.push(next);
+      }
+    }
+
+    if (component.length >= minComponentPixels) continue;
+
+    for (const index of component) {
+      mask[index] = 255;
+    }
+  }
+}

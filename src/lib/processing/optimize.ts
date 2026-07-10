@@ -107,11 +107,14 @@ function cleanPath(pathElement: string, settings: ConversionSettings): string | 
   if (d.length < 3) return null;
 
   // Ensure closed paths for fill mode (laser cutters need closed shapes)
-  if (settings.mode === 'fill' && !/[Zz]\s*$/.test(d)) {
+  if ((settings.mode === 'fill' || settings.lineArtStrictOutline) && !/[Zz]\s*$/.test(d)) {
     d = d + ' Z';
   }
 
   // Build clean path element based on mode
+  if (settings.lineArtStrictOutline) {
+    return `    <path d="${d}" fill="#000000" stroke="none" fill-rule="evenodd" data-line-art-source-ink="true"/>`;
+  }
   if (settings.mode === 'fill') {
     return `    <path d="${d}" fill="#000000" stroke="none"/>`;
   }

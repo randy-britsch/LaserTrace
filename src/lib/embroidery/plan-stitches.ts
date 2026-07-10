@@ -1,0 +1,334 @@
+import type { EmbroideryObject } from './object-model';
+import type { EmbroideryObjectClassificationMode } from './object-classifier';
+import type {
+  StitchOperation,
+  StitchPlan,
+  StitchPlanThread,
+  StitchPlanSummary,
+} from './stitch-plan';
+import { orderEmbroideryObjects } from './plan-order';
+import { decideLineArtTrim } from './line-art-trim-policy';
+
+export interface PlanStitchesOptions {
+  widthMm?: number;
+  heightMm?: number;
+  trimDistanceMm?: number;
+  groupByColor?: boolean;
+  classificationMode?: EmbroideryObjectClassificationMode;
+}
+
+const DEFAULT_TRIM_DISTANCE_MM = 8;
+
+export function createStitchPlan(
+  objects: EmbroideryObject[],
+  options: PlanStitchesOptions = {},
+): StitchPlan {
+  const warnings: string[] = [];
+  const trimDistanceMm = options.trimDistanceMm ?? DEFAULT_TRIM_DISTANCE_MM;
+
+  const ordered = orderEmbroideryObjects(objects, {
+    groupByColor: options.groupByColor,
+  });
+
+  const threadPalette = buildThreadPalette(ordered);
+  const operations: StitchOperation[] = [];
+  let suppressedLineArtTrimCount = 0;
+
+  let operationIndex = 0;
+  let previousSewable: EmbroideryObject | null = null;
+  let previousColor: string | null = null;
+
+  for (const object of ordered) {
+    if (object.role === 'ignore') {
+      continue;
+    }
+
+    if (object.role === 'review') {
+      warnings.push(`Object ${object.id} is marked review and was skipped.`);
+      continue;
+    }
+
+    if (object.role === 'applique') {
+      warnings.push(`Object ${object.id} is applique and currently produces a stop placeholder.`);
+      operations.push(makeOperation(`op-${operationIndex++}`, 'stop', object, 0));
+      previousSewable = object;
+      previousColor = object.color.hex;
+      continue;
+    }
+
+    const opType = object.role;
+    if (previousColor && previousColor.toLowerCase() !== object.color.hex.toLowerCase()) {
+      operations.push({
+        id: `op-${operationIndex++}`,
+        type: 'color-change',
+        colorHex: object.color.hex,
+        geometry: {},
+        stitchSettings: {},
+        estimatedStitches: 0,
+        warnings: [],
+      });
+    }
+
+    if (previousSewable) {
+      const lineArtTrimTransition = isLineArtRunningTransition(previousSewable, object, options.classificationMode);
+      if (lineArtTrimTransition) {
+        const decision = decideLineArtTrim(previousSewable, object);
+        if (decision.shouldTrim) {
+          operations.push({
+            id: `op-${operationIndex++}`,
+            type: 'trim',
+            objectId: object.id,
+            colorHex: object.color.hex,
+            geometry: {
+              bounds: object.geometry.bounds,
+            },
+            stitchSettings: {},
+            estimatedStitches: 0,
+            warnings: [],
+          });
+        } else if (decision.shouldJump) {
+          suppressedLineArtTrimCount++;
+          operations.push({
+            id: `op-${operationIndex++}`,
+            type: 'jump',
+            objectId: object.id,
+            colorHex: object.color.hex,
+            geometry: {
+              bounds: object.geometry.bounds,
+            },
+            stitchSettings: {},
+            estimatedStitches: 0,
+            warnings: [],
+          });
+        }
+      } else if (shouldTrim(previousSewable, object, trimDistanceMm)) {
+        operations.push({
+          id: `op-${operationIndex++}`,
+          type: 'trim',
+          objectId: object.id,
+          colorHex: object.color.hex,
+          geometry: {
+            bounds: object.geometry.bounds,
+          },
+          stitchSettings: {},
+          estimatedStitches: 0,
+          warnings: [],
+        });
+      }
+    }
+
+    const estimatedStitches = estimateStitchesForObject(object);
+    operations.push(makeOperation(`op-${operationIndex++}`, opType, object, estimatedStitches));
+
+    previousSewable = object;
+    previousColor = object.color.hex;
+  }
+
+  const extent = resolvePlanExtent(objects, options.widthMm, options.heightMm);
+  const summary = summarizePlan(operations, objects);
+  warnings.push(...collectObjectWarnings(objects));
+  if (suppressedLineArtTrimCount > 0) {
+    warnings.push(`Suppressed ${suppressedLineArtTrimCount} trims between nearby line-art running paths.`);
+  }
+
+  return {
+    id: buildPlanId(objects),
+    sourceObjectIds: objects.map((object) => object.id),
+    widthMm: extent.widthMm,
+    heightMm: extent.heightMm,
+    units: 'mm',
+    threadPalette,
+    operations,
+    summary,
+    warnings: dedupe(warnings),
+  };
+}
+
+export function shouldTrim(prev: EmbroideryObject, next: EmbroideryObject, trimDistanceMm: number): boolean {
+  return distanceBetweenBounds(prev.geometry.bounds, next.geometry.bounds) > trimDistanceMm;
+}
+
+function isLineArtRunningTransition(
+  previous: EmbroideryObject,
+  next: EmbroideryObject,
+  classificationMode?: EmbroideryObjectClassificationMode,
+): boolean {
+  if (previous.role !== 'running' || next.role !== 'running') return false;
+  if (classificationMode === 'line-running') return true;
+  return previous.recovery?.recoveredAs === 'line-art-running' && next.recovery?.recoveredAs === 'line-art-running';
+}
+
+export function distanceBetweenBounds(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): number {
+  const acx = a.x + a.width / 2;
+  const acy = a.y + a.height / 2;
+  const bcx = b.x + b.width / 2;
+  const bcy = b.y + b.height / 2;
+  return Math.hypot(bcx - acx, bcy - acy);
+}
+
+function makeOperation(
+  id: string,
+  type: 'fill' | 'satin' | 'running' | 'stop',
+  object: EmbroideryObject,
+  estimatedStitches: number,
+): StitchOperation {
+  return {
+    id,
+    type,
+    objectId: object.id,
+    colorHex: object.color.hex,
+    geometry: {
+      pathData: object.geometry.pathData,
+      points: object.geometry.points,
+      bounds: object.geometry.bounds,
+    },
+    stitchSettings: {
+      density: object.stitch.density,
+      stitchLengthMm: type === 'running' ? 2.4 : undefined,
+      angleDeg: object.stitch.stitchAngle,
+      underlay: object.stitch.underlay,
+      pullCompensationMm: object.stitch.pullCompensationMm,
+    },
+    estimatedStitches,
+    warnings: object.warnings.slice(),
+  };
+}
+
+function estimateStitchesForObject(object: EmbroideryObject): number {
+  const area = object.geometry.areaMm2
+    ?? Math.max(0, object.geometry.bounds.width) * Math.max(0, object.geometry.bounds.height);
+  const minWidth = object.geometry.minWidthMm ?? Math.min(object.geometry.bounds.width, object.geometry.bounds.height);
+  const maxWidth = object.geometry.maxWidthMm ?? Math.max(object.geometry.bounds.width, object.geometry.bounds.height);
+
+  if (object.role === 'fill') {
+    const density = object.stitch.density ?? 0.45;
+    return Math.max(1, Math.round(area * (18 + density * 16)));
+  }
+
+  if (object.role === 'satin') {
+    const perimeter = 2 * (Math.max(0, minWidth) + Math.max(0, maxWidth));
+    return Math.max(1, Math.round(perimeter * 7));
+  }
+
+  if (object.role === 'running') {
+    const strokeLength = maxWidth + minWidth;
+    return Math.max(1, Math.round(strokeLength * 4));
+  }
+
+  return 0;
+}
+
+function resolvePlanExtent(objects: EmbroideryObject[], widthOverride?: number, heightOverride?: number): { widthMm: number; heightMm: number } {
+  if (typeof widthOverride === 'number' && Number.isFinite(widthOverride) && typeof heightOverride === 'number' && Number.isFinite(heightOverride)) {
+    return {
+      widthMm: Math.max(1, widthOverride),
+      heightMm: Math.max(1, heightOverride),
+    };
+  }
+
+  let maxX = 0;
+  let maxY = 0;
+  for (const object of objects) {
+    const b = object.geometry.bounds;
+    maxX = Math.max(maxX, b.x + b.width);
+    maxY = Math.max(maxY, b.y + b.height);
+  }
+
+  return {
+    widthMm: Math.max(1, widthOverride ?? maxX),
+    heightMm: Math.max(1, heightOverride ?? maxY),
+  };
+}
+
+function summarizePlan(operations: StitchOperation[], objects: EmbroideryObject[]): StitchPlanSummary {
+  let fillCount = 0;
+  let satinCount = 0;
+  let runningCount = 0;
+  let colorChangeCount = 0;
+  let trimCount = 0;
+  let estimatedStitchCount = 0;
+
+  for (const operation of operations) {
+    if (operation.type === 'fill') fillCount++;
+    if (operation.type === 'satin') satinCount++;
+    if (operation.type === 'running') runningCount++;
+    if (operation.type === 'color-change') colorChangeCount++;
+    if (operation.type === 'trim') trimCount++;
+    estimatedStitchCount += operation.estimatedStitches;
+  }
+
+  const recoveredRunningObjectCount = operations.filter(
+    (operation) => operation.type === 'running' && operation.objectId?.includes(':subpath:'),
+  ).length;
+  const jumpWithoutTrimCount = operations.filter(
+    (operation) => operation.type === 'jump' && operation.objectId?.includes(':subpath:'),
+  ).length;
+  const cleanupStats = objects.find((object) => object.recovery?.cleanup)?.recovery?.cleanup;
+
+  return {
+    operationCount: operations.length,
+    fillCount,
+    satinCount,
+    runningCount,
+    colorChangeCount,
+    trimCount,
+    estimatedStitchCount,
+    estimatedThreadChanges: colorChangeCount,
+    ...(recoveredRunningObjectCount > 0 || jumpWithoutTrimCount > 0
+      ? {
+          lineArt: {
+            recoveredRunningObjectCount,
+            removedShortFragmentCount: cleanupStats?.removedShortFragmentCount ?? 0,
+            mergedFragmentCount: cleanupStats?.mergedFragmentCount ?? 0,
+            runningObjectCountAfterCleanup: cleanupStats?.outputRunningCount ?? recoveredRunningObjectCount,
+            suppressedTrimCount: jumpWithoutTrimCount,
+            jumpWithoutTrimCount,
+            actualTrimCount: trimCount,
+          },
+        }
+      : {}),
+  };
+}
+
+function buildThreadPalette(objects: EmbroideryObject[]): StitchPlanThread[] {
+  const seen = new Set<string>();
+  const result: StitchPlanThread[] = [];
+
+  for (const object of objects) {
+    if (object.role === 'ignore' || object.role === 'review') continue;
+    const color = object.color.hex.trim().toLowerCase();
+    if (seen.has(color)) continue;
+    seen.add(color);
+    result.push({
+      id: `thread-${result.length + 1}`,
+      colorHex: color,
+      threadName: object.color.threadName,
+      threadCode: object.color.threadCode,
+    });
+  }
+
+  return result;
+}
+
+function buildPlanId(objects: EmbroideryObject[]): string {
+  if (objects.length === 0) return 'stitch-plan-empty';
+  return `stitch-plan-${objects.map((object) => object.id).join('-')}`;
+}
+
+function collectObjectWarnings(objects: EmbroideryObject[]): string[] {
+  const warnings: string[] = [];
+  for (const object of objects) {
+    if (!object.warnings.length) continue;
+    for (const warning of object.warnings) {
+      warnings.push(`${object.id}: ${warning}`);
+    }
+  }
+  return warnings;
+}
+
+function dedupe(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}

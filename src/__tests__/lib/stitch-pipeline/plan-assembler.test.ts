@@ -76,6 +76,121 @@ describe('assemblePlan', () => {
     expect(blocks[1].color).toBe('#000000');
   });
 
+  it('top-stitches tiny light detail after regular fills but before dark outlines', () => {
+    const redFill: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 24, y: 0, cmd: STITCH },
+      { x: 24, y: 24, cmd: STITCH },
+      { x: 0, y: 24, cmd: STITCH },
+    ];
+    const eyeWhite: Stitch[] = [
+      { x: 8, y: 8, cmd: STITCH },
+      { x: 10, y: 8, cmd: STITCH },
+      { x: 10, y: 10, cmd: STITCH },
+      { x: 8, y: 10, cmd: STITCH },
+    ];
+    const blackLine: Stitch[] = [
+      { x: 7, y: 7, cmd: STITCH },
+      { x: 11, y: 11, cmd: STITCH },
+    ];
+
+    const blocks = assemblePlan(
+      [
+        mockElement(eyeWhite, '#ffffff'),
+        mockElement(blackLine, '#000000'),
+        mockElement(redFill, '#ff0000'),
+      ],
+      settings,
+    );
+
+    expect(blocks.map(block => block.color)).toEqual(['#ff0000', '#ffffff', '#000000']);
+  });
+
+  it('uses hoop-fit scale compensation when identifying tiny light detail', () => {
+    const scaledSettings: EmbroiderySettings = {
+      ...settings,
+      stitchScaleCompensation: 10,
+    };
+    const redFill: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 240, y: 0, cmd: STITCH },
+      { x: 240, y: 240, cmd: STITCH },
+      { x: 0, y: 240, cmd: STITCH },
+    ];
+    const eyeWhiteBeforeHoopFit: Stitch[] = [
+      { x: 80, y: 80, cmd: STITCH },
+      { x: 110, y: 80, cmd: STITCH },
+      { x: 110, y: 110, cmd: STITCH },
+      { x: 80, y: 110, cmd: STITCH },
+    ];
+    const blackLine: Stitch[] = [
+      { x: 78, y: 78, cmd: STITCH },
+      { x: 112, y: 112, cmd: STITCH },
+    ];
+
+    const blocks = assemblePlan(
+      [
+        mockElement(eyeWhiteBeforeHoopFit, '#ffffff'),
+        mockElement(blackLine, '#000000'),
+        mockElement(redFill, '#ff0000'),
+      ],
+      scaledSettings,
+    );
+
+    expect(blocks.map(block => block.color)).toEqual(['#ff0000', '#ffffff', '#000000']);
+  });
+
+  it('top-stitches large light neutral patches after colored fills', () => {
+    const redFill: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 40, y: 0, cmd: STITCH },
+      { x: 40, y: 40, cmd: STITCH },
+      { x: 0, y: 40, cmd: STITCH },
+    ];
+    const gloveWhite: Stitch[] = [
+      { x: 50, y: 0, cmd: STITCH },
+      { x: 90, y: 0, cmd: STITCH },
+      { x: 90, y: 40, cmd: STITCH },
+      { x: 50, y: 40, cmd: STITCH },
+    ];
+    const blackLine: Stitch[] = [
+      { x: 45, y: 0, cmd: STITCH },
+      { x: 45, y: 40, cmd: STITCH },
+    ];
+
+    const blocks = assemblePlan(
+      [
+        mockElement(gloveWhite, '#ffffff'),
+        mockElement(blackLine, '#000000'),
+        mockElement(redFill, '#ff0000'),
+      ],
+      settings,
+    );
+
+    expect(blocks.map(block => block.color)).toEqual(['#ff0000', '#ffffff', '#000000']);
+  });
+
+  it('stitches warm saturated details before cool saturated details and black outlines', () => {
+    const fill: Stitch[] = [{ x: 0, y: 0, cmd: STITCH }, { x: 20, y: 0, cmd: STITCH }];
+    const hairDetail: Stitch[] = [{ x: 1, y: 1, cmd: STITCH }, { x: 2, y: 1, cmd: STITCH }];
+    const earringDetail: Stitch[] = [{ x: 3, y: 1, cmd: STITCH }, { x: 4, y: 1, cmd: STITCH }];
+    const blackLine: Stitch[] = [{ x: 5, y: 1, cmd: STITCH }, { x: 6, y: 1, cmd: STITCH }];
+    const hardwareHighlight: Stitch[] = [{ x: 7, y: 1, cmd: STITCH }, { x: 8, y: 1, cmd: STITCH }];
+
+    const blocks = assemblePlan(
+      [
+        mockElement(hardwareHighlight, '#c3c7c9'),
+        mockElement(blackLine, '#050605'),
+        mockElement(earringDetail, '#1f4a65'),
+        mockElement(hairDetail, '#61193e'),
+        mockElement(fill, '#bd3e72'),
+      ],
+      { ...settings, artworkStyle: 'cartoon_render' },
+    );
+
+    expect(blocks.map(block => block.color)).toEqual(['#bd3e72', '#61193e', '#1f4a65', '#050605', '#c3c7c9']);
+  });
+
   it('inserts JUMP between groups of the same color when gap > 3mm', () => {
     // Two groups 10mm apart — should get a JUMP
     const g1: Stitch[] = [

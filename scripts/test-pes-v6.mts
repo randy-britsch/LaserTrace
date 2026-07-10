@@ -16,13 +16,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readPes } from '../src/lib/processing/embroidery-reader.ts';
+import { readPes } from '../src/lib/processing/embroidery-reader';
 import {
   writePes,
   writePesV6,
   type PesThreadInfo,
-} from '../src/lib/processing/pes-writer.ts';
-import { encode } from '../src/lib/processing/stitch-encoder.ts';
+} from '../src/lib/processing/pes-writer';
+import { encode } from '../src/lib/processing/stitch-encoder';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');

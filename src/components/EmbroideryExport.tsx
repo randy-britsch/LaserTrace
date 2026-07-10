@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { prepareEmbroiderySvg } from '@/lib/embroidery';
-import { digitize, stitchPlanToSvg, type StitchPlan } from '@/lib/processing/stitch';
+import { JUMP, STITCH, stitchPlanToSvg, TRIM, type StitchPlan } from '@/lib/processing/stitch';
+import { digitizeWithEngine } from '@/lib/embroidery-engine';
 import { encode } from '@/lib/processing/stitch-encoder';
 import { writePes, writePesV6, type PesThreadInfo } from '@/lib/processing/pes-writer';
 import { writeDst } from '@/lib/processing/dst-writer';
@@ -17,7 +18,25 @@ import TextEditor, { type EditableTextRegion } from './TextEditor';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
-
+import type {
+  EmbroideryAnalysis,
+  EmbroideryPipelineRecommendation,
+} from '@/lib/embroidery/types';
+import type {
+  EmbroideryObject,
+  LogoPrepDebug,
+  EmbroideryObjectSummary,
+} from '@/lib/embroidery/object-model';
+import type { StitchPlan as EmbroideryIntentStitchPlan } from '@/lib/embroidery/stitch-plan';
+import type { StitchCoordinatePlan } from '@/lib/embroidery/stitch-coordinates';
+import {
+  familyFromAnalysis,
+  diagnoseLogoFlatPreview,
+  type BetaHarnessVerdict,
+  type LogoFlatPreviewSource,
+} from '@/lib/embroidery/beta-harness-gate';
+import { renderCoordinatePreviewSvg } from '@/lib/embroidery/generate-coordinates';
+import type { EmbroideryModernPreview, EmbroideryPreviewSource, PreviewDiagnostics } from './PreviewPanel';
 import type { ThreadColor } from '@/lib/processing/thread-palettes';
 import {
   DEFAULT_SETTINGS,
@@ -44,6 +63,256 @@ interface EmbroideryExportProps {
   onStitchPlanChange?: (plan: import('@/lib/processing/stitch').StitchPlan | null) => void;
   onProcessingChange?: (processing: boolean) => void;
   onFabricColorChange?: (color: string) => void;
+  /**
+   * Receives the modern logo-flat preview payload (SVG + stitch/color counts) when
+   * the canonical beta gate routes the logo-flat preview to the modern output, and
+   * `null` otherwise. The parent uses this to render the modern preview instead of
+   * the legacy stitch-plan preview. The legacy export path is unaffected.
+   */
+  onModernPreviewChange?: (preview: EmbroideryModernPreview | null) => void;
+  /**
+   * Receives the operator-facing preview-routing diagnosis (status, reason, action,
+   * and the routing inputs) so the preview panel can show a visible source indicator
+   * and a debug panel. Display metadata only — never changes export behavior.
+   */
+  onPreviewDiagnosticsChange?: (diagnostics: PreviewDiagnostics | null) => void;
+  /**
+   * Canonical logo-flat beta verdict sourced from the family-readiness decision
+   * matrix. Drives whether the logo-flat preview may route to the modern output.
+   * Defaults to `'unknown'`, which keeps the legacy preview.
+   */
+  logoFlatBetaVerdict?: BetaHarnessVerdict;
+}
+
+type DebugExportFormat = 'dst' | 'pes' | 'jef' | 'vp3' | 'exp';
+
+type ColorTraceResponse = {
+  success: boolean;
+  svg?: string;
+  detectedColors?: string[];
+  error?: string;
+};
+
+interface ComparisonMetrics {
+  fileSizeBytes?: number;
+  commandCount?: number;
+  stitchCount?: number;
+  jumpCount?: number;
+  trimCount?: number;
+  colorChangeCount?: number;
+  threadChanges?: number;
+  warningCount: number;
+}
+
+interface ComparisonPipelineResult {
+  pipeline: 'legacy' | 'modern';
+  success: boolean;
+  filename?: string;
+  fileBase64?: string;
+  mimeType?: string;
+  metrics: ComparisonMetrics;
+  warnings: string[];
+  errors: string[];
+  previewSvg?: string;
+}
+
+interface ComparisonResponse {
+  format: DebugExportFormat;
+  legacy: ComparisonPipelineResult;
+  modern: ComparisonPipelineResult;
+  comparison: {
+    stitchCountDelta?: number;
+    commandCountDelta?: number;
+    trimCountDelta?: number;
+    colorChangeDelta?: number;
+    fileSizeDeltaBytes?: number;
+    modernWarningsOnly: string[];
+    legacyWarningsOnly: string[];
+  };
+}
+
+export interface ModernExportAuditRecord {
+  timestamp: string;
+  pipeline: 'modern';
+  recommendedPipeline: 'logo-fill';
+  format: string;
+  comparisonFingerprint: string;
+  exportFingerprint: string;
+  coordinateOptions: {
+    pathAwareFill: boolean;
+    defaultFillAngleDeg?: number;
+  };
+  coordinateSummary: {
+    stitchCount: number;
+    commandCount: number;
+    trimCount: number;
+    colorChangeCount: number;
+  };
+  comparison: {
+    legacySuccess: boolean;
+    modernSuccess: boolean;
+    stitchCountDelta?: number;
+    trimCountDelta?: number;
+    fileSizeDeltaBytes?: number;
+    modernWarningsOnlyCount: number;
+    legacyWarningsOnlyCount: number;
+  };
+  export: {
+    filename: string;
+    fileSizeBytes?: number;
+    warningCount: number;
+  };
+}
+
+function formatBytes(bytes?: number): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return 'n/a';
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function canContinueWithLogoPath(analysis: EmbroideryAnalysis | null): boolean {
+  if (!analysis || analysis.detectedType !== 'illustration') return false;
+  return analysis.classificationReason === 'over-detailed-transparent-render'
+    || analysis.classificationReason === 'flat-transparent-character'
+    || analysis.classificationReason === 'flat-opaque-character';
+}
+
+function isLogoAutoFillSettings(settings: EmbroiderySettings): boolean {
+  return settings.artworkStyle === 'logo' && settings.stitchType === 'auto_fill';
+}
+
+function legacyStitchPlanToCoordinatePlan(plan: StitchPlan): StitchCoordinatePlan {
+  const commands: StitchCoordinatePlan['commands'] = [];
+  const threadPalette = [...new Set(plan.blocks.map((block) => block.color.toLowerCase()))]
+    .map((colorHex, index) => ({ id: `legacy-thread-${index + 1}`, colorHex }));
+  const stitchCommands = plan.blocks.flatMap((block) => block.stitches.filter((stitch) => stitch.cmd === STITCH));
+  const minX = stitchCommands.length > 0 ? Math.min(...stitchCommands.map((stitch) => stitch.x)) : 0;
+  const minY = stitchCommands.length > 0 ? Math.min(...stitchCommands.map((stitch) => stitch.y)) : 0;
+  const maxX = stitchCommands.length > 0 ? Math.max(...stitchCommands.map((stitch) => stitch.x)) : plan.width;
+  const maxY = stitchCommands.length > 0 ? Math.max(...stitchCommands.map((stitch) => stitch.y)) : plan.height;
+  const padding = 2;
+  const offsetX = minX - padding;
+  const offsetY = minY - padding;
+  const widthMm = Math.max(0.1, maxX - minX + padding * 2);
+  const heightMm = Math.max(0.1, maxY - minY + padding * 2);
+
+  let colorChangeCount = 0;
+  let jumpCount = 0;
+  let stitchCount = 0;
+  let trimCount = 0;
+  const stopCount = 0;
+
+  plan.blocks.forEach((block, blockIndex) => {
+    const first = block.stitches.find((stitch) => stitch.cmd === STITCH || stitch.cmd === JUMP) ?? block.stitches[0];
+    if (blockIndex > 0 && first) {
+      commands.push({
+        type: 'color-change',
+        x: first.x - offsetX,
+        y: first.y - offsetY,
+        colorHex: block.color,
+        sourceOperationId: `legacy-color-change-${blockIndex}`,
+        sourceObjectId: `legacy-block-${blockIndex + 1}`,
+      });
+      colorChangeCount++;
+    }
+
+    block.stitches.forEach((stitch, stitchIndex) => {
+      if (stitch.cmd === STITCH) {
+        commands.push({
+          type: 'stitch',
+          x: stitch.x - offsetX,
+          y: stitch.y - offsetY,
+          colorHex: block.color,
+          sourceOperationId: `legacy-block-${blockIndex + 1}`,
+          sourceObjectId: `legacy-block-${blockIndex + 1}`,
+        });
+        stitchCount++;
+        return;
+      }
+
+      if (stitch.cmd === JUMP) {
+        commands.push({
+          type: 'jump',
+          x: stitch.x - offsetX,
+          y: stitch.y - offsetY,
+          colorHex: block.color,
+          sourceOperationId: `legacy-jump-${blockIndex + 1}-${stitchIndex + 1}`,
+          sourceObjectId: `legacy-block-${blockIndex + 1}`,
+        });
+        jumpCount++;
+        return;
+      }
+
+      if (stitch.cmd === TRIM) {
+        commands.push({
+          type: 'trim',
+          x: stitch.x - offsetX,
+          y: stitch.y - offsetY,
+          colorHex: block.color,
+          sourceOperationId: `legacy-trim-${blockIndex + 1}-${stitchIndex + 1}`,
+          sourceObjectId: `legacy-block-${blockIndex + 1}`,
+        });
+        trimCount++;
+      }
+    });
+  });
+
+  return {
+    id: 'legacy-source-faithful-preview-coordinates',
+    units: 'mm',
+    widthMm,
+    heightMm,
+    threadPalette,
+    commands,
+    summary: {
+      commandCount: commands.length,
+      stitchCount,
+      jumpCount,
+      trimCount,
+      colorChangeCount,
+      stopCount,
+      threadChanges: colorChangeCount,
+    },
+    warnings: [],
+  };
+}
+
+function remapStitchPlanThreadColors(
+  plan: StitchPlan,
+  threadColors: string[],
+): StitchPlan {
+  const sc = singleThreadColor(threadColors);
+  if (sc) {
+    if (plan.blocks.every((block) => block.color.toLowerCase() === sc.toLowerCase())) {
+      return plan;
+    }
+    return {
+      ...plan,
+      blocks: plan.blocks.map(block => ({
+        ...block,
+        color: sc,
+      })),
+    };
+  }
+
+  const validColors = validThreadColors(threadColors);
+  const uniqueColors = [...new Set(plan.blocks.map(b => b.color))];
+  const colorMap = new Map<string, string>();
+  uniqueColors.forEach((c, i) => {
+    if (i < validColors.length) {
+      colorMap.set(c, validColors[i]);
+    }
+  });
+  if (uniqueColors.every((c, i) => i >= validColors.length || c.toLowerCase() === validColors[i].toLowerCase())) {
+    return plan;
+  }
+  return {
+    ...plan,
+    blocks: plan.blocks.map(block => ({
+      ...block,
+      color: colorMap.get(block.color) ?? block.color,
+    })),
+  };
 }
 
 const CENTERLINE_TRACE_SETTINGS: ConversionSettings = {
@@ -51,15 +320,27 @@ const CENTERLINE_TRACE_SETTINGS: ConversionSettings = {
   threshold: 210,
   thresholdMode: 'binary',
   edgeDetection: false,
-  smoothing: 1,
+  smoothing: 1.8,
   traceType: 'brightness',
   mode: 'line',
   centerLine: true,
-  detailLevel: 5,
-  pathSimplification: 5,
-  minFeatureSize: 3,
-  despeckle: 1,
+  detailLevel: 2,
+  pathSimplification: 9,
+  minFeatureSize: 12,
+  despeckle: 5,
   engine: 'potrace',
+};
+
+const MONOCHROME_LINE_ART_TRACE_SETTINGS: ConversionSettings = {
+  ...CENTERLINE_TRACE_SETTINGS,
+  mode: 'fill',
+  centerLine: false,
+  smoothing: 0,
+  pathSimplification: 1,
+  minFeatureSize: 1,
+  despeckle: 0,
+  lineArtFillOverlays: false,
+  lineArtStrictOutline: true,
 };
 
 const MAX_API_DIMENSION = 1400;
@@ -87,8 +368,7 @@ function resizeImageForApi(base64: string): Promise<string> {
       canvas.height = h;
       const ctx = canvas.getContext('2d');
       if (!ctx) { resolve(base64); return; }
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
+      ctx.clearRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0, w, h);
       resolve(canvas.toDataURL('image/png'));
     };
@@ -113,6 +393,10 @@ function shouldUseCenterlineTrace(settings: EmbroiderySettings): boolean {
     return false;
   }
   return ALWAYS_CENTERLINE_TYPES.has(settings.stitchType);
+}
+
+function isAntialiasedMonochromeLineArtAnalysis(analysis: EmbroideryAnalysis | null): boolean {
+  return analysis?.classificationReason === 'antialiased-monochrome-line-art';
 }
 
 function detectMonochromeLineArt(base64: string): Promise<boolean> {
@@ -151,7 +435,7 @@ function detectMonochromeLineArt(base64: string): Promise<boolean> {
   });
 }
 
-export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
@@ -169,6 +453,52 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [textReplaceEnabled, setTextReplaceEnabled] = useState(false);
   const [ocrImageDims, setOcrImageDims] = useState<{ w: number; h: number } | null>(null);
   const [tracedBaseSvg, setTracedBaseSvg] = useState<string | null>(null);
+  // M-perc-7b step 4: surface the perception verdict from /api/color-trace.
+  // Both fields are populated only when the route ran the perception
+  // classifier (env flag on, caller did not pin a style). Null otherwise.
+  const [perceptionVerdict, setPerceptionVerdict] = useState<{
+    category: string;
+    confidence: number | null;
+  } | null>(null);
+  const [analysis, setAnalysis] = useState<EmbroideryAnalysis | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisChoice, setAnalysisChoice] = useState<'none' | 'recommended' | 'manual' | 'continue'>('none');
+  // Diagnostic: which preview output is currently driving the visible UI preview.
+  const [previewSource, setPreviewSource] = useState<EmbroideryPreviewSource>('legacy');
+  const [preparedObjects, setPreparedObjects] = useState<EmbroideryObject[] | null>(null);
+  const [preparedSummary, setPreparedSummary] = useState<EmbroideryObjectSummary | null>(null);
+  const [logoPrepDebug, setLogoPrepDebug] = useState<LogoPrepDebug | null>(null);
+  const [prepareError, setPrepareError] = useState<string | null>(null);
+  const [isPreparingObjects, setIsPreparingObjects] = useState(false);
+  const [plannedStitchPlan, setPlannedStitchPlan] = useState<EmbroideryIntentStitchPlan | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [isPlanningStitches, setIsPlanningStitches] = useState(false);
+  const [coordinatePlan, setCoordinatePlan] = useState<StitchCoordinatePlan | null>(null);
+  const [coordinateError, setCoordinateError] = useState<string | null>(null);
+  const [isGeneratingCoordinates, setIsGeneratingCoordinates] = useState(false);
+  const [debugExportFormat, setDebugExportFormat] = useState<DebugExportFormat>('dst');
+  const [isGeneratingDebugFile, setIsGeneratingDebugFile] = useState(false);
+  const [debugExportError, setDebugExportError] = useState<string | null>(null);
+  const [debugExportWarnings, setDebugExportWarnings] = useState<string[]>([]);
+  const [debugExportFilename, setDebugExportFilename] = useState<string | null>(null);
+  const [modernExportAuditRecord, setModernExportAuditRecord] = useState<ModernExportAuditRecord | null>(null);
+  const [copyModernExportSummaryStatus, setCopyModernExportSummaryStatus] = useState<string | null>(null);
+  const [modernExportEnabled, setModernExportEnabled] = useState(false);
+  const [modernPathAwareFill, setModernPathAwareFill] = useState(false);
+  const [modernFillAngleDeg, setModernFillAngleDeg] = useState<string>('');
+  const [generatedCoordinateOptionsFingerprint, setGeneratedCoordinateOptionsFingerprint] = useState<string | null>(null);
+  const [isComparingPipelines, setIsComparingPipelines] = useState(false);
+  const [comparisonError, setComparisonError] = useState<string | null>(null);
+  const [comparisonResult, setComparisonResult] = useState<ComparisonResponse | null>(null);
+  const [latestComparisonFingerprint, setLatestComparisonFingerprint] = useState<string | null>(null);
+  const [autoModernPreview, setAutoModernPreview] = useState<EmbroideryModernPreview | null>(null);
+  const [autoModernPreviewFingerprint, setAutoModernPreviewFingerprint] = useState<string | null>(null);
+  const [autoModernPreviewError, setAutoModernPreviewError] = useState<string | null>(null);
+  const [isGeneratingAutoModernPreview, setIsGeneratingAutoModernPreview] = useState(false);
+  const [lineArtExportPlan, setLineArtExportPlan] = useState<StitchPlan | null>(null);
+  const [lineArtExportPreview, setLineArtExportPreview] = useState<EmbroideryModernPreview | null>(null);
+  const [lineArtExportFingerprint, setLineArtExportFingerprint] = useState<string | null>(null);
   const [userEditedColors, setUserEditedColors] = useState(false);
   const [trackedImportedPlan, setTrackedImportedPlan] = useState(importedPlan);
   const [trackedImageData, setTrackedImageData] = useState(imageData);
@@ -194,6 +524,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     if (!imageData || !isOpen) {
       setTracedBaseSvg(null);
       setMergedSvg(null);
+      setPerceptionVerdict(null);
     }
   }
 
@@ -212,17 +543,704 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     onProcessingChange?.(v);
   };
 
+  const pipelineLabel = (pipeline: EmbroideryPipelineRecommendation): string => {
+    switch (pipeline) {
+      case 'logo-fill':
+        return 'Logo Fill';
+      case 'line-running':
+        return 'Line Running';
+      case 'patch-simplified':
+        return 'Patch Simplified';
+      default:
+        return 'Manual Review';
+    }
+  };
+
+  const parsedModernFillAngle = useMemo(() => {
+    const trimmed = modernFillAngleDeg.trim();
+    if (!trimmed) return undefined;
+    const numeric = Number(trimmed);
+    if (!Number.isFinite(numeric)) return undefined;
+    return numeric;
+  }, [modernFillAngleDeg]);
+
+  const coordinateOptionsFingerprint = useMemo(() => JSON.stringify({
+    pathAwareFill: modernPathAwareFill,
+    defaultFillAngleDeg: parsedModernFillAngle,
+  }), [modernPathAwareFill, parsedModernFillAngle]);
+
+  const coordinateOptionsStale = useMemo(() => {
+    if (!coordinatePlan) return false;
+    if (!generatedCoordinateOptionsFingerprint) return true;
+    return generatedCoordinateOptionsFingerprint !== coordinateOptionsFingerprint;
+  }, [coordinatePlan, generatedCoordinateOptionsFingerprint, coordinateOptionsFingerprint]);
+
+  const modernExportFingerprint = useMemo(() => JSON.stringify({
+    pipeline: analysis?.recommendedPipeline,
+    format: debugExportFormat,
+    coordinateOptionsFingerprint,
+    coordinatePlanId: coordinatePlan?.id,
+    stitchCount: coordinatePlan?.summary.stitchCount,
+  }), [analysis?.recommendedPipeline, debugExportFormat, coordinateOptionsFingerprint, coordinatePlan?.id, coordinatePlan?.summary.stitchCount]);
+
+  const latestComparisonIsFresh = useMemo(() => {
+    if (!comparisonResult || !latestComparisonFingerprint) return false;
+    return latestComparisonFingerprint === modernExportFingerprint;
+  }, [comparisonResult, latestComparisonFingerprint, modernExportFingerprint]);
+
+  const comparisonStatusMessage = useMemo(() => {
+    if (!comparisonResult || !latestComparisonIsFresh) return null;
+    if (!comparisonResult.modern.success) {
+      return 'Modern comparison failed. Modern export is disabled.';
+    }
+    if (!comparisonResult.legacy.success && comparisonResult.modern.success) {
+      return 'Legacy comparison failed, but modern pipeline produced a file. Review carefully before exporting.';
+    }
+    return null;
+  }, [comparisonResult, latestComparisonIsFresh]);
+
+  const manualReviewExportReason = useMemo(() => {
+    if (analysisChoice === 'continue') return null;
+    if (canContinueWithLogoPath(analysis)) return null;
+    if (analysis?.recommendedPipeline !== 'manual-review') return null;
+    return analysis.stitchability.warnings[0]
+      ?? 'This source needs cleanup or manual digitizing before machine-file export.';
+  }, [analysis, analysisChoice]);
+
+  const comparisonConclusion = useMemo(() => {
+    if (!comparisonResult || !latestComparisonIsFresh) return null;
+
+    const legacyTrims = comparisonResult.legacy.metrics.trimCount;
+    const modernTrims = comparisonResult.modern.metrics.trimCount;
+    const legacyWarnings = comparisonResult.legacy.metrics.warningCount;
+    const modernWarnings = comparisonResult.modern.metrics.warningCount;
+
+    if (
+      typeof legacyTrims !== 'number'
+      || typeof modernTrims !== 'number'
+      || !Number.isFinite(legacyTrims)
+      || !Number.isFinite(modernTrims)
+    ) {
+      return null;
+    }
+
+    const trimPhrase = modernTrims === legacyTrims
+      ? 'the same trims'
+      : modernTrims < legacyTrims
+        ? 'fewer trims'
+        : 'more trims';
+
+    const warningPhrase = modernWarnings === legacyWarnings
+      ? 'the same warnings'
+      : modernWarnings < legacyWarnings
+        ? 'fewer warnings'
+        : 'more warnings';
+
+    return `Modern pipeline has ${trimPhrase} but ${warningPhrase}.`;
+  }, [comparisonResult, latestComparisonIsFresh]);
+
+  const modernExportSummaryText = useMemo(() => {
+    if (!modernExportAuditRecord) return null;
+
+    const stitchDeltaText = typeof modernExportAuditRecord.comparison.stitchCountDelta === 'number'
+      ? modernExportAuditRecord.comparison.stitchCountDelta.toLocaleString(undefined, { signDisplay: 'always' })
+      : 'n/a';
+
+    return [
+      'Modern export completed',
+      `File: ${modernExportAuditRecord.export.filename}`,
+      'Comparison reviewed: yes',
+      `Modern warnings: ${modernExportAuditRecord.export.warningCount.toLocaleString()}`,
+      `Stitch delta vs legacy: ${stitchDeltaText}`,
+    ].join('\n');
+  }, [modernExportAuditRecord]);
+
+  const modernExportEligibility = useMemo(() => {
+    if (!analysis) {
+      return {
+        enabled: false,
+        reason: 'Modern export is currently available only for logo-fill designs after generating stitch coordinates.',
+      };
+    }
+
+    if (analysis.recommendedPipeline !== 'logo-fill') {
+      return {
+        enabled: false,
+        reason: 'Modern export is currently available only for logo-fill designs after generating stitch coordinates.',
+      };
+    }
+
+    if (!coordinatePlan) {
+      return {
+        enabled: false,
+        reason: 'Modern export is currently available only for logo-fill designs after generating stitch coordinates.',
+      };
+    }
+
+    if (!coordinatePlan.summary || coordinatePlan.summary.stitchCount <= 0) {
+      return {
+        enabled: false,
+        reason: 'Modern export requires a non-empty stitch coordinate plan.',
+      };
+    }
+
+    if (coordinateOptionsStale) {
+      return {
+        enabled: false,
+        reason: 'Coordinate options changed. Regenerate stitch coordinates before exporting with the modern pipeline.',
+      };
+    }
+
+    if (!comparisonResult || !latestComparisonIsFresh) {
+      return {
+        enabled: false,
+        reason: 'Run a fresh comparison before exporting with the modern pipeline.',
+      };
+    }
+
+    if (!comparisonResult.modern.success) {
+      return {
+        enabled: false,
+        reason: 'Modern comparison failed. Modern export is disabled.',
+      };
+    }
+
+    return { enabled: true, reason: null as string | null };
+  }, [analysis, coordinatePlan, coordinateOptionsStale, comparisonResult, latestComparisonIsFresh]);
+
+  useEffect(() => {
+    if (!modernExportAuditRecord) return;
+    if (modernExportAuditRecord.exportFingerprint === modernExportFingerprint) return;
+    setModernExportAuditRecord(null);
+    setCopyModernExportSummaryStatus(null);
+  }, [modernExportAuditRecord, modernExportFingerprint]);
+
+  const applyPipelineRecommendation = (
+    pipeline: EmbroideryPipelineRecommendation,
+    pipelineAnalysis: EmbroideryAnalysis | null = analysis,
+  ) => {
+    setAnalysisChoice('recommended');
+    clearActivePreset();
+    if (pipeline === 'manual-review') {
+      setAnalysisChoice('manual');
+      return;
+    }
+    if (pipeline === 'line-running') {
+      setSettings((current) => ({
+        ...current,
+        artworkStyle: 'line_art',
+        stitchType: 'running_stitch',
+      }));
+      return;
+    }
+
+    if (pipeline === 'logo-fill') {
+      setSettings((current) => ({
+        ...current,
+        artworkStyle: 'logo',
+        stitchType: 'auto_fill',
+      }));
+      return;
+    }
+
+    if (pipeline === 'patch-simplified') {
+      setSettings((current) => ({
+        ...current,
+        artworkStyle: 'cartoon_render',
+        stitchType: 'auto_fill',
+      }));
+      return;
+    }
+
+    setSettings((current) => ({
+      ...current,
+      artworkStyle: 'shaded',
+    }));
+  };
+
+  const handleContinueWithCurrentFlow = () => {
+    setAnalysisChoice('continue');
+    if (!canContinueWithLogoPath(analysis)) return;
+    setSettings((current) => ({
+      ...current,
+      artworkStyle: 'logo',
+      stitchType: 'auto_fill',
+      perceptionCategoryHint: 'logo',
+    }));
+  };
+
+  const handleAnalyzeForEmbroidery = async () => {
+    if (!imageData || isAnalyzing) return;
+
+    setAnalysisError(null);
+    setIsAnalyzing(true);
+    setAnalysisChoice('none');
+
+    try {
+      const resized = await resizeImageForApi(imageData);
+      const res = await fetch('/api/embroidery/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageData: resized }),
+      });
+      const data = await res.json() as {
+        success: boolean;
+        analysis?: EmbroideryAnalysis;
+        error?: string;
+      };
+
+      if (!res.ok || !data.success || !data.analysis) {
+        throw new Error(data.error || `Analyze failed (${res.status})`);
+      }
+
+      setAnalysis(data.analysis);
+      setAnalysisError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not analyze image for embroidery.';
+      setAnalysisError(message);
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!imageData || !isOpen || analysis || isAnalyzing || autoAnalysisInFlight.current) return;
+    if (autoAnalyzedForImage.current === imageData) return;
+
+    let cancelled = false;
+    autoAnalysisInFlight.current = true;
+    autoAnalyzedForImage.current = imageData;
+    setAnalysisError(null);
+    setIsAnalyzing(true);
+    setAnalysisChoice('none');
+
+    (async () => {
+      try {
+        const resized = await resizeImageForApi(imageData);
+        if (cancelled) return;
+        const res = await fetch('/api/embroidery/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageData: resized }),
+        });
+        const data = await res.json() as {
+          success: boolean;
+          analysis?: EmbroideryAnalysis;
+          error?: string;
+        };
+
+        if (!res.ok || !data.success || !data.analysis) {
+          throw new Error(data.error || `Analyze failed (${res.status})`);
+        }
+
+        if (cancelled) return;
+        setAnalysis(data.analysis);
+        setAnalysisError(null);
+
+        if (
+          (data.analysis.recommendedPipeline === 'logo-fill'
+            || data.analysis.recommendedPipeline === 'patch-simplified'
+            || data.analysis.recommendedPipeline === 'line-running')
+          && !userEditedStitchType.current
+        ) {
+          applyPipelineRecommendation(data.analysis.recommendedPipeline, data.analysis);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          const message = error instanceof Error ? error.message : 'Could not analyze image for embroidery.';
+          setAnalysisError(message);
+        }
+      } finally {
+        autoAnalysisInFlight.current = false;
+        if (!cancelled) setIsAnalyzing(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (autoAnalyzedForImage.current === imageData) {
+        autoAnalyzedForImage.current = null;
+      }
+      autoAnalysisInFlight.current = false;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imageData, isOpen, analysis]);
+
+  const handlePrepareEmbroideryObjects = async () => {
+    if (!imageData || !analysis || isPreparingObjects) return;
+
+    const svgForPrepare = colorSvg ?? svgContent;
+    if (!svgForPrepare) {
+      setPrepareError('No SVG is available to prepare embroidery objects.');
+      return;
+    }
+
+    setPrepareError(null);
+    setLogoPrepDebug(null);
+    setIsPreparingObjects(true);
+
+    try {
+      const resized = await resizeImageForApi(imageData);
+      const res = await fetch('/api/embroidery/prepare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageData: resized,
+          svgContent: svgForPrepare,
+          hoopWidthMm: settings.hoopWidth,
+          hoopHeightMm: settings.hoopHeight,
+          includePreviewSvg: false,
+        }),
+      });
+
+      const data = await res.json() as {
+        success: boolean;
+        objects?: EmbroideryObject[];
+        summary?: EmbroideryObjectSummary;
+        logoPrep?: LogoPrepDebug;
+        error?: string;
+      };
+
+      if (!res.ok || !data.success || !data.objects || !data.summary) {
+        throw new Error(data.error || `Prepare failed (${res.status})`);
+      }
+
+      setPreparedObjects(data.objects);
+      setPreparedSummary(data.summary);
+      setLogoPrepDebug(data.logoPrep ?? null);
+      setPlannedStitchPlan(null);
+      setCoordinatePlan(null);
+      setGeneratedCoordinateOptionsFingerprint(null);
+      setCoordinateError(null);
+      setDebugExportError(null);
+      setDebugExportWarnings([]);
+      setDebugExportFilename(null);
+      setComparisonError(null);
+      setComparisonResult(null);
+      setLatestComparisonFingerprint(null);
+      setPrepareError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not prepare embroidery objects.';
+      setPrepareError(message);
+      setLogoPrepDebug(null);
+    } finally {
+      setIsPreparingObjects(false);
+    }
+  };
+
+  const handleCreateStitchPlan = async () => {
+    if (!preparedObjects || preparedObjects.length === 0 || isPlanningStitches) return;
+
+    setPlanError(null);
+    setIsPlanningStitches(true);
+
+    try {
+      const res = await fetch('/api/embroidery/digitize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          objects: preparedObjects,
+          options: {
+            widthMm: settings.hoopWidth,
+            heightMm: settings.hoopHeight,
+            trimDistanceMm: 8,
+            groupByColor: true,
+          },
+        }),
+      });
+
+      const data = await res.json() as {
+        success: boolean;
+        plan?: EmbroideryIntentStitchPlan;
+        error?: string;
+      };
+
+      if (!res.ok || !data.success || !data.plan) {
+        throw new Error(data.error || `Digitize failed (${res.status})`);
+      }
+
+      setPlannedStitchPlan(data.plan);
+      setCoordinatePlan(null);
+      setGeneratedCoordinateOptionsFingerprint(null);
+      setCoordinateError(null);
+      setDebugExportError(null);
+      setDebugExportWarnings([]);
+      setDebugExportFilename(null);
+      setComparisonError(null);
+      setComparisonResult(null);
+      setLatestComparisonFingerprint(null);
+      setPlanError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not create stitch plan.';
+      setPlanError(message);
+    } finally {
+      setIsPlanningStitches(false);
+    }
+  };
+
+  const handleGenerateCoordinates = async () => {
+    if (!plannedStitchPlan || isGeneratingCoordinates) return;
+
+    setCoordinateError(null);
+    setIsGeneratingCoordinates(true);
+
+    // Logo-flat wordmarks need path-aware even-odd compound fill so letter
+    // counters stay open; other families keep the operator's pathAware toggle.
+    const detectedFamily = analysis
+      ? familyFromAnalysis({
+          recommendedPipeline: analysis.recommendedPipeline,
+          detectedType: analysis.detectedType,
+        })
+      : null;
+    const isLogoFlatFamily = detectedFamily === 'logo-flat';
+
+    try {
+      const res = await fetch('/api/embroidery/coordinates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          plan: plannedStitchPlan,
+          options: {
+            defaultRunningStitchLengthMm: 2.5,
+            defaultFillSpacingMm: 0.4,
+            defaultSatinSpacingMm: 0.35,
+            pathAwareFill: modernPathAwareFill,
+            defaultFillAngleDeg: parsedModernFillAngle,
+            logoFlatFill: isLogoFlatFamily,
+          },
+        }),
+      });
+
+      const data = await res.json() as {
+        success: boolean;
+        coordinatePlan?: StitchCoordinatePlan;
+        error?: string;
+      };
+
+      if (!res.ok || !data.success || !data.coordinatePlan) {
+        throw new Error(data.error || `Coordinate generation failed (${res.status})`);
+      }
+
+      setCoordinatePlan(data.coordinatePlan);
+      setGeneratedCoordinateOptionsFingerprint(coordinateOptionsFingerprint);
+      setCoordinateError(null);
+      setDebugExportError(null);
+      setDebugExportWarnings([]);
+      setDebugExportFilename(null);
+      setComparisonError(null);
+      setComparisonResult(null);
+      setLatestComparisonFingerprint(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not generate stitch coordinates.';
+      setCoordinateError(message);
+    } finally {
+      setIsGeneratingCoordinates(false);
+    }
+  };
+
+  const handleGenerateExperimentalDebugFile = async () => {
+    if (!coordinatePlan || isGeneratingDebugFile) return;
+
+    if (!modernExportEnabled) {
+      setDebugExportError('Enable the modern export toggle to use the experimental modern pipeline export.');
+      return;
+    }
+
+    if (!modernExportEligibility.enabled) {
+      setDebugExportError(modernExportEligibility.reason ?? 'Modern export is not available for this design.');
+      return;
+    }
+
+    if (!coordinatePlan.summary || coordinatePlan.summary.stitchCount <= 0) {
+      setDebugExportError('Modern export requires generated coordinates with at least one stitch.');
+      return;
+    }
+
+    setDebugExportError(null);
+    setIsGeneratingDebugFile(true);
+
+    try {
+      const res = await fetch('/api/embroidery/export-debug', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          coordinatePlan,
+          format: debugExportFormat,
+        }),
+      });
+
+      const data = await res.json() as {
+        success: boolean;
+        fileBase64?: string;
+        filename?: string;
+        mimeType?: string;
+        warnings?: string[];
+        error?: string;
+      };
+
+      if (!res.ok || !data.success || !data.fileBase64 || !data.filename || !data.mimeType) {
+        throw new Error(data.error || `Debug export failed (${res.status})`);
+      }
+
+      const bytes = Uint8Array.from(atob(data.fileBase64), (char) => char.charCodeAt(0));
+      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: data.mimeType });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = data.filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+
+      setDebugExportFilename(data.filename);
+      setDebugExportWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+      setDebugExportError(null);
+
+      const warningCount = Array.isArray(data.warnings) ? data.warnings.length : 0;
+      if (comparisonResult && latestComparisonFingerprint) {
+        setModernExportAuditRecord({
+          timestamp: new Date().toISOString(),
+          pipeline: 'modern',
+          recommendedPipeline: 'logo-fill',
+          format: debugExportFormat,
+          comparisonFingerprint: latestComparisonFingerprint,
+          exportFingerprint: modernExportFingerprint,
+          coordinateOptions: {
+            pathAwareFill: modernPathAwareFill,
+            defaultFillAngleDeg: parsedModernFillAngle,
+          },
+          coordinateSummary: {
+            stitchCount: coordinatePlan.summary.stitchCount,
+            commandCount: coordinatePlan.summary.commandCount,
+            trimCount: coordinatePlan.summary.trimCount,
+            colorChangeCount: coordinatePlan.summary.colorChangeCount,
+          },
+          comparison: {
+            legacySuccess: comparisonResult.legacy.success,
+            modernSuccess: comparisonResult.modern.success,
+            stitchCountDelta: comparisonResult.comparison.stitchCountDelta,
+            trimCountDelta: comparisonResult.comparison.trimCountDelta,
+            fileSizeDeltaBytes: comparisonResult.comparison.fileSizeDeltaBytes,
+            modernWarningsOnlyCount: comparisonResult.comparison.modernWarningsOnly.length,
+            legacyWarningsOnlyCount: comparisonResult.comparison.legacyWarningsOnly.length,
+          },
+          export: {
+            filename: data.filename,
+            fileSizeBytes: bytes.length,
+            warningCount,
+          },
+        });
+        setCopyModernExportSummaryStatus(null);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not generate experimental debug file.';
+      setDebugExportError(message);
+    } finally {
+      setIsGeneratingDebugFile(false);
+    }
+  };
+
+  const handleRunPipelineComparison = async () => {
+    if (!coordinatePlan || isComparingPipelines) return;
+
+    if (analysis?.recommendedPipeline !== 'logo-fill') {
+      setComparisonError('Comparison for modern export is available only for logo-fill designs.');
+      return;
+    }
+
+    const svgForComparison = colorSvg ?? svgContent;
+    if (!svgForComparison) {
+      setComparisonError('No SVG is available for pipeline comparison.');
+      return;
+    }
+
+    setComparisonError(null);
+    setComparisonResult(null);
+    setLatestComparisonFingerprint(null);
+    setIsComparingPipelines(true);
+
+    try {
+      const res = await fetch('/api/embroidery/compare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          svg: svgForComparison,
+          format: debugExportFormat,
+          options: {
+            widthMm: settings.hoopWidth,
+            heightMm: settings.hoopHeight,
+            includePreviewSvg: false,
+            classificationMode: analysis?.recommendedPipeline === 'logo-fill' ? 'logo-fill' : undefined,
+            pathAwareFill: modernPathAwareFill,
+            defaultFillAngleDeg: parsedModernFillAngle,
+          },
+        }),
+      });
+
+      const data = await res.json() as {
+        success: boolean;
+        format?: DebugExportFormat;
+        legacy?: ComparisonPipelineResult;
+        modern?: ComparisonPipelineResult;
+        comparison?: ComparisonResponse['comparison'];
+        error?: string;
+      };
+
+      if (!res.ok || !data.success || !data.format || !data.legacy || !data.modern || !data.comparison) {
+        throw new Error(data.error || `Pipeline comparison failed (${res.status})`);
+      }
+
+      setComparisonResult({
+        format: data.format,
+        legacy: data.legacy,
+        modern: data.modern,
+        comparison: data.comparison,
+      });
+      setLatestComparisonFingerprint(modernExportFingerprint);
+      setComparisonError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not run pipeline comparison.';
+      setComparisonError(message);
+      setLatestComparisonFingerprint(null);
+    } finally {
+      setIsComparingPipelines(false);
+    }
+  };
+
+  const handleCopyModernExportSummary = async () => {
+    if (!modernExportSummaryText) return;
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(modernExportSummaryText);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = modernExportSummaryText;
+        textarea.setAttribute('readonly', 'true');
+        textarea.style.position = 'absolute';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      setCopyModernExportSummaryStatus('Copied export summary.');
+    } catch {
+      setCopyModernExportSummaryStatus('Could not copy export summary.');
+    }
+  };
+
   const userEditedStitchType = useRef(false);
   const autoDetectedForImage = useRef<string | null>(null);
   const settingsBeforePreset = useRef<EmbroiderySettings | null>(null);
   const userEditedColorsBeforePreset = useRef(false);
-  const traceCounter = useRef(0);
   // Latest-value ref synced from state, so async effects see the user's
   // current edit status without depending on userEditedColors and re-running.
   // The render-time assignment is the React-recommended "latest ref" pattern.
   const userEditedColorsRef = useRef(userEditedColors);
   // eslint-disable-next-line react-hooks/refs
   userEditedColorsRef.current = userEditedColors;
+  const autoAnalyzedForImage = useRef<string | null>(null);
+  const autoAnalysisInFlight = useRef(false);
   // Serialize threadColors for stable dependency
   const threadColorsKey = settings.threadColors.join(',');
   // Mask key only changes when bbox positions change (not font/text edits) to avoid re-tracing
@@ -230,21 +1248,74 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const textMaskKey = textReplaceEnabled
     ? textRegions.filter(r => r.bbox.y < ocrH).map(r => `${r.id}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|')
     : '';
-  const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}`).join('|');
+  const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}:${r.textColor}`).join('|');
 
-  // Fetch color-traced SVG — auto-detects colors on first call for a new image
+  const renderTextOverlaySvg = async (baseSvg: string): Promise<string> => {
+    const vbMatch = baseSvg.match(/viewBox="([^"]*)"/);
+    let scaleX = 1, scaleY = 1, vbH = 0;
+    if (vbMatch && ocrImageDims) {
+      const parts = vbMatch[1].split(/\s+/).map(Number);
+      const vbW = parts[2];
+      vbH = parts[3];
+      scaleX = vbW / ocrImageDims.w;
+      scaleY = vbH / ocrImageDims.h;
+    }
+
+    const textPathPromises = textRegions.map(r =>
+      renderTextToSvgPaths({
+        text: r.text,
+        fontId: r.fontId ?? 'dancing-script',
+        color: r.textColor ?? settings.threadColors[0] ?? '#000000',
+        bbox: {
+          x: r.bbox.x * scaleX,
+          y: r.bbox.y * scaleY,
+          width: r.bbox.width * scaleX,
+          height: r.bbox.height * scaleY,
+        },
+        baseline: {
+          x0: r.baseline.x0 * scaleX,
+          y0: r.baseline.y0 * scaleY,
+          x1: r.baseline.x1 * scaleX,
+          y1: r.baseline.y1 * scaleY,
+        },
+        sizeMode: (r.sizeMode ?? 'auto') as 'auto' | 'small' | 'medium' | 'large',
+        imageWidth: 0,
+        imageHeight: 0,
+      }),
+    );
+    const textPaths = await Promise.all(textPathPromises);
+
+    const maxBottom = Math.max(
+      ...textRegions.map(r => (r.bbox.y + r.bbox.height) * scaleY),
+    );
+    const expandHeight = maxBottom > vbH ? Math.round(maxBottom - vbH + vbH * 0.03) : 0;
+
+    return mergeSvgWithTextPaths(baseSvg, textPaths.join('\n'), expandHeight);
+  };
+
+  const resolveTextAwareExportSvg = async (): Promise<string | null> => {
+    if (!showTextOverlay) return colorSvg ?? svgContent;
+    if (mergedSvg?.for === tracedBaseSvg) return mergedSvg.svg;
+    if (tracedBaseSvg) return renderTextOverlaySvg(tracedBaseSvg);
+    if (svgContent) return renderTextOverlaySvg(svgContent);
+    return colorSvg ?? svgContent;
+  };
+
   // Routes line art through centerline tracing for clean shapes, color art through color-trace.
   // (Reset-on-missing-input is handled by the derive-on-change block above.)
   useEffect(() => {
     if (!imageData || !isOpen) return;
-
-    const currentTrace = ++traceCounter.current;
+    if (settings.artworkStyle === 'auto' && !analysis && !analysisError) return;
+    const abortController = new AbortController();
+    const signal = abortController.signal;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsColorTracing(true);
     setTraceError(null);
 
     (async () => {
+      try {
       const resizedImage = await resizeImageForApi(imageData);
+      if (signal.aborted) return;
 
       let useCenterline: boolean;
       if (settings.artworkStyle === 'auto') {
@@ -255,20 +1326,23 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       } else {
         useCenterline = shouldUseCenterlineTrace(settings);
       }
-
-      if (!useCenterline && autoDetectedForImage.current !== imageData && !userEditedStitchType.current
-        && settings.artworkStyle === 'auto' && CENTERLINE_IF_MONOCHROME_TYPES.has(settings.stitchType)) {
-        autoDetectedForImage.current = imageData;
-        setSettings(current => ({ ...current, stitchType: 'auto_fill' }));
-        if (currentTrace === traceCounter.current) setIsColorTracing(false);
-        return;
+      if (isAntialiasedMonochromeLineArtAnalysis(analysis) && settings.stitchType === 'outline_light_fill') {
+        useCenterline = false;
       }
+      if (signal.aborted) return;
+
       if (autoDetectedForImage.current !== imageData) {
         autoDetectedForImage.current = imageData;
         userEditedStitchType.current = false;
       }
 
       if (!useCenterline) {
+        const useLogoPathFallback = canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings);
+        const traceArtworkStyle = useLogoPathFallback
+          ? 'logo'
+          : settings.artworkStyle === 'auto' && analysis?.recommendedPipeline === 'logo-fill'
+          ? 'logo'
+          : settings.artworkStyle;
         // Scale OCR coords to the resized image sent to the server
         const colorResizeScale = ocrImageDims
           ? Math.min(1, MAX_API_DIMENSION / Math.max(ocrImageDims.w, ocrImageDims.h))
@@ -289,7 +1363,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           imageData: resizedImage,
           hoopWidth: settings.hoopWidth,
           hoopHeight: settings.hoopHeight,
-          artworkStyle: settings.artworkStyle,
+          artworkStyle: traceArtworkStyle,
+          perceptionCategoryHint: useLogoPathFallback ? 'logo' : (settings.perceptionCategoryHint ?? 'auto'),
         };
         if (userEditedColorsRef.current && hasMultipleThreadColors(settings.threadColors)) {
           body.threadColors = settings.threadColors;
@@ -302,30 +1377,48 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
+            signal,
           });
           if (!res.ok) {
-            if (currentTrace === traceCounter.current) setTraceError(`Tracing failed (${res.status}).`);
+            if (!signal.aborted) setTraceError(`Tracing failed (${res.status}).`);
             return;
           }
           const data = await res.json();
-          if (currentTrace !== traceCounter.current) return;
+          if (signal.aborted) return;
           if (data.success && data.svg) {
-            // Only update tracedBaseSvg here. colorSvg is owned by the text
-            // merge effect, which re-runs whenever tracedBaseSvg actually
-            // changes. Setting colorSvg here would wipe the text overlay when
-            // a re-trace produces the same SVG string (Object.is short-circuit
-            // means the merge effect doesn't re-fire), and would also race
-            // against the merge effect's own setColorSvg.
             setTracedBaseSvg(data.svg);
+            // Record the perception verdict when the route ran the
+            // classifier. `perceptionCategory` is undefined when the
+            // env flag is off or the caller pinned a style.
+            if (data.perceptionCategory && data.perceptionSource !== 'requested') {
+              setPerceptionVerdict({
+                category: data.perceptionCategory,
+                confidence: typeof data.perceptionConfidence === 'number'
+                  ? data.perceptionConfidence
+                  : null,
+              });
+            } else {
+              setPerceptionVerdict(null);
+            }
+            if (
+              settings.artworkStyle === 'auto'
+              && !userEditedStitchType.current
+              && (data.recommendedStitchType === 'auto_fill' || data.recommendedStitchType === 'outline_light_fill')
+            ) {
+              setSettings(current =>
+                current.stitchType === data.recommendedStitchType
+                  ? current
+                  : { ...current, stitchType: data.recommendedStitchType },
+              );
+            }
             if (data.detectedColors?.length > 0 && !userEditedColorsRef.current) {
               setSettings(current => ({ ...current, threadColors: data.detectedColors }));
             }
           } else if (data.error) {
-            if (currentTrace === traceCounter.current) setTraceError(data.error);
+            if (!signal.aborted) setTraceError(data.error);
           }
-        } catch (err) {
-          console.warn('[embroidery trace] failed:', err);
-          if (currentTrace === traceCounter.current) {
+        } catch {
+          if (!signal.aborted) {
             setTraceError('Failed to process image. Check your connection and try again.');
           }
         }
@@ -353,36 +1446,49 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             body: JSON.stringify({
               imageData: resizedImage,
               settings: {
-                ...CENTERLINE_TRACE_SETTINGS,
+                ...(isAntialiasedMonochromeLineArtAnalysis(analysis)
+                  ? MONOCHROME_LINE_ART_TRACE_SETTINGS
+                  : CENTERLINE_TRACE_SETTINGS),
                 outputWidth: settings.hoopWidth,
                 outputHeight: settings.hoopHeight,
                 textMasks,
+                lineArtFillOverlays: false,
               },
             }),
+            signal,
           });
           if (!res.ok) {
-            if (currentTrace === traceCounter.current) setTraceError(`Tracing failed (${res.status}).`);
+            if (!signal.aborted) setTraceError(`Tracing failed (${res.status}).`);
             return;
           }
           const data = await res.json();
-          if (currentTrace !== traceCounter.current) return;
+          if (signal.aborted) return;
           if (data.success && data.result?.svg) {
             setTracedBaseSvg(data.result.svg);
           } else if (data.error) {
-            if (currentTrace === traceCounter.current) setTraceError(data.error);
+            if (!signal.aborted) setTraceError(data.error);
           }
-        } catch (err) {
-          console.warn('[embroidery trace] failed:', err);
-          if (currentTrace === traceCounter.current) {
+        } catch {
+          if (!signal.aborted) {
             setTraceError('Failed to process image. Check your connection and try again.');
           }
         }
       }
 
-      if (currentTrace === traceCounter.current) setIsColorTracing(false);
+      } finally {
+        if (!signal.aborted) setIsColorTracing(false);
+      }
     })();
+
+    return () => {
+      abortController.abort();
+      // Ensure processing flag is cleared when the effect is cleaned up
+      // (e.g. React StrictMode double-mount, dep changes, or unmount).
+      setIsColorTracing(false);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, settings.artworkStyle, isOpen, textMaskKey]);
+  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, settings.artworkStyle, settings.perceptionCategoryHint, analysis?.recommendedPipeline, analysis?.detectedType, analysis?.classificationReason, analysisChoice, analysisError, isOpen, textMaskKey]);
+
 
   // Run OCR text detection when a new image is loaded
   useEffect(() => {
@@ -404,6 +1510,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             ...r,
             fontId: defaultFontForText(r.text),
             sizeMode: 'auto' as const,
+            textColor: settings.threadColors[0] ?? '#000000',
           }));
           setTextRegions(regions);
         }
@@ -413,6 +1520,32 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       });
 
     return () => { cancelled = true; };
+  }, [imageData, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setAnalysis(null);
+    setAnalysisError(null);
+    setAnalysisChoice('none');
+    setPreparedObjects(null);
+    setPreparedSummary(null);
+    setLogoPrepDebug(null);
+    setPrepareError(null);
+    setPlannedStitchPlan(null);
+    setPlanError(null);
+    setCoordinatePlan(null);
+    setGeneratedCoordinateOptionsFingerprint(null);
+    setCoordinateError(null);
+    setDebugExportError(null);
+    setDebugExportWarnings([]);
+    setDebugExportFilename(null);
+    setComparisonError(null);
+    setComparisonResult(null);
+    setLatestComparisonFingerprint(null);
+    setAutoModernPreview(null);
+    setAutoModernPreviewFingerprint(null);
+    setAutoModernPreviewError(null);
+    setIsGeneratingAutoModernPreview(false);
   }, [imageData, isOpen]);
 
   // Async-render the text overlay into mergedSvg. The displayed colorSvg is
@@ -425,49 +1558,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     let cancelled = false;
     (async () => {
       try {
-        const vbMatch = tracedBaseSvg.match(/viewBox="([^"]*)"/);
-        let scaleX = 1, scaleY = 1, vbH = 0;
-        if (vbMatch && ocrImageDims) {
-          const parts = vbMatch[1].split(/\s+/).map(Number);
-          const vbW = parts[2];
-          vbH = parts[3];
-          scaleX = vbW / ocrImageDims.w;
-          scaleY = vbH / ocrImageDims.h;
-        }
-
-        const textPathPromises = textRegions.map(r =>
-          renderTextToSvgPaths({
-            text: r.text,
-            fontId: r.fontId ?? 'dancing-script',
-            bbox: {
-              x: r.bbox.x * scaleX,
-              y: r.bbox.y * scaleY,
-              width: r.bbox.width * scaleX,
-              height: r.bbox.height * scaleY,
-            },
-            baseline: {
-              x0: r.baseline.x0 * scaleX,
-              y0: r.baseline.y0 * scaleY,
-              x1: r.baseline.x1 * scaleX,
-              y1: r.baseline.y1 * scaleY,
-            },
-            sizeMode: (r.sizeMode ?? 'auto') as 'auto' | 'small' | 'medium' | 'large',
-            imageWidth: 0,
-            imageHeight: 0,
-          }),
-        );
-        const textPaths = await Promise.all(textPathPromises);
+        const svg = await renderTextOverlaySvg(tracedBaseSvg);
         if (cancelled) return;
-
-        // Calculate how much to expand viewBox for regions below the image
-        const maxBottom = Math.max(
-          ...textRegions.map(r => (r.bbox.y + r.bbox.height) * scaleY),
-        );
-        const expandHeight = maxBottom > vbH ? Math.round(maxBottom - vbH + vbH * 0.03) : 0;
 
         setMergedSvg({
           for: tracedBaseSvg,
-          svg: mergeSvgWithTextPaths(tracedBaseSvg, textPaths.join('\n'), expandHeight),
+          svg,
         });
       } catch (err) {
         console.warn('[text render] failed, using traced SVG as-is:', err);
@@ -475,7 +1571,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tracedBaseSvg, textReplaceEnabled, textRegionsKey, ocrImageDims]);
+  }, [tracedBaseSvg, textReplaceEnabled, textRegionsKey, ocrImageDims, threadColorsKey]);
 
   if (defaultOpen && !prevDefaultOpen) {
     setIsOpen(true);
@@ -498,7 +1594,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     // Prefer color-traced SVG for multi-color stitch preview
     const svgForDigitize = colorSvg ?? svgContent;
     if (!svgForDigitize) return null;
-    return digitize(svgForDigitize, settings);
+    return digitizeWithEngine(svgForDigitize, settings);
   }, [colorSvg, svgContent, settings, importedPlan]);
 
   // Apply user-edited thread colors to the plan's blocks.
@@ -509,55 +1605,404 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const stitchPlan: StitchPlan | null = useMemo(() => {
     if (!basePlan) return null;
     if (!userEditedColors) return basePlan;
-    const sc = singleThreadColor(settings.threadColors);
-    if (sc) {
-      if (basePlan.blocks.every((block) => block.color.toLowerCase() === sc.toLowerCase())) {
-        return basePlan;
-      }
-      return {
-        ...basePlan,
-        blocks: basePlan.blocks.map(block => ({
-          ...block,
-          color: sc,
-        })),
-      };
-    }
-
-    const threadColors = validThreadColors(settings.threadColors);
-    const uniqueColors = [...new Set(basePlan.blocks.map(b => b.color))];
-    const colorMap = new Map<string, string>();
-    uniqueColors.forEach((c, i) => {
-      if (i < threadColors.length) {
-        colorMap.set(c, threadColors[i]);
-      }
-    });
-    // If no remapping needed, return as-is
-    if (uniqueColors.every((c, i) => i >= threadColors.length || c.toLowerCase() === threadColors[i].toLowerCase())) {
-      return basePlan;
-    }
-    return {
-      ...basePlan,
-      blocks: basePlan.blocks.map(block => ({
-        ...block,
-        color: colorMap.get(block.color) ?? block.color,
-      })),
-    };
+    return remapStitchPlanThreadColors(basePlan, settings.threadColors);
   }, [basePlan, userEditedColors, settings.threadColors]);
+
+  const lineArtExportInputFingerprint = useMemo(() => JSON.stringify({
+    imageHead: imageData?.slice(0, 96) ?? null,
+    imageLength: imageData?.length ?? 0,
+    strictSourceInk: Boolean(colorSvg?.includes('data-line-art-source-ink="true"')),
+    isStrictLineArt: isAntialiasedMonochromeLineArtAnalysis(analysis),
+    hoopWidth: settings.hoopWidth,
+    hoopHeight: settings.hoopHeight,
+    rowSpacing: settings.rowSpacing,
+    fillStitchLength: settings.fillStitchLength,
+    runningStitchLength: settings.runningStitchLength,
+    pullCompensation: settings.pullCompensation,
+    threadColors: validThreadColors(settings.threadColors),
+  }), [analysis, colorSvg, imageData, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors]);
+
+  useEffect(() => {
+    if (!isAntialiasedMonochromeLineArtAnalysis(analysis) || !imageData || !colorSvg?.includes('data-line-art-source-ink="true"')) {
+      setLineArtExportPlan(null);
+      setLineArtExportPreview(null);
+      setLineArtExportFingerprint(null);
+      return;
+    }
+    if (lineArtExportFingerprint === lineArtExportInputFingerprint && lineArtExportPlan && lineArtExportPreview) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        if (cancelled) return;
+        const exportPlan = digitizeWithEngine(colorSvg, {
+          ...settings,
+          stitchType: 'outline_light_fill',
+          runningStitchLength: Math.min(settings.runningStitchLength, 1.2),
+          outlineOnly: false,
+        });
+        const noTrimPlan: StitchPlan = {
+          ...exportPlan,
+          blocks: exportPlan.blocks.map(block => ({
+            ...block,
+            stitches: block.stitches.filter(stitch => stitch.cmd !== TRIM),
+          })),
+        };
+        const exportDisplayPlan = userEditedColorsRef.current
+          ? remapStitchPlanThreadColors(noTrimPlan, settings.threadColors)
+          : noTrimPlan;
+        const uniqueColors = new Set(exportDisplayPlan.blocks.map((block) => block.color.toLowerCase()));
+        const previewCoordinatePlan = legacyStitchPlanToCoordinatePlan(exportDisplayPlan);
+        setLineArtExportPlan(exportDisplayPlan);
+        setLineArtExportPreview({
+          source: 'source-faithful-line-art',
+          svg: renderCoordinatePreviewSvg(previewCoordinatePlan, { cropToStitches: false }).replace(/^<\?xml[^>]*\?>\s*/, ''),
+          stitchCount: noTrimPlan.stitchCount,
+          colorCount: Math.max(1, uniqueColors.size),
+        });
+        setLineArtExportFingerprint(lineArtExportInputFingerprint);
+      } catch {
+        if (!cancelled) {
+          setLineArtExportPlan(null);
+          setLineArtExportPreview(null);
+          setLineArtExportFingerprint(null);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [analysis, colorSvg, imageData, lineArtExportFingerprint, lineArtExportInputFingerprint, lineArtExportPlan, lineArtExportPreview, settings]);
 
   // Notify parent when stitch plan changes
   useEffect(() => {
     onStitchPlanChange?.(stitchPlan);
   }, [stitchPlan, onStitchPlanChange]);
 
+  const autoModernPreviewInput = colorSvg ?? svgContent;
+  const useModernLogoPathPreview = canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings);
+  const imageDataFingerprint = imageData ? `${imageData.length}:${imageData.slice(0, 96)}` : null;
+  const autoModernPreviewFingerprintInput = useMemo(() => JSON.stringify({
+    svg: autoModernPreviewInput,
+    imageDataFingerprint,
+    pipeline: analysis?.recommendedPipeline ?? null,
+    verdict: logoFlatBetaVerdict,
+    useModernLogoPathPreview,
+    widthMm: settings.hoopWidth,
+    heightMm: settings.hoopHeight,
+    fillAngleDeg: parsedModernFillAngle ?? 45,
+  }), [
+    autoModernPreviewInput,
+    imageDataFingerprint,
+    analysis?.recommendedPipeline,
+    logoFlatBetaVerdict,
+    useModernLogoPathPreview,
+    settings.hoopWidth,
+    settings.hoopHeight,
+    parsedModernFillAngle,
+  ]);
+
+  useEffect(() => {
+    const detectedFamily = useModernLogoPathPreview
+      ? 'logo-flat'
+      : analysis
+      ? familyFromAnalysis({
+          recommendedPipeline: analysis.recommendedPipeline,
+          detectedType: analysis.detectedType,
+        })
+      : null;
+    const allowAutomaticLogoFlatPreview = useModernLogoPathPreview || logoFlatBetaVerdict === 'beta-ready';
+    const canBuildPreviewFromImage = useModernLogoPathPreview && Boolean(imageData);
+
+    if (
+      !isOpen
+      || (!autoModernPreviewInput && !canBuildPreviewFromImage)
+      || detectedFamily !== 'logo-flat'
+      || !allowAutomaticLogoFlatPreview
+    ) {
+      setAutoModernPreview(null);
+      setAutoModernPreviewFingerprint(null);
+      setAutoModernPreviewError(null);
+      setIsGeneratingAutoModernPreview(false);
+      return;
+    }
+
+    if (
+      autoModernPreview
+      && autoModernPreviewFingerprint === autoModernPreviewFingerprintInput
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    setIsGeneratingAutoModernPreview(true);
+    setAutoModernPreviewError(null);
+
+    (async () => {
+      try {
+        let previewInputSvg = autoModernPreviewInput ?? '';
+        if (!previewInputSvg && imageData && useModernLogoPathPreview) {
+          const resizedImage = await resizeImageForApi(imageData);
+          if (cancelled) return;
+          const traceBody: Record<string, unknown> = {
+            imageData: resizedImage,
+            hoopWidth: settings.hoopWidth,
+            hoopHeight: settings.hoopHeight,
+            artworkStyle: 'logo',
+            perceptionCategoryHint: 'logo',
+          };
+          if (userEditedColorsRef.current && hasMultipleThreadColors(settings.threadColors)) {
+            traceBody.threadColors = settings.threadColors;
+          }
+          const traceRes = await fetch('/api/color-trace', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(traceBody),
+          });
+          const traceData = await traceRes.json() as ColorTraceResponse;
+          if (!traceRes.ok || !traceData.success || !traceData.svg) {
+            throw new Error(traceData.error || `Logo trace failed (${traceRes.status})`);
+          }
+          previewInputSvg = traceData.svg;
+        }
+
+        const res = await fetch('/api/embroidery/compare', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            svg: previewInputSvg,
+            format: debugExportFormat,
+            options: {
+              widthMm: settings.hoopWidth,
+              heightMm: settings.hoopHeight,
+              includePreviewSvg: true,
+              classificationMode: 'logo-fill',
+              pathAwareFill: true,
+              defaultFillAngleDeg: parsedModernFillAngle ?? 45,
+            },
+          }),
+        });
+        const data = await res.json() as {
+          success: boolean;
+          modern?: ComparisonPipelineResult;
+          error?: string;
+        };
+
+        if (!res.ok || !data.success || !data.modern?.success || !data.modern.previewSvg) {
+          throw new Error(data.error || data.modern?.errors?.[0] || `Preview comparison failed (${res.status})`);
+        }
+
+        if (cancelled) return;
+        const colorChangeCount = data.modern.metrics.colorChangeCount;
+        const colorCount = typeof colorChangeCount === 'number'
+          ? Math.max(1, colorChangeCount + 1)
+          : Math.max(1, data.modern.metrics.threadChanges ?? 1);
+        setAutoModernPreview({
+          svg: data.modern.previewSvg.replace(/^<\?xml[^>]*\?>\s*/, ''),
+          stitchCount: data.modern.metrics.stitchCount ?? 0,
+          colorCount,
+        });
+        setAutoModernPreviewFingerprint(autoModernPreviewFingerprintInput);
+        setAutoModernPreviewError(null);
+      } catch (error) {
+        if (!cancelled) {
+          setAutoModernPreview(null);
+          setAutoModernPreviewFingerprint(null);
+          setAutoModernPreviewError(error instanceof Error ? error.message : 'Could not generate automatic logo-flat preview.');
+        }
+      } finally {
+        if (!cancelled) setIsGeneratingAutoModernPreview(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    analysis,
+    analysisChoice,
+    autoModernPreview,
+    autoModernPreviewFingerprint,
+    autoModernPreviewFingerprintInput,
+    autoModernPreviewInput,
+    debugExportFormat,
+    imageData,
+    isOpen,
+    logoFlatBetaVerdict,
+    parsedModernFillAngle,
+    settings.threadColors,
+    useModernLogoPathPreview,
+    settings.hoopHeight,
+    settings.hoopWidth,
+  ]);
+
+  // The modern logo-flat preview output, rendered from the modern coordinate plan.
+  // Only used when the canonical beta gate routes the logo-flat preview to modern.
+  const coordinateModernLogoFlatPreview = useMemo<EmbroideryModernPreview | null>(() => {
+    if (!coordinatePlan) return null;
+    if (!coordinatePlan.summary || coordinatePlan.summary.stitchCount <= 0) return null;
+    // Strip the XML declaration so the SVG injects cleanly as HTML in the preview panel.
+    const svg = renderCoordinatePreviewSvg(coordinatePlan).replace(/^<\?xml[^>]*\?>\s*/, '');
+    const colorCount = coordinatePlan.threadPalette?.length ?? 1;
+    return { svg, stitchCount: coordinatePlan.summary.stitchCount, colorCount };
+  }, [coordinatePlan]);
+  const modernLogoFlatPreview = coordinateModernLogoFlatPreview ?? autoModernPreview;
+
+  const modernPatchPreview = useMemo<EmbroideryModernPreview | null>(() => {
+    if (analysis?.recommendedPipeline !== 'patch-simplified') return null;
+    if (canContinueWithLogoPath(analysis)) return null;
+    if (!colorSvg) return null;
+    const uniqueColors = new Set(stitchPlan?.blocks.map((block) => block.color.toLowerCase()) ?? []);
+    return {
+      source: 'modern-patch',
+      svg: colorSvg.replace(/^<\?xml[^>]*\?>\s*/, ''),
+      stitchCount: stitchPlan?.stitchCount ?? 0,
+      colorCount: Math.max(1, uniqueColors.size || validThreadColors(settings.threadColors).length),
+    };
+  }, [analysis?.recommendedPipeline, colorSvg, stitchPlan, settings.threadColors]);
+
+  const sourceFaithfulLineArtPreview = useMemo<EmbroideryModernPreview | null>(() => {
+    if (!isAntialiasedMonochromeLineArtAnalysis(analysis)) return null;
+    if (!colorSvg || !colorSvg.includes('data-line-art-source-ink="true"')) return null;
+    return lineArtExportPreview;
+  }, [analysis, colorSvg, lineArtExportPreview]);
+
+  // Canonical routing diagnosis: should the visible preview use the modern logo-flat
+  // output or stay on the legacy preview, and — when legacy/blocked/unknown — exactly
+  // why and what action unlocks modern. Reuses the canonical beta gate / decision
+  // matrix as the single source of truth. The legacy/default export path is never
+  // affected by this — only which SVG is pushed to the parent preview.
+  const previewDiagnosis = useMemo(() => {
+    const detectedFamily = useModernLogoPathPreview
+      ? 'logo-flat'
+      : analysis
+      ? familyFromAnalysis({
+          recommendedPipeline: analysis.recommendedPipeline,
+          detectedType: analysis.detectedType,
+        })
+      : null;
+    const diagnosis = diagnoseLogoFlatPreview({
+      hasAnalysis: analysis !== null,
+      // The experimental modern toggle is the operator's opt-in in the main UI.
+      optedIn: true,
+      // Placeholder family when there is no analysis yet; diagnose returns early in
+      // that case so the value is never inspected.
+      detectedFamily: detectedFamily ?? 'logo-flat',
+      logoFlatVerdict: logoFlatBetaVerdict,
+      modernPreviewAvailable: modernLogoFlatPreview !== null,
+    });
+    if (useModernLogoPathPreview && modernLogoFlatPreview) {
+      return {
+        diagnosis: {
+          ...diagnosis,
+          status: 'modern-logo-flat' as const,
+          reason: 'Preview uses the same modern logo-fill path as machine export for flat/logo character artwork.',
+          actionNeeded: null,
+        },
+        detectedFamily,
+      };
+    }
+    return { diagnosis, detectedFamily };
+  }, [analysis, analysisChoice, logoFlatBetaVerdict, modernLogoFlatPreview, useModernLogoPathPreview]);
+
+  // The full operator-facing diagnostics payload pushed to the preview panel so it can
+  // render a visible source indicator and a debug panel (inputs + reason + action).
+  const previewDiagnostics = useMemo<PreviewDiagnostics>(() => {
+    const { diagnosis, detectedFamily } = previewDiagnosis;
+    const isLogoFlat = detectedFamily === 'logo-flat';
+    const isPatchPreview = modernPatchPreview !== null;
+    const isSourceFaithfulLineArtPreview = sourceFaithfulLineArtPreview !== null;
+    const isManualReview = analysis?.recommendedPipeline === 'manual-review' && !canContinueWithLogoPath(analysis) && analysisChoice !== 'continue';
+    const status: PreviewDiagnostics['status'] = isManualReview ? 'blocked' : isPatchPreview ? 'modern-patch' : isSourceFaithfulLineArtPreview ? 'source-faithful-line-art' : diagnosis.status;
+    const reason = isPatchPreview
+      ? 'Patch illustration uses the cartoon color-trace preview instead of the legacy stitch renderer.'
+      : isSourceFaithfulLineArtPreview
+        ? 'Line-art architecture preview renders the same no-trim source-ink stitch plan used for machine export.'
+      : isManualReview
+        ? manualReviewExportReason ?? 'This source needs cleanup or manual digitizing before automatic embroidery preview or export.'
+      : isLogoFlat && isGeneratingAutoModernPreview && diagnosis.status === 'legacy'
+      ? 'Generating automatic logo-flat preview from the modern filled pipeline.'
+      : isLogoFlat && autoModernPreviewError && diagnosis.status === 'legacy'
+        ? `Automatic logo-flat preview failed: ${autoModernPreviewError}`
+        : diagnosis.reason;
+    const actionNeeded = isManualReview
+      ? null
+      : isPatchPreview
+      ? null
+      : isSourceFaithfulLineArtPreview
+      ? null
+      : isLogoFlat && isGeneratingAutoModernPreview && diagnosis.status === 'legacy'
+      ? 'Generating automatic logo-flat preview...'
+      : isLogoFlat && autoModernPreviewError && diagnosis.status === 'legacy'
+        ? 'Adjust Artwork Style or run the manual Prepare → Create Stitch Plan → Generate Stitch Coordinates flow.'
+        : diagnosis.actionNeeded;
+    return {
+      status,
+      reason,
+      actionNeeded,
+      recommendedPipeline: analysis?.recommendedPipeline ?? 'unknown',
+      detectedFamily: detectedFamily ?? 'unknown',
+      betaVerdict: logoFlatBetaVerdict,
+      modernOptIn: modernExportEnabled,
+      modernPreviewAvailable: modernLogoFlatPreview !== null || modernPatchPreview !== null || sourceFaithfulLineArtPreview !== null,
+      legacyStitchCount: stitchPlan?.stitchCount ?? null,
+      modernStitchCount: sourceFaithfulLineArtPreview?.stitchCount ?? modernPatchPreview?.stitchCount ?? modernLogoFlatPreview?.stitchCount ?? null,
+    };
+  }, [
+    previewDiagnosis,
+    analysis,
+    analysisChoice,
+    logoFlatBetaVerdict,
+    modernExportEnabled,
+    modernLogoFlatPreview,
+    modernPatchPreview,
+    sourceFaithfulLineArtPreview,
+    stitchPlan,
+    isGeneratingAutoModernPreview,
+    autoModernPreviewError,
+    manualReviewExportReason,
+  ]);
+
+  // Send the routing diagnostics to the parent preview panel.
+  useEffect(() => {
+    onPreviewDiagnosticsChange?.(previewDiagnostics);
+  }, [previewDiagnostics, onPreviewDiagnosticsChange]);
+
   // Send color SVG to parent preview
   useEffect(() => {
+    if (modernPatchPreview) {
+      setPreviewSource('modern-patch');
+      onModernPreviewChange?.(modernPatchPreview);
+      onColorSvgChange?.(modernPatchPreview.svg);
+      return;
+    }
+    if (sourceFaithfulLineArtPreview) {
+      setPreviewSource('source-faithful-line-art');
+      onModernPreviewChange?.(sourceFaithfulLineArtPreview);
+      onColorSvgChange?.(sourceFaithfulLineArtPreview.svg);
+      return;
+    }
+    if (previewDiagnostics.status === 'blocked' && previewDiagnostics.recommendedPipeline === 'manual-review') {
+      setPreviewSource('blocked');
+      onModernPreviewChange?.(null);
+      onColorSvgChange?.(colorSvg ?? null);
+      return;
+    }
+    if (previewDiagnosis.diagnosis.status === 'modern-logo-flat' && modernLogoFlatPreview) {
+      setPreviewSource('modern-logo-flat');
+      // Route the visible preview to the modern logo-flat output (SVG + counts).
+      onModernPreviewChange?.(modernLogoFlatPreview);
+      onColorSvgChange?.(modernLogoFlatPreview.svg);
+      return;
+    }
+    setPreviewSource('legacy');
+    // Clear any modern preview so the parent falls back to the legacy stitch-plan preview.
+    onModernPreviewChange?.(null);
     if (stitchPlan) {
       onColorSvgChange?.(stitchPlanToSvg(stitchPlan));
     } else {
       onColorSvgChange?.(colorSvg ?? null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colorSvg, stitchPlan]);
+  }, [colorSvg, stitchPlan, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
 
   // Notify parent when fabric color changes
   useEffect(() => {
@@ -622,6 +2067,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const setAllThreadColors = (color: string) => {
     setUserEditedColors(true);
     clearActivePreset();
+    setTextRegions((current) => current.map((region) => ({ ...region, textColor: color })));
     setSettings((current) => ({
       ...current,
       threadColors: current.threadColors.map(() => color),
@@ -652,6 +2098,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setUserEditedColors(true);
     userEditedStitchType.current = true;
     setActivePreset(preset.label);
+    setTextRegions((current) => current.map((region) => ({ ...region, textColor: preset.threadColor })));
     setSettings((current) => ({
       ...current,
       threadColors: [preset.threadColor],
@@ -711,65 +2158,265 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setLastResult(result);
   };
 
-  const downloadMachineFile = () => {
-    if (!stitchPlan) return;
+  const downloadMachineFile = async () => {
+    if (!stitchPlan && !imageData) return;
 
-    const encoded = encode(stitchPlan);
-    let data: Uint8Array;
-    let ext: string;
-    let mimeType: string;
+    setDebugExportError(null);
+    setDebugExportWarnings([]);
+    setDebugExportFilename(null);
 
-    switch (settings.targetFormat) {
-      case 'dst':
-        data = writeDst(encoded);
-        ext = 'dst';
-        mimeType = 'application/octet-stream';
-        break;
-      case 'jef':
-        data = writeJef(encoded);
-        ext = 'jef';
-        mimeType = 'application/octet-stream';
-        break;
-      case 'vp3':
-        data = writeVp3(encoded);
-        ext = 'vp3';
-        mimeType = 'application/octet-stream';
-        break;
-      case 'exp':
-        data = writeExp(encoded);
-        ext = 'exp';
-        mimeType = 'application/octet-stream';
-        break;
-      default: {
-        if (settings.pesVersion === 'v6') {
-          const threads: PesThreadInfo[] = encoded.colors.map((hex) => ({
-            description: hexToThreadName(hex),
-          }));
-          data = writePesV6(encoded, {
-            designName: safeFileName(fileName),
-            author: 'LaserTrace',
-            threads,
-          });
-        } else {
-          data = writePes(encoded);
+    const directFormat = ['pes', 'dst', 'jef', 'vp3', 'exp'].includes(settings.targetFormat)
+      ? settings.targetFormat as DebugExportFormat
+      : 'pes';
+
+    let exportAnalysis = analysis;
+    if (!exportAnalysis && imageData) {
+      try {
+        const resizedImage = await resizeImageForApi(imageData);
+        const analyzeRes = await fetch('/api/embroidery/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageData: resizedImage }),
+        });
+        const analyzeData = await analyzeRes.json() as {
+          success: boolean;
+          analysis?: EmbroideryAnalysis;
+          error?: string;
+        };
+        if (analyzeRes.ok && analyzeData.success && analyzeData.analysis) {
+          exportAnalysis = analyzeData.analysis;
+          setAnalysis(analyzeData.analysis);
+          setAnalysisError(null);
         }
-        ext = 'pes';
-        mimeType = 'application/octet-stream';
-        break;
+      } catch {
+        // Fall back to the current settings-based export route.
       }
     }
 
-    const blob = new Blob([data.buffer as ArrayBuffer], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${safeFileName(fileName)}.${ext}`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    const exportFamily = exportAnalysis
+      ? familyFromAnalysis({
+          recommendedPipeline: exportAnalysis.recommendedPipeline,
+          detectedType: exportAnalysis.detectedType,
+        })
+      : null;
+    const shouldUseModernImageTraceExport = settings.artworkStyle !== 'line_art'
+      && Boolean(imageData)
+      && !isAntialiasedMonochromeLineArtAnalysis(exportAnalysis);
+    const shouldUseModernLogoExport = previewSource === 'modern-logo-flat'
+      || previewDiagnosis.detectedFamily === 'logo-flat'
+      || previewDiagnostics.detectedFamily === 'logo-flat'
+      || exportFamily === 'logo-flat'
+      || canContinueWithLogoPath(exportAnalysis)
+      || isLogoAutoFillSettings(settings)
+      || shouldUseModernImageTraceExport;
+
+    const downloadBytes = (bytes: Uint8Array, mimeType: string, filename: string) => {
+      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+
+    const exportModernLogoFile = async (): Promise<boolean> => {
+      if (!imageData) return false;
+      let exportSvg = await resolveTextAwareExportSvg();
+
+      if (!exportSvg || (!showTextOverlay && exportSvg === svgContent)) {
+        const resizedImage = await resizeImageForApi(imageData);
+        const traceBody: Record<string, unknown> = {
+          imageData: resizedImage,
+          hoopWidth: settings.hoopWidth,
+          hoopHeight: settings.hoopHeight,
+          artworkStyle: 'logo',
+          perceptionCategoryHint: 'logo',
+        };
+        if (userEditedColorsRef.current && hasMultipleThreadColors(settings.threadColors)) {
+          traceBody.threadColors = settings.threadColors;
+        }
+        const traceRes = await fetch('/api/color-trace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(traceBody),
+        });
+        const traceData = await traceRes.json() as ColorTraceResponse;
+        if (!traceRes.ok || !traceData.success || !traceData.svg) {
+          throw new Error(traceData.error || `Logo trace failed (${traceRes.status})`);
+        }
+        exportSvg = traceData.svg;
+      }
+
+      const res = await fetch('/api/embroidery/compare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          svg: exportSvg,
+          format: directFormat,
+          options: {
+            widthMm: settings.hoopWidth,
+            heightMm: settings.hoopHeight,
+            includePreviewSvg: false,
+            classificationMode: 'logo-fill',
+            pathAwareFill: true,
+            defaultFillAngleDeg: parsedModernFillAngle ?? 45,
+          },
+        }),
+      });
+      const data = await res.json() as {
+        success: boolean;
+        modern?: ComparisonPipelineResult;
+        error?: string;
+      };
+
+      if (!res.ok || !data.success || !data.modern?.success || !data.modern.fileBase64 || !data.modern.mimeType) {
+        throw new Error(data.error || data.modern?.errors?.[0] || `Modern export failed (${res.status})`);
+      }
+
+      const bytes = Uint8Array.from(atob(data.modern.fileBase64), (char) => char.charCodeAt(0));
+      const exportFilename = `${safeFileName(fileName)}.${directFormat}`;
+      downloadBytes(bytes, data.modern.mimeType, exportFilename);
+      setDebugExportError(null);
+      setDebugExportWarnings(data.modern.warnings ?? []);
+      setDebugExportFilename(exportFilename);
+      return true;
+    };
+
+    if (shouldUseModernLogoExport) {
+      try {
+        if (await exportModernLogoFile()) return;
+      } catch (error) {
+        setDebugExportError(error instanceof Error ? error.message : 'Could not export the modern embroidery file.');
+        return;
+      }
+    }
+
+    if (!stitchPlan) return;
+
+    const writeMachineFile = (encoded: ReturnType<typeof encode>) => {
+      let data: Uint8Array;
+      let ext: string;
+      let mimeType: string;
+
+      switch (settings.targetFormat) {
+        case 'dst':
+          data = writeDst(encoded);
+          ext = 'dst';
+          mimeType = 'application/octet-stream';
+          break;
+        case 'jef':
+          data = writeJef(encoded);
+          ext = 'jef';
+          mimeType = 'application/octet-stream';
+          break;
+        case 'vp3':
+          data = writeVp3(encoded);
+          ext = 'vp3';
+          mimeType = 'application/octet-stream';
+          break;
+        case 'exp':
+          data = writeExp(encoded);
+          ext = 'exp';
+          mimeType = 'application/octet-stream';
+          break;
+        default: {
+          if ((settings.pesVersion ?? 'v1') === 'v6') {
+            const isacordThreads: Record<string, PesThreadInfo> = {
+              '#ffffff': {
+                catalogNumber: '0015',
+                description: 'White',
+                brand: 'Isacord',
+                chart: 'Polyester',
+              },
+              '#000000': {
+                catalogNumber: '0020',
+                description: 'Black',
+                brand: 'Isacord',
+                chart: 'Polyester',
+              },
+            };
+            const threads: PesThreadInfo[] = encoded.colors.map((hex, index) => {
+              const isacordThread = isacordThreads[hex.toLowerCase()];
+              return isacordThread ?? {
+                catalogNumber: String(index + 1),
+                description: hexToThreadName(hex),
+                brand: 'LaserTrace',
+                chart: 'Custom RGB',
+              };
+            });
+            data = writePesV6(encoded, {
+              designName: safeFileName(fileName),
+              author: 'LaserTrace',
+              threads,
+            });
+          } else {
+            data = writePes(encoded);
+          }
+          ext = 'pes';
+          mimeType = 'application/octet-stream';
+          break;
+        }
+      }
+
+      downloadBytes(data, mimeType, `${safeFileName(fileName)}.${ext}`);
+    };
+
+    if (previewSource === 'source-faithful-line-art' && colorSvg?.includes('data-line-art-source-ink="true"')) {
+      try {
+        if (lineArtExportPlan && lineArtExportFingerprint === lineArtExportInputFingerprint) {
+          writeMachineFile(encode(lineArtExportPlan));
+          setDebugExportError(null);
+          setDebugExportWarnings(['Exported architecture line art from the same no-trim source-ink stitch plan shown in the preview.']);
+          setDebugExportFilename(`${safeFileName(fileName)}.${directFormat}`);
+          return;
+        }
+
+        const exportPlan = digitizeWithEngine(colorSvg, {
+          ...settings,
+          stitchType: 'outline_light_fill',
+          runningStitchLength: Math.min(settings.runningStitchLength, 1.2),
+          outlineOnly: false,
+        });
+        const noTrimPlan: StitchPlan = {
+          ...exportPlan,
+          blocks: exportPlan.blocks.map(block => ({
+            ...block,
+            stitches: block.stitches.filter(stitch => stitch.cmd !== TRIM),
+          })),
+        };
+        writeMachineFile(encode(noTrimPlan));
+        setDebugExportError(null);
+        setDebugExportWarnings(['Exported architecture line art from a no-trim source-ink stitch plan; preview updates to the same plan when generation completes.']);
+        setDebugExportFilename(`${safeFileName(fileName)}.${directFormat}`);
+        return;
+      } catch (error) {
+        setDebugExportError(error instanceof Error ? error.message : 'Could not export the source-faithful line-art machine file.');
+        return;
+      }
+    }
+
+    const fallbackExportSvg = await resolveTextAwareExportSvg();
+    const fallbackPlan = showTextOverlay && fallbackExportSvg
+      ? digitizeWithEngine(fallbackExportSvg, settings)
+      : stitchPlan;
+    if (!fallbackPlan) return;
+    const planForEncoding = showTextOverlay && userEditedColors
+      ? remapStitchPlanThreadColors(fallbackPlan, settings.threadColors)
+      : fallbackPlan;
+    const encoded = encode(planForEncoding);
+    writeMachineFile(encoded);
+    setDebugExportFilename(`${safeFileName(fileName)}.${directFormat}`);
   };
 
   return (
     <div className="border border-border-subtle rounded-xl overflow-hidden">
+      <span hidden data-testid="embroidery-preview-source" data-preview-source={previewSource}>
+        {previewSource}
+      </span>
       <button
         onClick={() => setIsOpen(!isOpen)}
         className="w-full px-4 py-3 bg-background flex items-center justify-between hover:bg-accent-soft/30 transition-colors"
@@ -812,6 +2459,381 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             })}
           </div>
 
+          <div className="rounded-lg border border-border-subtle bg-background p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-foreground">Analyze for Embroidery</p>
+                <p className="text-[10px] text-text-muted">Classify artwork and recommend a deterministic embroidery pipeline before digitizing.</p>
+              </div>
+              <button
+                onClick={handleAnalyzeForEmbroidery}
+                disabled={!imageData || isAnalyzing}
+                className="btn-lift px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 rounded-lg"
+              >
+                {isAnalyzing ? 'Analyzing...' : 'Analyze for Embroidery'}
+              </button>
+            </div>
+
+            {analysisError && (
+              <p className="mt-2 text-xs text-red-600 dark:text-red-400">{analysisError}</p>
+            )}
+
+            {analysis && (
+              <div className="mt-3 space-y-2 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <p className="text-text-secondary">Detected type: <span className="font-semibold text-foreground">{analysis.detectedType}</span></p>
+                  <p className="text-text-secondary">Recommended pipeline: <span className="font-semibold text-foreground">{pipelineLabel(analysis.recommendedPipeline)}</span></p>
+                  <p className="text-text-secondary">Stitchability score: <span className="font-semibold text-foreground">{analysis.stitchability.score}/100</span></p>
+                  <p className="text-text-secondary">Recommended minimum width: <span className="font-semibold text-foreground">{analysis.stitchability.recommendedMinWidthMm} mm</span></p>
+                </div>
+
+                {analysis.stitchability.warnings.length > 0 && (
+                  <div className="rounded border border-amber-300/60 bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5">
+                    <p className="font-medium text-amber-700 dark:text-amber-300">Warnings</p>
+                    <ul className="mt-1 space-y-0.5 text-amber-700 dark:text-amber-300">
+                      {analysis.stitchability.warnings.map((warning) => (
+                        <li key={warning}>&bull; {warning}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => applyPipelineRecommendation(analysis.recommendedPipeline)}
+                    disabled={analysis.recommendedPipeline === 'manual-review'}
+                    className="px-2.5 py-1 text-[11px] font-semibold rounded border border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-60 disabled:cursor-not-allowed dark:border-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
+                  >
+                    Use recommended pipeline
+                  </button>
+                  <button
+                    onClick={handlePrepareEmbroideryObjects}
+                    disabled={isPreparingObjects}
+                    className="px-2.5 py-1 text-[11px] font-semibold rounded border border-teal-300 bg-teal-50 text-teal-700 hover:bg-teal-100 disabled:opacity-60 disabled:cursor-not-allowed dark:border-teal-700 dark:bg-teal-900/40 dark:text-teal-300"
+                  >
+                    {isPreparingObjects ? 'Preparing Objects...' : 'Prepare Embroidery Objects'}
+                  </button>
+                  <button
+                    onClick={() => setAnalysisChoice('manual')}
+                    className="px-2.5 py-1 text-[11px] font-semibold rounded border border-border-subtle text-text-secondary hover:text-foreground hover:bg-surface"
+                  >
+                    Choose another pipeline
+                  </button>
+                  <button
+                    onClick={handleContinueWithCurrentFlow}
+                    className="px-2.5 py-1 text-[11px] font-semibold rounded border border-border-subtle text-text-secondary hover:text-foreground hover:bg-surface"
+                  >
+                    Continue with current flow
+                  </button>
+                </div>
+
+                {analysisChoice === 'recommended' && (
+                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400">Applied recommended pipeline. You can still adjust Artwork Style and Stitch Plan below.</p>
+                )}
+                {analysisChoice === 'manual' && (
+                  <p className="text-[11px] text-text-muted">Select your preferred Artwork Style and Stitch Plan below to override the recommendation.</p>
+                )}
+                {analysisChoice === 'continue' && (
+                  <p className="text-[11px] text-text-muted">
+                    {canContinueWithLogoPath(analysis)
+                      ? 'Using the cleaner logo-style path for this detailed transparent illustration. Analysis is shown as guidance only.'
+                      : 'Keeping current settings. Analysis is shown as guidance only.'}
+                  </p>
+                )}
+
+                {prepareError && (
+                  <p className="text-[11px] text-red-600 dark:text-red-400">{prepareError}</p>
+                )}
+
+                {preparedSummary && (
+                  <div className="rounded border border-teal-300/60 bg-teal-50 dark:bg-teal-950/40 px-2 py-1.5 space-y-1">
+                    <p className="font-medium text-teal-700 dark:text-teal-300">Object summary</p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 text-[11px] text-teal-700 dark:text-teal-300">
+                      <p>Fill: {preparedSummary.fillCount}</p>
+                      <p>Satin: {preparedSummary.satinCount}</p>
+                      <p>Running: {preparedSummary.runningCount}</p>
+                      <p>Ignored: {preparedSummary.ignoredCount}</p>
+                      <p>Needs review: {preparedSummary.reviewCount}</p>
+                      <p>Total: {preparedSummary.objectCount}</p>
+                    </div>
+                    {preparedSummary.warnings.length > 0 && (
+                      <ul className="space-y-0.5 text-[10px] text-teal-700 dark:text-teal-300">
+                        {preparedSummary.warnings.slice(0, 5).map((warning) => (
+                          <li key={warning}>&bull; {warning}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {preparedObjects && (
+                      <p className="text-[10px] text-teal-700 dark:text-teal-300">Prepared {preparedObjects.length} embroidery object(s) from current trace/SVG data.</p>
+                    )}
+
+                    {analysis?.recommendedPipeline === 'logo-fill' && logoPrepDebug && (
+                      <div className="rounded border border-teal-400/60 bg-white/70 dark:bg-teal-900/20 px-2 py-1.5 space-y-1">
+                        <p className="font-medium text-teal-700 dark:text-teal-300">Logo cleanup</p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-teal-700 dark:text-teal-300">
+                          <p>Promoted fills: {logoPrepDebug.promotedFillCount}</p>
+                          <p>Promoted satins: {logoPrepDebug.promotedSatinCount}</p>
+                          <p>Recovered fills: {logoPrepDebug.recoveredFillCount}</p>
+                          <p>Recovered satins: {logoPrepDebug.recoveredSatinCount}</p>
+                          <p>Remaining review: {logoPrepDebug.keptReviewCount}</p>
+                          <p>Over-budget review: {logoPrepDebug.overBudgetReviewCount}</p>
+                        </div>
+                        {logoPrepDebug.keptBackgroundLikeCount > 0 && (
+                          <p className="text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                            Safety note: {logoPrepDebug.keptBackgroundLikeCount} large background-like region(s) were left unsewn for review.
+                          </p>
+                        )}
+                        {logoPrepDebug.remainingReviewObjects.length > 0 && (
+                          <ul className="space-y-0.5 text-[10px] text-teal-700 dark:text-teal-300">
+                            {logoPrepDebug.remainingReviewObjects.slice(0, 4).map((reviewObject) => (
+                              <li key={reviewObject.id}>
+                                &bull; {reviewObject.id}: {reviewObject.reason}
+                                {typeof reviewObject.areaRatio === 'number' ? ` (${Math.round(reviewObject.areaRatio * 100)}% of design area)` : ''}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="pt-1">
+                      <button
+                        onClick={handleCreateStitchPlan}
+                        disabled={!preparedObjects || preparedObjects.length === 0 || isPlanningStitches}
+                        className="px-2.5 py-1 text-[11px] font-semibold rounded border border-cyan-300 bg-cyan-50 text-cyan-700 hover:bg-cyan-100 disabled:opacity-60 disabled:cursor-not-allowed dark:border-cyan-700 dark:bg-cyan-900/40 dark:text-cyan-300"
+                      >
+                        {isPlanningStitches ? 'Creating Stitch Plan...' : 'Create Stitch Plan'}
+                      </button>
+                    </div>
+
+                    {planError && (
+                      <p className="text-[11px] text-red-600 dark:text-red-400">{planError}</p>
+                    )}
+
+                    {plannedStitchPlan && (
+                      <div className="rounded border border-cyan-300/60 bg-cyan-50 dark:bg-cyan-950/40 px-2 py-1.5 space-y-1">
+                        <p className="font-medium text-cyan-700 dark:text-cyan-300">Stitch Plan Summary</p>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 text-[11px] text-cyan-700 dark:text-cyan-300">
+                          <p>Operations: {plannedStitchPlan.summary.operationCount}</p>
+                          <p>Fills: {plannedStitchPlan.summary.fillCount}</p>
+                          <p>Satins: {plannedStitchPlan.summary.satinCount}</p>
+                          <p>Running: {plannedStitchPlan.summary.runningCount}</p>
+                          <p>Color changes: {plannedStitchPlan.summary.colorChangeCount}</p>
+                          <p>Trims: {plannedStitchPlan.summary.trimCount}</p>
+                          <p>Estimated stitches: {plannedStitchPlan.summary.estimatedStitchCount.toLocaleString()}</p>
+                        </div>
+
+                        <div className="rounded border border-sky-300/60 bg-sky-50 dark:bg-sky-950/40 px-2 py-1.5 space-y-1">
+                          <p className="font-medium text-sky-700 dark:text-sky-300">Coordinate Generation Options</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="flex items-center gap-2 text-[11px] text-sky-800 dark:text-sky-200">
+                              <input
+                                type="checkbox"
+                                checked={modernPathAwareFill}
+                                onChange={(event) => setModernPathAwareFill(event.target.checked)}
+                                className="w-3.5 h-3.5 rounded border-sky-300 text-sky-600 focus:ring-sky-400/40"
+                                aria-label="Modern export path-aware fill"
+                              />
+                              Path-aware fill
+                            </label>
+                            <label className="flex items-center gap-1 text-[11px] text-sky-800 dark:text-sky-200">
+                              Fill angle
+                              <input
+                                type="number"
+                                step="1"
+                                value={modernFillAngleDeg}
+                                onChange={(event) => setModernFillAngleDeg(event.target.value)}
+                                placeholder="optional"
+                                className="w-20 text-[11px] border border-sky-300 rounded px-2 py-1 bg-white text-sky-800 dark:border-sky-700 dark:bg-sky-900/50 dark:text-sky-200"
+                                aria-label="Modern export fill angle"
+                              />
+                            </label>
+                          </div>
+                          {coordinateOptionsStale && (
+                            <p className="text-[10px] text-sky-700 dark:text-sky-300">Coordinate options changed. Regenerate stitch coordinates before exporting with the modern pipeline.</p>
+                          )}
+                        </div>
+
+                        <div className="pt-1">
+                          <button
+                            onClick={handleGenerateCoordinates}
+                            disabled={!plannedStitchPlan || isGeneratingCoordinates}
+                            className="px-2.5 py-1 text-[11px] font-semibold rounded border border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100 disabled:opacity-60 disabled:cursor-not-allowed dark:border-sky-700 dark:bg-sky-900/40 dark:text-sky-300"
+                          >
+                            {isGeneratingCoordinates ? 'Generating Stitch Coordinates...' : 'Generate Stitch Coordinates'}
+                          </button>
+                        </div>
+
+                        {coordinateError && (
+                          <p className="text-[11px] text-red-600 dark:text-red-400">{coordinateError}</p>
+                        )}
+
+                        {coordinatePlan && (
+                          <div className="rounded border border-sky-300/60 bg-sky-50 dark:bg-sky-950/40 px-2 py-1.5 space-y-1">
+                            <p className="font-medium text-sky-700 dark:text-sky-300">Coordinate Summary</p>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 text-[11px] text-sky-700 dark:text-sky-300">
+                              <p>Commands: {coordinatePlan.summary.commandCount.toLocaleString()}</p>
+                              <p>Stitches: {coordinatePlan.summary.stitchCount.toLocaleString()}</p>
+                              <p>Jumps: {coordinatePlan.summary.jumpCount.toLocaleString()}</p>
+                              <p>Trims: {coordinatePlan.summary.trimCount.toLocaleString()}</p>
+                              <p>Color changes: {coordinatePlan.summary.colorChangeCount.toLocaleString()}</p>
+                              <p>Stops: {coordinatePlan.summary.stopCount.toLocaleString()}</p>
+                            </div>
+
+                            {coordinatePlan.summary.lineArt && (
+                              <div className="rounded border border-sky-400/60 bg-white/70 dark:bg-sky-900/20 px-2 py-1.5 space-y-1">
+                                <p className="font-medium text-sky-700 dark:text-sky-300">Line-art cleanup</p>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 text-[11px] text-sky-700 dark:text-sky-300">
+                                  <p>Recovered paths: {coordinatePlan.summary.lineArt.recoveredRunningObjectCount.toLocaleString()}</p>
+                                  <p>Removed short fragments: {coordinatePlan.summary.lineArt.removedShortFragmentCount.toLocaleString()}</p>
+                                  <p>Merged fragments: {coordinatePlan.summary.lineArt.mergedFragmentCount.toLocaleString()}</p>
+                                  <p>Running paths after cleanup: {coordinatePlan.summary.lineArt.runningObjectCountAfterCleanup.toLocaleString()}</p>
+                                  <p>Nearby transitions kept as jumps: {coordinatePlan.summary.lineArt.jumpWithoutTrimCount.toLocaleString()}</p>
+                                  <p>Remaining trims: {coordinatePlan.summary.lineArt.actualTrimCount.toLocaleString()}</p>
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="rounded border border-amber-300/60 bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5 space-y-1">
+                              <p className="font-medium text-amber-700 dark:text-amber-300">Modern Pipeline Export</p>
+                              <p className="text-[10px] text-amber-700 dark:text-amber-300">
+                                Experimental - logo-fill designs only. Existing legacy export remains unchanged and primary.
+                              </p>
+                              <label className="flex items-center gap-2 text-[11px] text-amber-800 dark:text-amber-200">
+                                <input
+                                  type="checkbox"
+                                  checked={modernExportEnabled}
+                                  onChange={(event) => setModernExportEnabled(event.target.checked)}
+                                  className="w-3.5 h-3.5 rounded border-amber-300 text-amber-600 focus:ring-amber-400/40"
+                                  aria-label="Enable modern pipeline export"
+                                  disabled={analysis?.recommendedPipeline !== 'logo-fill'}
+                                />
+                                Enable modern pipeline export (experimental)
+                              </label>
+
+                              {analysis?.recommendedPipeline === 'logo-fill' ? (
+                                <>
+                                  <div className="space-y-1">
+                                    <p className="text-[10px] font-semibold text-amber-800 dark:text-amber-200">Step 1: Run comparison</p>
+                                    <button
+                                      onClick={handleRunPipelineComparison}
+                                      disabled={!modernExportEnabled || !coordinatePlan || isComparingPipelines}
+                                      className="px-2.5 py-1 text-[11px] font-semibold rounded border border-amber-300 bg-amber-100 text-amber-800 hover:bg-amber-200 disabled:opacity-60 disabled:cursor-not-allowed dark:border-amber-700 dark:bg-amber-900/50 dark:text-amber-200"
+                                    >
+                                      {isComparingPipelines ? 'Running Comparison...' : 'Run Comparison'}
+                                    </button>
+                                  </div>
+
+                                  <div className="space-y-1">
+                                    <p className="text-[10px] font-semibold text-amber-800 dark:text-amber-200">Step 2: Export with modern pipeline</p>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <select
+                                        value={debugExportFormat}
+                                        onChange={(event) => setDebugExportFormat(event.target.value as DebugExportFormat)}
+                                        className="text-[11px] border border-amber-300 rounded px-2 py-1 bg-white text-amber-800 dark:border-amber-700 dark:bg-amber-900/50 dark:text-amber-200"
+                                        aria-label="Experimental debug export format"
+                                      >
+                                        <option value="dst">DST</option>
+                                        <option value="pes">PES</option>
+                                        <option value="jef">JEF</option>
+                                        <option value="vp3">VP3</option>
+                                        <option value="exp">EXP</option>
+                                      </select>
+                                      <button
+                                        onClick={handleGenerateExperimentalDebugFile}
+                                        disabled={!modernExportEnabled || !modernExportEligibility.enabled || !coordinatePlan || isGeneratingDebugFile}
+                                        className="px-2.5 py-1 text-[11px] font-semibold rounded border border-amber-300 bg-amber-100 text-amber-800 hover:bg-amber-200 disabled:opacity-60 disabled:cursor-not-allowed dark:border-amber-700 dark:bg-amber-900/50 dark:text-amber-200"
+                                      >
+                                        {isGeneratingDebugFile ? 'Generating Modern Export...' : 'Export with Modern Pipeline'}
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {!modernExportEligibility.enabled && (
+                                    <p className="text-[10px] text-amber-700 dark:text-amber-300">{modernExportEligibility.reason}</p>
+                                  )}
+
+                                  {comparisonStatusMessage && (
+                                    <p className="text-[10px] text-amber-700 dark:text-amber-300">{comparisonStatusMessage}</p>
+                                  )}
+                                </>
+                              ) : (
+                                <p className="text-[10px] text-amber-700 dark:text-amber-300">Comparison and modern export are available only for logo-fill designs.</p>
+                              )}
+
+                              {debugExportError && (
+                                <p className="text-[11px] text-red-600 dark:text-red-400">{debugExportError}</p>
+                              )}
+
+                              {debugExportFilename && (
+                                <p className="text-[10px] text-amber-700 dark:text-amber-300">Generated {debugExportFilename}</p>
+                              )}
+
+                              {debugExportWarnings.length > 0 && (
+                                <ul className="space-y-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                                  {debugExportWarnings.slice(0, 5).map((warning) => (
+                                    <li key={warning}>&bull; {warning}</li>
+                                  ))}
+                                </ul>
+                              )}
+
+                              {modernExportAuditRecord && modernExportSummaryText && (
+                                <div className="rounded border border-emerald-300/60 bg-emerald-50 dark:bg-emerald-950/30 px-2 py-1.5 space-y-1">
+                                  <p className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">Modern export completed</p>
+                                  <p className="text-[10px] text-emerald-700 dark:text-emerald-300">File: {modernExportAuditRecord.export.filename}</p>
+                                  <p className="text-[10px] text-emerald-700 dark:text-emerald-300">Comparison reviewed: yes</p>
+                                  <p className="text-[10px] text-emerald-700 dark:text-emerald-300">Modern warnings: {modernExportAuditRecord.export.warningCount.toLocaleString()}</p>
+                                  <p className="text-[10px] text-emerald-700 dark:text-emerald-300">Stitch delta vs legacy: {typeof modernExportAuditRecord.comparison.stitchCountDelta === 'number' ? modernExportAuditRecord.comparison.stitchCountDelta.toLocaleString(undefined, { signDisplay: 'always' }) : 'n/a'}</p>
+                                  <button
+                                    onClick={handleCopyModernExportSummary}
+                                    className="px-2 py-0.5 text-[10px] font-semibold rounded border border-emerald-300 bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:border-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200"
+                                  >
+                                    Copy export summary
+                                  </button>
+                                  {copyModernExportSummaryStatus && (
+                                    <p className="text-[10px] text-emerald-700 dark:text-emerald-300">{copyModernExportSummaryStatus}</p>
+                                  )}
+                                </div>
+                              )}
+                              {comparisonError && (
+                                <p className="text-[11px] text-red-600 dark:text-red-400">{comparisonError}</p>
+                              )}
+
+                              {comparisonResult && (
+                                <div className="rounded border border-amber-300/60 bg-white/70 dark:bg-amber-900/20 px-2 py-1.5 space-y-1">
+                                  <div className="grid grid-cols-[1fr_1fr_1fr] gap-1 text-[11px] text-amber-700 dark:text-amber-300">
+                                    <p className="font-semibold">Metric</p>
+                                    <p className="font-semibold">Legacy</p>
+                                    <p className="font-semibold">Modern</p>
+                                    <p>Stitches</p>
+                                    <p>{comparisonResult.legacy.metrics.stitchCount?.toLocaleString() ?? 'n/a'}</p>
+                                    <p>{comparisonResult.modern.metrics.stitchCount?.toLocaleString() ?? 'n/a'}</p>
+                                    <p>Trims</p>
+                                    <p>{comparisonResult.legacy.metrics.trimCount?.toLocaleString() ?? 'n/a'}</p>
+                                    <p>{comparisonResult.modern.metrics.trimCount?.toLocaleString() ?? 'n/a'}</p>
+                                    <p>Warnings</p>
+                                    <p>{comparisonResult.legacy.metrics.warningCount.toLocaleString()}</p>
+                                    <p>{comparisonResult.modern.metrics.warningCount.toLocaleString()}</p>
+                                    <p>File size</p>
+                                    <p>{formatBytes(comparisonResult.legacy.metrics.fileSizeBytes)}</p>
+                                    <p>{formatBytes(comparisonResult.modern.metrics.fileSizeBytes)}</p>
+                                  </div>
+                                  {comparisonConclusion && (
+                                    <p className="text-[10px] text-amber-700 dark:text-amber-300">{comparisonConclusion}</p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr] gap-4">
             <div className="space-y-3">
               <div>
@@ -846,11 +2868,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                     className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
                     aria-label="PES file version"
                   >
-                    <option value="v1">PES v1 (compatibility)</option>
-                    <option value="v6">PES v6 (with design + thread names)</option>
+                    <option value="v6">PES v6 (true thread colors)</option>
+                    <option value="v1">PES v1 (legacy compatibility)</option>
                   </select>
                   <p className="text-[10px] text-text-muted mt-0.5">
-                    v6 embeds the design name + thread labels for PE-Design and recent Brother machines. Stitch data is identical to v1.
+                    Use v6 for accurate thread colors in viewers. Use v1 only for older software or machines that reject v6 files.
                   </p>
                 </div>
               )}
@@ -916,6 +2938,35 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             <div className="space-y-3">
               <div>
                 <label className="text-xs font-medium text-text-secondary block mb-1">
+                  Image type (optional hint)
+                </label>
+                <select
+                  value={settings.perceptionCategoryHint ?? 'auto'}
+                  onChange={(e) => {
+                    const hint = e.target.value as NonNullable<EmbroiderySettings['perceptionCategoryHint']>;
+                    clearActivePreset();
+                    setSettings(current => ({ ...current, perceptionCategoryHint: hint }));
+                    setLastResult(null);
+                  }}
+                  className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
+                  aria-label="Image type hint"
+                  data-testid="perception-category-hint"
+                >
+                  <option value="auto">Auto-detect</option>
+                  <option value="architecture">Architecture (buildings, temples, skylines)</option>
+                  <option value="logo">Logo / brand mark</option>
+                  <option value="cartoon">Cartoon / character</option>
+                  <option value="botanical">Botanical (flowers, leaves, plants)</option>
+                  <option value="figure">Figure (person, mascot, portrait)</option>
+                  <option value="other">Other / unsure</option>
+                </select>
+                <p className="text-[11px] text-text-secondary mt-1">
+                  Tell the trace engine what kind of picture this is. Skips auto-detection when set.
+                </p>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-text-secondary block mb-1">
                   Artwork Style
                 </label>
                 <select
@@ -923,7 +2974,17 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   onChange={(e) => {
                     const style = e.target.value as EmbroiderySettings['artworkStyle'];
                     if (style === 'line_art' && !userEditedStitchType.current && FILL_ONLY_TYPES.has(settings.stitchType)) {
+                      clearActivePreset();
                       setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'outline_light_fill' }));
+                      setLastResult(null);
+                    } else if (style === 'logo' && !userEditedStitchType.current) {
+                      clearActivePreset();
+                      setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'auto_fill' }));
+                      setLastResult(null);
+                    } else if ((style === 'cartoon_render' || style === 'shaded') && !userEditedStitchType.current) {
+                      clearActivePreset();
+                      setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'outline_light_fill' }));
+                      setLastResult(null);
                     } else {
                       update('artworkStyle', style);
                     }
@@ -1105,6 +3166,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             onEnabledChange={setTextReplaceEnabled}
             imageDims={ocrImageDims}
             imageData={imageData}
+            defaultTextColor={settings.threadColors[0] ?? '#000000'}
           />
 
           <div className="rounded-lg border border-border-subtle bg-background p-3 text-xs text-text-secondary">
@@ -1167,6 +3229,22 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             </div>
           )}
 
+          {perceptionVerdict && (
+            <div
+              data-testid="perception-badge"
+              className="inline-flex items-center gap-1.5 self-start rounded-full border border-border-subtle bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-text-muted"
+              title="Detected by the perception classifier"
+            >
+              <span className="text-text-muted/70">Detected:</span>
+              <span className="text-text capitalize">{perceptionVerdict.category}</span>
+              {perceptionVerdict.confidence !== null && (
+                <span className="text-text-muted/70 font-mono">
+                  {Math.round(perceptionVerdict.confidence * 100)}%
+                </span>
+              )}
+            </div>
+          )}
+
           {exportMode === 'direct' && (
             isColorTracing ? (
               <div className="flex items-center justify-center h-[60px] rounded-lg border border-border-subtle bg-white">
@@ -1224,11 +3302,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             {exportMode === 'direct' ? (
               <button
                 onClick={downloadMachineFile}
-                disabled={!stitchPlan}
+                disabled={(!stitchPlan && !imageData) || isColorTracing}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
                 aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
               >
-                Download .{['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat : 'pes'}
+                {isColorTracing ? 'Preparing export...' : `Download .${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat : 'pes'}`}
               </button>
             ) : (
               <button
@@ -1247,10 +3325,26 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             )}
           </div>
 
+          {exportMode === 'direct' && manualReviewExportReason && (
+            <div className="rounded-lg border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800/60 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+              <p className="font-semibold">Automatic machine export may need review for this source.</p>
+              <p className="mt-1">{manualReviewExportReason}</p>
+              <p className="mt-1 text-amber-700 dark:text-amber-300">You can still download the current preview plan, but review the result before stitching.</p>
+            </div>
+          )}
+
           {lastResult && (
             <p className="text-xs text-emerald-700 dark:text-emerald-400">
               Ink/Stitch handoff SVG generated with {lastResult.pathCount} paths.
             </p>
+          )}
+
+          {exportMode === 'direct' && debugExportError && (
+            <p className="text-[11px] text-red-600 dark:text-red-400">{debugExportError}</p>
+          )}
+
+          {exportMode === 'direct' && debugExportFilename && (
+            <p className="text-[10px] text-amber-700 dark:text-amber-300">Generated {debugExportFilename}</p>
           )}
 
           {/* Import PES/DST file */}

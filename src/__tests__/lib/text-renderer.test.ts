@@ -87,6 +87,23 @@ describe('text-renderer', () => {
       expect(svgPaths).toContain('d=');
     });
 
+    it('uses requested text color for rendered paths', async () => {
+      const request: TextRenderRequest = {
+        text: 'Test',
+        fontId: 'montserrat',
+        color: '#ffffff',
+        bbox: { x: 10, y: 10, width: 100, height: 25 },
+        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
+        sizeMode: 'auto',
+        imageWidth: 200,
+        imageHeight: 100,
+      };
+
+      const svgPaths = await renderTextToSvgPaths(request);
+      expect(svgPaths).toContain('fill="#ffffff"');
+      expect(svgPaths).toContain('data-text="true"');
+    });
+
     it('throws for unknown font id', async () => {
       const request: TextRenderRequest = {
         text: 'Test',

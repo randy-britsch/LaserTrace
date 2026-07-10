@@ -1,19 +1,24 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import ImageUpload from '@/components/ImageUpload';
 import SettingsPanel from '@/components/SettingsPanel';
 import PreviewPanel from '@/components/PreviewPanel';
+import type { EmbroideryModernPreview, PreviewDiagnostics } from '@/components/PreviewPanel';
 import GcodeExport from '@/components/GcodeExport';
 import EmbroideryExport from '@/components/EmbroideryExport';
+import LaserSetupWizard from '@/components/LaserSetupWizard';
+import LightBurnExport from '@/components/LightBurnExport';
 import { readPes, readDst } from '@/lib/processing/embroidery-reader';
 import { stitchPlanToSvg } from '@/lib/processing/stitch';
 import type { StitchPlan } from '@/lib/processing/stitch';
+import type { BetaHarnessVerdict } from '@/lib/embroidery/beta-harness-gate';
 import type { ConversionResult } from '@/lib/types';
-import { DEFAULT_SETTINGS, generateDeepReliefLayers } from '@/lib/types';
-import type { ConversionSettings } from '@/lib/types';
+import { DEFAULT_SETTINGS, DEFAULT_LASER_SETUP, generateDeepReliefLayers } from '@/lib/types';
+import type { ConversionSettings, LaserSetupInputs, RefinedRecommendation } from '@/lib/types';
+import { generateLayerRecommendations, generateRecommendation } from '@/lib/laser-recommender';
 
 export default function Home() {
   const [originalImage, setOriginalImage] = useState<string | null>(null);
@@ -33,9 +38,51 @@ export default function Home() {
   const [embroideryStitchPlan, setEmbroideryStitchPlan] = useState<StitchPlan | null>(null);
   const [embroideryProcessing, setEmbroideryProcessing] = useState(false);
   const [embroideryFabricColor, setEmbroideryFabricColor] = useState('#ede8df');
+  // Modern logo-flat preview payload. When set, the preview panel renders the modern
+  // filled preview (and its stitch count) instead of the legacy stitch-plan preview.
+  const [embroideryModernPreview, setEmbroideryModernPreview] = useState<EmbroideryModernPreview | null>(null);
+  // Operator-facing preview-routing diagnosis (status/reason/action + inputs) shown in
+  // the preview panel's source indicator and debug panel.
+  const [embroideryPreviewDiagnostics, setEmbroideryPreviewDiagnostics] = useState<PreviewDiagnostics | null>(null);
+  // Canonical logo-flat beta verdict (decision matrix). Drives whether the logo-flat
+  // preview may route to the modern output. Defaults to 'unknown' (legacy preview).
+  const [logoFlatBetaVerdict, setLogoFlatBetaVerdict] = useState<BetaHarnessVerdict>('unknown');
   const [directImportPlan, setDirectImportPlan] = useState<StitchPlan | null>(null);
   const [directImportName, setDirectImportName] = useState<string>('');
+  const [laserInputs, setLaserInputs] = useState<LaserSetupInputs>(DEFAULT_LASER_SETUP);
 
+  // Fetch the canonical logo-flat beta verdict once so the embroidery preview can
+  // route logo-flat to the modern output when the decision matrix says beta-ready.
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/embroidery/beta-verdict')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { verdict?: BetaHarnessVerdict } | null) => {
+        if (!cancelled && data?.verdict) setLogoFlatBetaVerdict(data.verdict);
+      })
+      .catch(() => {
+        /* keep default 'unknown' (legacy preview) on failure */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Refined per-layer recommendations based on wizard inputs
+  const layerRecs = useMemo(() => {
+    return generateLayerRecommendations(laserInputs, lastUsedLayerCount);
+  }, [laserInputs, lastUsedLayerCount]);
+
+  // Overall recommendation for G-code export pre-fill
+  const overallRec = useMemo(() => {
+    const hasInput = laserInputs.material !== 'unknown' || laserInputs.laserType !== 'unknown';
+    if (!hasInput) return null;
+    return generateRecommendation(laserInputs);
+  }, [laserInputs]);
+
+  const laserProfile: 'falcon' | 'general' = (
+    laserInputs.laserType === 'falcon' || laserInputs.laserType === 'falcon2' || laserInputs.laserType === 'falcon2pro'
+  ) ? 'falcon' : 'general';
   /** Handle embroidery file import from the upload page (no image required). */
   const handleEmbroideryImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -67,6 +114,12 @@ export default function Home() {
     setSvgContent(null);
     setStats(null);
     setError(null);
+    setDirectImportPlan(null);
+    setDirectImportName('');
+    setEmbroideryPreview(null);
+    setEmbroideryStitchPlan(null);
+    setEmbroideryModernPreview(null);
+    setEmbroideryPreviewDiagnostics(null);
   }, []);
 
   const handleConvert = async () => {
@@ -134,6 +187,9 @@ export default function Home() {
     setDirectImportName('');
     setEmbroideryPreview(null);
     setEmbroideryStitchPlan(null);
+    setEmbroideryModernPreview(null);
+    setEmbroideryPreviewDiagnostics(null);
+    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
   };
 
   const handleOptimizeForLaser = async () => {
@@ -558,6 +614,19 @@ export default function Home() {
                           </button>
                           <span className="text-[10px] text-text-muted text-center leading-tight">Save for Inkscape,<br />LightBurn, etc.</span>
                         </div>
+
+                        {/* LightBurn Export */}
+                        {workflowMode === 'laser' && (
+                          <>
+                            <span className="hidden sm:block w-px h-6 bg-text-muted/30 mt-2" />
+                            <LightBurnExport
+                              svgContent={svgContent}
+                              laserInputs={laserInputs}
+                              layerCount={lastUsedLayerCount}
+                              fileName={fileName}
+                            />
+                          </>
+                        )}
                       </>
                     )}
 
@@ -586,6 +655,9 @@ export default function Home() {
                   stats={workflowMode === 'laser' ? stats : null}
                   embroideryPreview={workflowMode === 'embroidery' ? embroideryPreview : null}
                   embroideryStitchPlan={workflowMode === 'embroidery' ? embroideryStitchPlan : null}
+                  embroideryModernPreview={workflowMode === 'embroidery' ? embroideryModernPreview : null}
+                  previewDiagnostics={workflowMode === 'embroidery' ? embroideryPreviewDiagnostics : null}
+                  isEmbroideryMode={workflowMode === 'embroidery'}
                   fabricColor={workflowMode === 'embroidery' ? embroideryFabricColor : undefined}
                 />
               </div>
@@ -593,13 +665,18 @@ export default function Home() {
               {/* ── Embroidery mode content ── */}
               {workflowMode === 'embroidery' && (
                 <div className="mt-4">
-                  <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={directImportName || fileName} defaultOpen initialPlan={directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} />
+                  <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={directImportName || fileName} defaultOpen initialPlan={directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={setEmbroideryModernPreview} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} />
                 </div>
               )}
 
               {/* ── Laser mode content ── */}
               {workflowMode === 'laser' && (
                 <>
+                  {/* Laser Setup Assistant */}
+                  <div className="mt-4">
+                    <LaserSetupWizard onRecommendation={(rec: RefinedRecommendation) => setLaserInputs(rec.inputs)} />
+                  </div>
+
                   {/* Deep Relief Layer Legend */}
                   {svgContent && lastUsedTraceType === 'deep_relief' && (
                 <div className="mt-4 p-4 bg-surface border border-border-subtle rounded-xl animate-scale-in">
@@ -607,19 +684,96 @@ export default function Home() {
                     Deep Relief Layers — Engrave in order 1 → {lastUsedLayerCount}
                   </h3>
                   <p className="text-xs text-text-muted mb-3">
-                    Each layer targets a different brightness band. Darkest areas accumulate the most passes, creating 3D depth. Layers appear as named layers in Inkscape&apos;s Layers panel. Adjust power/speed in your laser software to match your material.
+                    Each layer targets a different brightness band. Darkest areas accumulate the most passes, creating 3D depth. Layers appear as named layers in Inkscape&apos;s Layers panel. Both Falcon and general starting ranges are shown — adjust in your laser software to match your material.
                   </p>
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                    {generateDeepReliefLayers(lastUsedLayerCount).map((l, i) => (
-                      <div key={i} className="flex items-start gap-2 p-2 bg-background rounded-lg border border-border-subtle">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {generateDeepReliefLayers(lastUsedLayerCount).map((l, i) => {
+                      // Use refined per-layer recommendations from the wizard when available
+                      const hasWizardInput = laserInputs.material !== 'unknown' || laserInputs.laserType !== 'unknown';
+                      const rec = hasWizardInput && layerRecs[i] ? layerRecs[i] : undefined;
+                      const falconRec = rec ? rec.falcon : l.falcon;
+                      const generalRec = rec ? rec.general : l.general;
+
+                      const isCalibrated = falconRec.confidence === 'calibrated';
+                      const falconConfLabel = isCalibrated ? 'Calibrated' : falconRec.confidence === 'estimated' ? 'Estimated' : 'Reference only';
+                      const generalConfLabel = generalRec.confidence === 'calibrated' ? 'Calibrated' : generalRec.confidence === 'estimated' ? 'Estimated' : 'Reference only';
+                      const confBadgeClass = isCalibrated
+                        ? 'bg-green-100 dark:bg-green-900/60 text-green-600 dark:text-green-400'
+                        : falconRec.confidence === 'estimated'
+                          ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-500 dark:text-blue-400'
+                          : 'bg-gray-100 dark:bg-gray-800/60 text-gray-500 dark:text-gray-400';
+                      const gConfBadgeClass = generalRec.confidence === 'calibrated'
+                        ? 'bg-green-100 dark:bg-green-900/60 text-green-600 dark:text-green-400'
+                        : generalRec.confidence === 'estimated'
+                          ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-500 dark:text-emerald-400'
+                          : 'bg-gray-100 dark:bg-gray-800/60 text-gray-500 dark:text-gray-400';
+
+                      // Format: calibrated shows exact value (±range), others show range
+                      const formatVal = (value: number, range?: [number, number], unit?: string) => {
+                        const u = unit || '';
+                        if (range && range[0] !== range[1]) {
+                          const spread = range[1] - range[0];
+                          const midpoint = Math.round((range[0] + range[1]) / 2);
+                          // If spread is ≤15% of midpoint, show "value (±X)" format
+                          if (isCalibrated && spread <= midpoint * 0.20) {
+                            const half = Math.round(spread / 2);
+                            return <><strong>{value.toLocaleString()}{u}</strong> <span className="opacity-60">(±{half}{u})</span></>;
+                          }
+                          return <>{range[0].toLocaleString()}–{range[1].toLocaleString()}{u}</>;
+                        }
+                        return <><strong>{value.toLocaleString()}{u}</strong></>;
+                      };
+                      const formatGenVal = (value: number, range?: [number, number], unit?: string) => {
+                        const u = unit || '';
+                        if (range && range[0] !== range[1]) {
+                          const spread = range[1] - range[0];
+                          const midpoint = Math.round((range[0] + range[1]) / 2);
+                          if (generalRec.confidence === 'calibrated' && spread <= midpoint * 0.20) {
+                            const half = Math.round(spread / 2);
+                            return <><strong>{value.toLocaleString()}{u}</strong> <span className="opacity-60">(±{half}{u})</span></>;
+                          }
+                          return <>{range[0].toLocaleString()}–{range[1].toLocaleString()}{u}</>;
+                        }
+                        return <><strong>{value.toLocaleString()}{u}</strong></>;
+                      };
+
+                      return (
+                      <div key={i} className="flex items-start gap-2 p-3 bg-background rounded-lg border border-border-subtle">
                         <span className="w-3 h-3 rounded-sm mt-0.5 shrink-0" style={{ backgroundColor: l.color }} />
-                        <div className="text-xs">
-                          <p className="font-medium text-foreground">{i + 1} — {l.label}</p>
-                          <p className="text-text-muted">Power {l.power} · Speed {l.speed}</p>
+                        <div className="text-xs flex-1 min-w-0">
+                          <p className="font-medium text-foreground mb-1">{i + 1} — {l.label}</p>
+                          <p className="text-text-muted text-[10px] mb-2 italic">{l.purpose}</p>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="p-1.5 rounded bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/50">
+                              <div className="flex items-center gap-1 mb-0.5">
+                                <p className="font-semibold text-blue-700 dark:text-blue-300 text-[10px]">{isCalibrated ? 'Falcon recommended' : 'Falcon starting range'}</p>
+                                <span className={`text-[9px] px-1 py-px rounded ${confBadgeClass}`}>{falconConfLabel}</span>
+                              </div>
+                              <p className="text-blue-600 dark:text-blue-400">
+                                Power {formatVal(falconRec.power_percent, falconRec.power_range, '%')} · Speed {formatVal(falconRec.speed_mm_min, falconRec.speed_range, ' mm/min')} · {falconRec.passes === 1 && !falconRec.passes_range ? '1 pass' : falconRec.passes_range ? `${falconRec.passes_range[0]}–${falconRec.passes_range[1]} passes` : `${falconRec.passes} passes`}
+                              </p>
+                            </div>
+                            <div className="p-1.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/50">
+                              <div className="flex items-center gap-1 mb-0.5">
+                                <p className="font-semibold text-emerald-700 dark:text-emerald-300 text-[10px]">{generalRec.confidence === 'calibrated' ? 'General recommended' : 'General laser starting range'}</p>
+                                <span className={`text-[9px] px-1 py-px rounded ${gConfBadgeClass}`}>{generalConfLabel}</span>
+                              </div>
+                              <p className="text-emerald-600 dark:text-emerald-400">
+                                Power {formatGenVal(generalRec.power_percent, generalRec.power_range, '%')} · Speed {formatGenVal(generalRec.speed_mm_min, generalRec.speed_range, ' mm/min')} · {generalRec.passes === 1 && !generalRec.passes_range ? '1 pass' : generalRec.passes_range ? `${generalRec.passes_range[0]}–${generalRec.passes_range[1]} passes` : `${generalRec.passes} passes`}
+                              </p>
+                            </div>
+                          </div>
+                          {falconRec.notes && (
+                            <p className="text-[10px] text-text-muted mt-1">{falconRec.notes}</p>
+                          )}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
+                  <p className="text-[10px] text-text-muted mt-3 italic">
+                    All values are starting ranges — not guaranteed final settings. Units: power in %, speed in mm/min. Falcon ranges are based on Creality Falcon diode laser references; general ranges work in LightBurn, LaserGRBL, and other laser software. Always test on scrap material first.
+                  </p>
                 </div>
               )}
 
@@ -722,7 +876,7 @@ export default function Home() {
                   </div>
 
                   {/* G-code Export */}
-                  <GcodeExport svgContent={svgContent} originalImage={originalImage} />
+                  <GcodeExport svgContent={svgContent} originalImage={originalImage} recommendation={overallRec} profile={laserProfile} />
                 </div>
               )}
             </section>

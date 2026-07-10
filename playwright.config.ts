@@ -14,11 +14,16 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: { ...devices['Desktop Chrome'], channel: 'chrome' },
     },
   ],
   webServer: {
-    command: 'npm run dev',
+    command: 'npm run dev -- --webpack',
+    env: {
+      ...process.env,
+      WATCHPACK_POLLING: 'true',
+      CHOKIDAR_USEPOLLING: 'true',
+    },
     url: 'http://localhost:3000',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

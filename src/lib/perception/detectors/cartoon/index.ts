@@ -375,15 +375,25 @@ function finalize(
   //   - k=12: cleanly separates hair, hair-shadow, body, shorts, shadows
   //   - k=16: starts over-segmenting; similar colors split into noise
   //   - contourTolerance 0.8: crisper region edges, ~3x vertex count
-  //   - maxRegionsPerCluster 3: catches separated patches of the same
-  //     color (e.g. shoes on a body of the same color as the shirt)
+  //   - maxRegionsPerCluster 6: catches separated patches of the same
+  //     color (e.g. shoes on a body of the same color as the shirt).
+  //     Raised from 3 — Floyd's hair gradient shatters into many small
+  //     CCs that got dropped, leaving large gaps.
+  //   - minAreaFraction 0.001: lowered from 0.004 — smaller hair/body
+  //     fragments now survive, raising foreground coverage ~62%→~80%.
+  //   - emitSilhouetteBase: fills quantisation gaps inside the subject
+  //     (anti-alias halos, eye sclera, gradient transitions) with the
+  //     mean foreground colour. Without it, those pixels render as
+  //     white holes. Safe for solid-fill subjects (cartoons, painted
+  //     figures); line-art routes through architecture, not here.
   let colorRegions: FeatureRecord['colorRegions'];
   try {
     colorRegions = extractColorRegions(image.rgba, image.widthPx, image.heightPx, {
       k: 12,
-      minAreaFraction: 0.004,
+      minAreaFraction: 0.001,
       contourTolerance: 0.8,
-      maxRegionsPerCluster: 3,
+      maxRegionsPerCluster: 6,
+      emitSilhouetteBase: true,
     });
   } catch (err) {
     warnings.push(`color-region extraction failed: ${(err as Error)?.message ?? err}`);

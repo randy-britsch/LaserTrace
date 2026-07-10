@@ -1,4 +1,4 @@
-import { writePes } from '@/lib/processing/pes-writer';
+import { writePes, writePesV6 } from '@/lib/processing/pes-writer';
 import { writeDst } from '@/lib/processing/dst-writer';
 import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
@@ -13,6 +13,52 @@ function makePattern(stitches: { x: number; y: number; cmd: number }[], colors: 
     width: 50,
     height: 50,
   };
+}
+
+function readPesPecColorIndices(data: Uint8Array): number[] {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const pecOffset = view.getUint32(8, true);
+  const colorTableStart = pecOffset + 20 + 12 + 4 + 12;
+  const colorChangeCount = data[colorTableStart];
+  const colorCount = colorChangeCount + 1;
+
+  return Array.from(data.slice(colorTableStart + 1, colorTableStart + 1 + colorCount));
+}
+
+function readPecCommand(data: Uint8Array, offset: number): { dx: number; dy: number; trim: boolean; jump: boolean; next: number } {
+  const readValue = (pos: number) => {
+    const b0 = data[pos];
+    if ((b0 & 0x80) === 0) {
+      const value = b0 & 0x7f;
+      return { value: value > 63 ? value - 128 : value, trim: false, jump: false, next: pos + 1 };
+    }
+
+    const raw = ((b0 & 0x0f) << 8) | data[pos + 1];
+    return {
+      value: raw >= 0x800 ? raw - 0x1000 : raw,
+      trim: (b0 & 0x20) !== 0,
+      jump: (b0 & 0x10) !== 0,
+      next: pos + 2,
+    };
+  };
+
+  const x = readValue(offset);
+  const y = readValue(x.next);
+  return { dx: x.value, dy: y.value, trim: x.trim || y.trim, jump: x.jump || y.jump || x.trim || y.trim, next: y.next };
+}
+
+function pecStitchStart(data: Uint8Array): number {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return view.getUint32(8, true) + 512 + 16;
+}
+
+function findBytes(data: Uint8Array, needle: number[]): number {
+  for (let i = 0; i <= data.length - needle.length; i++) {
+    if (needle.every((value, offset) => data[i + offset] === value)) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 describe('writePes', () => {
@@ -61,6 +107,114 @@ describe('writePes', () => {
     expect(hasCc).toBe(true);
   });
 
+  it('preserves Floyd-like color families in the PEC palette table', () => {
+    const pattern = makePattern([
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 5, y: 0, cmd: COLOR_CHANGE },
+      { x: 10, y: 0, cmd: COLOR_CHANGE },
+      { x: 15, y: 0, cmd: COLOR_CHANGE },
+      { x: 20, y: 0, cmd: COLOR_CHANGE },
+      { x: 25, y: 0, cmd: COLOR_CHANGE },
+      { x: 30, y: 0, cmd: COLOR_CHANGE },
+      { x: 35, y: 0, cmd: COLOR_CHANGE },
+      { x: 35, y: 0, cmd: END },
+    ], [
+      '#ffffff', // eye white
+      '#80a3b8', // blue skin
+      '#6c5945', // warm shorts shadow
+      '#63173a', // deep magenta hair shadow
+      '#3b2f27', // dark brown clothing detail
+      '#1d1c1c', // black outline/fabric
+      '#32455c', // dark blue skin shadow
+      '#454343', // neutral gray buckle/detail
+    ]);
+
+    expect(readPesPecColorIndices(writePes(pattern))).toEqual([
+      29, // White
+      32, // Sky Blue
+      24, // Dark Brown
+      51, // Dark Fuchsia
+      24, // Dark Brown
+      20, // Black
+      2, // Blue
+      39, // Gray
+    ]);
+  });
+
+  it('writes true RGB white in the PES v6 thread chart', () => {
+    const pattern = makePattern([
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 5, y: 0, cmd: COLOR_CHANGE },
+      { x: 10, y: 0, cmd: STITCH },
+      { x: 0, y: 0, cmd: END },
+    ], ['#ffffff', '#111827']);
+
+    const data = writePesV6(pattern, {
+      designName: 'white-test',
+      threads: [
+        { description: 'White' },
+        { description: 'Dark Navy' },
+      ],
+    });
+
+    expect(String.fromCharCode(...data.slice(0, 8))).toBe('#PES0060');
+    expect(readPesPecColorIndices(data)[0]).toBe(29);
+
+    const whiteThreadOffset = findBytes(data, [0xff, 0xff, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00]);
+    expect(whiteThreadOffset).toBeGreaterThan(-1);
+    expect(findBytes(data, Array.from(new TextEncoder().encode('White')))).toBeGreaterThan(-1);
+    expect(findBytes(data, Array.from(new TextEncoder().encode('PES')))).toBeGreaterThan(-1);
+    expect(findBytes(data, Array.from(new TextEncoder().encode('Embroidery_Thread')))).toBeGreaterThan(-1);
+  });
+
+  it('can embed Isacord white thread metadata for Bernette workflows', () => {
+    const pattern = makePattern([
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 5, y: 0, cmd: STITCH },
+      { x: 0, y: 0, cmd: END },
+    ], ['#ffffff']);
+
+    const data = writePesV6(pattern, {
+      designName: 'isacord-white',
+      threads: [{
+        catalogNumber: '0015',
+        description: 'White',
+        brand: 'Isacord',
+        chart: 'Polyester',
+      }],
+    });
+
+    expect(findBytes(data, Array.from(new TextEncoder().encode('0015')))).toBeGreaterThan(-1);
+    expect(findBytes(data, Array.from(new TextEncoder().encode('White')))).toBeGreaterThan(-1);
+    expect(findBytes(data, Array.from(new TextEncoder().encode('Isacord')))).toBeGreaterThan(-1);
+    expect(findBytes(data, Array.from(new TextEncoder().encode('Polyester')))).toBeGreaterThan(-1);
+  });
+
+  it('keeps bright cartoon warm colors from collapsing to one PEC color', () => {
+    const pattern = makePattern([
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 5, y: 0, cmd: COLOR_CHANGE },
+      { x: 10, y: 0, cmd: COLOR_CHANGE },
+      { x: 15, y: 0, cmd: COLOR_CHANGE },
+      { x: 20, y: 0, cmd: COLOR_CHANGE },
+      { x: 20, y: 0, cmd: END },
+    ], [
+      '#fdca89', // peach/tan highlight
+      '#fdcf08', // saturated yellow
+      '#f89a4f', // orange accent
+      '#575b63', // neutral dark grey
+      '#e81215', // red
+    ]);
+
+    const indices = readPesPecColorIndices(writePes(pattern));
+    expect(new Set(indices.slice(0, 3)).size).toBe(3);
+    expect([18, 33, 34, 35, 42, 47, 52, 57, 62, 63, 64]).toContain(indices[0]);
+    expect([11, 12, 13, 34, 58, 60, 63]).toContain(indices[1]);
+    expect([6, 11, 12, 26, 33, 36, 52, 62]).toContain(indices[2]);
+    expect([16, 19, 23, 39, 40]).toContain(indices[3]);
+    expect([5, 25, 28, 48, 49, 51]).toContain(indices[4]);
+  });
+
   it('handles empty pattern', () => {
     const pattern = makePattern([{ x: 0, y: 0, cmd: END }]);
     const data = writePes(pattern);
@@ -81,6 +235,23 @@ describe('writePes', () => {
     ]);
     const data = writePes(pattern);
     expect(data.length).toBeGreaterThan(100);
+  });
+
+  it('starts pre-stitch travel as a trim jump without a bounds-offset jump', () => {
+    const pattern = makePattern([
+      { x: 22, y: 0, cmd: JUMP },
+      { x: 33.6, y: 52.2, cmd: JUMP },
+      { x: 33.6, y: 52.2, cmd: STITCH },
+      { x: 0, y: 0, cmd: END },
+    ]);
+
+    const data = writePes(pattern);
+    const first = readPecCommand(data, pecStitchStart(data));
+
+    expect(first.dx).toBe(220);
+    expect(first.dy).toBe(0);
+    expect(first.trim).toBe(true);
+    expect(first.jump).toBe(true);
   });
 
   it('emits a STITCH after a JUMP without TRIM (jumping flag clears)', () => {

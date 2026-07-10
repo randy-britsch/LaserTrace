@@ -41,7 +41,11 @@ export interface SvgPathData {
   color: string;
   paintType?: 'fill' | 'stroke' | 'unknown';
   isText?: boolean;
-  fillMode?: 'solid';
+  fillMode?: 'solid' | 'sparse';
+  lineArtFillOverlay?: boolean;
+  lineArtSourceInk?: boolean;
+  detailMode?: 'line';
+  traceMode?: 'cartoon_render';
 }
 
 export interface ClassifiedContour {

@@ -1,0 +1,754 @@
+import sharp from 'sharp';
+import type {
+  EmbroideryAnalysis,
+  EmbroideryImageMetrics,
+  EmbroideryImageType,
+  EmbroideryPipelineRecommendation,
+} from './types';
+import { detectLogoLikeSignals, type LogoDetectionSignals } from './logo-detection';
+
+const SAMPLE_MAX_DIMENSION = 384;
+const ALPHA_OPAQUE_THRESHOLD = 245;
+const MIN_OPAQUE_ALPHA = 24;
+const MAX_DOMINANT_COLORS = 8;
+const COLOR_QUANT_STEP = 16;
+const COARSE_COLOR_QUANT_STEP = 48;
+const DOMINANT_COLOR_MIN_SHARE = 0.015;
+
+export async function analyzeEmbroideryImage(imageBuffer: Buffer): Promise<EmbroideryAnalysis> {
+  const metrics = await computeEmbroideryMetrics(imageBuffer);
+  return createEmbroideryAnalysis(metrics);
+}
+
+export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): EmbroideryAnalysis {
+  const { detectedType, recommendedPipeline, confidence, classificationReason } = classifyEmbroideryMetrics(metrics);
+
+  const score = computeStitchabilityScore(metrics, recommendedPipeline);
+  const recommendedMinWidthMm = computeRecommendedMinWidthMm(metrics, recommendedPipeline);
+  const warnings = buildWarnings(metrics, recommendedPipeline, score);
+
+  return {
+    detectedType,
+    recommendedPipeline,
+    confidence,
+    classificationReason,
+    image: {
+      width: metrics.width,
+      height: metrics.height,
+      format: metrics.format,
+      hasAlpha: metrics.hasAlpha,
+      hasTransparentBackground: metrics.hasTransparentBackground,
+    },
+    color: {
+      estimatedColorCount: metrics.estimatedColorCount,
+      dominantColors: metrics.dominantColors,
+      hasGradients: metrics.hasGradients,
+      isMostlyMonochrome: metrics.isMostlyMonochrome,
+    },
+    geometry: {
+      edgeDensity: roundTo(metrics.edgeDensity, 4),
+      tinyDetailScore: roundTo(metrics.tinyDetailScore, 4),
+      connectedComponentCount: metrics.connectedComponentCount,
+    },
+    stitchability: {
+      score,
+      recommendedMinWidthMm,
+      warnings,
+    },
+  };
+}
+
+export function classifyEmbroideryMetrics(
+  metrics: EmbroideryImageMetrics,
+): {
+  detectedType: EmbroideryImageType;
+  recommendedPipeline: EmbroideryPipelineRecommendation;
+  confidence: number;
+  classificationReason?: string;
+} {
+  const lineArtSignal =
+    metrics.isMostlyMonochrome
+    && metrics.estimatedColorCount <= 4
+    && metrics.edgeDensity >= 0.03
+    && !metrics.hasGradients;
+  const antialiasedMonochromeLineArt = isAntialiasedMonochromeLineArt(metrics);
+
+  if (lineArtSignal || antialiasedMonochromeLineArt) {
+    return {
+      detectedType: 'line-art',
+      recommendedPipeline: 'line-running',
+      confidence: antialiasedMonochromeLineArt ? 0.84 : 0.9,
+      classificationReason: antialiasedMonochromeLineArt ? 'antialiased-monochrome-line-art' : 'line-art-signals',
+    };
+  }
+
+  const logoSignals = buildLogoDetectionSignals(metrics);
+  const logoDetection = detectLogoLikeSignals(logoSignals);
+  const photoLike = isPhotoLikeArtwork(metrics, logoSignals);
+  const detailedTransparentEmblem = isDetailedTransparentEmblemLogo(metrics, logoSignals);
+  const transparentMascotLogo = isTransparentMascotLogo(metrics, logoSignals);
+  const opaqueWhiteBackgroundLogo = isOpaqueWhiteBackgroundLogo(metrics, logoSignals);
+  const transparentRenderedCharacter = isTransparentRenderedCharacter(metrics, logoSignals);
+  const flatTransparentCharacter = isFlatTransparentCharacterArt(metrics, logoSignals);
+  const flatOpaqueCharacter = isFlatOpaqueWhiteBackgroundCharacterArt(metrics, logoSignals);
+  const severeLowResolutionLogoSource = isSevereLowResolutionLogoSource(metrics)
+    && (logoDetection.isLogoLike || detailedTransparentEmblem || opaqueWhiteBackgroundLogo);
+  // Flat, high-contrast wordmarks (e.g. brand wordmarks) are filled letterforms with
+  // very few real colors and large flat regions. Anti-aliasing inflates the raw color
+  // count and they are often monochrome on an opaque background, which previously routed
+  // them to patch-simplified. Detect them explicitly so they reach the logo-flat pipeline.
+  const flatWordmark = !photoLike && isFlatWordmarkLogo(metrics, logoSignals);
+  const wordmarkPromoted = flatWordmark && metrics.isMostlyMonochrome && !metrics.hasTransparentBackground;
+  const logoSignal =
+    (logoDetection.isLogoLike || detailedTransparentEmblem || opaqueWhiteBackgroundLogo)
+    && (!photoLike || detailedTransparentEmblem || opaqueWhiteBackgroundLogo)
+    && metrics.tinyDetailScore < 0.85
+    && (!metrics.isMostlyMonochrome || metrics.hasTransparentBackground || flatWordmark);
+
+  if (severeLowResolutionLogoSource) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: 0.68,
+      classificationReason: 'low-resolution-jpeg-logo',
+    };
+  }
+
+  if (transparentRenderedCharacter && isOverDetailedTransparentRender(metrics, logoSignals)) {
+    return {
+      detectedType: 'illustration',
+      recommendedPipeline: 'manual-review',
+      confidence: 0.84,
+      classificationReason: 'over-detailed-transparent-render',
+    };
+  }
+
+  if (transparentMascotLogo) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: Math.max(0.74, roundTo(logoDetection.confidence, 2)),
+      classificationReason: 'transparent-mascot-logo',
+    };
+  }
+
+  if (transparentRenderedCharacter) {
+    return {
+      detectedType: 'illustration',
+      recommendedPipeline: 'patch-simplified',
+      confidence: 0.78,
+      classificationReason: 'transparent-rendered-character',
+    };
+  }
+
+  if (flatTransparentCharacter) {
+    return {
+      detectedType: 'illustration',
+      recommendedPipeline: 'patch-simplified',
+      confidence: 0.8,
+      classificationReason: 'flat-transparent-character',
+    };
+  }
+
+  if (flatOpaqueCharacter) {
+    return {
+      detectedType: 'illustration',
+      recommendedPipeline: 'patch-simplified',
+      confidence: 0.78,
+      classificationReason: 'flat-opaque-character',
+    };
+  }
+
+  if (opaqueWhiteBackgroundLogo) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: Math.max(0.72, roundTo(logoDetection.confidence, 2)),
+      classificationReason: 'opaque-white-background-logo',
+    };
+  }
+
+  if (detailedTransparentEmblem) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: Math.max(0.72, roundTo(logoDetection.confidence, 2)),
+      classificationReason: 'detailed-transparent-logo',
+    };
+  }
+
+  if (logoSignal) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: Math.max(0.72, roundTo(logoDetection.confidence, 2)),
+      classificationReason: wordmarkPromoted ? 'flat-wordmark-logo' : 'logo-signals',
+    };
+  }
+
+  if (metrics.hasGradients || metrics.estimatedColorCount > 32) {
+    return {
+      detectedType: metrics.estimatedColorCount > 48 ? 'photo' : 'illustration',
+      recommendedPipeline: metrics.estimatedColorCount > 64 ? 'manual-review' : 'patch-simplified',
+      confidence: 0.74,
+      classificationReason: 'complex-source',
+    };
+  }
+
+  return {
+    detectedType: 'logo',
+    recommendedPipeline: 'logo-fill',
+    confidence: 0.66,
+    classificationReason: 'logo-fallback',
+  };
+}
+
+function isOpaqueWhiteBackgroundLogo(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  return (
+    !metrics.hasTransparentBackground
+    && (metrics.nearWhiteRatio ?? 0) >= 0.45
+    && signals.largeFlatRegionRatio >= 0.65
+    && signals.dominantColorCount <= 10
+    && signals.gradientScore <= 0.45
+    && metrics.edgeDensity >= 0.04
+    && metrics.edgeDensity <= 0.34
+    && metrics.connectedComponentCount <= 64
+    && metrics.aspectRatio >= 0.7
+    && metrics.aspectRatio <= 1.4
+    && metrics.width <= 1200
+    && metrics.height <= 1200
+  );
+}
+
+function isTransparentRenderedCharacter(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  return (
+    metrics.hasTransparentBackground
+    && metrics.estimatedColorCount > 96
+    && metrics.hasGradients
+    && signals.dominantColorCount >= 8
+    && signals.largeFlatRegionRatio < 0.65
+    && metrics.tinyDetailScore >= 0.75
+    && metrics.connectedComponentCount >= 32
+    && metrics.edgeDensity <= 0.12
+    && metrics.width >= 500
+    && metrics.height >= 500
+  );
+}
+
+function isOverDetailedTransparentRender(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  return (
+    metrics.hasTransparentBackground
+    && metrics.hasGradients
+    && metrics.estimatedColorCount >= 192
+    && metrics.tinyDetailScore >= 0.94
+    && signals.dominantColorCount >= 10
+    && signals.largeFlatRegionRatio < 0.5
+  );
+}
+
+function isFlatTransparentCharacterArt(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  return (
+    metrics.hasTransparentBackground
+    && metrics.hasGradients
+    && metrics.estimatedColorCount >= 96
+    && signals.dominantColorCount <= 10
+    && signals.largeFlatRegionRatio >= 0.55
+    && signals.gradientScore <= 0.62
+    && metrics.tinyDetailScore >= 0.65
+    && metrics.edgeDensity >= 0.08
+    && metrics.edgeDensity <= 0.24
+    && metrics.connectedComponentCount <= 96
+    && metrics.aspectRatio >= 0.45
+    && metrics.aspectRatio <= 1.1
+  );
+}
+
+function isFlatOpaqueWhiteBackgroundCharacterArt(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  const format = metrics.format?.toLowerCase();
+  return (
+    !metrics.hasTransparentBackground
+    && format !== 'jpeg'
+    && format !== 'jpg'
+    && (metrics.nearWhiteRatio ?? 0) >= 0.35
+    && metrics.estimatedColorCount >= 96
+    && metrics.hasGradients
+    && signals.dominantColorCount <= 14
+    && signals.largeFlatRegionRatio >= 0.45
+    && signals.gradientScore <= 0.72
+    && metrics.tinyDetailScore >= 0.65
+    && metrics.edgeDensity >= 0.08
+    && metrics.edgeDensity <= 0.24
+    && metrics.connectedComponentCount <= 96
+    && metrics.aspectRatio >= 0.45
+    && metrics.aspectRatio <= 1.4
+    && Math.max(metrics.width, metrics.height) >= 600
+  );
+}
+
+function isAntialiasedMonochromeLineArt(metrics: EmbroideryImageMetrics): boolean {
+  return (
+    metrics.isMostlyMonochrome
+    && !metrics.hasGradients
+    && metrics.estimatedColorCount <= 160
+    && metrics.edgeDensity >= 0.12
+    && metrics.edgeDensity <= 0.55
+    && metrics.tinyDetailScore <= 1
+    && (metrics.nearWhiteRatio ?? 0) >= 0.35
+    && metrics.dominantColors.length >= 2
+    && metrics.dominantColors.every(isNearBlackWhiteOrGrey)
+  );
+}
+
+function isNearBlackWhiteOrGrey(hex: string): boolean {
+  const match = hex.match(/^#?([0-9a-f]{6})$/i);
+  if (!match) return false;
+  const value = match[1];
+  const r = Number.parseInt(value.slice(0, 2), 16);
+  const g = Number.parseInt(value.slice(2, 4), 16);
+  const b = Number.parseInt(value.slice(4, 6), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return max - min <= 18 && (luminance <= 45 || luminance >= 210 || (luminance >= 90 && luminance <= 190));
+}
+
+function isSevereLowResolutionLogoSource(metrics: EmbroideryImageMetrics): boolean {
+  const longestSide = Math.max(metrics.width, metrics.height);
+  const format = metrics.format?.toLowerCase();
+  const isJpeg = format === 'jpeg' || format === 'jpg';
+  return (
+    isJpeg
+    && longestSide < 600
+    && !metrics.hasTransparentBackground
+    && metrics.tinyDetailScore >= 0.75
+    && (metrics.hasGradients || metrics.estimatedColorCount > 96)
+  );
+}
+
+function isLowResolutionEmbroiderySource(metrics: EmbroideryImageMetrics): boolean {
+  return Math.max(metrics.width, metrics.height) < 600;
+}
+
+function isDetailedLogoLikeSource(metrics: EmbroideryImageMetrics): boolean {
+  return metrics.tinyDetailScore >= 0.45 || metrics.edgeDensity > 0.2 || metrics.estimatedColorCount > 48 || metrics.hasGradients;
+}
+
+function isDetailedTransparentEmblemLogo(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  return (
+    metrics.hasTransparentBackground
+    && metrics.estimatedColorCount <= 128
+    && signals.dominantColorCount <= 18
+    && signals.largeFlatRegionRatio >= 0.32
+    && signals.gradientScore <= 0.55
+    && metrics.edgeDensity >= 0.04
+    && metrics.edgeDensity <= 0.28
+    && metrics.connectedComponentCount <= 64
+    && metrics.aspectRatio >= 0.7
+    && metrics.aspectRatio <= 1.4
+  );
+}
+
+function isTransparentMascotLogo(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  return (
+    metrics.hasTransparentBackground
+    && metrics.hasGradients
+    && metrics.estimatedColorCount <= 192
+    && signals.dominantColorCount <= 10
+    && signals.largeFlatRegionRatio >= 0.55
+    && signals.gradientScore <= 0.62
+    && metrics.edgeDensity >= 0.12
+    && metrics.edgeDensity <= 0.28
+    && metrics.connectedComponentCount <= 16
+    && metrics.aspectRatio >= 0.7
+    && metrics.aspectRatio <= 1.15
+    && Math.max(metrics.width, metrics.height) >= 600
+  );
+}
+
+/**
+ * Recognizes flat, high-contrast wordmark / simple brand-mark artwork: filled letterforms
+ * with minimal real colors, large flat regions and no gradient shading. Kept strict so
+ * photo-like, illustration-heavy or line-art inputs are not promoted into logo-flat.
+ */
+function isFlatWordmarkLogo(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  const shapeCount = signals.textOrMarkLikeShapeCount ?? metrics.connectedComponentCount;
+  return (
+    !metrics.hasGradients
+    && signals.gradientScore <= 0.2
+    && signals.dominantColorCount <= 6
+    && signals.largeFlatRegionRatio >= 0.55
+    && metrics.tinyDetailScore <= 0.2
+    && metrics.edgeDensity <= 0.34
+    && metrics.connectedComponentCount <= 24
+    && shapeCount >= 1
+    && shapeCount <= 24
+    && metrics.estimatedColorCount <= 96
+  );
+}
+
+async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<EmbroideryImageMetrics> {
+  const image = sharp(imageBuffer, { failOn: 'none' }).rotate();
+  const metadata = await image.metadata();
+  const width = metadata.width ?? 0;
+  const height = metadata.height ?? 0;
+  const format = metadata.format;
+
+  if (width <= 0 || height <= 0) {
+    throw new Error('Could not read image dimensions');
+  }
+
+  const hasAlpha = Boolean(metadata.hasAlpha);
+  const { data, info } = await image
+    .resize({
+      width: SAMPLE_MAX_DIMENSION,
+      height: SAMPLE_MAX_DIMENSION,
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const sampleWidth = info.width;
+  const sampleHeight = info.height;
+  const pixelCount = sampleWidth * sampleHeight;
+
+  const gray = new Uint8Array(pixelCount);
+  const darkMask = new Uint8Array(pixelCount);
+
+  let transparentCount = 0;
+  let validPixels = 0;
+  let nearWhiteCount = 0;
+  let lowSatCount = 0;
+
+  const quantizedColorCounts = new Map<number, number>();
+  const coarseColorCounts = new Map<number, number>();
+  const colorCounts = new Map<string, number>();
+
+  for (let i = 0; i < pixelCount; i++) {
+    const idx = i * 4;
+    const r = data[idx];
+    const g = data[idx + 1];
+    const b = data[idx + 2];
+    const a = data[idx + 3];
+
+    if (a < ALPHA_OPAQUE_THRESHOLD) {
+      transparentCount++;
+    }
+
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    gray[i] = Math.round(lum);
+
+    if (a < MIN_OPAQUE_ALPHA) {
+      continue;
+    }
+
+    validPixels++;
+
+    const maxChannel = Math.max(r, g, b);
+    const minChannel = Math.min(r, g, b);
+    const saturation = maxChannel > 0 ? (maxChannel - minChannel) / maxChannel : 0;
+    if (saturation < 0.12) {
+      lowSatCount++;
+    }
+
+    if (lum >= 242 && saturation <= 0.08) {
+      nearWhiteCount++;
+    }
+
+    if (lum < 110) {
+      darkMask[i] = 1;
+    }
+
+    const qr = Math.floor(r / COLOR_QUANT_STEP);
+    const qg = Math.floor(g / COLOR_QUANT_STEP);
+    const qb = Math.floor(b / COLOR_QUANT_STEP);
+    const key = (qr << 8) | (qg << 4) | qb;
+    quantizedColorCounts.set(key, (quantizedColorCounts.get(key) ?? 0) + 1);
+
+    const cr = Math.floor(r / COARSE_COLOR_QUANT_STEP);
+    const cg = Math.floor(g / COARSE_COLOR_QUANT_STEP);
+    const cb = Math.floor(b / COARSE_COLOR_QUANT_STEP);
+    const coarseKey = (cr << 8) | (cg << 4) | cb;
+    coarseColorCounts.set(coarseKey, (coarseColorCounts.get(coarseKey) ?? 0) + 1);
+
+    const colorKey = `${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+    colorCounts.set(colorKey, (colorCounts.get(colorKey) ?? 0) + 1);
+  }
+
+  const edgeDensity = computeEdgeDensity(gray, sampleWidth, sampleHeight);
+  const connectedComponentCount = countConnectedComponents(darkMask, sampleWidth, sampleHeight);
+  const tinyDetailScore = computeTinyDetailScore(darkMask, sampleWidth, sampleHeight);
+
+  const estimatedColorCount = Math.max(1, quantizedColorCounts.size);
+  const dominantColors = Array.from(colorCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, MAX_DOMINANT_COLORS)
+    .map(([hex]) => `#${hex}`);
+  const coarseShares = Array.from(coarseColorCounts.values())
+    .sort((a, b) => b - a)
+    .map((count) => count / Math.max(1, validPixels));
+  const dominantColorCount = coarseShares.filter((share) => share >= DOMINANT_COLOR_MIN_SHARE).length;
+  const largeFlatRegionRatio = coarseShares.slice(0, 2).reduce((sum, share) => sum + share, 0);
+
+  const isMostlyMonochrome = validPixels > 0 ? lowSatCount / validPixels >= 0.85 : true;
+  const nearWhiteRatio = validPixels > 0 ? nearWhiteCount / validPixels : 0;
+  const hasTransparentBackground = hasAlpha && pixelCount > 0 && transparentCount / pixelCount >= 0.08;
+
+  const hasGradients = estimatedColorCount > 24 && !isMostlyMonochrome;
+  const gradientScore = computeGradientScore(coarseShares);
+  const aspectRatio = width / Math.max(height, 1);
+  const textOrMarkLikeShapeCount = connectedComponentCount <= 24 ? connectedComponentCount : 0;
+
+  return {
+    width,
+    height,
+    format,
+    hasAlpha,
+    hasTransparentBackground,
+    estimatedColorCount,
+    dominantColors,
+    hasGradients,
+    isMostlyMonochrome,
+    edgeDensity,
+    tinyDetailScore,
+    connectedComponentCount,
+    dominantColorCount,
+    largeFlatRegionRatio: roundTo(largeFlatRegionRatio, 4),
+    gradientScore: roundTo(gradientScore, 4),
+    textOrMarkLikeShapeCount,
+    aspectRatio: roundTo(aspectRatio, 4),
+    nearWhiteRatio: roundTo(nearWhiteRatio, 4),
+  };
+}
+
+function buildLogoDetectionSignals(metrics: EmbroideryImageMetrics): LogoDetectionSignals {
+  return {
+    hasTransparentBackground: metrics.hasTransparentBackground,
+    dominantColorCount: metrics.dominantColorCount ?? Math.min(metrics.estimatedColorCount, Math.max(1, metrics.dominantColors.length)),
+    edgeDensity: metrics.edgeDensity,
+    largeFlatRegionRatio: metrics.largeFlatRegionRatio ?? (metrics.hasTransparentBackground ? 0.45 : 0.2),
+    gradientScore: metrics.gradientScore ?? (metrics.hasGradients ? 0.7 : 0.15),
+    textOrMarkLikeShapeCount: metrics.textOrMarkLikeShapeCount ?? Math.min(metrics.connectedComponentCount, 12),
+    aspectRatio: metrics.aspectRatio ?? (metrics.width / Math.max(metrics.height, 1)),
+  };
+}
+
+function isPhotoLikeArtwork(metrics: EmbroideryImageMetrics, signals: LogoDetectionSignals): boolean {
+  return (
+    metrics.estimatedColorCount > 160
+    || signals.dominantColorCount >= 12
+    || (!metrics.hasTransparentBackground && signals.gradientScore >= 0.6)
+    || (!metrics.hasTransparentBackground && metrics.tinyDetailScore >= 0.92)
+  );
+}
+
+function computeStitchabilityScore(
+  metrics: EmbroideryImageMetrics,
+  pipeline: EmbroideryPipelineRecommendation,
+): number {
+  let score = 95;
+
+  score -= Math.min(35, Math.max(0, metrics.estimatedColorCount - 10) * 0.9);
+  score -= Math.min(30, metrics.tinyDetailScore * 35);
+  score -= metrics.hasGradients ? 12 : 0;
+  score -= pipeline === 'manual-review' ? 15 : 0;
+  if (isLowResolutionEmbroiderySource(metrics) && isDetailedLogoLikeSource(metrics)) {
+    score -= 18;
+  }
+  if (isSevereLowResolutionLogoSource(metrics)) {
+    score -= 20;
+  }
+
+  return clamp(Math.round(score), 0, 100);
+}
+
+function computeRecommendedMinWidthMm(
+  metrics: EmbroideryImageMetrics,
+  pipeline: EmbroideryPipelineRecommendation,
+): number {
+  let minWidth = 70;
+
+  minWidth += Math.min(40, Math.max(0, metrics.estimatedColorCount - 12) * 0.8);
+  minWidth += Math.min(50, metrics.tinyDetailScore * 55);
+  minWidth += metrics.hasGradients ? 20 : 0;
+  if (isLowResolutionEmbroiderySource(metrics) && isDetailedLogoLikeSource(metrics)) minWidth += 35;
+  if (pipeline === 'manual-review') minWidth += 25;
+  if (pipeline === 'line-running') minWidth -= 10;
+
+  return clamp(Math.round(minWidth), 45, 220);
+}
+
+function buildWarnings(
+  metrics: EmbroideryImageMetrics,
+  pipeline: EmbroideryPipelineRecommendation,
+  score: number,
+): string[] {
+  const warnings: string[] = [];
+  const longestSide = Math.max(metrics.width, metrics.height);
+  const format = metrics.format?.toLowerCase();
+  const isJpeg = format === 'jpeg' || format === 'jpg';
+
+  if (isSevereLowResolutionLogoSource(metrics)) {
+    warnings.push('This looks like a low-resolution JPEG logo/mascot. Use a PNG or SVG logo at least 1000 px wide for cleaner embroidery.');
+  } else if (isLowResolutionEmbroiderySource(metrics) && isDetailedLogoLikeSource(metrics)) {
+    warnings.push('Source image is below the recommended embroidery resolution. Detailed logos work best at 1000 px wide or larger.');
+  }
+
+  if (isJpeg && longestSide < 1000 && isDetailedLogoLikeSource(metrics)) {
+    warnings.push('JPEG compression artifacts may become blotchy stitch regions. Prefer SVG or transparent PNG for logos.');
+  }
+
+  if (isOverDetailedTransparentRender(metrics, buildLogoDetectionSignals(metrics))) {
+    warnings.push('This rendered transparent character has too much hair/shadow texture for automatic PES export. Use a simplified embroidery-ready image or manual digitizing.');
+  }
+
+  if (metrics.tinyDetailScore > 0.45) {
+    warnings.push('Many tiny regions were detected and may be merged or removed during digitizing.');
+  }
+  if (metrics.hasGradients) {
+    warnings.push('Image contains gradients; thread colors will be simplified into larger stitchable regions.');
+  }
+  if (metrics.estimatedColorCount > 24) {
+    warnings.push('High color count detected; reducing thread colors is recommended for cleaner stitching.');
+  }
+  if (metrics.edgeDensity > 0.2) {
+    warnings.push('Dense edge detail detected; increase design size to avoid stitch crowding.');
+  }
+  if (pipeline === 'manual-review') {
+    warnings.push('Complex source detected; manual cleanup is recommended before final export.');
+  }
+  if (score < 60) {
+    warnings.push('Low stitchability score; consider simplifying artwork or increasing output size.');
+  }
+
+  return warnings;
+}
+
+function computeEdgeDensity(gray: Uint8Array, width: number, height: number): number {
+  if (width < 3 || height < 3) return 0;
+
+  let edges = 0;
+  let samples = 0;
+
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const idx = y * width + x;
+      const gx =
+        -gray[(y - 1) * width + (x - 1)] + gray[(y - 1) * width + (x + 1)]
+        - 2 * gray[y * width + (x - 1)] + 2 * gray[y * width + (x + 1)]
+        - gray[(y + 1) * width + (x - 1)] + gray[(y + 1) * width + (x + 1)];
+      const gy =
+        gray[(y - 1) * width + (x - 1)] + 2 * gray[(y - 1) * width + x] + gray[(y - 1) * width + (x + 1)]
+        - gray[(y + 1) * width + (x - 1)] - 2 * gray[(y + 1) * width + x] - gray[(y + 1) * width + (x + 1)];
+      const mag = Math.abs(gx) + Math.abs(gy);
+      if (mag > 130) edges++;
+      samples++;
+    }
+  }
+
+  if (samples === 0) return 0;
+  return edges / samples;
+}
+
+function computeGradientScore(coarseShares: number[]): number {
+  if (coarseShares.length === 0) return 0;
+  const concentratedShare = coarseShares.slice(0, 2).reduce((sum, share) => sum + share, 0);
+  const spreadPenalty = Math.max(0, 0.72 - concentratedShare) * 1.4;
+  const extraColorPenalty = Math.max(0, coarseShares.filter((share) => share >= DOMINANT_COLOR_MIN_SHARE).length - 4) * 0.08;
+  return clamp((1 - concentratedShare) * 0.45 + spreadPenalty + extraColorPenalty, 0, 1);
+}
+
+function computeTinyDetailScore(mask: Uint8Array, width: number, height: number): number {
+  const visited = new Uint8Array(mask.length);
+  const tinyMaxPixels = Math.max(6, Math.round((width * height) * 0.0015));
+  const significantMinPixels = Math.max(20, Math.round((width * height) * 0.003));
+
+  let tinyCount = 0;
+  let significantCount = 0;
+
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || visited[i]) continue;
+    const size = floodFill(mask, visited, width, height, i);
+    if (size <= tinyMaxPixels) tinyCount++;
+    if (size >= significantMinPixels) significantCount++;
+  }
+
+  if (tinyCount === 0) return 0;
+  return clamp(tinyCount / Math.max(1, tinyCount + significantCount), 0, 1);
+}
+
+function countConnectedComponents(mask: Uint8Array, width: number, height: number): number {
+  const visited = new Uint8Array(mask.length);
+  let count = 0;
+
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || visited[i]) continue;
+    floodFill(mask, visited, width, height, i);
+    count++;
+  }
+
+  return count;
+}
+
+function floodFill(mask: Uint8Array, visited: Uint8Array, width: number, height: number, start: number): number {
+  const queue = [start];
+  visited[start] = 1;
+  let size = 0;
+
+  while (queue.length > 0) {
+    const idx = queue.pop() as number;
+    size++;
+
+    const x = idx % width;
+    const y = (idx - x) / width;
+
+    const neighbors = [
+      x > 0 ? idx - 1 : -1,
+      x < width - 1 ? idx + 1 : -1,
+      y > 0 ? idx - width : -1,
+      y < height - 1 ? idx + width : -1,
+    ];
+
+    for (const n of neighbors) {
+      if (n < 0 || visited[n] || !mask[n]) continue;
+      visited[n] = 1;
+      queue.push(n);
+    }
+  }
+
+  return size;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function roundTo(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}

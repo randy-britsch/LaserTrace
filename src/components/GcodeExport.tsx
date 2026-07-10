@@ -1,16 +1,37 @@
 'use client';
 
-import { useState } from 'react';
-import type { GcodeSettings, GcodeMode } from '@/lib/types';
+import { useState, useEffect, useRef } from 'react';
+import type { GcodeSettings, GcodeMode, RefinedRecommendation } from '@/lib/types';
 import { DEFAULT_GCODE_SETTINGS } from '@/lib/types';
 
 interface GcodeExportProps {
   svgContent: string | null;
   originalImage: string | null;
+  /** Recommendation from the laser setup wizard (optional) */
+  recommendation?: RefinedRecommendation | null;
+  /** Which profile to use for pre-fill: 'falcon' or 'general' */
+  profile?: 'falcon' | 'general';
 }
 
-export default function GcodeExport({ svgContent, originalImage }: GcodeExportProps) {
+export default function GcodeExport({ svgContent, originalImage, recommendation, profile = 'general' }: GcodeExportProps) {
   const [settings, setSettings] = useState<GcodeSettings>(DEFAULT_GCODE_SETTINGS);
+  const appliedRecRef = useRef<string | null>(null);
+
+  // Pre-fill settings from wizard recommendation when it changes
+  useEffect(() => {
+    if (!recommendation) return;
+    const rec = profile === 'falcon' ? recommendation.falcon : recommendation.general;
+    // Build a key so we only apply once per distinct recommendation
+    const key = `${rec.power_percent}-${rec.speed_mm_min}-${rec.passes}-${profile}`;
+    if (appliedRecRef.current === key) return;
+    appliedRecRef.current = key;
+
+    setSettings(prev => ({
+      ...prev,
+      feedRate: Math.round(rec.speed_mm_min),
+      laserPowerMax: Math.round(rec.power_percent * 10), // Convert 0-100% → 0-1000 S-value
+    }));
+  }, [recommendation, profile]);
   const [gcode, setGcode] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +126,15 @@ export default function GcodeExport({ svgContent, originalImage }: GcodeExportPr
               ? 'Traces SVG path outlines with G0/G1 moves. Best for cutting and line art engraving.'
               : 'Scans the original image line by line, varying laser power by pixel brightness. Best for photo engraving.'}
           </p>
+
+          {recommendation && (
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-800/50 rounded-lg">
+              <span className="text-green-600 dark:text-green-400 text-xs">✓</span>
+              <span className="text-xs text-green-700 dark:text-green-300 font-medium">
+                Feed rate &amp; power pre-filled from Laser Setup Assistant ({profile === 'falcon' ? 'Falcon' : 'General'} profile)
+              </span>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>

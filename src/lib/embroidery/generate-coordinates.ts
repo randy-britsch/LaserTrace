@@ -1,0 +1,630 @@
+import type { StitchOperation, StitchPlan } from './stitch-plan';
+import type {
+  NeedleCommand,
+  StitchCoordinateOptions,
+  StitchCoordinatePlan,
+} from './stitch-coordinates';
+import { generateFillCommands } from './fill-generator';
+import { generateSatinStitches } from './satin-generator';
+import { evaluateFillSafety } from './fill-safety';
+
+const DEFAULTS: Required<StitchCoordinateOptions> = {
+  defaultStitchLengthMm: 2.5,
+  defaultFillSpacingMm: 0.4,
+  defaultSatinSpacingMm: 0.35,
+  defaultRunningStitchLengthMm: 2.5,
+  defaultFillAngleDeg: 0,
+  maxFillStitchLengthMm: 3,
+  fillEdgeMarginMm: 0.2,
+  maxSatinStitchWidthMm: 8,
+  minSatinStitchWidthMm: 0.8,
+  satinEdgeInsetMm: 0.1,
+  pathAwareFill: false,
+  maxCoordinateCommands: 100000,
+  maxEstimatedFillStitchesPerObject: 25000,
+  maxEstimatedFillStitchesTotal: 75000,
+  minFillSpacingMm: 0.6,
+  allowSafetyReviewFillPreview: false,
+  logoFlatFill: false,
+};
+
+function getCompactDenseLogoFillKind(
+  bounds: NonNullable<StitchOperation['geometry']['bounds']>,
+  areaMm2: number,
+  colorHex?: string,
+): 'accent' | 'saturated-wordmark' | 'dark-wordmark' | null {
+  const maxDim = Math.max(bounds.width, bounds.height);
+  const minDim = Math.max(0.01, Math.min(bounds.width, bounds.height));
+  const compactAccent = areaMm2 <= 700 && maxDim <= 80 && minDim <= 18;
+  if (compactAccent) return 'accent';
+  const compactWordmarkRegion = areaMm2 <= 1400
+    && maxDim <= 90
+    && minDim <= 24
+    && maxDim / minDim >= 1.3;
+  if (!compactWordmarkRegion) return null;
+
+  const hex = colorHex?.match(/^#?([0-9a-f]{6})$/i)?.[1];
+  if (!hex) return 'saturated-wordmark';
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const saturation = max > 0 ? (max - min) / max : 0;
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return luminance <= 45 && saturation < 0.2 ? 'dark-wordmark' : 'saturated-wordmark';
+}
+
+export function generateStitchCoordinates(
+  plan: StitchPlan,
+  options: StitchCoordinateOptions = {},
+): StitchCoordinatePlan {
+  const cfg = { ...DEFAULTS, ...options };
+  const commands: NeedleCommand[] = [];
+  const warnings: string[] = [];
+
+  let currentX = 0;
+  let currentY = 0;
+  let generatedFillStitches = 0;
+  const designAreaMm2 = Math.max(1, plan.widthMm * plan.heightMm);
+
+  for (const op of plan.operations) {
+    if (op.type === 'color-change' || op.type === 'trim' || op.type === 'stop' || op.type === 'jump') {
+      commands.push({
+        type: op.type,
+        x: currentX,
+        y: currentY,
+        colorHex: op.colorHex,
+        sourceOperationId: op.id,
+        sourceObjectId: op.objectId,
+      });
+      continue;
+    }
+
+    if (op.type === 'running') {
+      const sampled = runningPointsFromOperation(op, cfg.defaultRunningStitchLengthMm, warnings);
+      for (const p of sampled) {
+        commands.push({
+          type: 'stitch',
+          x: p.x,
+          y: p.y,
+          colorHex: op.colorHex,
+          sourceOperationId: op.id,
+          sourceObjectId: op.objectId,
+        });
+        currentX = p.x;
+        currentY = p.y;
+      }
+      continue;
+    }
+
+    if (op.type === 'fill') {
+      const pts = generateFillPoints(op, cfg, warnings, generatedFillStitches, designAreaMm2);
+      const needsJump = pts.length > 0 && Math.hypot(pts[0].x - currentX, pts[0].y - currentY) > 0.001;
+      enforceCoordinateLimit(commands.length + pts.length + (needsJump ? 1 : 0), cfg.maxCoordinateCommands, op.id);
+      if (pts.length > 0) {
+        const first = pts[0];
+        if (needsJump) {
+          commands.push({
+            type: 'jump',
+            x: first.x,
+            y: first.y,
+            colorHex: op.colorHex,
+            sourceOperationId: op.id,
+            sourceObjectId: op.objectId,
+          });
+          currentX = first.x;
+          currentY = first.y;
+        }
+      }
+      for (const p of pts) {
+        if (p.jump) {
+          commands.push({
+            type: 'jump',
+            x: p.x,
+            y: p.y,
+            colorHex: op.colorHex,
+            sourceOperationId: op.id,
+            sourceObjectId: op.objectId,
+          });
+          currentX = p.x;
+          currentY = p.y;
+        }
+        commands.push({
+          type: 'stitch',
+          x: p.x,
+          y: p.y,
+          colorHex: op.colorHex,
+          sourceOperationId: op.id,
+          sourceObjectId: op.objectId,
+        });
+        currentX = p.x;
+        currentY = p.y;
+      }
+      generatedFillStitches += pts.length;
+      continue;
+    }
+
+    if (op.type === 'satin') {
+      const pts = generateSatinPoints(op, cfg, warnings);
+      if (pts.length > 0) {
+        const first = pts[0];
+        const needsJump = Math.hypot(first.x - currentX, first.y - currentY) > 0.001;
+        if (needsJump) {
+          commands.push({
+            type: 'jump',
+            x: first.x,
+            y: first.y,
+            colorHex: op.colorHex,
+            sourceOperationId: op.id,
+            sourceObjectId: op.objectId,
+          });
+          currentX = first.x;
+          currentY = first.y;
+        }
+      }
+      for (const p of pts) {
+        commands.push({
+          type: 'stitch',
+          x: p.x,
+          y: p.y,
+          colorHex: op.colorHex,
+          sourceOperationId: op.id,
+          sourceObjectId: op.objectId,
+        });
+        currentX = p.x;
+        currentY = p.y;
+      }
+      continue;
+    }
+  }
+
+  const summary = summarizeCommands(commands, plan.summary.lineArt);
+
+  return {
+    id: `${plan.id}-coords`,
+    units: 'mm',
+    widthMm: plan.widthMm,
+    heightMm: plan.heightMm,
+    threadPalette: plan.threadPalette,
+    commands,
+    summary,
+    warnings: dedupe([...plan.warnings, ...warnings]),
+  };
+}
+
+interface CoordinatePreviewRenderOptions {
+  includeMachineCommands?: boolean;
+  cropToStitches?: boolean;
+}
+
+export function renderCoordinatePreviewSvg(
+  coordinatePlan: StitchCoordinatePlan,
+  options: CoordinatePreviewRenderOptions = {},
+): string {
+  const viewport = options.cropToStitches === false
+    ? fullPlanViewport(coordinatePlan)
+    : stitchedContentViewport(coordinatePlan) ?? fullPlanViewport(coordinatePlan);
+  const runningSegments = buildRunningSegments(coordinatePlan.commands);
+  const jumpSegments = options.includeMachineCommands ? buildJumpSegments(coordinatePlan.commands) : [];
+  const trimMarkers = options.includeMachineCommands
+    ? coordinatePlan.commands
+      .filter((c) => c.type === 'trim')
+      .map((c, i) => `<circle cx="${c.x}" cy="${c.y}" r="0.8" class="emb-trim" fill="#dc2626" data-marker="trim-${i}"/>`)
+    : [];
+  const ccMarkers = options.includeMachineCommands
+    ? coordinatePlan.commands
+      .filter((c) => c.type === 'color-change')
+      .map((c, i) => `<rect x="${c.x - 0.8}" y="${c.y - 0.8}" width="1.6" height="1.6" class="emb-color-change" fill="#2563eb" data-marker="cc-${i}"/>`)
+    : [];
+
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${formatPreviewNumber(viewport.width)}mm" height="${formatPreviewNumber(viewport.height)}mm" viewBox="${formatPreviewNumber(viewport.x)} ${formatPreviewNumber(viewport.y)} ${formatPreviewNumber(viewport.width)} ${formatPreviewNumber(viewport.height)}">\n  <rect x="${formatPreviewNumber(viewport.x)}" y="${formatPreviewNumber(viewport.y)}" width="${formatPreviewNumber(viewport.width)}" height="${formatPreviewNumber(viewport.height)}" fill="#ffffff"/>\n  <g id="coordinate-preview">\n    ${runningSegments.join('\n    ')}\n    ${jumpSegments.join('\n    ')}\n    ${trimMarkers.join('\n    ')}\n    ${ccMarkers.join('\n    ')}\n  </g>\n</svg>`;
+}
+
+function fullPlanViewport(coordinatePlan: StitchCoordinatePlan): { x: number; y: number; width: number; height: number } {
+  return {
+    x: 0,
+    y: 0,
+    width: coordinatePlan.widthMm,
+    height: coordinatePlan.heightMm,
+  };
+}
+
+function stitchedContentViewport(coordinatePlan: StitchCoordinatePlan): { x: number; y: number; width: number; height: number } | null {
+  const stitchCommands = coordinatePlan.commands.filter((command) => command.type === 'stitch');
+  if (stitchCommands.length === 0) return null;
+
+  const minX = Math.min(...stitchCommands.map((command) => command.x));
+  const minY = Math.min(...stitchCommands.map((command) => command.y));
+  const maxX = Math.max(...stitchCommands.map((command) => command.x));
+  const maxY = Math.max(...stitchCommands.map((command) => command.y));
+  const contentWidth = Math.max(0.1, maxX - minX);
+  const contentHeight = Math.max(0.1, maxY - minY);
+  const padding = Math.max(1, Math.max(contentWidth, contentHeight) * 0.04);
+  const x = Math.max(0, minX - padding);
+  const y = Math.max(0, minY - padding);
+  const right = Math.min(coordinatePlan.widthMm, maxX + padding);
+  const bottom = Math.min(coordinatePlan.heightMm, maxY + padding);
+
+  return {
+    x,
+    y,
+    width: Math.max(0.1, right - x),
+    height: Math.max(0.1, bottom - y),
+  };
+}
+
+function formatPreviewNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function runningPointsFromOperation(
+  operation: StitchOperation,
+  spacing: number,
+  warnings: string[],
+): Array<{ x: number; y: number }> {
+  if (operation.geometry.points && operation.geometry.points.length >= 2) {
+    return samplePolyline(operation.geometry.points, spacing);
+  }
+
+  const b = operation.geometry.bounds;
+  if (!b) return [];
+  warnings.push(`Operation ${operation.id}: running approximation used bounds instead of explicit points.`);
+
+  const points = [
+    { x: b.x, y: b.y + b.height / 2 },
+    { x: b.x + b.width, y: b.y + b.height / 2 },
+  ];
+  return samplePolyline(points, spacing);
+}
+
+function generateFillPoints(
+  operation: StitchOperation,
+  options: Required<StitchCoordinateOptions>,
+  warnings: string[],
+  currentTotalFillStitches: number,
+  designAreaMm2: number,
+): Array<{ x: number; y: number }> {
+  const areaMm2 = Math.max(
+    0,
+    operation.geometry.bounds
+      ? operation.geometry.bounds.width * operation.geometry.bounds.height
+      : 0,
+  );
+  let fillSpacingMm = resolveFillSpacing(operation, options.defaultFillSpacingMm);
+  const compactDenseLogoFillKind = options.logoFlatFill
+    && operation.geometry.bounds
+    && typeof operation.stitchSettings.density === 'number'
+    && operation.stitchSettings.density >= 0.85
+      ? getCompactDenseLogoFillKind(operation.geometry.bounds, areaMm2, operation.colorHex)
+      : null;
+  const compactDenseLogoFill = Boolean(compactDenseLogoFillKind);
+  const safety = evaluateFillSafety({
+    areaMm2,
+    fillSpacingMm,
+    maxFillStitchLengthMm: options.maxFillStitchLengthMm,
+    designAreaMm2,
+    colorHex: operation.colorHex,
+    currentTotalEstimatedStitches: currentTotalFillStitches,
+  }, {
+    maxEstimatedFillStitchesPerObject: options.maxEstimatedFillStitchesPerObject,
+    maxEstimatedFillStitchesTotal: options.maxEstimatedFillStitchesTotal,
+    minFillSpacingMm: compactDenseLogoFill
+      ? Math.min(options.minFillSpacingMm, compactDenseLogoFillKind === 'accent' ? 0.22 : compactDenseLogoFillKind === 'dark-wordmark' ? 0.38 : 0.32)
+      : options.minFillSpacingMm,
+    backgroundLikeAreaRatio: options.logoFlatFill ? 0.98 : undefined,
+    reviewLightBackgroundFills: !options.logoFlatFill,
+  });
+
+  for (const warning of safety.warnings) {
+    warnings.push(`Operation ${operation.id}: ${warning}`);
+  }
+
+  if (safety.shouldReview || safety.shouldSkip) {
+    if (options.allowSafetyReviewFillPreview) {
+      warnings.push(`Operation ${operation.id}: fill safety review triggered; generating bounded preview fill under safety caps.`);
+      fillSpacingMm = Math.max(fillSpacingMm, options.minFillSpacingMm);
+    } else {
+    warnings.push(`Operation ${operation.id}: fill generation skipped by safety review.`);
+    return [];
+    }
+  }
+
+  fillSpacingMm = safety.adjustedSpacingMm ?? fillSpacingMm;
+  // Logo-flat wordmark fills use path-aware geometry with an even-odd compound
+  // rule so letter counters/holes stay open and letters read as letterforms.
+  const effectivePathAwareFill = options.logoFlatFill || options.pathAwareFill;
+  const compoundFillRule: 'independent' | 'even-odd' = options.logoFlatFill ? 'even-odd' : 'independent';
+  let result = generateFillCommands(operation, {
+    defaultFillSpacingMm: fillSpacingMm,
+    defaultFillAngleDeg: options.defaultFillAngleDeg,
+    maxFillStitchLengthMm: options.maxFillStitchLengthMm,
+    fillEdgeMarginMm: options.fillEdgeMarginMm,
+    pathAwareFill: effectivePathAwareFill,
+    fitPathDataToBounds: options.logoFlatFill,
+    compoundFillRule,
+    preserveSmallDetails: options.logoFlatFill,
+  });
+
+  const perObjectCap = options.maxEstimatedFillStitchesPerObject;
+  if (result.points.length > perObjectCap) {
+    const retrySpacing = roundTo(fillSpacingMm * (result.points.length / perObjectCap), 3);
+    warnings.push(`Operation ${operation.id}: fill spacing increased again to ${retrySpacing.toFixed(2)} mm after actual stitch count exceeded safety cap.`);
+    result = generateFillCommands(operation, {
+      defaultFillSpacingMm: retrySpacing,
+      defaultFillAngleDeg: options.defaultFillAngleDeg,
+      maxFillStitchLengthMm: options.maxFillStitchLengthMm,
+      fillEdgeMarginMm: options.fillEdgeMarginMm,
+      pathAwareFill: effectivePathAwareFill,
+      fitPathDataToBounds: options.logoFlatFill,
+      compoundFillRule,
+      preserveSmallDetails: options.logoFlatFill,
+    });
+    fillSpacingMm = retrySpacing;
+  }
+
+  const remainingBudget = Math.max(1, options.maxEstimatedFillStitchesTotal - currentTotalFillStitches);
+  if (result.points.length > remainingBudget) {
+    const retrySpacing = roundTo(fillSpacingMm * (result.points.length / remainingBudget), 3);
+    warnings.push(`Operation ${operation.id}: fill spacing increased to ${retrySpacing.toFixed(2)} mm to stay within the total coordinate budget.`);
+    result = generateFillCommands(operation, {
+      defaultFillSpacingMm: retrySpacing,
+      defaultFillAngleDeg: options.defaultFillAngleDeg,
+      maxFillStitchLengthMm: options.maxFillStitchLengthMm,
+      fillEdgeMarginMm: options.fillEdgeMarginMm,
+      pathAwareFill: effectivePathAwareFill,
+      fitPathDataToBounds: options.logoFlatFill,
+      compoundFillRule,
+      preserveSmallDetails: options.logoFlatFill,
+    });
+  }
+
+  if (compactDenseLogoFill && compactDenseLogoFillKind !== 'dark-wordmark') {
+    const crossFill = generateFillCommands({
+      ...operation,
+      stitchSettings: {
+        ...operation.stitchSettings,
+        angleDeg: ((operation.stitchSettings.angleDeg ?? options.defaultFillAngleDeg) + 90) % 180,
+      },
+    }, {
+      defaultFillSpacingMm: fillSpacingMm,
+      defaultFillAngleDeg: options.defaultFillAngleDeg,
+      maxFillStitchLengthMm: options.maxFillStitchLengthMm,
+      fillEdgeMarginMm: options.fillEdgeMarginMm,
+      pathAwareFill: effectivePathAwareFill,
+      fitPathDataToBounds: options.logoFlatFill,
+      compoundFillRule,
+      preserveSmallDetails: options.logoFlatFill,
+    });
+    if (crossFill.points.length > 0) {
+      crossFill.points[0] = { ...crossFill.points[0], jump: true };
+    }
+    result = {
+      points: [...result.points, ...crossFill.points],
+      warnings: [...result.warnings, ...crossFill.warnings],
+      strategy: result.strategy === 'path' && crossFill.strategy === 'path' ? 'path' : 'bounds',
+    };
+  }
+
+  for (const warning of result.warnings) {
+    warnings.push(`Operation ${operation.id}: ${warning}`);
+  }
+
+  if (result.strategy === 'bounds' && operation.geometry.pathData) {
+    warnings.push(`Operation ${operation.id}: fill generated from bounds approximation.`);
+  }
+
+  return result.points;
+}
+
+function generateSatinPoints(
+  operation: StitchOperation,
+  options: Required<StitchCoordinateOptions>,
+  warnings: string[],
+): Array<{ x: number; y: number }> {
+  const b = operation.geometry.bounds;
+  if (!b) return [];
+
+  if (operation.geometry.pathData) {
+    warnings.push(`Operation ${operation.id}: satin generated from bounds approximation.`);
+  }
+
+  const minorWidth = Math.min(b.width, b.height);
+  if (minorWidth < options.minSatinStitchWidthMm) {
+    warnings.push(
+      `Operation ${operation.id}: satin is too narrow (${minorWidth.toFixed(2)} mm) and may stitch poorly.`,
+    );
+  }
+  if (minorWidth > options.maxSatinStitchWidthMm) {
+    warnings.push(
+      `Operation ${operation.id}: satin is too wide (${minorWidth.toFixed(2)} mm) and should be fill.`,
+    );
+  }
+
+  const spacing = Math.max(0.05, options.defaultSatinSpacingMm);
+  return generateSatinStitches({
+    bounds: b,
+    spacingMm: spacing,
+    edgeInsetMm: options.satinEdgeInsetMm,
+  }).points;
+}
+
+function samplePolyline(
+  points: Array<{ x: number; y: number }>,
+  spacing: number,
+): Array<{ x: number; y: number }> {
+  if (points.length === 0) return [];
+  const out: Array<{ x: number; y: number }> = [points[0]];
+  const step = Math.max(0.05, spacing);
+
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist === 0) continue;
+
+    const segments = Math.max(1, Math.floor(dist / step));
+    for (let s = 1; s <= segments; s++) {
+      const t = s / segments;
+      out.push({
+        x: a.x + dx * t,
+        y: a.y + dy * t,
+      });
+    }
+  }
+
+  return out;
+}
+
+function summarizeCommands(
+  commands: NeedleCommand[],
+  planLineArt?: StitchPlan['summary']['lineArt'],
+): StitchCoordinatePlan['summary'] {
+  let stitchCount = 0;
+  let jumpCount = 0;
+  let trimCount = 0;
+  let colorChangeCount = 0;
+  let stopCount = 0;
+
+  for (const command of commands) {
+    if (command.type === 'stitch') stitchCount++;
+    if (command.type === 'jump') jumpCount++;
+    if (command.type === 'trim') trimCount++;
+    if (command.type === 'color-change') colorChangeCount++;
+    if (command.type === 'stop') stopCount++;
+  }
+
+  return {
+    commandCount: commands.length,
+    stitchCount,
+    jumpCount,
+    trimCount,
+    colorChangeCount,
+    stopCount,
+    threadChanges: colorChangeCount,
+    ...(buildLineArtSummary(commands, trimCount, planLineArt) ?? {}),
+  };
+}
+
+function buildRunningSegments(commands: NeedleCommand[]): string[] {
+  const segments: string[] = [];
+  let current: NeedleCommand[] = [];
+
+  for (const command of commands) {
+    if (command.type === 'stitch') {
+      current.push(command);
+      continue;
+    }
+
+    if (current.length > 1) {
+      segments.push(renderRunningSegment(current, segments.length + 1));
+    }
+    current = [];
+  }
+
+  if (current.length > 1) {
+    segments.push(renderRunningSegment(current, segments.length + 1));
+  }
+
+  return segments;
+}
+
+function renderRunningSegment(commands: NeedleCommand[], index: number): string {
+  const [first, ...rest] = commands;
+  const pathData = `M ${first.x} ${first.y} ${rest.map((point) => `L ${point.x} ${point.y}`).join(' ')}`;
+  const threadColor = normalizePreviewColor(first.colorHex);
+  const displayColor = previewDisplayColor(threadColor);
+  return `<path d="${pathData}" class="emb-running" fill="none" stroke="${displayColor}" stroke-width="0.45" stroke-linecap="round" stroke-linejoin="round" data-segment="running-${index}" data-thread-color="${threadColor}"/>`;
+}
+
+function normalizePreviewColor(colorHex?: string): string {
+  return /^#[0-9a-f]{6}$/i.test(colorHex ?? '') ? (colorHex as string).toLowerCase() : '#111827';
+}
+
+function previewDisplayColor(colorHex: string): string {
+  if (!/^#[0-9a-f]{6}$/i.test(colorHex)) return colorHex;
+
+  const r = parseInt(colorHex.slice(1, 3), 16);
+  const g = parseInt(colorHex.slice(3, 5), 16);
+  const b = parseInt(colorHex.slice(5, 7), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const saturation = Math.max(r, g, b) === 0 ? 0 : (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(r, g, b);
+
+  return luminance > 0.92 && saturation < 0.08 ? '#ede8df' : colorHex;
+}
+
+function buildJumpSegments(commands: NeedleCommand[]): string[] {
+  const segments: string[] = [];
+  let lastStitch: NeedleCommand | null = null;
+
+  for (const command of commands) {
+    if (command.type === 'stitch') {
+      lastStitch = command;
+      continue;
+    }
+    if (command.type !== 'jump' || !lastStitch) continue;
+
+    const lineArtClass = command.sourceObjectId?.includes(':subpath:') ? ' emb-jump-line-art' : '';
+    segments.push(`<line x1="${lastStitch.x}" y1="${lastStitch.y}" x2="${command.x}" y2="${command.y}" class="emb-jump${lineArtClass}" stroke="#9ca3af" stroke-width="0.2" stroke-dasharray="0.8 0.6" data-jump="jump-${segments.length}"/>`);
+  }
+
+  return segments;
+}
+
+function buildLineArtSummary(
+  commands: NeedleCommand[],
+  trimCount: number,
+  planLineArt?: StitchPlan['summary']['lineArt'],
+): Pick<StitchCoordinatePlan['summary'], 'lineArt'> | null {
+  const recoveredRunningObjectIds = new Set(
+    commands
+      .filter((command) => command.type === 'stitch' && command.sourceObjectId?.includes(':subpath:'))
+      .map((command) => command.sourceObjectId as string),
+  );
+  const jumpWithoutTrimCount = commands.filter(
+    (command) => command.type === 'jump' && command.sourceObjectId?.includes(':subpath:'),
+  ).length;
+
+  if (recoveredRunningObjectIds.size === 0 && jumpWithoutTrimCount === 0) {
+    return null;
+  }
+
+  return {
+    lineArt: {
+      recoveredRunningObjectCount: planLineArt?.recoveredRunningObjectCount ?? recoveredRunningObjectIds.size,
+      removedShortFragmentCount: planLineArt?.removedShortFragmentCount ?? 0,
+      mergedFragmentCount: planLineArt?.mergedFragmentCount ?? 0,
+      runningObjectCountAfterCleanup: planLineArt?.runningObjectCountAfterCleanup ?? recoveredRunningObjectIds.size,
+      suppressedTrimCount: planLineArt?.suppressedTrimCount ?? jumpWithoutTrimCount,
+      jumpWithoutTrimCount: planLineArt?.jumpWithoutTrimCount ?? jumpWithoutTrimCount,
+      actualTrimCount: trimCount,
+    },
+  };
+}
+
+function resolveFillSpacing(operation: StitchOperation, defaultSpacing: number): number {
+  const density = operation.stitchSettings.density;
+  if (typeof density !== 'number' || !Number.isFinite(density) || density <= 0) {
+    return Math.max(0.05, defaultSpacing);
+  }
+
+  const normalized = 0.45 / density;
+  return Math.max(0.15, Math.min(1.2, defaultSpacing * normalized));
+}
+
+function enforceCoordinateLimit(nextCommandCount: number, maxCoordinateCommands: number, operationId: string): void {
+  if (nextCommandCount > maxCoordinateCommands) {
+    throw new Error(`Coordinate command limit exceeded while generating ${operationId}.`);
+  }
+}
+
+function dedupe(values: string[]): string[] {
+  return [...new Set(values.map((v) => v.trim()).filter(Boolean))];
+}
+
+function roundTo(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}

@@ -56,6 +56,29 @@ describe('FillWithRunningOutlineElement', () => {
     expect(lightFillCount).toBeLessThan(denseFillCount * 0.6);
   });
 
+  it('uses denser interior rows for generated sparse image fills', () => {
+    const standard = new FillWithRunningOutlineElement(square, '#ffffff').digitize(settings);
+    const generated = new FillWithRunningOutlineElement(square, '#ffffff', { sparseFill: true }).digitize(settings);
+    const patchGenerated = new FillWithRunningOutlineElement(square, '#ffffff', {
+      sparseFill: true,
+      sparseRowSpacing: 0.9,
+    }).digitize(settings);
+
+    const countInterior = (stitches: typeof generated): number => {
+      const jumpIndices = stitches
+        .map((s, i) => (s.cmd === JUMP ? i : -1))
+        .filter(i => i >= 0);
+      const finalJump = jumpIndices[jumpIndices.length - 1];
+      return stitches
+        .slice(0, finalJump)
+        .filter(s => s.cmd === STITCH)
+        .length;
+    };
+
+    expect(countInterior(generated)).toBeGreaterThan(countInterior(standard));
+    expect(countInterior(patchGenerated)).toBeGreaterThan(countInterior(generated));
+  });
+
   it('returns only outline when fill produces nothing (line segment)', () => {
     const line: Point[][] = [[{ x: 0, y: 0 }, { x: 10, y: 0 }]];
     const el = new FillWithRunningOutlineElement(line, '#ffffff');

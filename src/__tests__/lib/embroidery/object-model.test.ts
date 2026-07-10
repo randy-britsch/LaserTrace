@@ -1,0 +1,177 @@
+import { classifyEmbroideryObject } from '@/lib/embroidery/object-classifier';
+import { adaptSvgToEmbroideryObjects } from '@/lib/embroidery/object-adapter';
+import { createStitchPlan } from '@/lib/embroidery/plan-stitches';
+import { summarizeEmbroideryObjects } from '@/lib/embroidery/stitchability';
+import type { EmbroideryObject } from '@/lib/embroidery/object-model';
+
+function makeObject(overrides: Partial<EmbroideryObject> = {}): EmbroideryObject {
+  return {
+    id: 'obj-1',
+    source: { kind: 'svg-path', sourceId: 'p1' },
+    role: 'review',
+    color: { hex: '#112233' },
+    geometry: {
+      pathData: 'M 0 0 L 10 0 L 10 10 L 0 10 Z',
+      bounds: { x: 0, y: 0, width: 10, height: 10 },
+    },
+    stitch: {},
+    order: 0,
+    warnings: [],
+    ...overrides,
+  };
+}
+
+describe('embroidery object adapter + classifier', () => {
+  it('converts svg paths into EmbroideryObject[]', () => {
+    const svg = '<svg viewBox="0 0 100 100"><path id="a" d="M 0 0 L 40 0 L 40 40 L 0 40 Z" fill="#ff0000"/><path id="b" d="M 60 10 L 95 10 L 95 20" stroke="#000000" fill="none"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+    });
+
+    expect(objects).toHaveLength(2);
+    expect(objects[0].id).toBe('obj-1');
+    expect(objects[0].geometry.bounds.width).toBeGreaterThan(0);
+    expect(objects[0].geometry.bounds.height).toBeGreaterThan(0);
+  });
+
+  it('preserves source aspect ratio when fitting a wide logo into a square hoop', () => {
+    const svg = '<svg viewBox="0 0 200 100"><path id="wordmark" d="M 20 30 L 180 30 L 180 70 L 20 70 Z" fill="#000000"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'logo-fill',
+    });
+
+    expect(objects).toHaveLength(1);
+    expect(objects[0].geometry.bounds).toMatchObject({
+      x: 10,
+      y: 40,
+      width: 80,
+      height: 20,
+    });
+  });
+
+  it('fills closed data-text glyph paths densely in logo-fill exports', () => {
+    const svg = '<svg viewBox="0 0 100 140"><path data-text="true" d="M 20 110 L 80 110 L 80 125 L 20 125 Z" fill="#ffffff"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 140,
+      mode: 'logo-fill',
+    });
+
+    expect(objects).toHaveLength(1);
+    expect(objects[0].source).toMatchObject({ sourceId: 'text-overlay', kind: 'svg-path' });
+    expect(objects[0].role).toBe('fill');
+    expect(objects[0].color.hex).toBe('#ffffff');
+    expect(objects[0].stitch.density).toBeGreaterThanOrEqual(0.9);
+
+    const plan = createStitchPlan(objects, {
+      widthMm: 100,
+      heightMm: 140,
+      classificationMode: 'logo-fill',
+    });
+    expect(plan.operations.filter((operation) => operation.type === 'fill')).toHaveLength(1);
+    expect(plan.operations[0].stitchSettings.density).toBeGreaterThanOrEqual(0.9);
+  });
+
+  it('keeps open data-text paths stitchable in logo-fill exports', () => {
+    const svg = '<svg viewBox="0 0 100 140"><path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#ffcc00"/><path data-text="true" d="M 20 118 Q 25 105 30 118 M 34 118 L 34 106 L 44 118" fill="black"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 140,
+      mode: 'logo-fill',
+    });
+    const textObjects = objects.filter((object) => object.source.sourceId?.startsWith('text-overlay'));
+
+    expect(textObjects.length).toBeGreaterThanOrEqual(2);
+    expect(textObjects.every((object) => object.role === 'running')).toBe(true);
+    expect(textObjects.every((object) => (object.geometry.points?.length ?? 0) >= 2)).toBe(true);
+
+    const plan = createStitchPlan(objects, {
+      widthMm: 100,
+      heightMm: 140,
+      classificationMode: 'logo-fill',
+    });
+    expect(plan.operations.filter((operation) => operation.type === 'running')).toHaveLength(textObjects.length);
+    expect(plan.warnings.some((warning) => warning.includes('text-overlay') && warning.includes('review'))).toBe(false);
+  });
+
+  it('marks tiny objects as ignore', () => {
+    const classified = classifyEmbroideryObject(makeObject({
+      geometry: {
+        pathData: 'M 0 0 L 1 0 L 1 1 L 0 1 Z',
+        bounds: { x: 0, y: 0, width: 1, height: 1 },
+      },
+    }));
+
+    expect(classified.role).toBe('ignore');
+  });
+
+  it('classifies large closed regions as fill', () => {
+    const classified = classifyEmbroideryObject(makeObject({
+      geometry: {
+        pathData: 'M 0 0 L 20 0 L 20 20 L 0 20 Z',
+        bounds: { x: 0, y: 0, width: 20, height: 20 },
+      },
+    }));
+
+    expect(classified.role).toBe('fill');
+  });
+
+  it('classifies narrow regions as running', () => {
+    const classified = classifyEmbroideryObject(makeObject({
+      source: { kind: 'centerline' },
+      geometry: {
+        pathData: 'M 0 0 L 20 0',
+        bounds: { x: 0, y: 0, width: 0.6, height: 20 },
+      },
+    }));
+
+    expect(classified.role).toBe('running');
+  });
+
+  it('classifies long narrow closed objects as satin', () => {
+    const classified = classifyEmbroideryObject(makeObject({
+      geometry: {
+        pathData: 'M 0 0 L 7 0 L 7 1.2 L 0 1.2 Z',
+        bounds: { x: 0, y: 0, width: 7, height: 1.2 },
+      },
+    }));
+
+    expect(classified.role).toBe('satin');
+  });
+
+  it('returns review for ambiguous/open geometry', () => {
+    const classified = classifyEmbroideryObject(makeObject({
+      geometry: {
+        pathData: 'M 0 0 L 10 3 L 4 8',
+        bounds: { x: 0, y: 0, width: 10, height: 8 },
+      },
+    }));
+
+    expect(classified.role).toBe('review');
+  });
+
+  it('summarizes roles and warnings correctly', () => {
+    const summary = summarizeEmbroideryObjects([
+      makeObject({ role: 'fill', warnings: ['Large fill'] }),
+      makeObject({ id: 'obj-2', role: 'satin', warnings: [] }),
+      makeObject({ id: 'obj-3', role: 'running', warnings: [] }),
+      makeObject({ id: 'obj-4', role: 'ignore', warnings: [] }),
+      makeObject({ id: 'obj-5', role: 'review', warnings: ['Ambiguous'] }),
+    ]);
+
+    expect(summary.objectCount).toBe(5);
+    expect(summary.fillCount).toBe(1);
+    expect(summary.satinCount).toBe(1);
+    expect(summary.runningCount).toBe(1);
+    expect(summary.ignoredCount).toBe(1);
+    expect(summary.reviewCount).toBe(1);
+    expect(summary.warnings.length).toBeGreaterThan(0);
+  });
+});

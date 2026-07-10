@@ -26,7 +26,7 @@ import path from 'path';
 import { readPes } from '@/lib/processing/embroidery-reader';
 import { writePes } from '@/lib/processing/pes-writer';
 import { encode } from '@/lib/processing/stitch-encoder';
-import type { StitchPlan } from '@/lib/processing/stitch';
+import { JUMP, STITCH, TRIM, type StitchPlan } from '@/lib/processing/stitch';
 
 const SAMPLES_DIR = path.resolve(
   __dirname,
@@ -79,6 +79,65 @@ function summarize(plan: StitchPlan): PlanSummary {
 }
 
 describe('PES round-trip (sample fixtures)', () => {
+  function pecColorIndices(bytes: Uint8Array, colorCount: number): number[] {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const pecOffset = view.getUint32(8, true);
+    const colorTableStart = pecOffset + 49;
+    return Array.from(bytes.slice(colorTableStart, colorTableStart + colorCount));
+  }
+
+  it('encodes trim travel with both PEC trim and jump flags', () => {
+    const plan: StitchPlan = {
+      blocks: [{
+        color: '#ff0000',
+        stitches: [
+          { x: 0, y: 0, cmd: STITCH },
+          { x: 1, y: 0, cmd: STITCH },
+          { x: 1, y: 0, cmd: TRIM },
+          { x: 11, y: 0, cmd: JUMP },
+          { x: 12, y: 0, cmd: STITCH },
+        ],
+      }],
+      width: 12,
+      height: 1,
+      stitchCount: 3,
+      colorChanges: 0,
+    };
+
+    const bytes = writePes(encode(plan, { tieOn: false, tieOff: false }));
+    const hasTrimJump = bytes.some((byte, index) =>
+      byte === 0xB0
+      && bytes[index + 1] === 0x64
+      && bytes[index + 2] === 0xB0
+      && bytes[index + 3] === 0x00,
+    );
+
+    expect(hasTrimJump).toBe(true);
+  });
+
+  it('does not force distant PEC palette substitutes for similar dark source colors', () => {
+    const plan: StitchPlan = {
+      blocks: [
+        { color: '#6c5945', stitches: [{ x: -2, y: 0, cmd: STITCH }, { x: -1, y: 0, cmd: STITCH }] },
+        { color: '#3b2f27', stitches: [{ x: 0, y: 0, cmd: STITCH }, { x: 1, y: 0, cmd: STITCH }] },
+        { color: '#a2336b', stitches: [{ x: 0, y: 0, cmd: STITCH }, { x: 1, y: 0, cmd: STITCH }] },
+        { color: '#7f1e4d', stitches: [{ x: 2, y: 0, cmd: STITCH }, { x: 3, y: 0, cmd: STITCH }] },
+        { color: '#63173a', stitches: [{ x: 4, y: 0, cmd: STITCH }, { x: 5, y: 0, cmd: STITCH }] },
+        { color: '#80a3b8', stitches: [{ x: 6, y: 0, cmd: STITCH }, { x: 7, y: 0, cmd: STITCH }] },
+      ],
+      width: 7,
+      height: 1,
+      stitchCount: 8,
+      colorChanges: 3,
+    };
+
+    const bytes = writePes(encode(plan, { tieOn: false, tieOff: false }));
+    const indices = pecColorIndices(bytes, plan.blocks.length);
+
+    expect(indices[0]).toBe(indices[1]);
+    expect(indices[3]).toBe(indices[4]);
+  });
+
   for (const file of SAMPLES) {
     const filePath = path.join(SAMPLES_DIR, file);
 

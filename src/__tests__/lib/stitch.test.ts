@@ -1,4 +1,5 @@
 import { digitize, STITCH } from '@/lib/processing/stitch';
+import { flattenPath } from '@/lib/processing/svg-path';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 
@@ -8,6 +9,14 @@ const SIMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height=
 
 const FILLED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
   <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#0000ff" stroke="none"/>
+</svg>`;
+
+const LINE_ART_FILL_OVERLAY_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path d="M 20 20 L 80 20 L 80 80 L 20 80 Z" fill="#000000" stroke="none" data-fill-mode="solid" data-line-art-fill-overlay="true"/>
+</svg>`;
+
+const LINE_ART_SOURCE_INK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path d="M 20 20 L 80 20 L 80 80 L 20 80 Z M 40 40 L 60 40 L 60 60 L 40 60 Z" fill="#000000" stroke="none" fill-rule="evenodd" data-line-art-source-ink="true"/>
 </svg>`;
 
 const TWO_PATHS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
@@ -59,6 +68,51 @@ describe('digitize', () => {
     });
     expect(plan.blocks).toHaveLength(1);
     expect(plan.stitchCount).toBeGreaterThan(10);
+  });
+
+  it('fill-stitches marked line-art overlays while using running stitch mode', () => {
+    const plan = digitize(LINE_ART_FILL_OVERLAY_SVG, {
+      ...settings,
+      stitchType: 'running_stitch',
+      rowSpacing: 2,
+      fillStitchLength: 3,
+    });
+
+    expect(plan.blocks).toHaveLength(1);
+    expect(plan.stitchCount).toBeGreaterThan(200);
+  });
+
+  it('contour-stitches strict line-art source ink without fill hatch rows', () => {
+    const d = LINE_ART_SOURCE_INK_SVG.match(/d="([^"]*)"/)?.[1] ?? '';
+    expect(flattenPath(d)).toHaveLength(2);
+
+    const plan = digitize(LINE_ART_SOURCE_INK_SVG, {
+      ...settings,
+      stitchType: 'running_stitch',
+      rowSpacing: 2,
+      fillStitchLength: 3,
+    });
+
+    expect(plan.blocks).toHaveLength(1);
+    expect(plan.stitchCount).toBeGreaterThan(150);
+    expect(plan.stitchCount).toBeLessThan(260);
+    const stitchesInHole = plan.blocks[0].stitches.filter((stitch) =>
+      stitch.cmd === STITCH
+      && stitch.x > 47
+      && stitch.x < 53
+      && stitch.y > 47
+      && stitch.y < 53,
+    );
+    expect(stitchesInHole).toHaveLength(0);
+    const longInternalSegments = plan.blocks[0].stitches.filter((stitch, index, stitches) => {
+      const previous = stitches[index - 1];
+      if (!previous || stitch.cmd !== STITCH || previous.cmd !== STITCH) return false;
+      const dx = Math.abs(stitch.x - previous.x);
+      const dy = Math.abs(stitch.y - previous.y);
+      const length = Math.hypot(dx, dy);
+      return stitch.x > 38 && stitch.x < 62 && stitch.y > 38 && stitch.y < 62 && length > 2;
+    });
+    expect(longInternalSegments).toHaveLength(0);
   });
 
   it('tracks color changes', () => {

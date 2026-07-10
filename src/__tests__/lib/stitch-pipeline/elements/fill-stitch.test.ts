@@ -1,5 +1,5 @@
 import { FillStitchElement } from '@/lib/processing/stitch-pipeline/elements/fill-stitch';
-import { STITCH } from '@/lib/processing/stitch-pipeline/types';
+import { JUMP, STITCH, TRIM } from '@/lib/processing/stitch-pipeline/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { Point } from '@/lib/processing/svg-path';
 
@@ -41,6 +41,18 @@ describe('FillStitchElement', () => {
     expect(stitches.length).toBeLessThan(100000);
   });
 
+  it('can append very large fill groups without overflowing the call stack', () => {
+    const denseSettings = {
+      ...settings,
+      rowSpacing: 0.1,
+      fillStitchLength: 0.5,
+      pullCompensation: 0,
+    };
+    const el = new FillStitchElement([cwSquare], '#000');
+
+    expect(() => el.digitize(denseSettings)).not.toThrow();
+  });
+
   it('boustrophedon: consecutive rows alternate direction', () => {
     const el = new FillStitchElement([cwSquare], '#000');
     const stitches = el.digitize(settings);
@@ -72,6 +84,38 @@ describe('FillStitchElement', () => {
     }
 
     expect(directionChanges).toBeGreaterThan(0);
+  });
+
+  it('connects adjacent serpentine fill rows without unnecessary jumps', () => {
+    const el = new FillStitchElement([cwSquare], '#000');
+    const stitches = el.digitize(settings);
+    const jumps = stitches.filter(s => s.cmd === JUMP);
+
+    expect(jumps.length).toBeLessThan(20);
+  });
+
+  it('routes disjoint scanline spans as connected components instead of jumping every row', () => {
+    const left: Point[] = [
+      { x: 0, y: 0 },
+      { x: 8, y: 0 },
+      { x: 8, y: 30 },
+      { x: 0, y: 30 },
+    ];
+    const right: Point[] = [
+      { x: 20, y: 0 },
+      { x: 28, y: 0 },
+      { x: 28, y: 30 },
+      { x: 20, y: 30 },
+    ];
+    const stitches = new FillStitchElement([left, right], '#000').digitize({
+      ...settings,
+      rowSpacing: 2,
+      fillStitchLength: 4,
+      pullCompensation: 0,
+    });
+    const jumps = stitches.filter(stitch => stitch.cmd === JUMP);
+
+    expect(jumps.length).toBeLessThanOrEqual(2);
   });
 
   it('small polygon (< 3 points) falls back to running stitch outline', () => {
@@ -167,6 +211,86 @@ describe('FillStitchElement', () => {
 
     expect(hasNormalCenterStitch).toBe(false);
     expect(hasSolidCenterStitch).toBe(true);
+  });
+
+  it('solid fill mode ignores contained hole contours instead of filling each as a separate island', () => {
+    const outer: Point[] = [
+      { x: 0, y: 0 },
+      { x: 20, y: 0 },
+      { x: 20, y: 20 },
+      { x: 0, y: 20 },
+    ];
+    const inner: Point[] = [
+      { x: 6, y: 6 },
+      { x: 14, y: 6 },
+      { x: 14, y: 14 },
+      { x: 6, y: 14 },
+    ];
+    const coarseSettings = {
+      ...settings,
+      rowSpacing: 2,
+      fillStitchLength: 2,
+      pullCompensation: 0,
+    };
+
+    const outerOnly = new FillStitchElement([outer], '#000', { solidFill: true }).digitize(coarseSettings);
+    const withContained = new FillStitchElement([outer, inner], '#000', { solidFill: true }).digitize(coarseSettings);
+
+    expect(withContained.length).toBe(outerOnly.length);
+  });
+
+  it('can skip tiny generated cartoon fill islands', () => {
+    const large: Point[] = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 10 },
+      { x: 0, y: 10 },
+    ];
+    const tiny: Point[] = [
+      { x: 20, y: 20 },
+      { x: 21, y: 20 },
+      { x: 21, y: 21 },
+      { x: 20, y: 21 },
+    ];
+    const filtered = new FillStitchElement([large, tiny], '#000', { minPolygonArea: 4 }).digitize({
+      ...settings,
+      rowSpacing: 2,
+      fillStitchLength: 2,
+      pullCompensation: 0,
+    });
+
+    expect(filtered.some(stitch => stitch.x > 19 && stitch.y > 19)).toBe(false);
+  });
+
+  it('can trim between separate solid fill islands', () => {
+    const leftLeg: Point[] = [
+      { x: 0, y: 0 },
+      { x: 8, y: 0 },
+      { x: 8, y: 20 },
+      { x: 0, y: 20 },
+    ];
+    const rightLeg: Point[] = [
+      { x: 18, y: 0 },
+      { x: 26, y: 0 },
+      { x: 26, y: 20 },
+      { x: 18, y: 20 },
+    ];
+
+    const stitches = new FillStitchElement([leftLeg, rightLeg], '#000', {
+      solidFill: true,
+      respectHoles: true,
+      trimBetweenGroups: true,
+    }).digitize({
+      ...settings,
+      rowSpacing: 2,
+      fillStitchLength: 4,
+      pullCompensation: 0,
+    });
+
+    const commands = stitches.map(stitch => stitch.cmd);
+    const trimIndex = commands.indexOf(TRIM);
+    expect(trimIndex).toBeGreaterThan(-1);
+    expect(commands[trimIndex + 1]).toBe(JUMP);
   });
 
   it('handles multiple polygons including small ones', () => {

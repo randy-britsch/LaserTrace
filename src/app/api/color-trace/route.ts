@@ -11,35 +11,105 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { OverlayOptions } from 'sharp';
 import {
   absorbGreyNearBlackPixels,
+  fillSmallMaskHoles,
   getGreyNearBlackAbsorptionMask,
+  removeSmallMaskComponents,
 } from '@/lib/color-trace-cleanup';
 import {
   applyPaletteIndexMap,
   createCartoonRenderPaletteMap,
+  getCartoonRenderProtectedColors,
+  getCartoonRenderSmoothingProtection,
   hexToRgb,
   colorDistanceSq,
   createPaletteClassifier,
   detectEdgeBackground,
   extractDominantColors,
+  hasLikelyCharacterInk,
   isLikelyCartoonRenderTrace,
   isLikelyFlatColorCartoonTrace,
+  isLikelyLineArtSource,
   isLikelyLogoOrFlatGraphicTrace,
+  isLikelySoftRenderedSource,
   shouldSkipNearWhitePixel,
   smoothCartoonRenderColorAssignment,
   smoothFlatCartoonColorAssignment,
   smoothFlatGraphicColorAssignment,
   smoothShadedColorAssignment,
 } from '@/lib/color-quantization';
+import { distance, flattenPath, type Point } from '@/lib/processing/svg-path';
+import { resolveArtworkStyle, logPerceptionHeuristicDiscrepancy, type PerceptionCategoryHint } from './perception-classify';
 
 export const maxDuration = 30;
 
 const MAX_BODY_SIZE = 10 * 1024 * 1024;
+const ALPHA_THRESHOLD = 128;
 const PHOTO_COLOR_MERGE_THRESHOLD = 6000;
+const LOGO_DETAIL_COLOR_MERGE_THRESHOLD = 3000;
+// Bumped 4000 -> 5500: scanned/photographic cartoons (Knuckles, Floyd) over-split
+// anti-alias halos into separate "shadow" colors; merge them earlier into the
+// dominant base.
+const CARTOON_RENDER_COLOR_MERGE_THRESHOLD = 5500;
 const PHOTO_WHITE_MIN_RATIO = 0.005;
+const CARTOON_RENDER_WHITE_MIN_RATIO = 0.00005;
+const CARTOON_RENDER_WHITE_LUMINANCE_THRESHOLD = 218;
+const CARTOON_RENDER_MIN_WHITE_COMPONENT_PIXELS = 16;
+const CARTOON_RENDER_WHITE_EXPANSION_PASSES = 4;
+// White-from-source rescue: kmeans pulls small bright features (e.g. an eye
+// sclera) into a surrounding dominant cluster (red skin) when the feature is
+// small enough that anti-alias boundary pixels dominate the centroid race.
+// We rescue components of bright (lum >= LUMINANCE_THRESHOLD) low-saturation
+// (sat < SAT_MAX) source pixels that were assigned to a non-white/non-black
+// palette entry, provided the component is at least MIN_PIXELS large and
+// doesn't touch the image edge (so we don't reclassify the background).
+const CARTOON_RENDER_WHITE_RESCUE_LUMINANCE = 218;
+const CARTOON_RENDER_WHITE_RESCUE_SATURATION_MAX = 0.3;
+const CARTOON_RENDER_WHITE_RESCUE_MIN_PIXELS = 200;
+const CARTOON_RENDER_DARK_MAX_HOLE_PIXELS = 220;
+const CARTOON_RENDER_DARK_ISLAND_MAX_PIXELS = 5000;
+// White islands inside dark regions need a much smaller threshold than
+// generic cool/light islands. Real white features like eye sclera (esp.
+// squinted-eye slits ringed by black eyelashes), teeth, and glove
+// highlights are typically 1000+ pixels at trace resolution. Anything
+// below this is likely speckle/noise that should be absorbed for clean
+// stitching.
+const CARTOON_RENDER_WHITE_DARK_ISLAND_MAX_PIXELS = 400;
+const CARTOON_RENDER_DARK_ISLAND_MIN_BOUNDARY_RATIO = 0.52;
 const SHADED_TRACE_SMOOTH_RADIUS = 7;
-const CARTOON_RENDER_TRACE_SMOOTH_RADIUS = 11;
+const CARTOON_RENDER_TRACE_SMOOTH_RADIUS = 3;
 const FLAT_COLOR_TRACE_SMOOTH_RADIUS = 3;
 const FLAT_GRAPHIC_TRACE_SMOOTH_RADIUS = 1;
+const LOGO_MIN_TRACE_DIMENSION = 675;
+// Tuned against SodaShop Minnie commercial PES while preserving mid-size
+// cartoon features (gray shoe sole detail, eye sclera, hand creases). 25
+// killed shoe gray plates and left black outline blobs. 12 keeps speckle
+// suppressed while preserving features down to ~12 px.
+const CARTOON_RENDER_TURD_SIZE = 12;
+const CARTOON_RENDER_DETAIL_TURD_SIZE = 1;
+const CARTOON_RENDER_BASE_MIN_COMPONENT_RATIO = 0.00008;
+// Black ink pass: keep enough cleanup to suppress scan noise, but preserve
+// tiny facial ink such as Floyd's pupil. Larger values merged those details
+// into nearby hair/outline slabs once the dark-detail circle synthesis was
+// removed.
+const CARTOON_RENDER_BLACK_TURD_SIZE = 10;
+// Threshold above which the per-color detail overlay is suppressed because the
+// raw trace already produced too many noisy paths (signals scanned/photographic
+// source where the overlay would just amplify speckle).
+const CARTOON_RENDER_DETAIL_OVERLAY_NOISE_THRESHOLD = 50;
+const CARTOON_RENDER_DETAIL_OVERLAY_MAX_PER_COLOR = 14;
+const CARTOON_RENDER_MAX_COLORS = 14;
+const CARTOON_RENDER_SOURCE_INK_LUMINANCE = 52;
+const CARTOON_RENDER_SOURCE_INK_SATURATION_MAX = 0.62;
+const CARTOON_RENDER_SOURCE_MAGENTA_LINE_LUMINANCE_MAX = 110;
+const CARTOON_RENDER_SOURCE_MAGENTA_LINE_SATURATION_MIN = 0.4;
+const CARTOON_RENDER_SOURCE_MAGENTA_LINE_MIN_SPREAD = 18;
+const CARTOON_RENDER_SOURCE_BLUE_DETAIL_LUMINANCE_MAX = 120;
+const CARTOON_RENDER_SOURCE_BLUE_DETAIL_SATURATION_MIN = 0.32;
+const CARTOON_RENDER_HARDWARE_THREAD = '#c3c7c9';
+const CARTOON_RENDER_HARDWARE_LUMINANCE_MIN = 115;
+const CARTOON_RENDER_HARDWARE_LUMINANCE_MAX = 235;
+const CARTOON_RENDER_HARDWARE_SATURATION_MAX = 0.22;
+const MIN_AUTO_SOFT_RENDER_PIXELS = 20_000;
 
 interface TextMask {
   x: number;
@@ -55,10 +125,23 @@ interface ColorTraceRequest {
   hoopWidth: number;
   hoopHeight: number;
   artworkStyle?: 'auto' | 'line_art' | 'logo' | 'cartoon_render' | 'shaded';
+  /**
+   * Optional perception-category hint supplied by the user (“I know
+   * this is architecture / a logo / …”). When set to anything other
+   * than `'auto'` / `'other'`, the route uses this category directly
+   * and skips the auto-detect classifier. See `PerceptionCategoryHint`
+   * in `./perception-classify.ts`.
+   */
+  perceptionCategoryHint?: PerceptionCategoryHint;
   textMasks?: TextMask[];    // regions to white out before tracing (text replacement)
 }
 
-function colorizePath(pathElement: string, color: string): string {
+function addPathAttribute(pathElement: string, name: string, value: string): string {
+  if (pathElement.includes(`${name}=`)) return pathElement;
+  return pathElement.replace('<path', `<path ${name}="${value}"`);
+}
+
+function colorizePath(pathElement: string, color: string, fillMode?: 'sparse' | 'solid'): string {
   let next = pathElement;
   if (next.includes('fill=')) {
     next = next.replace(/fill="[^"]*"/, `fill="${color}"`);
@@ -66,7 +149,1017 @@ function colorizePath(pathElement: string, color: string): string {
     next = next.replace('<path', `<path fill="${color}"`);
   }
 
+  if (fillMode) {
+    next = addPathAttribute(next, 'data-fill-mode', fillMode);
+  }
+
   return next;
+}
+
+function markCartoonRenderPath(pathElement: string): string {
+  return addPathAttribute(pathElement, 'data-trace-mode', 'cartoon-render');
+}
+
+function chooseReplacementForWhiteComponent(
+  component: readonly number[],
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  isWhiteIdx: readonly boolean[],
+  isBlackIdx: readonly boolean[],
+): number | null {
+  const voteForColor = (includeBlack: boolean): number | null => {
+    const votes = new Map<number, number>();
+
+    for (const index of component) {
+      const x = index % width;
+      const y = (index - x) / width;
+      const x0 = Math.max(0, x - 2);
+      const x1 = Math.min(width - 1, x + 2);
+      const y0 = Math.max(0, y - 2);
+      const y1 = Math.min(height - 1, y + 2);
+
+      for (let ny = y0; ny <= y1; ny++) {
+        for (let nx = x0; nx <= x1; nx++) {
+          const color = assignment[ny * width + nx];
+          if (color === 255 || isWhiteIdx[color]) continue;
+          if (!includeBlack && isBlackIdx[color]) continue;
+          votes.set(color, (votes.get(color) ?? 0) + 1);
+        }
+      }
+    }
+
+    let bestColor: number | null = null;
+    let bestVotes = 0;
+    for (const [color, votesForColor] of votes) {
+      if (votesForColor > bestVotes) {
+        bestColor = color;
+        bestVotes = votesForColor;
+      }
+    }
+    return bestColor;
+  };
+
+  return voteForColor(false) ?? voteForColor(true);
+}
+
+function absorbSmallWhiteComponents(
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  isWhiteIdx: readonly boolean[],
+  isBlackIdx: readonly boolean[],
+  minPixels: number,
+): void {
+  const visited = new Uint8Array(assignment.length);
+  const neighbors = [
+    [-1, -1], [0, -1], [1, -1],
+    [-1, 0],           [1, 0],
+    [-1, 1],  [0, 1],  [1, 1],
+  ] as const;
+
+  for (let i = 0; i < assignment.length; i++) {
+    const color = assignment[i];
+    if (visited[i] || color === 255 || !isWhiteIdx[color]) continue;
+
+    const component: number[] = [];
+    const stack = [i];
+    visited[i] = 1;
+
+    while (stack.length > 0) {
+      const current = stack.pop() as number;
+      component.push(current);
+      const x = current % width;
+      const y = (current - x) / width;
+
+      for (const [dx, dy] of neighbors) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+        const next = ny * width + nx;
+        if (visited[next]) continue;
+        const nextColor = assignment[next];
+        if (nextColor === 255 || !isWhiteIdx[nextColor]) continue;
+        visited[next] = 1;
+        stack.push(next);
+      }
+    }
+
+    if (component.length >= minPixels) continue;
+
+    const replacement = chooseReplacementForWhiteComponent(
+      component,
+      assignment,
+      width,
+      height,
+      isWhiteIdx,
+      isBlackIdx,
+    );
+    if (replacement === null) continue;
+
+    for (const index of component) {
+      assignment[index] = replacement;
+    }
+  }
+}
+
+/**
+ * Rescue bright low-saturation source pixels that kmeans misclassified
+ * (e.g. when a small white feature is surrounded by a dominant saturated
+ * color and gets pulled into that cluster). Walks the original RGB pixels,
+ * finds connected components that pass the white gate but were assigned to
+ * a non-white, non-black palette entry, and reassigns those components to
+ * the white palette index when they exceed a minimum size and don't touch
+ * the image edge (avoids reclassifying the white background).
+ */
+function rescueWhiteFromSource(
+  assignment: Uint8Array,
+  pixels: Uint8Array,
+  alphaMask: Uint8Array,
+  width: number,
+  height: number,
+  isWhiteIdx: readonly boolean[],
+  isBlackIdx: readonly boolean[],
+  luminanceThreshold: number,
+  saturationMax: number,
+  minComponentPixels: number,
+): { rescued: number; components: number } {
+  const whiteIdx = isWhiteIdx.findIndex(Boolean);
+  if (whiteIdx < 0) return { rescued: 0, components: 0 };
+  const ALPHA = 128;
+  const candidate = new Uint8Array(width * height);
+  // Pixels currently NOT assigned to white that would qualify under the gate.
+  const needsRescue = new Uint8Array(width * height);
+  for (let i = 0; i < width * height; i++) {
+    if (alphaMask[i] < ALPHA) continue;
+    const cur = assignment[i];
+    if (cur !== 255 && isBlackIdx[cur]) continue;
+    const r = pixels[i * 3], g = pixels[i * 3 + 1], b = pixels[i * 3 + 2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const sat = mx > 0 ? (mx - mn) / mx : 0;
+    if (lum < luminanceThreshold || sat >= saturationMax) continue;
+    candidate[i] = 1;
+    if (cur === 255 || !isWhiteIdx[cur]) needsRescue[i] = 1;
+  }
+  const visited = new Uint8Array(width * height);
+  let rescued = 0;
+  let components = 0;
+  for (let i = 0; i < width * height; i++) {
+    if (!candidate[i] || visited[i]) continue;
+    const stack = [i];
+    visited[i] = 1;
+    const comp: number[] = [];
+    let touchEdge = false;
+    while (stack.length > 0) {
+      const p = stack.pop() as number;
+      comp.push(p);
+      const x = p % width;
+      const y = (p - x) / width;
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) touchEdge = true;
+      const ns = [
+        x > 0 ? p - 1 : -1,
+        x < width - 1 ? p + 1 : -1,
+        y > 0 ? p - width : -1,
+        y < height - 1 ? p + width : -1,
+      ];
+      for (const n of ns) {
+        if (n < 0 || visited[n] || !candidate[n]) continue;
+        visited[n] = 1;
+        stack.push(n);
+      }
+    }
+    if (process.env.SQUINT_DEBUG && comp.length >= 200) {
+      let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity;
+      let nrCount = 0;
+      for (const p of comp) {
+        const x = p % width, y = (p - x) / width;
+        if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+        if (y < mny) mny = y; if (y > mxy) mxy = y;
+        if (needsRescue[p]) nrCount++;
+      }
+      console.log(`[rescue-cc] size=${comp.length} bbox=${mnx}-${mxx},${mny}-${mxy} touchEdge=${touchEdge} needsRescue=${nrCount}`);
+    }
+    if (process.env.SQUINT_DEBUG && comp.length >= 200) {
+      let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity;
+      let nrCount = 0;
+      for (const p of comp) {
+        const x = p % width, y = (p - x) / width;
+        if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+        if (y < mny) mny = y; if (y > mxy) mxy = y;
+        if (needsRescue[p]) nrCount++;
+      }
+      console.log(`[rescue-cc] size=${comp.length} bbox=${mnx}-${mxx},${mny}-${mxy} touchEdge=${touchEdge} needsRescue=${nrCount}`);
+    }
+    if (touchEdge) continue;
+    if (comp.length < minComponentPixels) continue;
+    let compRescued = 0;
+    for (const p of comp) {
+      if (needsRescue[p]) {
+        assignment[p] = whiteIdx;
+        compRescued++;
+      }
+    }
+    if (compRescued > 0) {
+      components++;
+      rescued += compRescued;
+    }
+  }
+  return { rescued, components };
+}
+
+function expandWhiteComponents(
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  isWhiteIdx: readonly boolean[],
+  isBlackIdx: readonly boolean[],
+  passes: number,
+): void {
+  const whiteIdx = isWhiteIdx.findIndex(Boolean);
+  if (whiteIdx < 0) return;
+
+  for (let pass = 0; pass < passes; pass++) {
+    const next = new Uint8Array(assignment);
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x;
+        const color = assignment[idx];
+        if (color === 255 || !isWhiteIdx[color]) continue;
+
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= height) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= width) continue;
+            const nidx = ny * width + nx;
+            const neighborColor = assignment[nidx];
+            if (neighborColor === 255 || isWhiteIdx[neighborColor] || isBlackIdx[neighborColor]) continue;
+            next[nidx] = whiteIdx;
+          }
+        }
+      }
+    }
+
+    assignment.set(next);
+  }
+}
+
+interface ColorStats {
+  chroma: number;
+  hue: number | null;
+  luminance: number;
+  saturation: number;
+}
+
+interface DetailOverlayCandidate {
+  path: string;
+  score: number;
+}
+
+interface Bounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+interface SubpathSummary {
+  area: number;
+  aspectRatio: number;
+  bounds: Bounds;
+  bboxArea: number;
+  fillRatio: number;
+  maxDim: number;
+  perimeter: number;
+}
+
+function getColorStats(r: number, g: number, b: number): ColorStats {
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const chroma = mx - mn;
+  let hue: number | null = null;
+
+  if (chroma > 0) {
+    if (mx === r) {
+      hue = (60 * ((g - b) / chroma) + 360) % 360;
+    } else if (mx === g) {
+      hue = 60 * ((b - r) / chroma + 2);
+    } else {
+      hue = 60 * ((r - g) / chroma + 4);
+    }
+  }
+
+  return {
+    chroma,
+    hue,
+    luminance: 0.299 * r + 0.587 * g + 0.114 * b,
+    saturation: mx > 0 ? (mx - mn) / mx : 0,
+  };
+}
+
+function hueDistance(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 360;
+  return Math.min(diff, 360 - diff);
+}
+
+function isCoolOrLightDarkRegionIsland(
+  colorIndex: number,
+  paletteStats: readonly ColorStats[],
+  isWhiteIdx: readonly boolean[],
+  isDarkTargetIdx: readonly boolean[],
+): boolean {
+  if (colorIndex === 255 || isDarkTargetIdx[colorIndex]) return false;
+  if (isWhiteIdx[colorIndex]) return true;
+
+  const stats = paletteStats[colorIndex];
+  if (!stats) return false;
+
+  const warmHardware =
+    stats.hue !== null
+    && stats.hue >= 18
+    && stats.hue <= 75
+    && stats.saturation >= 0.12
+    && stats.luminance >= 55;
+  if (warmHardware) return false;
+
+  if (stats.luminance >= 185 && stats.saturation < 0.35) return true;
+  if (stats.hue === null || stats.saturation < 0.16) return false;
+
+  return (stats.hue >= 185 && stats.hue <= 260)
+    || stats.hue >= 285
+    || stats.hue <= 12;
+}
+
+function dilateBlackMask(mask: Buffer, width: number, height: number, passes: number): void {
+  for (let pass = 0; pass < passes; pass++) {
+    const next = Buffer.from(mask);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x;
+        if (mask[idx] === 0) continue;
+        let touchesBlack = false;
+        for (let dy = -1; dy <= 1 && !touchesBlack; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= height) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= width) continue;
+            if (mask[ny * width + nx] === 0) {
+              touchesBlack = true;
+              break;
+            }
+          }
+        }
+        if (touchesBlack) next[idx] = 0;
+      }
+    }
+    mask.set(next);
+  }
+}
+
+function sourcePixelStats(pixels: Uint8Array, index: number): ColorStats {
+  return getColorStats(
+    pixels[index * 3],
+    pixels[index * 3 + 1],
+    pixels[index * 3 + 2],
+  );
+}
+
+function localLuminanceSpread(
+  pixels: Uint8Array,
+  alphaMask: Uint8Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  radius: number,
+): number {
+  let minLum = Infinity;
+  let maxLum = -Infinity;
+  for (let dy = -radius; dy <= radius; dy++) {
+    const ny = y + dy;
+    if (ny < 0 || ny >= height) continue;
+    for (let dx = -radius; dx <= radius; dx++) {
+      const nx = x + dx;
+      if (nx < 0 || nx >= width) continue;
+      const index = ny * width + nx;
+      if (alphaMask[index] < ALPHA_THRESHOLD) continue;
+      const stats = sourcePixelStats(pixels, index);
+      minLum = Math.min(minLum, stats.luminance);
+      maxLum = Math.max(maxLum, stats.luminance);
+    }
+  }
+  return Number.isFinite(minLum) && Number.isFinite(maxLum) ? maxLum - minLum : 0;
+}
+
+function absorbOverlappingLogoAntialiasColorsIntoBlack(
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  paletteStats: readonly ColorStats[],
+  isBlackIdx: readonly boolean[],
+  isWhiteIdx: readonly boolean[],
+): void {
+  const blackIndex = largestColorIndex(assignment, isBlackIdx);
+  if (blackIndex === null) return;
+
+  const blackBounds = boundsForColor(assignment, width, height, blackIndex);
+  if (!blackBounds) return;
+  const blackWidth = Math.max(1, blackBounds.maxX - blackBounds.minX + 1);
+  const blackHeight = Math.max(1, blackBounds.maxY - blackBounds.minY + 1);
+
+  for (let color = 0; color < paletteStats.length; color++) {
+    if (color === blackIndex || isBlackIdx[color] || isWhiteIdx[color]) continue;
+
+    const stats = paletteStats[color];
+    if (!stats) continue;
+    if (stats.luminance < 120 || stats.saturation >= 0.6) continue;
+    if (stats.saturation >= 0.24 && stats.chroma >= 32) continue;
+
+    const colorBounds = boundsForColor(assignment, width, height, color);
+    if (!colorBounds) continue;
+
+    const colorWidth = Math.max(1, colorBounds.maxX - colorBounds.minX + 1);
+    const colorHeight = Math.max(1, colorBounds.maxY - colorBounds.minY + 1);
+    const overlapArea = boundsOverlapArea(blackBounds, colorBounds);
+    const colorArea = colorWidth * colorHeight;
+    const widthRatio = colorWidth / blackWidth;
+    const heightRatio = colorHeight / blackHeight;
+
+    if (overlapArea / colorArea < 0.72 || widthRatio < 0.55 || heightRatio < 0.55) continue;
+
+    for (let i = 0; i < assignment.length; i++) {
+      if (assignment[i] === color) assignment[i] = blackIndex;
+    }
+  }
+}
+
+function collapseFlatWordmarkAliasColors(
+  assignment: Uint8Array,
+  paletteStats: readonly ColorStats[],
+  threadColors: string[],
+  isBlackIdx: readonly boolean[],
+  isWhiteIdx: readonly boolean[],
+): void {
+  const blackIndex = largestColorIndex(assignment, isBlackIdx);
+  if (blackIndex === null) return;
+
+  const counts = new Array(paletteStats.length).fill(0);
+  let total = 0;
+  for (const color of assignment) {
+    if (color === 255) continue;
+    counts[color]++;
+    total++;
+  }
+  if (total === 0) return;
+
+  const darkNeutral = paletteStats.map((stats, index) => {
+    return !isWhiteIdx[index]
+      && (isBlackIdx[index] || (stats.luminance <= 70 && stats.saturation < 0.18));
+  });
+  const darkTotal = counts.reduce((sum, count, index) => darkNeutral[index] ? sum + count : sum, 0);
+  const chromaticTotal = counts.reduce((sum, count, index) => {
+    const stats = paletteStats[index];
+    return stats.hue !== null && stats.saturation >= 0.25 && stats.chroma >= 32 ? sum + count : sum;
+  }, 0);
+
+  if (darkTotal / total < 0.6 || chromaticTotal / total > 0.22) return;
+
+  for (let i = 0; i < assignment.length; i++) {
+    const color = assignment[i];
+    if (color !== 255 && darkNeutral[color]) assignment[i] = blackIndex;
+  }
+
+  const accentIndices = paletteStats
+    .map((stats, index) => ({ stats, index, count: counts[index] }))
+    .filter(({ stats, index, count }) => {
+      return count > 0
+        && !darkNeutral[index]
+        && !isWhiteIdx[index]
+        && stats.hue !== null
+        && stats.saturation >= 0.25
+        && stats.chroma >= 32;
+    });
+  if (accentIndices.length < 2) return;
+
+  const target = accentIndices.reduce((best, candidate) => {
+    if (candidate.count !== best.count) return candidate.count > best.count ? candidate : best;
+    return candidate.stats.luminance < best.stats.luminance ? candidate : best;
+  });
+  const targetHue = target.stats.hue;
+  if (targetHue === null) return;
+  if (accentIndices.some(candidate => candidate.stats.hue === null || hueDistance(candidate.stats.hue, targetHue) > 32)) return;
+
+  if (target.stats.hue !== null && target.stats.hue >= 185 && target.stats.hue <= 225 && target.stats.luminance > 85) {
+    threadColors[target.index] = '#0a55a3';
+  }
+
+  for (let i = 0; i < assignment.length; i++) {
+    const color = assignment[i];
+    if (color === 255 || color === target.index) continue;
+    const stats = paletteStats[color];
+    if (stats.hue === null || stats.saturation < 0.25 || stats.chroma < 32) continue;
+    if (hueDistance(stats.hue, targetHue) <= 32) assignment[i] = target.index;
+  }
+}
+
+function largestColorIndex(assignment: Uint8Array, predicate: readonly boolean[]): number | null {
+  const counts = new Array(predicate.length).fill(0);
+  for (const color of assignment) {
+    if (color === 255 || !predicate[color]) continue;
+    counts[color]++;
+  }
+
+  let bestIndex: number | null = null;
+  let bestCount = 0;
+  for (let i = 0; i < counts.length; i++) {
+    if (counts[i] > bestCount) {
+      bestCount = counts[i];
+      bestIndex = i;
+    }
+  }
+  return bestIndex;
+}
+
+function boundsForColor(
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  color: number,
+): Bounds | null {
+  const bounds: Bounds = { minX: width, minY: height, maxX: -1, maxY: -1 };
+  for (let i = 0; i < assignment.length; i++) {
+    if (assignment[i] !== color) continue;
+    const x = i % width;
+    const y = (i - x) / width;
+    bounds.minX = Math.min(bounds.minX, x);
+    bounds.minY = Math.min(bounds.minY, y);
+    bounds.maxX = Math.max(bounds.maxX, x);
+    bounds.maxY = Math.max(bounds.maxY, y);
+  }
+  return bounds.maxX >= bounds.minX && bounds.maxY >= bounds.minY ? bounds : null;
+}
+
+function boundsOverlapArea(a: Bounds, b: Bounds): number {
+  const width = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX) + 1);
+  const height = Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY) + 1);
+  return width * height;
+}
+
+function absorbSmallCoolOrLightIslandsIntoDarkRegions(
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  paletteStats: readonly ColorStats[],
+  isWhiteIdx: readonly boolean[],
+  isDarkTargetIdx: readonly boolean[],
+  maxPixels: number,
+  minDarkBoundaryRatio: number,
+  whiteMaxPixels: number,
+): void {
+  const visited = new Uint8Array(assignment.length);
+  const neighbors = [
+    [-1, -1], [0, -1], [1, -1],
+    [-1, 0],           [1, 0],
+    [-1, 1],  [0, 1],  [1, 1],
+  ] as const;
+
+  for (let i = 0; i < assignment.length; i++) {
+    const color = assignment[i];
+    if (
+      visited[i]
+      || !isCoolOrLightDarkRegionIsland(color, paletteStats, isWhiteIdx, isDarkTargetIdx)
+    ) {
+      continue;
+    }
+
+    const component: number[] = [];
+    const stack = [i];
+    const darkVotes = new Map<number, number>();
+    let boundaryVotes = 0;
+    let darkBoundaryVotes = 0;
+    visited[i] = 1;
+
+    while (stack.length > 0) {
+      const current = stack.pop() as number;
+      component.push(current);
+      const x = current % width;
+      const y = (current - x) / width;
+
+      for (const [dx, dy] of neighbors) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) {
+          boundaryVotes++;
+          continue;
+        }
+
+        const next = ny * width + nx;
+        const nextColor = assignment[next];
+        if (nextColor === color) {
+          if (!visited[next]) {
+            visited[next] = 1;
+            stack.push(next);
+          }
+          continue;
+        }
+
+        boundaryVotes++;
+        if (nextColor !== 255 && isDarkTargetIdx[nextColor]) {
+          darkBoundaryVotes++;
+          darkVotes.set(nextColor, (darkVotes.get(nextColor) ?? 0) + 1);
+        }
+      }
+    }
+
+    if (component.length > maxPixels || boundaryVotes === 0) continue;
+    // White features (eye sclera, teeth, glove highlights) need stronger
+    // protection than generic cool/light islands. Use a tighter cap so a
+    // squinted-eye sclera ringed by black eyelashes survives, while small
+    // accidental white speckles in dark clothing still get absorbed.
+    if (isWhiteIdx[color] && component.length > whiteMaxPixels) continue;
+    if (darkBoundaryVotes / boundaryVotes < minDarkBoundaryRatio) continue;
+
+    let replacement: number | null = null;
+    let bestVotes = 0;
+    for (const [candidate, votes] of darkVotes) {
+      if (votes > bestVotes) {
+        replacement = candidate;
+        bestVotes = votes;
+      }
+    }
+    if (replacement === null) continue;
+
+    for (const index of component) {
+      assignment[index] = replacement;
+    }
+  }
+}
+
+function extractPathD(pathElement: string): string | null {
+  return pathElement.match(/\bd\s*=\s*"([^"]*)"/i)?.[1] ?? null;
+}
+
+function splitPathElementSubpaths(pathElement: string): string[] {
+  const d = extractPathD(pathElement);
+  if (!d) return [pathElement];
+  const subpaths = splitSvgSubpaths(d);
+  if (subpaths.length <= 1) return [pathElement];
+  return subpaths.map(subpath => pathElement.replace(/\bd\s*=\s*"[^"]*"/i, `d="${subpath}"`));
+}
+
+function splitSvgSubpaths(d: string): string[] {
+  return d.split(/(?=M)/g).map(part => part.trim()).filter(Boolean);
+}
+
+function buildSmallLogoAccentOverlayMask({
+  assignment,
+  width,
+  height,
+  targetColor,
+  minPixels,
+  maxPixels,
+  maxDimensionPixels,
+  isDarkNeighbor,
+}: {
+  assignment: Uint8Array;
+  width: number;
+  height: number;
+  targetColor: number;
+  minPixels: number;
+  maxPixels: number;
+  maxDimensionPixels: number;
+  isDarkNeighbor: (color: number) => boolean;
+}): Buffer | null {
+  const visited = new Uint8Array(assignment.length);
+  const overlayMask = Buffer.alloc(width * height, 255);
+  let hasOverlayPixels = false;
+  const neighbors = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ] as const;
+
+  for (let i = 0; i < assignment.length; i++) {
+    if (visited[i] || assignment[i] !== targetColor) continue;
+
+    const component: number[] = [];
+    const stack = [i];
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let boundaryVotes = 0;
+    let darkBoundaryVotes = 0;
+    visited[i] = 1;
+
+    while (stack.length > 0) {
+      const current = stack.pop() as number;
+      component.push(current);
+      const x = current % width;
+      const y = (current - x) / width;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+
+      for (const [dx, dy] of neighbors) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+        const next = ny * width + nx;
+        const nextColor = assignment[next];
+        if (nextColor === targetColor) {
+          if (!visited[next]) {
+            visited[next] = 1;
+            stack.push(next);
+          }
+          continue;
+        }
+        boundaryVotes++;
+        if (nextColor !== 255 && isDarkNeighbor(nextColor)) darkBoundaryVotes++;
+      }
+    }
+
+    const componentWidth = maxX - minX + 1;
+    const componentHeight = maxY - minY + 1;
+    const touchesEnoughDarkRegion = boundaryVotes > 0 && darkBoundaryVotes / boundaryVotes >= 0.18;
+    if (
+      component.length < minPixels
+      || component.length > maxPixels
+      || Math.max(componentWidth, componentHeight) > maxDimensionPixels
+      || !touchesEnoughDarkRegion
+    ) {
+      continue;
+    }
+
+    hasOverlayPixels = true;
+    for (const index of component) {
+      overlayMask[index] = 0;
+    }
+  }
+
+  return hasOverlayPixels ? overlayMask : null;
+}
+
+function polygonArea(points: readonly Point[]): number {
+  let area = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    area += points[i].x * points[i + 1].y - points[i + 1].x * points[i].y;
+  }
+  return area / 2;
+}
+
+function polylinePerimeter(points: readonly Point[]): number {
+  let perimeter = 0;
+  for (let i = 1; i < points.length; i++) {
+    perimeter += distance(points[i - 1], points[i]);
+  }
+  return perimeter;
+}
+
+function summarizeSubpath(d: string): SubpathSummary | null {
+  const points = flattenPath(d, 0.75).flat();
+  if (points.length < 4) return null;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const point of points) {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+    if (point.x < minX) minX = point.x;
+    if (point.y < minY) minY = point.y;
+    if (point.x > maxX) maxX = point.x;
+    if (point.y > maxY) maxY = point.y;
+  }
+
+  const bboxW = maxX - minX;
+  const bboxH = maxY - minY;
+  const bboxArea = bboxW * bboxH;
+  if (bboxW <= 0 || bboxH <= 0 || bboxArea <= 0) return null;
+
+  const area = Math.abs(polygonArea(points));
+  const perimeter = polylinePerimeter(points);
+  const maxDim = Math.max(bboxW, bboxH);
+  const minDim = Math.max(0.001, Math.min(bboxW, bboxH));
+  return {
+    area,
+    aspectRatio: maxDim / minDim,
+    bounds: { minX, minY, maxX, maxY },
+    bboxArea,
+    fillRatio: area / bboxArea,
+    maxDim,
+    perimeter,
+  };
+}
+
+function collectInternalFeatureBounds(
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  isTarget: (color: number) => boolean,
+  minPixels: number,
+): Bounds[] {
+  const visited = new Uint8Array(assignment.length);
+  const bounds: Bounds[] = [];
+  const neighbors = [
+    [-1, -1], [0, -1], [1, -1],
+    [-1, 0],           [1, 0],
+    [-1, 1],  [0, 1],  [1, 1],
+  ] as const;
+
+  for (let i = 0; i < assignment.length; i++) {
+    const color = assignment[i];
+    if (visited[i] || !isTarget(color)) continue;
+
+    const stack = [i];
+    visited[i] = 1;
+    let pixels = 0;
+    let touchesEdge = false;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    while (stack.length > 0) {
+      const current = stack.pop() as number;
+      pixels += 1;
+      const x = current % width;
+      const y = (current - x) / width;
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) touchesEdge = true;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+
+      for (const [dx, dy] of neighbors) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+        const next = ny * width + nx;
+        if (visited[next] || !isTarget(assignment[next])) continue;
+        visited[next] = 1;
+        stack.push(next);
+      }
+    }
+
+    if (!touchesEdge && pixels >= minPixels) {
+      bounds.push({ minX, minY, maxX, maxY });
+    }
+  }
+
+  return bounds;
+}
+
+function boundsAreNear(a: Bounds, b: Bounds, padding: number): boolean {
+  return a.maxX >= b.minX - padding
+    && a.minX <= b.maxX + padding
+    && a.maxY >= b.minY - padding
+    && a.minY <= b.maxY + padding;
+}
+
+function isIsolatedCartoonBlackSpeck(
+  pathElement: string,
+  imageWidth: number,
+  imageHeight: number,
+  protectedFeatureBounds: readonly Bounds[],
+): boolean {
+  const d = extractPathD(pathElement);
+  if (!d) return false;
+
+  const summary = summarizeSubpath(d);
+  if (!summary) return false;
+
+  const minImageDim = Math.min(imageWidth, imageHeight);
+  const maxSpeckDim = Math.max(7, minImageDim * 0.014);
+  const maxSpeckArea = Math.max(42, minImageDim * minImageDim * 0.00018);
+  const isCompactSpeck =
+    summary.maxDim <= maxSpeckDim
+    && summary.bboxArea <= maxSpeckArea
+    && summary.aspectRatio <= 2.2
+    && summary.fillRatio >= 0.38;
+
+  if (!isCompactSpeck) return false;
+
+  const protectionPadding = Math.max(8, minImageDim * 0.018);
+  return !protectedFeatureBounds.some(bounds =>
+    boundsAreNear(summary.bounds, bounds, protectionPadding),
+  );
+}
+
+function isCartoonDetailOverlayCandidate(summary: SubpathSummary, imageWidth: number, imageHeight: number): boolean {
+  const minImageDim = Math.min(imageWidth, imageHeight);
+  const minUsefulDim = Math.max(4, minImageDim * 0.004);
+  const maxUsefulDim = Math.max(24, minImageDim * 0.12);
+  if (summary.maxDim < minUsefulDim || summary.maxDim > maxUsefulDim) return false;
+
+  const minArea = Math.max(6, minImageDim * minImageDim * 0.000006);
+  if (summary.area < minArea || summary.perimeter < Math.max(10, minImageDim * 0.012)) return false;
+
+  const lineLike =
+    summary.fillRatio <= 0.34
+    || summary.aspectRatio >= 2.5
+    || (summary.fillRatio <= 0.48 && summary.perimeter * summary.perimeter / (16 * summary.bboxArea) >= 1.35);
+  const compactEnough =
+    summary.bboxArea <= Math.max(900, minImageDim * minImageDim * 0.006)
+    && (summary.fillRatio <= 0.5 || summary.aspectRatio >= 3.5);
+
+  return lineLike && compactEnough;
+}
+
+function detailOverlayScore(summary: SubpathSummary): number {
+  const intricacy = summary.perimeter * summary.perimeter / (16 * summary.bboxArea);
+  return (
+    Math.min(summary.perimeter, 260) * (1 - Math.min(summary.fillRatio, 0.85))
+    + Math.min(intricacy, 3) * 28
+    + Math.min(summary.aspectRatio, 5) * 8
+    + Math.min(summary.area, 1800) * 0.01
+  );
+}
+
+/**
+ * Detect thin outline-like black subpaths that should NOT be filled.
+ * Everything else defaults to solid fill — matching real embroidery where
+ * black *areas* (eyes, ears, shoes) are densely stitched and only thin
+ * boundary strokes remain as running-stitch outlines.
+ */
+function isThinCartoonBlackOutlinePath(pathElement: string, imageWidth: number, imageHeight: number): boolean {
+  const d = extractPathD(pathElement);
+  if (!d) return false;
+
+  const summary = summarizeSubpath(d);
+  if (!summary) return false;
+
+  const minImageDim = Math.min(imageWidth, imageHeight);
+  const minArea = Math.max(8, minImageDim * minImageDim * 0.00001);
+  const maxSolidInkArea = Math.max(1200, minImageDim * minImageDim * 0.0016);
+  const maxCompactDotArea = Math.max(80, minImageDim * minImageDim * 0.00035);
+  const intricacy = summary.perimeter * summary.perimeter / (16 * summary.bboxArea);
+
+  let reason = '';
+
+  // Compact dots (pupils, mouth flecks) should remain solid fills even if tiny
+  const isCompactDot = summary.aspectRatio <= 2.5
+    && summary.fillRatio >= 0.35
+    && summary.area <= maxCompactDotArea;
+
+  // Too small to be a meaningful fill region — treat as outline (unless it's a dot)
+  if (summary.area < minArea && !isCompactDot) reason = `area(${summary.area.toFixed(1)}) < minArea(${minArea.toFixed(1)})`;
+
+  // Thin / elongated → outline stroke
+  if (!reason && summary.fillRatio < 0.3) reason = `fillRatio(${summary.fillRatio.toFixed(3)}) < 0.3`;
+  if (!reason && summary.aspectRatio > 3.5) reason = `aspectRatio(${summary.aspectRatio.toFixed(2)}) > 3.5`;
+
+  // Cartoon ink outlines from anti-aliased source art can trace as closed,
+  // blobby paths. Filling those paths dominates stitch count and creates a
+  // heavy border; keep only compact black marks as solid regions.
+  if (!reason && summary.area > maxSolidInkArea && (summary.fillRatio < 0.72 || intricacy > 1.75)) {
+    reason = `large outline-like ink area(${summary.area.toFixed(1)}) fillRatio(${summary.fillRatio.toFixed(3)}) intricacy(${intricacy.toFixed(2)})`;
+  }
+
+  // Intricate & not very filled → decorative outline
+  if (!reason && intricacy > 2.8 && summary.fillRatio < 0.45) reason = `intricacy(${intricacy.toFixed(2)}) > 2.8 && fillRatio(${summary.fillRatio.toFixed(3)}) < 0.45`;
+
+  return !!reason;
+}
+
+function buildCartoonDetailOverlayPaths(
+  pathElements: readonly string[],
+  color: string,
+  rgb: readonly [number, number, number],
+  imageWidth: number,
+  imageHeight: number,
+): string[] {
+  const stats = getColorStats(rgb[0], rgb[1], rgb[2]);
+  const isNearWhite = stats.luminance > 230 && stats.saturation < 0.16;
+  const isBrightBaseFill = stats.luminance > 170 && stats.saturation > 0.28;
+  if (isNearWhite || isBrightBaseFill) return [];
+
+  const candidates: DetailOverlayCandidate[] = [];
+  for (const pathElement of pathElements) {
+    const d = extractPathD(pathElement);
+    if (!d) continue;
+
+    for (const subpath of splitSvgSubpaths(d)) {
+      const summary = summarizeSubpath(subpath);
+      if (!summary || !isCartoonDetailOverlayCandidate(summary, imageWidth, imageHeight)) continue;
+      candidates.push({
+        path: `<path d="${subpath}" fill="none" stroke="${color}" stroke-width="1" data-detail-mode="line" data-trace-mode="cartoon-render"/>`,
+        score: detailOverlayScore(summary),
+      });
+    }
+  }
+
+  return candidates
+    .sort((a, b) => b.score - a.score)
+    .slice(0, CARTOON_RENDER_DETAIL_OVERLAY_MAX_PER_COLOR)
+    .map(candidate => candidate.path);
 }
 
 export async function POST(request: NextRequest) {
@@ -81,6 +1174,7 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json() as ColorTraceRequest;
     const { imageData } = body;
+    const requestedStyle = body.artworkStyle ?? 'auto';
 
     if (!imageData) {
       return NextResponse.json(
@@ -134,14 +1228,27 @@ export async function POST(request: NextRequest) {
     const origH = meta.height ?? 400;
     const hasAlpha = meta.channels === 4 || meta.hasAlpha;
     const maxDim = 1400;
-    const scaleFactor = Math.min(1, maxDim / Math.max(origW, origH));
+    const sourceMaxDim = Math.max(origW, origH);
+    const logoScaleFactor = requestedStyle === 'logo' && !hasAlpha && sourceMaxDim < LOGO_MIN_TRACE_DIMENSION
+      ? LOGO_MIN_TRACE_DIMENSION / sourceMaxDim
+      : 1;
+    const scaleFactor = Math.min(maxDim / sourceMaxDim, Math.max(1, logoScaleFactor));
     const w = Math.round(origW * scaleFactor);
     const h = Math.round(origH * scaleFactor);
 
     // Get RGBA data to preserve transparency info
-    const { data: rgbaData } = await sharp(imageBuffer)
+    // For sources with native alpha, apply a 1-pixel median filter to collapse
+    // anti-alias halos around outlines before color quantization. Median is
+    // edge-preserving (unlike Gaussian blur), so tiny high-contrast features
+    // such as character eye whites survive intact while photographic stipple
+    // is suppressed.
+    const sharpPipeline = sharp(imageBuffer)
       .resize(w, h, { fit: 'fill' })
-      .ensureAlpha()
+      .ensureAlpha();
+    if (hasAlpha) {
+      sharpPipeline.median(1);
+    }
+    const { data: rgbaData } = await sharpPipeline
       .raw()
       .toBuffer({ resolveWithObject: true });
 
@@ -150,7 +1257,6 @@ export async function POST(request: NextRequest) {
     // Build an alpha mask and an RGB-only buffer (flattened onto white for opaque pixels)
     const alphaMask = new Uint8Array(w * h);
     const pixels = new Uint8Array(w * h * 3);
-    const ALPHA_THRESHOLD = 128; // pixels below this are considered transparent
 
     for (let i = 0; i < w * h; i++) {
       const a = rgbaPixels[i * 4 + 3];
@@ -206,22 +1312,101 @@ export async function POST(request: NextRequest) {
     // Auto-detect colors from the image, or use provided override
     // Pass alpha mask so transparent pixels are excluded from color detection
     const providedColors = body.threadColors?.filter(c => /^#[0-9a-f]{6}$/i.test(c));
-    const detectedColors = extractDominantColors(pixels, w * h, alphaMask, {
-      mergeThreshold: PHOTO_COLOR_MERGE_THRESHOLD,
-      whiteMinRatio: PHOTO_WHITE_MIN_RATIO,
-      maxColors: 12,
-    });
-    const usingProvidedColors = !!(providedColors && providedColors.length >= 2);
+    // Behind COLOR_TRACE_PERCEPTION=1, route auto-mode through the
+    // perception classifier (M-perc-7 second-half). When the flag is
+    // off or the caller pinned a concrete style, `effectiveStyle ===
+    // requestedStyle` and downstream dispatch is byte-for-byte
+    // identical to the pre-perception path.
+    const resolvedStyle = await resolveArtworkStyle(
+      requestedStyle,
+      pixels,
+      alphaMask,
+      w,
+      h,
+      body.perceptionCategoryHint ?? 'auto',
+    );
+    const effectiveStyle = resolvedStyle.style;
+    const sourceLooksLineArt = isLikelyLineArtSource(
+      pixels,
+      w,
+      h,
+      hasNativeTransparency ? alphaMask : undefined,
+    );
+    const useLineArtPalette =
+      effectiveStyle === 'line_art'
+      || (effectiveStyle === 'auto' && sourceLooksLineArt);
+    const sourceLooksSoftRendered = isLikelySoftRenderedSource(pixels, w, h, alphaMask);
+
+    // M-perc-7b step 3 — `sourceHasCharacterInk` retirement on
+    // perception path. Same retirement pattern as `likelyFlatCartoon`:
+    // when perception is confidently active (auto-classifier or
+    // user-supplied hint), trust `perceptionCategory === 'cartoon'`
+    // directly. Otherwise (env off, pinned style, perception-unknown)
+    // call the legacy pixel-level heuristic so existing callers stay
+    // bit-stable.
+    //
+    // Note: this only affects dispatch when `effectiveStyle === 'auto'`
+    // (perception said figure/unknown). The hint-cartoon and pinned-
+    // cartoon paths bypass the auto branch entirely. So the
+    // substitution moves figure/unknown verdicts away from auto-
+    // promotion to cartoon_render — users who disagree should use the
+    // perceptionCategoryHint UI dropdown to override.
+    const perceptionActiveAndConfident =
+      resolvedStyle.source === 'perception' || resolvedStyle.source === 'user-supplied';
+    const sourceHasCharacterInk = perceptionActiveAndConfident
+      ? resolvedStyle.perceptionCategory === 'cartoon'
+      : hasLikelyCharacterInk(pixels, w, h, alphaMask);
+
+    const autoSoftRenderedSource =
+      effectiveStyle === 'auto'
+      && sourceLooksSoftRendered
+      && w * h >= MIN_AUTO_SOFT_RENDER_PIXELS;
+    const autoCharacterRenderSource =
+      effectiveStyle === 'auto'
+      && sourceHasCharacterInk
+      && w * h >= MIN_AUTO_SOFT_RENDER_PIXELS;
+    const autoTransparentGraphicSource =
+      effectiveStyle === 'auto'
+      && hasSignificantTransparency
+      && !useLineArtPalette;
+    const preserveLogoDetailColors = effectiveStyle === 'logo' || (
+      autoTransparentGraphicSource
+    );
+    const useCartoonPalette =
+      !useLineArtPalette
+      && (effectiveStyle === 'cartoon_render'
+        || autoCharacterRenderSource);
+    const detectedColors = useLineArtPalette
+      ? ['#000000']
+      : extractDominantColors(pixels, w * h, alphaMask, {
+        mergeThreshold: preserveLogoDetailColors
+          ? LOGO_DETAIL_COLOR_MERGE_THRESHOLD
+          : useCartoonPalette
+          ? CARTOON_RENDER_COLOR_MERGE_THRESHOLD
+          : PHOTO_COLOR_MERGE_THRESHOLD,
+        preserveCharacterDetails: useCartoonPalette || preserveLogoDetailColors,
+        preserveLogoAccents: preserveLogoDetailColors,
+        preferBrightBaseColors: useCartoonPalette || preserveLogoDetailColors,
+        whiteMinRatio: useCartoonPalette || preserveLogoDetailColors ? CARTOON_RENDER_WHITE_MIN_RATIO : PHOTO_WHITE_MIN_RATIO,
+        maxColors: useCartoonPalette ? CARTOON_RENDER_MAX_COLORS : 12,
+      });
+    const usingProvidedColors = !!(providedColors && providedColors.length >= 1);
     const threadColors = usingProvidedColors ? providedColors : detectedColors;
     const palette = threadColors.map(hexToRgb);
 
     // Check if white is in the palette (don't skip white pixels if so)
     const hasWhiteThread = palette.some(([r, g, b]) => r > 240 && g > 240 && b > 240);
 
-    const classifyPixel = createPaletteClassifier(palette);
+    const classifyPixel = createPaletteClassifier(palette, {
+      preferChromaticLowSaturation: useCartoonPalette,
+      // Floyd-style character eyes are often off-white after alpha blending,
+      // so cartoon mode uses a lower neutral-white gate while still rejecting
+      // saturated skin/clothing highlights.
+      whiteLuminanceThreshold: useCartoonPalette ? CARTOON_RENDER_WHITE_LUMINANCE_THRESHOLD : 225,
+    });
 
     // Classify every pixel to its nearest thread color
-    const pathGroups: string[] = [];
+    const pathGroups: Array<{ colorIndex: number; luminance?: number; isBlack?: boolean; isWhite?: boolean; drawPriority?: number; markup: string }> = [];
     const assignment = new Uint8Array(w * h);
     for (let i = 0; i < w * h; i++) {
       // Transparent pixels are always background (unstitched)
@@ -239,7 +1424,8 @@ export async function POST(request: NextRequest) {
       // pale subject regions do not become holes in shaded embroidery traces.
       if (shouldSkipNearWhitePixel(r, g, b, {
         hasWhiteThread,
-        preserveOpaqueNearWhite: hasSignificantTransparency,
+        preserveOpaqueNearWhite: hasSignificantTransparency && !useLineArtPalette,
+        threshold: useLineArtPalette ? 210 : undefined,
       })) {
         assignment[i] = 255; // background sentinel
         continue;
@@ -271,6 +1457,21 @@ export async function POST(request: NextRequest) {
       return (0.299 * r + 0.587 * g + 0.114 * b) < 30;
     });
 
+    const isMutedDarkCartoonIdx = palette.map(([r, g, b], index) => {
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const sat = mx > 0 ? (mx - mn) / mx : 0;
+      const isWarmMutedBrown = r >= g && g >= b && sat < 0.45;
+      // Threshold tightened from <100 to <60: at <100 the classifier swept up
+      // medium body-shadow tones (cyan-tinted darks like #32455c/#4a5c75 on
+      // cartoon characters) and merged them into the dark "ink" region, which
+      // produced one oversized black blob covering body curves and inflated
+      // the stitch count. <60 keeps real dark inks (true black, dark warm
+      // browns) while leaving body shadows as their own thread colors.
+      return !isBlackIdx[index] && lum < 60 && (sat < 0.35 || isWarmMutedBrown);
+    });
+
     if (usingProvidedColors) {
       for (let c = 0; c < palette.length; c++) isGreyIdx[c] = false;
     }
@@ -298,7 +1499,11 @@ export async function POST(request: NextRequest) {
     // Line art detection: black is the primary design content (>30% of opaque)
     // For line art, grey is always anti-aliasing of the black lines — keep it
     // marked for cleanup regardless of coverage.
-    const isLineArt = totalOpaque > 0 && blackPixelCount / totalOpaque > 0.3;
+    const isLineArt = useLineArtPalette || (
+      effectiveStyle !== 'logo'
+      && totalOpaque > 0
+      && blackPixelCount / totalOpaque > 0.3
+    );
 
     if (isLineArt) {
       // Line art: grey is anti-aliasing, keep all grey marked for cleanup
@@ -404,7 +1609,13 @@ export async function POST(request: NextRequest) {
     const isWhiteIdx = palette.map(([r, g, b]) => r > 240 && g > 240 && b > 240);
 
     if (isWhiteIdx.some(Boolean)) {
-      for (let pass = 0; pass < 4; pass++) {
+      // For cartoon renders, use a very tight isolation threshold so only
+      // truly isolated white pixels (edge anti-aliasing) are absorbed, while
+      // intentional whites (eye highlights, gloves) are preserved.
+      const whiteIsolationThreshold = useCartoonPalette ? 0.15 : 0.4;
+      const whiteCleanupPasses = useCartoonPalette ? 2 : 4;
+
+      for (let pass = 0; pass < whiteCleanupPasses; pass++) {
         let changed = 0;
         const next = new Uint8Array(assignment);
 
@@ -435,7 +1646,7 @@ export async function POST(request: NextRequest) {
               }
             }
 
-            if (totalNeighbors > 0 && whiteNeighbors < totalNeighbors * 0.4) {
+            if (totalNeighbors > 0 && whiteNeighbors < totalNeighbors * whiteIsolationThreshold) {
               let bestColor = assignment[idx];
               let bestCount = 0;
               for (const [color, count] of Object.entries(colorVotes)) {
@@ -457,6 +1668,40 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    if (useCartoonPalette) {
+      const rescue = rescueWhiteFromSource(
+        assignment,
+        pixels,
+        alphaMask,
+        w,
+        h,
+        isWhiteIdx,
+        isBlackIdx,
+        CARTOON_RENDER_WHITE_RESCUE_LUMINANCE,
+        CARTOON_RENDER_WHITE_RESCUE_SATURATION_MAX,
+        CARTOON_RENDER_WHITE_RESCUE_MIN_PIXELS,
+      );
+      if (rescue.rescued > 0) {
+        console.log(`[color-trace] white rescue: ${rescue.components} component(s), ${rescue.rescued} px reassigned to white`);
+      }
+      absorbSmallWhiteComponents(
+        assignment,
+        w,
+        h,
+        isWhiteIdx,
+        isBlackIdx,
+        CARTOON_RENDER_MIN_WHITE_COMPONENT_PIXELS,
+      );
+      expandWhiteComponents(
+        assignment,
+        w,
+        h,
+        isWhiteIdx,
+        isBlackIdx,
+        CARTOON_RENDER_WHITE_EXPANSION_PASSES,
+      );
+    }
+
     // ── Grey-near-black absorption ────────────────────────────────
     // Only absorb grey colors already identified as anti-alias fringe.
     // Real grey thread colors, including user-provided greys and grey
@@ -474,34 +1719,115 @@ export async function POST(request: NextRequest) {
       absorbGreyIdx: absorbGreyNearBlackIdx,
     });
 
-    const requestedStyle = body.artworkStyle ?? 'auto';
-    const likelyFlatCartoon = isLikelyFlatColorCartoonTrace(palette, assignedPixelCounts, totalOpaque);
     const likelyFlatGraphic = isLikelyLogoOrFlatGraphicTrace(palette, assignedPixelCounts, totalOpaque);
-    const likelyCartoonRender = isLikelyCartoonRenderTrace(palette, assignedPixelCounts, totalOpaque);
+    // `likelyCartoonRender` retired on perception path for the same
+    // reason as `likelyFlatCartoon` + `sourceHasCharacterInk` — three
+    // heuristics all answer "is this a cartoon", and perception is
+    // the authoritative answer when active. Bit-stable on legacy path.
+    const likelyCartoonRender = perceptionActiveAndConfident
+      ? resolvedStyle.perceptionCategory === 'cartoon'
+      : isLikelyCartoonRenderTrace(palette, assignedPixelCounts, totalOpaque);
+
+    // M-perc-7b step 3 — `likelyFlatCartoon` retirement on perception
+    // path. Corpus replay 2026-06-05 (23 fixtures) showed the legacy
+    // palette heuristic agrees with perception 91% of the time and
+    // is wrong on the disagreements (sstemple-current-white, plumeria,
+    // etc.) after the M-perc-9 cartoon-detector phantom-face + noisy-
+    // background gates landed. When perception is confidently active
+    // (auto-classifier verdict OR user-supplied hint), trust the
+    // perception 'cartoon' category directly. Otherwise — env flag
+    // off, caller-pinned style, or perception-unknown verdict — fall
+    // back to the legacy palette heuristic so existing callers and
+    // tests stay bit-stable. `perceptionActiveAndConfident` is
+    // declared earlier in the function where `sourceHasCharacterInk`
+    // uses the same retirement pattern.
+    const likelyFlatCartoon = perceptionActiveAndConfident
+      ? resolvedStyle.perceptionCategory === 'cartoon'
+      : isLikelyFlatColorCartoonTrace(palette, assignedPixelCounts, totalOpaque);
+
     const useFlatGraphicTrace = !isLineArt && (
-      requestedStyle === 'logo'
-      || requestedStyle === 'line_art'
-      || (requestedStyle === 'auto' && (likelyFlatCartoon || likelyFlatGraphic))
+      effectiveStyle === 'logo'
+      || (
+        effectiveStyle === 'auto'
+        && !autoSoftRenderedSource
+        && !autoCharacterRenderSource
+        && (likelyFlatCartoon || likelyFlatGraphic)
+      )
     );
     const useCartoonRenderTrace = !isLineArt && !useFlatGraphicTrace && (
-      requestedStyle === 'cartoon_render'
-      || (requestedStyle === 'auto' && likelyCartoonRender)
+      effectiveStyle === 'cartoon_render'
+      || (effectiveStyle === 'auto' && (autoCharacterRenderSource || (!autoSoftRenderedSource && likelyCartoonRender)))
     );
+    const traceMode = isLineArt
+      ? 'line_art'
+      : useFlatGraphicTrace
+        ? 'flat_graphic'
+        : useCartoonRenderTrace
+          ? 'cartoon_render'
+          : 'shaded';
+
+    // M-perc-7b step 2: log perception verdict vs legacy heuristics
+    // side-by-side. Silent unless COLOR_TRACE_PERCEPTION_LOG=1.
+    logPerceptionHeuristicDiscrepancy({
+      resolved: resolvedStyle,
+      traceMode,
+      sourceLooksLineArt,
+      sourceLooksSoftRendered,
+      sourceHasCharacterInk,
+      likelyFlatCartoon,
+      likelyFlatGraphic,
+      likelyCartoonRender,
+    });
+    const recommendedStitchType =
+      traceMode === 'flat_graphic' || traceMode === 'cartoon_render'
+        ? 'auto_fill'
+        : 'outline_light_fill';
 
     if (useCartoonRenderTrace && !usingProvidedColors) {
       const paletteMap = createCartoonRenderPaletteMap(palette, assignedPixelCounts, totalOpaque);
       applyPaletteIndexMap(assignment, paletteMap);
     }
 
+    const paletteStats = palette.map(([r, g, b]) => getColorStats(r, g, b));
+    if (preserveLogoDetailColors && !usingProvidedColors) {
+      absorbOverlappingLogoAntialiasColorsIntoBlack(
+        assignment,
+        w,
+        h,
+        paletteStats,
+        isBlackIdx,
+        isWhiteIdx,
+      );
+    }
+    if (useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors) {
+      collapseFlatWordmarkAliasColors(assignment, paletteStats, threadColors, isBlackIdx, isWhiteIdx);
+    }
+    if (useCartoonRenderTrace) {
+      const isDarkCartoonTargetIdx = palette.map((_, index) => isBlackIdx[index] || isMutedDarkCartoonIdx[index]);
+      absorbSmallCoolOrLightIslandsIntoDarkRegions(
+        assignment,
+        w,
+        h,
+        paletteStats,
+        isWhiteIdx,
+        isDarkCartoonTargetIdx,
+        CARTOON_RENDER_DARK_ISLAND_MAX_PIXELS,
+        CARTOON_RENDER_DARK_ISLAND_MIN_BOUNDARY_RATIO,
+        CARTOON_RENDER_WHITE_DARK_ISLAND_MAX_PIXELS,
+      );
+    }
+
     const preserveFlatColorDetails = useFlatGraphicTrace;
-    const preserveCartoonDetails = palette.map(([r, g, b]) => {
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      return lum < 45 || (r > 240 && g > 240 && b > 240);
-    });
+    // Palette merge protection: controls which colors survive createCartoonRenderPaletteMap
+    const preserveCartoonDetails = getCartoonRenderProtectedColors(palette, assignedPixelCounts, totalOpaque);
+    // Smoothing protection: wider — also protects dark chromatic shadow boundaries
+    const smoothingProtection = getCartoonRenderSmoothingProtection(palette, assignedPixelCounts, totalOpaque);
     const traceAssignment = isLineArt
       ? assignment
       : preserveFlatColorDetails
-        ? likelyFlatCartoon && requestedStyle !== 'logo'
+        ? preserveLogoDetailColors
+          ? assignment
+          : likelyFlatCartoon
           ? smoothFlatCartoonColorAssignment(
             assignment,
             w,
@@ -524,7 +1850,7 @@ export async function POST(request: NextRequest) {
             h,
             palette.length,
             CARTOON_RENDER_TRACE_SMOOTH_RADIUS,
-            preserveCartoonDetails,
+            smoothingProtection,
           )
           : smoothShadedColorAssignment(
             assignment,
@@ -533,6 +1859,416 @@ export async function POST(request: NextRequest) {
             palette.length,
             SHADED_TRACE_SMOOTH_RADIUS,
           );
+
+    const protectedWhiteFeatureBounds = useCartoonRenderTrace
+      ? collectInternalFeatureBounds(
+        traceAssignment,
+        w,
+        h,
+        color => color !== 255 && isWhiteIdx[color],
+        CARTOON_RENDER_MIN_WHITE_COMPONENT_PIXELS,
+      )
+      : [];
+
+    const traceMaskPaths = async (
+      mask: Buffer,
+      color: string,
+      options: { turdSize: number; alphaMax: number; optTolerance: number },
+    ): Promise<string[]> => {
+      const maskPng = await sharp(mask, { raw: { width: w, height: h, channels: 1 } })
+        .png()
+        .toBuffer();
+
+      const svg: string = await new Promise((resolve, reject) => {
+        potrace.trace(maskPng, {
+          turdSize: options.turdSize,
+          alphaMax: options.alphaMax,
+          optTolerance: options.optTolerance,
+          threshold: 128,
+          color,
+          background: 'transparent',
+          turnPolicy: 'minority' as const,
+        }, (err: Error | null, result: string) => {
+          if (err) reject(err);
+          else resolve(result);
+        });
+      });
+
+      return svg.match(/<path[^>]*\/?\s*>/g) || [];
+    };
+
+    const traceOriginalDetailPaths = async (colorIndex: number): Promise<string[]> => {
+      const mask = Buffer.alloc(w * h, 255);
+      let hasPixels = false;
+      for (let i = 0; i < w * h; i++) {
+        if (assignment[i] !== colorIndex) continue;
+        mask[i] = 0;
+        hasPixels = true;
+      }
+      if (!hasPixels) return [];
+
+      return traceMaskPaths(mask, threadColors[colorIndex], {
+        turdSize: CARTOON_RENDER_DETAIL_TURD_SIZE,
+        alphaMax: 0.55,
+        optTolerance: 0.05,
+      });
+    };
+
+    const traceSourceDarkInkPaths = async (colorIndex: number): Promise<string[]> => {
+      const candidate = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+        const r = pixels[i * 3];
+        const g = pixels[i * 3 + 1];
+        const b = pixels[i * 3 + 2];
+        const maxChannel = Math.max(r, g, b);
+        const minChannel = Math.min(r, g, b);
+        const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+        const saturation = maxChannel > 0 ? (maxChannel - minChannel) / maxChannel : 0;
+        if (luminance > CARTOON_RENDER_SOURCE_INK_LUMINANCE || saturation > CARTOON_RENDER_SOURCE_INK_SATURATION_MAX) continue;
+        candidate[i] = 1;
+      }
+
+      const visited = new Uint8Array(w * h);
+      const mask = Buffer.alloc(w * h, 255);
+      const minPixels = Math.max(10, Math.round(w * h * 0.000025));
+      const maxPixels = Math.max(9000, Math.round(w * h * 0.018));
+      const maxDim = Math.max(16, Math.round(Math.min(w, h) * 0.36));
+      const neighbors = [
+        [-1, -1], [0, -1], [1, -1],
+        [-1, 0],           [1, 0],
+        [-1, 1],  [0, 1],  [1, 1],
+      ] as const;
+
+      for (let i = 0; i < w * h; i++) {
+        if (!candidate[i] || visited[i]) continue;
+        const component: number[] = [];
+        const stack = [i];
+        visited[i] = 1;
+        let touchesEdge = false;
+        let minX = w;
+        let minY = h;
+        let maxX = -1;
+        let maxY = -1;
+
+        while (stack.length > 0) {
+          const current = stack.pop() as number;
+          component.push(current);
+          const x = current % w;
+          const y = (current - x) / w;
+          if (x === 0 || y === 0 || x === w - 1 || y === h - 1) touchesEdge = true;
+          minX = Math.min(minX, x);
+          minY = Math.min(minY, y);
+          maxX = Math.max(maxX, x);
+          maxY = Math.max(maxY, y);
+
+          for (const [dx, dy] of neighbors) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            const next = ny * w + nx;
+            if (visited[next] || !candidate[next]) continue;
+            visited[next] = 1;
+            stack.push(next);
+          }
+        }
+
+        const widthPx = maxX - minX + 1;
+        const heightPx = maxY - minY + 1;
+        if (touchesEdge || component.length < minPixels || component.length > maxPixels) continue;
+        if (Math.max(widthPx, heightPx) > maxDim) continue;
+        for (const index of component) mask[index] = 0;
+      }
+      if (!mask.includes(0)) return [];
+
+      removeSmallMaskComponents(mask, w, h, Math.max(12, Math.round(w * h * 0.00008)));
+      fillSmallMaskHoles(mask, w, h, CARTOON_RENDER_DARK_MAX_HOLE_PIXELS);
+      dilateBlackMask(mask, w, h, 2);
+      return traceMaskPaths(mask, threadColors[colorIndex], {
+        turdSize: CARTOON_RENDER_BLACK_TURD_SIZE,
+        alphaMax: 0.65,
+        optTolerance: 0.08,
+      });
+    };
+
+    const traceSourceMagentaLinePaths = async (colorIndex: number): Promise<string[]> => {
+      const target = paletteStats[colorIndex];
+      if (!target || target.hue === null) return [];
+      const mask = Buffer.alloc(w * h, 255);
+      let hasPixels = false;
+      for (let i = 0; i < w * h; i++) {
+        if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+        const x = i % w;
+        const y = (i - x) / w;
+        const stats = sourcePixelStats(pixels, i);
+        if (
+          stats.hue === null
+          || hueDistance(stats.hue, target.hue) > 30
+          || stats.luminance > CARTOON_RENDER_SOURCE_MAGENTA_LINE_LUMINANCE_MAX
+          || stats.saturation < CARTOON_RENDER_SOURCE_MAGENTA_LINE_SATURATION_MIN
+          || localLuminanceSpread(pixels, alphaMask, w, h, x, y, 2) < CARTOON_RENDER_SOURCE_MAGENTA_LINE_MIN_SPREAD
+        ) {
+          continue;
+        }
+        mask[i] = 0;
+        hasPixels = true;
+      }
+      if (!hasPixels) return [];
+
+      removeSmallMaskComponents(mask, w, h, Math.max(8, Math.round(w * h * 0.00004)));
+      return traceMaskPaths(mask, threadColors[colorIndex], {
+        turdSize: CARTOON_RENDER_DETAIL_TURD_SIZE,
+        alphaMax: 0.55,
+        optTolerance: 0.04,
+      });
+    };
+
+    const traceSourceBlueDetailPaths = async (colorIndex: number): Promise<string[]> => {
+      const target = paletteStats[colorIndex];
+      if (!target || target.hue === null) return [];
+      const mask = Buffer.alloc(w * h, 255);
+      let hasPixels = false;
+      for (let i = 0; i < w * h; i++) {
+        if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+        const r = pixels[i * 3];
+        const g = pixels[i * 3 + 1];
+        const b = pixels[i * 3 + 2];
+        const maxChannel = Math.max(r, g, b);
+        const minChannel = Math.min(r, g, b);
+        const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+        const saturation = maxChannel > 0 ? (maxChannel - minChannel) / maxChannel : 0;
+        let hue: number | null = null;
+        const chroma = maxChannel - minChannel;
+        if (chroma > 0) {
+          if (maxChannel === r) hue = (60 * ((g - b) / chroma) + 360) % 360;
+          else if (maxChannel === g) hue = 60 * ((b - r) / chroma + 2);
+          else hue = 60 * ((r - g) / chroma + 4);
+        }
+        if (
+          hue === null
+          || hueDistance(hue, target.hue) > 34
+          || luminance > CARTOON_RENDER_SOURCE_BLUE_DETAIL_LUMINANCE_MAX
+          || saturation < CARTOON_RENDER_SOURCE_BLUE_DETAIL_SATURATION_MIN
+        ) {
+          continue;
+        }
+        mask[i] = 0;
+        hasPixels = true;
+      }
+      if (!hasPixels) return [];
+
+      removeSmallMaskComponents(mask, w, h, Math.max(10, Math.round(w * h * 0.00005)));
+      fillSmallMaskHoles(mask, w, h, Math.max(40, Math.round(w * h * 0.00025)));
+      return traceMaskPaths(mask, threadColors[colorIndex], {
+        turdSize: CARTOON_RENDER_DETAIL_TURD_SIZE,
+        alphaMax: 0.6,
+        optTolerance: 0.06,
+      });
+    };
+
+    const traceSourceNeutralHardwarePaths = async (): Promise<string[]> => {
+      const candidate = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+        const r = pixels[i * 3];
+        const g = pixels[i * 3 + 1];
+        const b = pixels[i * 3 + 2];
+        const maxChannel = Math.max(r, g, b);
+        const minChannel = Math.min(r, g, b);
+        const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+        const saturation = maxChannel > 0 ? (maxChannel - minChannel) / maxChannel : 0;
+        if (
+          luminance < CARTOON_RENDER_HARDWARE_LUMINANCE_MIN
+          || luminance > CARTOON_RENDER_HARDWARE_LUMINANCE_MAX
+          || saturation > CARTOON_RENDER_HARDWARE_SATURATION_MAX
+        ) {
+          continue;
+        }
+        candidate[i] = 1;
+      }
+
+      const visited = new Uint8Array(w * h);
+      const mask = Buffer.alloc(w * h, 255);
+      const minPixels = Math.max(12, Math.round(w * h * 0.00003));
+      const maxPixels = Math.max(900, Math.round(w * h * 0.006));
+      const maxDim = Math.max(18, Math.round(Math.min(w, h) * 0.24));
+      const neighbors = [
+        [-1, -1], [0, -1], [1, -1],
+        [-1, 0],           [1, 0],
+        [-1, 1],  [0, 1],  [1, 1],
+      ] as const;
+
+      for (let i = 0; i < w * h; i++) {
+        if (!candidate[i] || visited[i]) continue;
+        const component: number[] = [];
+        const stack = [i];
+        visited[i] = 1;
+        let touchesEdge = false;
+        let minX = w;
+        let minY = h;
+        let maxX = -1;
+        let maxY = -1;
+
+        while (stack.length > 0) {
+          const current = stack.pop() as number;
+          component.push(current);
+          const x = current % w;
+          const y = (current - x) / w;
+          if (x === 0 || y === 0 || x === w - 1 || y === h - 1) touchesEdge = true;
+          minX = Math.min(minX, x);
+          minY = Math.min(minY, y);
+          maxX = Math.max(maxX, x);
+          maxY = Math.max(maxY, y);
+
+          for (const [dx, dy] of neighbors) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            const next = ny * w + nx;
+            if (visited[next] || !candidate[next]) continue;
+            visited[next] = 1;
+            stack.push(next);
+          }
+        }
+
+        const widthPx = maxX - minX + 1;
+        const heightPx = maxY - minY + 1;
+        if (touchesEdge || component.length < minPixels || component.length > maxPixels) continue;
+        if (Math.max(widthPx, heightPx) > maxDim) continue;
+        for (const index of component) mask[index] = 0;
+      }
+
+      return traceMaskPaths(mask, CARTOON_RENDER_HARDWARE_THREAD, {
+        turdSize: CARTOON_RENDER_DETAIL_TURD_SIZE,
+        alphaMax: 0.6,
+        optTolerance: 0.06,
+      });
+    };
+
+    const chooseCartoonLineColor = (sourceColor: number): number | null => {
+      if (sourceColor === 255 || isWhiteIdx[sourceColor]) return null;
+      const source = paletteStats[sourceColor];
+      const chooseCandidate = (allowDarkNeutral: boolean): number | null => {
+        let bestColor: number | null = null;
+        let bestScore = Infinity;
+
+        for (let c = 0; c < palette.length; c++) {
+          if (c === sourceColor) continue;
+          if (isWhiteIdx[c]) continue;
+          const candidate = paletteStats[c];
+          const sameHue =
+            source.hue !== null
+            && candidate.hue !== null
+            && hueDistance(source.hue, candidate.hue) <= 42;
+          const darkNeutral = candidate.luminance < 65 && candidate.saturation < 0.2;
+          if (!sameHue && (!allowDarkNeutral || !darkNeutral)) continue;
+
+          const meaningfullyDarker = candidate.luminance <= source.luminance - 12;
+          if (!meaningfullyDarker && source.luminance > 95) continue;
+
+          const score =
+            candidate.luminance
+            + (sameHue ? 0 : 36)
+            + (c === sourceColor ? 24 : 0);
+          if (score < bestScore) {
+            bestColor = c;
+            bestScore = score;
+          }
+        }
+
+        return bestColor;
+      };
+
+      const sameHueLine = chooseCandidate(false);
+      if (sameHueLine !== null) return sameHueLine;
+
+      if (source.saturation >= 0.18 && source.chroma >= 18) return null;
+
+      const neutralLine = chooseCandidate(true);
+      if (neutralLine !== null) return neutralLine;
+
+      for (let c = 0; c < palette.length; c++) {
+        if (isWhiteIdx[c]) continue;
+        const candidate = paletteStats[c];
+        const darkNeutral = candidate.luminance < 65 && candidate.saturation < 0.2;
+        if (darkNeutral) return c;
+      }
+
+      return source.luminance < 140 && source.saturation < 0.18 ? sourceColor : null;
+    };
+
+    const traceCartoonEdgeDetailPaths = async (): Promise<Map<number, string[]>> => {
+      const masks = new Map<number, Buffer>();
+      const ensureMask = (color: number): Buffer => {
+        const existing = masks.get(color);
+        if (existing) return existing;
+        const mask = Buffer.alloc(w * h, 255);
+        masks.set(color, mask);
+        return mask;
+      };
+
+      const localRadius = 2;
+      const minContrast = 10;
+      const minSpread = 16;
+
+      for (let y = localRadius; y < h - localRadius; y++) {
+        for (let x = localRadius; x < w - localRadius; x++) {
+          const idx = y * w + x;
+          const sourceColor = assignment[idx];
+          if (sourceColor === 255 || isWhiteIdx[sourceColor] || alphaMask[idx] < ALPHA_THRESHOLD) continue;
+
+          const r = pixels[idx * 3];
+          const g = pixels[idx * 3 + 1];
+          const b = pixels[idx * 3 + 2];
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          if (lum > 185) continue;
+
+          let neighborCount = 0;
+          let neighborLum = 0;
+          let minLum = Infinity;
+          let maxLum = -Infinity;
+          for (let dy = -localRadius; dy <= localRadius; dy++) {
+            for (let dx = -localRadius; dx <= localRadius; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = x + dx;
+              const ny = y + dy;
+              const nidx = ny * w + nx;
+              if (alphaMask[nidx] < ALPHA_THRESHOLD || assignment[nidx] === 255) continue;
+              const nr = pixels[nidx * 3];
+              const ng = pixels[nidx * 3 + 1];
+              const nb = pixels[nidx * 3 + 2];
+              const nlum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+              neighborLum += nlum;
+              minLum = Math.min(minLum, nlum);
+              maxLum = Math.max(maxLum, nlum);
+              neighborCount++;
+            }
+          }
+
+          if (neighborCount < 6) continue;
+          const avgLum = neighborLum / neighborCount;
+          if (avgLum - lum < minContrast || maxLum - minLum < minSpread) continue;
+
+          const lineColor = chooseCartoonLineColor(sourceColor);
+          if (lineColor === null) continue;
+          ensureMask(lineColor)[idx] = 0;
+        }
+      }
+
+      const traced = new Map<number, string[]>();
+      for (const [color, mask] of masks) {
+        traced.set(color, await traceMaskPaths(mask, threadColors[color], {
+          turdSize: CARTOON_RENDER_DETAIL_TURD_SIZE,
+          alphaMax: 0.55,
+          optTolerance: 0.05,
+        }));
+      }
+      return traced;
+    };
+
+    const edgeDetailPathsByColor = useCartoonRenderTrace
+      ? await traceCartoonEdgeDetailPaths()
+      : new Map<number, string[]>();
 
     // Trace each color mask
     const activeColorIndices: number[] = [];
@@ -559,6 +2295,32 @@ export async function POST(request: NextRequest) {
             mask[y * w + x] = 255;
           }
         }
+      }
+
+      if (preserveLogoDetailColors && !usingProvidedColors) {
+        const minLogoComponentPixels = Math.max(16, Math.round(w * h * 0.00045));
+        const minLogoWhiteComponentPixels = Math.max(16, Math.round(w * h * 0.000025));
+        const minLogoAccentComponentPixels = Math.max(16, Math.round(w * h * 0.00008));
+        const stats = paletteStats[c];
+        const colorCoverage = totalOpaque > 0 ? assignedPixelCounts[c] / totalOpaque : 0;
+        const isLogoAccent = !!stats
+          && stats.hue !== null
+          && stats.saturation >= 0.12
+          && stats.luminance >= 35
+          && stats.luminance <= 235
+          && colorCoverage <= 0.35;
+        const minComponentPixels = isWhiteIdx[c]
+          ? minLogoWhiteComponentPixels
+          : isLogoAccent
+          ? minLogoAccentComponentPixels
+          : minLogoComponentPixels;
+        removeSmallMaskComponents(mask, w, h, minComponentPixels);
+        fillSmallMaskHoles(mask, w, h, minComponentPixels * 2);
+      }
+
+      if (useCartoonRenderTrace && !isWhiteIdx[c]) {
+        const minCartoonComponentPixels = Math.max(24, Math.round(w * h * CARTOON_RENDER_BASE_MIN_COMPONENT_RATIO));
+        removeSmallMaskComponents(mask, w, h, minCartoonComponentPixels);
       }
 
       const erosionPasses = isLineArt && isGreyIdx[c] ? 2 : 0;
@@ -599,49 +2361,137 @@ export async function POST(request: NextRequest) {
         for (let i = 0; i < w * h; i++) mask[i] = dilated[i];
       }
 
-      // Convert mask to PNG for Potrace
-      const maskPng = await sharp(mask, { raw: { width: w, height: h, channels: 1 } })
-        .png()
-        .toBuffer();
+      const isBodyShadow = useCartoonRenderTrace && !isBlackIdx[c] && !isWhiteIdx[c] && paletteStats[c] && paletteStats[c].luminance < 110;
+      const shouldFillDarkCartoonHoles =
+        useCartoonRenderTrace
+        && (isMutedDarkCartoonIdx[c] || isBodyShadow);
 
+      if (shouldFillDarkCartoonHoles) {
+        fillSmallMaskHoles(mask, w, h, CARTOON_RENDER_DARK_MAX_HOLE_PIXELS);
+      }
+
+      const isCartoonRenderDetailColor = useCartoonRenderTrace && smoothingProtection[c];
       const turdSize = isLineArt
         ? 2
         : preserveFlatColorDetails && isBlackIdx[c]
           ? 1
           : preserveFlatColorDetails
-            ? 5
+          ? preserveLogoDetailColors ? 1 : 5
             : useCartoonRenderTrace
-              ? 20
+              ? isCartoonRenderDetailColor
+                // Black ink is "detail-protected" but on noisy/photographic
+                // cartoon sources every anti-alias speck along an outline gets
+                // its own tiny path. Use a higher turd_size for black detail to
+                // suppress that stipple while still keeping real ink features
+                // (eye detail, brow lines).
+                ? isBlackIdx[c]
+                  ? CARTOON_RENDER_BLACK_TURD_SIZE
+                  : CARTOON_RENDER_DETAIL_TURD_SIZE
+                // Same logic for unprotected black: anti-alias speckle along
+                // outlines produces hundreds of tiny black islands. A larger
+                // turd_size collapses them while leaving real ink shapes
+                // intact (Knuckles' eyelids, mouth, brow ridge are >50 px).
+                : isBlackIdx[c]
+                  ? CARTOON_RENDER_BLACK_TURD_SIZE
+                  : CARTOON_RENDER_TURD_SIZE
               : 0;
-
-      // Trace with Potrace
-      const svg: string = await new Promise((resolve, reject) => {
-        potrace.trace(maskPng, {
-          turdSize,
-          alphaMax: 0.7, // tighter corner preservation
-          optTolerance: 0.1, // less curve smoothing for detail
-          threshold: 128,
-          color: threadColors[c],
-          background: 'transparent',
-          turnPolicy: 'minority' as const,
-        }, (err: Error | null, result: string) => {
-          if (err) reject(err);
-          else resolve(result);
-        });
-      });
+      const alphaMax = useCartoonRenderTrace && !isCartoonRenderDetailColor ? 0.85 : 0.7;
+      const optTolerance = useCartoonRenderTrace && !isCartoonRenderDetailColor ? 0.2 : 0.1;
 
       // Extract <path> elements from Potrace output
-      const paths = svg.match(/<path[^>]*\/?\s*>/g) || [];
+      const paths = await traceMaskPaths(mask, threadColors[c], { turdSize, alphaMax, optTolerance });
       if (paths.length > 0) {
         activeColorIndices.push(c);
-        const coloredPaths = paths
-          .map(path => colorizePath(path, threadColors[c]));
-        pathGroups.push(
-          `  <g id="color-${c}" data-thread-color="${threadColors[c]}">\n${coloredPaths.join('\n')}\n  </g>`
-        );
+        const fillMode = traceMode === 'flat_graphic' || (useCartoonRenderTrace && (isWhiteIdx[c] || isBlackIdx[c]))
+          ? undefined
+          : useCartoonRenderTrace && (isMutedDarkCartoonIdx[c] || isBodyShadow)
+            ? 'solid'
+            : 'sparse';
+        const pathParts = useCartoonRenderTrace && isBlackIdx[c]
+          ? paths.flatMap(splitPathElementSubpaths)
+            .filter(path => !isIsolatedCartoonBlackSpeck(path, w, h, protectedWhiteFeatureBounds))
+          : paths;
+        const coloredPaths = pathParts
+          .map(path => {
+            const pathFillMode = useCartoonRenderTrace && isBlackIdx[c]
+              ? isThinCartoonBlackOutlinePath(path, w, h) ? undefined : 'solid'
+              : fillMode;
+            const colored = colorizePath(path, threadColors[c], pathFillMode);
+            return useCartoonRenderTrace ? markCartoonRenderPath(colored) : colored;
+          });
+        const useSourceDetailTrace = useCartoonRenderTrace || preserveLogoDetailColors;
+        const markSourceDetailPath = (path: string): string => useCartoonRenderTrace ? markCartoonRenderPath(path) : path;
+        const sourceDarkInkPaths = useSourceDetailTrace && isBlackIdx[c]
+          ? (await traceSourceDarkInkPaths(c)).map(path => {
+            const fillMode = isThinCartoonBlackOutlinePath(path, w, h) ? undefined : 'solid';
+            return markSourceDetailPath(colorizePath(path, threadColors[c], fillMode));
+          })
+          : [];
+        const sourceBlueDetailPaths = useCartoonRenderTrace
+          && !isBlackIdx[c]
+          && !isWhiteIdx[c]
+          && paletteStats[c]?.hue !== null
+          && paletteStats[c].hue >= 175
+          && paletteStats[c].hue <= 230
+          && paletteStats[c].luminance <= 100
+          ? (await traceSourceBlueDetailPaths(c)).map(path => markSourceDetailPath(colorizePath(path, threadColors[c], 'solid')))
+          : [];
+        const sourceMagentaLinePaths = useCartoonRenderTrace
+          && !isBlackIdx[c]
+          && !isWhiteIdx[c]
+          && paletteStats[c]?.hue !== null
+          && paletteStats[c].hue >= 300
+          && paletteStats[c].hue <= 350
+          && paletteStats[c].luminance <= 90
+          ? (await traceSourceMagentaLinePaths(c)).map(path => markCartoonRenderPath(colorizePath(path, threadColors[c])))
+          : [];
+        const originalDetailPaths = useCartoonRenderTrace && smoothingProtection[c]
+          ? await traceOriginalDetailPaths(c)
+          : [];
+        // When the raw trace itself produces a large number of paths, the source
+        // is photographic/anti-aliased rather than crisp vector art — adding the
+        // detail overlay on top only amplifies stipple noise. Skip the overlay
+        // for noisy colors.
+        const overlayWouldAddNoise = paths.length > CARTOON_RENDER_DETAIL_OVERLAY_NOISE_THRESHOLD;
+        const detailOverlayPaths = useCartoonRenderTrace && !isBlackIdx[c] && !overlayWouldAddNoise
+          ? [
+            ...buildCartoonDetailOverlayPaths(edgeDetailPathsByColor.get(c) ?? [], threadColors[c], palette[c], w, h),
+            ...buildCartoonDetailOverlayPaths(originalDetailPaths, threadColors[c], palette[c], w, h),
+            ...buildCartoonDetailOverlayPaths(paths, threadColors[c], palette[c], w, h),
+          ].slice(0, CARTOON_RENDER_DETAIL_OVERLAY_MAX_PER_COLOR)
+          : [];
+        pathGroups.push({
+          colorIndex: c,
+          luminance: paletteStats[c]?.luminance,
+          isBlack: isBlackIdx[c],
+          isWhite: isWhiteIdx[c],
+          drawPriority: sourceBlueDetailPaths.length > 0 || sourceMagentaLinePaths.length > 0 ? 2.5 : undefined,
+          markup: `  <g id="color-${c}" data-thread-color="${threadColors[c]}">\n${[...coloredPaths, ...sourceDarkInkPaths, ...sourceBlueDetailPaths, ...sourceMagentaLinePaths, ...detailOverlayPaths].join('\n')}\n  </g>`,
+        });
       }
     }
 
+    if (useCartoonRenderTrace || preserveLogoDetailColors) {
+      const hardwarePaths = await traceSourceNeutralHardwarePaths();
+      if (hardwarePaths.length > 0) {
+        pathGroups.push({
+          colorIndex: palette.length,
+          luminance: 198,
+          drawPriority: 3,
+          markup: `  <g id="color-hardware" data-thread-color="${CARTOON_RENDER_HARDWARE_THREAD}">\n${hardwarePaths
+            .map(path => {
+              const colored = colorizePath(path, CARTOON_RENDER_HARDWARE_THREAD, 'solid');
+              return useCartoonRenderTrace ? markCartoonRenderPath(colored) : addPathAttribute(colored, 'data-trace-mode', 'source-detail');
+            })
+            .join('\n')}\n  </g>`,
+        });
+      }
+    }
+
+    const activeColors = activeColorIndices.map(i => threadColors[i]);
+    if ((useCartoonRenderTrace || preserveLogoDetailColors) && pathGroups.some(group => group.markup.includes(`data-thread-color="${CARTOON_RENDER_HARDWARE_THREAD}"`))) {
+      activeColors.push(CARTOON_RENDER_HARDWARE_THREAD);
+    }
     if (pathGroups.length === 0) {
       return NextResponse.json(
         { success: false, error: 'No paths traced from the image.' },
@@ -649,19 +2499,43 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const orderedPathGroups = [...pathGroups].sort((a, b) => {
+      if (traceMode !== 'cartoon_render' && traceMode !== 'flat_graphic') return 0;
+      const aStats = paletteStats[a.colorIndex];
+      const bStats = paletteStats[b.colorIndex];
+      const aIsBlack = a.isBlack ?? isBlackIdx[a.colorIndex] ?? false;
+      const bIsBlack = b.isBlack ?? isBlackIdx[b.colorIndex] ?? false;
+      const aPriority = a.drawPriority ?? (aIsBlack ? 2 : (a.isWhite ?? isWhiteIdx[a.colorIndex] ?? false) ? 1 : 0);
+      const bPriority = b.drawPriority ?? (bIsBlack ? 2 : (b.isWhite ?? isWhiteIdx[b.colorIndex] ?? false) ? 1 : 0);
+      if (aPriority !== bPriority) return aPriority - bPriority;
+      if (aIsBlack !== bIsBlack) return aIsBlack ? 1 : -1;
+      const aIsWhite = a.isWhite ?? isWhiteIdx[a.colorIndex] ?? false;
+      const bIsWhite = b.isWhite ?? isWhiteIdx[b.colorIndex] ?? false;
+      if (aIsWhite !== bIsWhite) return aIsWhite ? 1 : -1;
+      return (b.luminance ?? bStats?.luminance ?? 0) - (a.luminance ?? aStats?.luminance ?? 0);
+    });
+
     // Build combined multi-color SVG (no fixed width/height so it scales to container)
     const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
      viewBox="0 0 ${w} ${h}">
-${pathGroups.join('\n')}
+${orderedPathGroups.map(group => group.markup).join('\n')}
 </svg>`;
 
-    const activeColors = activeColorIndices.map(i => threadColors[i]);
     return NextResponse.json({
       success: true,
       svg,
-      colorCount: pathGroups.length,
+      colorCount: activeColors.length,
       detectedColors: activeColors,
+      traceMode,
+      recommendedStitchType,
+      // M-perc-7b step 4: expose perception verdict so the UI can show
+      // a "Detected: <category>" badge. Always present in the response
+      // shape; values may be undefined when the flag is off or the
+      // caller pinned a style (`source === 'requested'`).
+      perceptionCategory: resolvedStyle.perceptionCategory,
+      perceptionConfidence: resolvedStyle.perceptionConfidence,
+      perceptionSource: resolvedStyle.source,
     });
   } catch (error) {
     console.error('Color trace error:', error);

@@ -3,6 +3,30 @@ import type { Config } from 'jest';
 const config: Config = {
   roots: ['<rootDir>/src'],
   testMatch: ['**/__tests__/**/*.test.ts', '**/__tests__/**/*.test.tsx'],
+  modulePathIgnorePatterns: [
+    '<rootDir>/.claude/',
+    '<rootDir>/.git/',
+    '<rootDir>/.next/',
+    '<rootDir>/coverage/',
+    '<rootDir>/playwright-report/',
+    '<rootDir>/test-results/',
+  ],
+  testPathIgnorePatterns: [
+    '<rootDir>/.claude/',
+    '<rootDir>/.git/',
+    '<rootDir>/.next/',
+    '<rootDir>/coverage/',
+    '<rootDir>/playwright-report/',
+    '<rootDir>/test-results/',
+  ],
+  watchPathIgnorePatterns: [
+    '<rootDir>/.claude/',
+    '<rootDir>/.git/',
+    '<rootDir>/.next/',
+    '<rootDir>/coverage/',
+    '<rootDir>/playwright-report/',
+    '<rootDir>/test-results/',
+  ],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
   },
@@ -32,6 +56,7 @@ const config: Config = {
       testMatch: [
         '<rootDir>/src/__tests__/lib/**/*.test.ts',
         '<rootDir>/src/__tests__/api/**/*.test.ts',
+        '<rootDir>/src/__tests__/fixtures/**/*.test.ts',
         '<rootDir>/src/__tests__/components/**/*.test.ts',
       ],
       moduleNameMapper: {

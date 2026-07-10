@@ -1,5 +1,6 @@
 import {
   absorbGreyNearBlackPixels,
+  fillSmallMaskHoles,
   getGreyNearBlackAbsorptionMask,
   type Rgb,
 } from '@/lib/color-trace-cleanup';
@@ -472,6 +473,53 @@ describe('color trace cleanup', () => {
 
       // Grey absorbed into color2 (touches black, color2 gets vote)
       expect(assignment[1]).toBe(2);
+    });
+  });
+
+  describe('fillSmallMaskHoles', () => {
+    it('fills small enclosed background holes in a traced color mask', () => {
+      const mask = new Uint8Array([
+        0, 0, 0, 0, 0,
+        0, 255, 255, 0, 0,
+        0, 255, 255, 0, 0,
+        0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0,
+      ]);
+
+      fillSmallMaskHoles(mask, 5, 5, 4);
+
+      expect(Array.from(mask)).toEqual(new Array(25).fill(0));
+    });
+
+    it('preserves open background connected to the edge', () => {
+      const mask = new Uint8Array([
+        0, 255, 0,
+        0, 255, 0,
+        0, 0, 0,
+      ]);
+
+      fillSmallMaskHoles(mask, 3, 3, 3);
+
+      expect(Array.from(mask)).toEqual([
+        0, 255, 0,
+        0, 255, 0,
+        0, 0, 0,
+      ]);
+    });
+
+    it('preserves enclosed holes larger than the configured cap', () => {
+      const mask = new Uint8Array([
+        0, 0, 0, 0, 0,
+        0, 255, 255, 0, 0,
+        0, 255, 255, 0, 0,
+        0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0,
+      ]);
+
+      fillSmallMaskHoles(mask, 5, 5, 3);
+
+      expect(mask[6]).toBe(255);
+      expect(mask[12]).toBe(255);
     });
   });
 });

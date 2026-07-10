@@ -1,0 +1,290 @@
+import { generateStitchCoordinates } from '@/lib/embroidery/generate-coordinates';
+import type { StitchPlan } from '@/lib/embroidery/stitch-plan';
+
+function planWithFill(bounds = { x: 10, y: 5, width: 20, height: 10 }, pathData = 'M 0 0 L 20 0 L 20 10 L 0 10 Z'): StitchPlan {
+  return {
+    id: 'plan-fill-path-aware',
+    sourceObjectIds: ['obj-1'],
+    widthMm: 120,
+    heightMm: 80,
+    units: 'mm',
+    threadPalette: [{ id: 'thread-1', colorHex: '#111111' }],
+    operations: [
+      {
+        id: 'fill-1',
+        type: 'fill',
+        objectId: 'obj-1',
+        colorHex: '#111111',
+        geometry: {
+          pathData,
+          bounds,
+        },
+        stitchSettings: {},
+        estimatedStitches: 100,
+        warnings: [],
+      },
+    ],
+    summary: {
+      operationCount: 1,
+      fillCount: 1,
+      satinCount: 0,
+      runningCount: 0,
+      colorChangeCount: 0,
+      trimCount: 0,
+      estimatedStitchCount: 100,
+      estimatedThreadChanges: 0,
+    },
+    warnings: [],
+  };
+}
+
+function stitchExtent(commands: ReturnType<typeof generateStitchCoordinates>['commands']) {
+  const stitches = commands.filter((command) => command.type === 'stitch');
+  const xs = stitches.map((command) => command.x);
+  const ys = stitches.map((command) => command.y);
+  return {
+    minX: Math.min(...xs),
+    maxX: Math.max(...xs),
+    minY: Math.min(...ys),
+    maxY: Math.max(...ys),
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys),
+  };
+}
+
+describe('generate-stitch-coordinates path-aware fill option', () => {
+  it('keeps default behavior unchanged when pathAwareFill is omitted/false', () => {
+    const plan = planWithFill();
+    const omitted = generateStitchCoordinates(plan);
+    const explicitFalse = generateStitchCoordinates(plan, { pathAwareFill: false });
+
+    expect(omitted.commands).toEqual(explicitFalse.commands);
+    expect(omitted.summary).toEqual(explicitFalse.summary);
+    expect(omitted.warnings).toEqual(explicitFalse.warnings);
+  });
+
+  it('uses clipped path-aware fill when enabled for rectangle path data', () => {
+    const coords = generateStitchCoordinates(planWithFill(), {
+      pathAwareFill: true,
+      defaultFillSpacingMm: 2,
+      maxFillStitchLengthMm: 2,
+      fillEdgeMarginMm: 0,
+    });
+
+    expect(coords.commands.some((command) => command.type === 'stitch')).toBe(true);
+    expect(coords.warnings.some((warning) => warning.includes('fill generated from bounds approximation'))).toBe(false);
+  });
+
+  it('uses jumps between disconnected path-aware fill segments instead of stitching across whitespace', () => {
+    const coords = generateStitchCoordinates(
+      planWithFill(
+        { x: 0, y: 0, width: 30, height: 10 },
+        'M 0 0 L 10 0 L 10 10 L 0 10 Z M 20 0 L 30 0 L 30 10 L 20 10 Z',
+      ),
+      {
+        pathAwareFill: true,
+        logoFlatFill: true,
+        defaultFillSpacingMm: 5,
+        defaultFillAngleDeg: 45,
+        maxFillStitchLengthMm: 20,
+        fillEdgeMarginMm: 0,
+      },
+    );
+
+    const jumps = coords.commands.filter((command) => command.type === 'jump');
+    const disconnectedJumpFollowedByStitch = coords.commands.findIndex((command, index, commands) => {
+      const previous = commands[index - 1];
+      if (previous?.type !== 'jump' || command.type !== 'stitch') return false;
+      return Math.hypot(command.x - previous.x, command.y - previous.y) < 0.001;
+    });
+
+    expect(jumps.length).toBeGreaterThan(1);
+    expect(disconnectedJumpFollowedByStitch).toBeGreaterThan(-1);
+  });
+
+  it('fits logo-flat source path coordinates into millimeter operation bounds', () => {
+    const coords = generateStitchCoordinates(
+      planWithFill(
+        { x: 10, y: 5, width: 20, height: 10 },
+        'M 100 200 L 300 200 L 300 400 L 100 400 Z',
+      ),
+      {
+        pathAwareFill: true,
+        logoFlatFill: true,
+        defaultFillSpacingMm: 2,
+        defaultFillAngleDeg: 0,
+        maxFillStitchLengthMm: 2,
+        fillEdgeMarginMm: 0,
+      },
+    );
+
+    const extent = stitchExtent(coords.commands);
+    expect(extent.minX).toBeGreaterThanOrEqual(10);
+    expect(extent.maxX).toBeLessThanOrEqual(30);
+    expect(extent.minY).toBeGreaterThanOrEqual(5);
+    expect(extent.maxY).toBeLessThanOrEqual(15);
+    expect(extent.width).toBeGreaterThan(19);
+    expect(extent.height).toBeGreaterThan(7.5);
+    expect(
+      coords.warnings.some((warning) => warning.includes('fill generated from bounds approximation')),
+    ).toBe(false);
+  });
+
+  it('leaves non-logo path-aware coordinate-space behavior unchanged', () => {
+    const coords = generateStitchCoordinates(
+      planWithFill(
+        { x: 10, y: 5, width: 20, height: 10 },
+        'M 100 200 L 300 200 L 300 400 L 100 400 Z',
+      ),
+      {
+        pathAwareFill: true,
+        logoFlatFill: false,
+        defaultFillSpacingMm: 50,
+        defaultFillAngleDeg: 0,
+        maxFillStitchLengthMm: 100,
+        fillEdgeMarginMm: 0,
+        maxCoordinateCommands: 1000,
+      },
+    );
+
+    const extent = stitchExtent(coords.commands);
+    expect(extent.minX).toBe(100);
+    expect(extent.maxX).toBe(300);
+    expect(extent.minY).toBe(200);
+    expect(extent.maxY).toBe(350);
+    expect(extent.height).toBeGreaterThan(140);
+  });
+
+  it('falls back with warning when path data is unsupported', () => {
+    const coords = generateStitchCoordinates(
+      planWithFill({ x: 0, y: 0, width: 20, height: 10 }, 'M 0 0 A 10 10 0 0 1 20 0 Z'),
+      {
+        pathAwareFill: true,
+        fillEdgeMarginMm: 0,
+      },
+    );
+
+    expect(coords.warnings.some((warning) => warning.includes('Unsupported path command'))).toBe(true);
+    expect(coords.warnings.some((warning) => warning.includes('used bounds-based fill fallback'))).toBe(true);
+    expect(coords.warnings.some((warning) => warning.includes('fill generated from bounds approximation'))).toBe(true);
+  });
+
+  it('supports non-zero angle path-aware fill without angle fallback warning', () => {
+    const plan = planWithFill();
+    plan.operations[0].stitchSettings = { angleDeg: 90 };
+
+    const coords = generateStitchCoordinates(plan, {
+      pathAwareFill: true,
+      fillEdgeMarginMm: 0,
+    });
+
+    expect(coords.commands.some((command) => command.type === 'stitch')).toBe(true);
+    expect(coords.warnings.some((warning) => warning.includes('supports 0-degree fill only'))).toBe(false);
+  });
+
+  it('jumps between dense logo crossfill passes instead of stitching a long connector', () => {
+    const plan = planWithFill(
+      { x: 20, y: 20, width: 60, height: 20 },
+      'M 20 20 L 80 20 L 80 40 L 20 40 Z',
+    );
+    plan.operations[0].stitchSettings = { density: 0.9 };
+    plan.operations[0].colorHex = '#0a55a3';
+    plan.threadPalette[0].colorHex = '#0a55a3';
+
+    const coords = generateStitchCoordinates(plan, {
+      pathAwareFill: true,
+      logoFlatFill: true,
+      defaultFillSpacingMm: 4,
+      defaultFillAngleDeg: 45,
+      maxFillStitchLengthMm: 8,
+      fillEdgeMarginMm: 0,
+      minFillSpacingMm: 0.55,
+    });
+
+    const longVisibleSegments = coords.commands.flatMap((command, index, commands) => {
+      const previous = commands[index - 1];
+      if (previous?.type !== 'stitch' || command.type !== 'stitch') return [];
+      const distance = Math.hypot(command.x - previous.x, command.y - previous.y);
+      return distance > 8 ? [distance] : [];
+    });
+    const crossfillJump = coords.commands.findIndex((command, index, commands) => {
+      const previous = commands[index - 1];
+      const next = commands[index + 1];
+      return previous?.type === 'stitch'
+        && command.type === 'jump'
+        && next?.type === 'stitch'
+        && Math.hypot(command.x - previous.x, command.y - previous.y) > 8
+        && Math.hypot(command.x - next.x, command.y - next.y) < 0.001;
+    });
+
+    expect(crossfillJump).toBeGreaterThan(-1);
+    expect(longVisibleSegments).toHaveLength(0);
+  });
+
+  it('keeps fill/satin/running behavior unaffected when option is disabled', () => {
+    const plan: StitchPlan = {
+      id: 'plan-mixed-path-aware',
+      sourceObjectIds: ['f', 's', 'r'],
+      widthMm: 120,
+      heightMm: 80,
+      units: 'mm',
+      threadPalette: [{ id: 'thread-1', colorHex: '#111111' }],
+      operations: [
+        {
+          id: 'fill-1',
+          type: 'fill',
+          objectId: 'f',
+          colorHex: '#111111',
+          geometry: {
+            pathData: 'M 0 0 L 30 0 L 30 10 L 0 10 Z',
+            bounds: { x: 0, y: 0, width: 30, height: 10 },
+          },
+          stitchSettings: {},
+          estimatedStitches: 120,
+          warnings: [],
+        },
+        {
+          id: 'sat-1',
+          type: 'satin',
+          objectId: 's',
+          colorHex: '#111111',
+          geometry: {
+            pathData: 'M 0 20 L 30 20 L 30 24 L 0 24 Z',
+            bounds: { x: 0, y: 20, width: 30, height: 4 },
+          },
+          stitchSettings: {},
+          estimatedStitches: 100,
+          warnings: [],
+        },
+        {
+          id: 'run-1',
+          type: 'running',
+          objectId: 'r',
+          colorHex: '#111111',
+          geometry: {
+            points: [{ x: 0, y: 40 }, { x: 30, y: 40 }],
+          },
+          stitchSettings: {},
+          estimatedStitches: 30,
+          warnings: [],
+        },
+      ],
+      summary: {
+        operationCount: 3,
+        fillCount: 1,
+        satinCount: 1,
+        runningCount: 1,
+        colorChangeCount: 0,
+        trimCount: 0,
+        estimatedStitchCount: 250,
+        estimatedThreadChanges: 0,
+      },
+      warnings: [],
+    };
+
+    const coords = generateStitchCoordinates(plan, { pathAwareFill: false });
+    expect(coords.warnings.some((warning) => warning.includes('fill generated from bounds approximation'))).toBe(true);
+    expect(coords.warnings.some((warning) => warning.includes('satin generated from bounds approximation'))).toBe(true);
+    expect(coords.commands.some((command) => command.sourceOperationId === 'run-1' && command.type === 'stitch')).toBe(true);
+  });
+});

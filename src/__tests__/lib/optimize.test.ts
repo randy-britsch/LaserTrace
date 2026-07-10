@@ -69,6 +69,20 @@ describe('optimizeSvg', () => {
       expect(result).toContain('d="M0 0 L50 50 L100 0 Z"');
     });
 
+    it('preserves strict line-art ink as filled evenodd geometry', () => {
+      const rawSvg = '<svg><path d="M0 0 L50 0 L50 50 L0 50 Z M10 10 L40 10 L40 40 L10 40 Z"/></svg>';
+      const result = optimizeSvg(rawSvg, 100, 100, {
+        ...baseSettings,
+        mode: 'fill',
+        lineArtStrictOutline: true,
+      });
+
+      expect(result).toContain('fill="#000000"');
+      expect(result).toContain('stroke="none"');
+      expect(result).toContain('fill-rule="evenodd"');
+      expect(result).toContain('data-line-art-source-ink="true"');
+    });
+
     it('should handle multiple paths', () => {
       const rawSvg = `<svg>
         <path d="M0 0 L10 10 Z"/>

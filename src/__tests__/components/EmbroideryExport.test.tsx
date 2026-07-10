@@ -10,12 +10,15 @@ import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
 import { digitize } from '@/lib/processing/stitch';
+import { digitizeWithEngine } from '@/lib/embroidery-engine';
+import type { StitchPlan } from '@/lib/processing/stitch';
 
 const detectTextMock = detectText as jest.MockedFunction<typeof detectText>;
 const renderTextToSvgPathsMock = renderTextToSvgPaths as jest.MockedFunction<typeof renderTextToSvgPaths>;
 const defaultFontForTextMock = defaultFontForText as jest.MockedFunction<typeof defaultFontForText>;
 const mergeSvgWithTextPathsMock = mergeSvgWithTextPaths as jest.MockedFunction<typeof mergeSvgWithTextPaths>;
 const digitizeMock = digitize as jest.MockedFunction<typeof digitize>;
+const digitizeWithEngineMock = digitizeWithEngine as jest.MockedFunction<typeof digitizeWithEngine>;
 
 const SVG_CONTENT = '<svg viewBox="0 0 100 100"><path d="M0 0 L20 20"/></svg>';
 const MULTI_COLOR_SVG = `
@@ -24,6 +27,21 @@ const MULTI_COLOR_SVG = `
     <path d="M 60 60 L 90 60 L 90 90 L 60 90 Z" fill="#0000ff"/>
   </svg>
 `;
+const MINIMAL_STITCH_PLAN: StitchPlan = {
+  width: 10,
+  height: 10,
+  stitchCount: 2,
+  colorChanges: 0,
+  blocks: [
+    {
+      color: '#000000',
+      stitches: [
+        { x: 0, y: 0, cmd: 0 },
+        { x: 1, y: 1, cmd: 0 },
+      ],
+    },
+  ],
+};
 
 jest.mock('@/lib/text-detection', () => ({
   detectText: jest.fn().mockResolvedValue({
@@ -58,6 +76,11 @@ jest.mock('@/lib/svg-merge', () => ({
 jest.mock('@/lib/processing/stitch', () => {
   const actual = jest.requireActual('@/lib/processing/stitch');
   return { ...actual, digitize: jest.fn(actual.digitize) };
+});
+
+jest.mock('@/lib/embroidery-engine', () => {
+  const actual = jest.requireActual('@/lib/embroidery-engine');
+  return { ...actual, digitizeWithEngine: jest.fn(actual.digitizeWithEngine) };
 });
 
 class ResizeObserverMock {
@@ -101,9 +124,12 @@ describe('EmbroideryExport', () => {
 
     const actualStitch = jest.requireActual('@/lib/processing/stitch');
     digitizeMock.mockImplementation(actualStitch.digitize);
+    const actualEngine = jest.requireActual('@/lib/embroidery-engine');
+    digitizeWithEngineMock.mockImplementation(actualEngine.digitizeWithEngine);
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     jest.resetAllMocks();
   });
 
@@ -176,6 +202,508 @@ describe('EmbroideryExport', () => {
     expect(URL.createObjectURL).toHaveBeenCalled();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
     expect(screen.getByText('Ink/Stitch handoff SVG generated with 1 paths.')).toBeInTheDocument();
+  });
+
+  it('routes direct download through modern logo export for transparent illustration fallback', async () => {
+    let downloadedFilename: string | null = null;
+    const originalCreateElement = document.createElement.bind(document);
+    jest.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const element = originalCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        Object.defineProperty(element, 'click', {
+          configurable: true,
+          value: jest.fn(() => {
+            downloadedFilename = (element as HTMLAnchorElement).download;
+          }),
+        });
+      }
+      return element;
+    });
+
+    const fetchMock = jest.fn((url: string) => {
+      if (url === '/api/embroidery/analyze') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            analysis: {
+              detectedType: 'illustration',
+              recommendedPipeline: 'manual-review',
+              classificationReason: 'over-detailed-transparent-render',
+              stitchability: {
+                score: 3,
+                recommendedMinWidthMm: 205,
+                warnings: ['Manual review recommended.'],
+              },
+            },
+          }),
+        });
+      }
+
+      if (url === '/api/embroidery/compare') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            modern: {
+              success: true,
+              fileBase64: Buffer.from('modern-pes').toString('base64'),
+              mimeType: 'application/octet-stream',
+              warnings: [],
+              metrics: {
+                stitchCount: 32100,
+                colorChangeCount: 10,
+                threadChanges: 11,
+              },
+            },
+          }),
+        });
+      }
+
+      return Promise.resolve({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          svg: MULTI_COLOR_SVG,
+          detectedColors: ['#ff0000', '#0000ff'],
+        }),
+      });
+    });
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        fileName="floyd-simple"
+        defaultOpen
+        initialPlan={MINIMAL_STITCH_PLAN}
+      />,
+    );
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/analyze', expect.any(Object)));
+
+  const downloadButton = screen.getByLabelText('Download PES file');
+  await waitFor(() => expect(downloadButton).not.toBeDisabled());
+  fireEvent.click(downloadButton);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object)));
+
+    const traceCall = fetchMock.mock.calls.find(([url]) => url === '/api/color-trace');
+    const traceBody = JSON.parse(traceCall?.[1]?.body as string);
+    expect(traceBody.artworkStyle).toBe('logo');
+    expect(traceBody.perceptionCategoryHint).toBe('logo');
+    const compareCall = fetchMock.mock.calls.filter(([url]) => url === '/api/embroidery/compare').at(-1);
+    const compareBody = JSON.parse(compareCall?.[1]?.body as string);
+    expect(compareBody.options.classificationMode).toBe('logo-fill');
+    expect(downloadedFilename).toBe('floyd-simple.pes');
+  });
+
+  it('routes flat transparent character downloads through modern logo export', async () => {
+    let downloadedFilename: string | null = null;
+    const originalCreateElement = document.createElement.bind(document);
+    jest.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const element = originalCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        Object.defineProperty(element, 'click', {
+          configurable: true,
+          value: jest.fn(() => {
+            downloadedFilename = (element as HTMLAnchorElement).download;
+          }),
+        });
+      }
+      return element;
+    });
+
+    const fetchMock = jest.fn((url: string) => {
+      if (url === '/api/embroidery/analyze') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            analysis: {
+              detectedType: 'illustration',
+              recommendedPipeline: 'patch-simplified',
+              classificationReason: 'flat-transparent-character',
+              stitchability: {
+                score: 18,
+                recommendedMinWidthMm: 180,
+                warnings: ['Many tiny regions were detected.'],
+              },
+            },
+          }),
+        });
+      }
+
+      if (url === '/api/embroidery/compare') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            modern: {
+              success: true,
+              fileBase64: Buffer.from('modern-pes').toString('base64'),
+              mimeType: 'application/octet-stream',
+              warnings: [],
+              metrics: {
+                stitchCount: 33500,
+                colorChangeCount: 10,
+                threadChanges: 11,
+              },
+            },
+          }),
+        });
+      }
+
+      return Promise.resolve({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          svg: MULTI_COLOR_SVG,
+          detectedColors: ['#ff0000', '#0000ff'],
+        }),
+      });
+    });
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        fileName="floyd-simple"
+        defaultOpen
+        initialPlan={MINIMAL_STITCH_PLAN}
+      />,
+    );
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/analyze', expect.any(Object)));
+
+    fireEvent.click(screen.getByLabelText('Download PES file'));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object)));
+
+    const traceCall = fetchMock.mock.calls.find(([url]) => url === '/api/color-trace');
+    const traceBody = JSON.parse(traceCall?.[1]?.body as string);
+    expect(traceBody.artworkStyle).toBe('logo');
+    expect(traceBody.perceptionCategoryHint).toBe('logo');
+    expect(downloadedFilename).toBe('floyd-simple.pes');
+  });
+
+  it('routes flat opaque character downloads through modern logo export', async () => {
+    let downloadedFilename: string | null = null;
+    const originalCreateElement = document.createElement.bind(document);
+    jest.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const element = originalCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        Object.defineProperty(element, 'click', {
+          configurable: true,
+          value: jest.fn(() => {
+            downloadedFilename = (element as HTMLAnchorElement).download;
+          }),
+        });
+      }
+      return element;
+    });
+
+    const fetchMock = jest.fn((url: string) => {
+      if (url === '/api/embroidery/analyze') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            analysis: {
+              detectedType: 'illustration',
+              recommendedPipeline: 'patch-simplified',
+              classificationReason: 'flat-opaque-character',
+              stitchability: {
+                score: 18,
+                recommendedMinWidthMm: 180,
+                warnings: ['Many tiny regions were detected.'],
+              },
+            },
+          }),
+        });
+      }
+
+      if (url === '/api/embroidery/compare') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            modern: {
+              success: true,
+              fileBase64: Buffer.from('modern-pes').toString('base64'),
+              mimeType: 'application/octet-stream',
+              warnings: [],
+              metrics: {
+                stitchCount: 20100,
+                colorChangeCount: 8,
+                threadChanges: 9,
+              },
+            },
+          }),
+        });
+      }
+
+      return Promise.resolve({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          svg: MULTI_COLOR_SVG,
+          detectedColors: ['#ff0000', '#000000'],
+        }),
+      });
+    });
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        fileName="knuckles"
+        defaultOpen
+        initialPlan={MINIMAL_STITCH_PLAN}
+      />,
+    );
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/analyze', expect.any(Object)));
+
+    fireEvent.click(screen.getByLabelText('Download PES file'));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object)));
+
+    const traceCall = fetchMock.mock.calls.find(([url]) => url === '/api/color-trace');
+    const traceBody = JSON.parse(traceCall?.[1]?.body as string);
+    expect(traceBody.artworkStyle).toBe('logo');
+    expect(traceBody.perceptionCategoryHint).toBe('logo');
+    const compareCall = fetchMock.mock.calls.filter(([url]) => url === '/api/embroidery/compare').at(-1);
+    const compareBody = JSON.parse(compareCall?.[1]?.body as string);
+    expect(compareBody.options.classificationMode).toBe('logo-fill');
+    expect(downloadedFilename).toBe('knuckles.pes');
+  });
+
+  it('routes image-backed auto-fill direct downloads through fresh modern logo export', async () => {
+    let downloadedFilename: string | null = null;
+    const originalCreateElement = document.createElement.bind(document);
+    jest.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const element = originalCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        Object.defineProperty(element, 'click', {
+          configurable: true,
+          value: jest.fn(() => {
+            downloadedFilename = (element as HTMLAnchorElement).download;
+          }),
+        });
+      }
+      return element;
+    });
+
+    const fetchMock = jest.fn((url: string) => {
+      if (url === '/api/embroidery/analyze') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            analysis: {
+              detectedType: 'illustration',
+              recommendedPipeline: 'patch-simplified',
+              classificationReason: 'flat-logo-wordmark',
+              stitchability: {
+                score: 20,
+                recommendedMinWidthMm: 40,
+                warnings: [],
+              },
+            },
+          }),
+        });
+      }
+
+      if (url === '/api/embroidery/compare') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            modern: {
+              success: true,
+              fileBase64: Buffer.from('modern-wordmark-pes').toString('base64'),
+              mimeType: 'application/octet-stream',
+              warnings: [],
+              metrics: {
+                stitchCount: 5567,
+                colorChangeCount: 3,
+                threadChanges: 2,
+              },
+            },
+          }),
+        });
+      }
+
+      return Promise.resolve({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          svg: MULTI_COLOR_SVG,
+          detectedColors: ['#000000', '#0a55a3'],
+        }),
+      });
+    });
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        fileName="NiCE-logo"
+        defaultOpen
+        initialPlan={MINIMAL_STITCH_PLAN}
+      />,
+    );
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/analyze', expect.any(Object)));
+
+    fireEvent.click(screen.getByLabelText('Download PES file'));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object)));
+
+    const traceCalls = fetchMock.mock.calls.filter(([url]) => url === '/api/color-trace');
+    const traceBody = traceCalls
+      .map(([, init]) => JSON.parse(init?.body as string))
+      .find(body => body.artworkStyle === 'logo');
+    expect(traceBody.artworkStyle).toBe('logo');
+    expect(traceBody.perceptionCategoryHint).toBe('logo');
+    const compareCall = fetchMock.mock.calls.find(([url]) => url === '/api/embroidery/compare');
+    const compareBody = JSON.parse(compareCall?.[1]?.body as string);
+    expect(compareBody.options.classificationMode).toBe('logo-fill');
+    expect(compareBody.options.pathAwareFill).toBe(true);
+    expect(downloadedFilename).toBe('NiCE-logo.pes');
+  });
+
+  it('includes added-below text overlay in direct modern PES export', async () => {
+    const TRACED_SVG = '<svg viewBox="0 0 200 100"><path d="M0 0 L20 20" fill="#000000"/></svg>';
+    const TEXT_PATH_MARKER = '<path data-text="below" d="M10 120 L80 120" fill="#000000"/>';
+
+    renderTextToSvgPathsMock.mockResolvedValue(TEXT_PATH_MARKER);
+    mergeSvgWithTextPathsMock.mockImplementation((svg: string, paths: string) => (
+      svg.replace('</svg>', `${paths}</svg>`)
+    ));
+
+    const fetchMock = jest.fn((url: string) => {
+      if (url === '/api/embroidery/analyze') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            analysis: {
+              detectedType: 'logo',
+              recommendedPipeline: 'logo-fill',
+              classificationReason: 'flat-logo',
+              stitchability: {
+                score: 72,
+                recommendedMinWidthMm: 40,
+                warnings: [],
+              },
+            },
+          }),
+        });
+      }
+
+      if (url === '/api/embroidery/compare') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            modern: {
+              success: true,
+              fileBase64: Buffer.from('modern-text-pes').toString('base64'),
+              mimeType: 'application/octet-stream',
+              warnings: [],
+            },
+          }),
+        });
+      }
+
+      return Promise.resolve({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          svg: TRACED_SVG,
+          detectedColors: ['#000000'],
+        }),
+      });
+    });
+    Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        fileName="captioned-logo"
+        defaultOpen
+        initialPlan={MINIMAL_STITCH_PLAN}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText('+ Add Below')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('+ Add Below'));
+
+    await waitFor(() => expect(mergeSvgWithTextPathsMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringContaining('data-text="below"'),
+      expect.any(Number),
+    ));
+
+    const downloadButton = screen.getByLabelText('Download PES file');
+    await waitFor(() => expect(downloadButton).not.toBeDisabled());
+    fireEvent.click(downloadButton);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object)));
+
+    const compareCall = fetchMock.mock.calls.filter(([url]) => url === '/api/embroidery/compare').at(-1);
+    const compareBody = JSON.parse(compareCall?.[1]?.body as string);
+    expect(compareBody.svg).toContain('data-text="below"');
+    expect(compareBody.options.classificationMode).toBe('logo-fill');
+  });
+
+  it('includes added-below text overlay in fallback direct PES export', async () => {
+    const TEXT_PATH_MARKER = '<path data-text="below" d="M10 120 L80 120" fill="#000000"/>';
+
+    renderTextToSvgPathsMock.mockResolvedValue(TEXT_PATH_MARKER);
+    mergeSvgWithTextPathsMock.mockImplementation((svg: string, paths: string) => (
+      svg.replace('</svg>', `${paths}</svg>`)
+    ));
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        fileName="captioned-fallback"
+        defaultOpen
+        initialPlan={MINIMAL_STITCH_PLAN}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText('+ Add Below')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('+ Add Below'));
+
+    const downloadButton = screen.getByLabelText('Download PES file');
+    await waitFor(() => expect(downloadButton).not.toBeDisabled());
+    fireEvent.click(downloadButton);
+
+    await waitFor(() => expect(digitizeWithEngineMock).toHaveBeenCalledWith(
+      expect.stringContaining('data-text="below"'),
+      expect.any(Object),
+    ));
   });
 
   it('adds a thread color', () => {
@@ -316,12 +844,12 @@ describe('EmbroideryExport', () => {
     expect(requestBody.threadColors).toBeUndefined();
     expect(requestBody.settings.mode).toBe('line');
     expect(requestBody.settings.centerLine).toBe(true);
-    expect(requestBody.settings.pathSimplification).toBeGreaterThanOrEqual(3);
-    expect(requestBody.settings.pathSimplification).toBeLessThanOrEqual(7);
-    expect(requestBody.settings.minFeatureSize).toBeGreaterThanOrEqual(1);
-    expect(requestBody.settings.minFeatureSize).toBeLessThanOrEqual(20);
-    expect(requestBody.settings.despeckle).toBeGreaterThanOrEqual(0);
-    expect(requestBody.settings.despeckle).toBeLessThanOrEqual(10);
+    expect(requestBody.settings.pathSimplification).toBeGreaterThanOrEqual(7);
+    expect(requestBody.settings.pathSimplification).toBeLessThanOrEqual(10);
+    expect(requestBody.settings.minFeatureSize).toBeGreaterThanOrEqual(12);
+    expect(requestBody.settings.minFeatureSize).toBeLessThanOrEqual(40);
+    expect(requestBody.settings.despeckle).toBeGreaterThanOrEqual(4);
+    expect(requestBody.settings.despeckle).toBeLessThanOrEqual(12);
     expect(screen.getByLabelText('Highlights only')).not.toBeChecked();
     expect(threadInputs).toHaveLength(1);
     expect(threadInputs[0]).toHaveValue('#ffffff');

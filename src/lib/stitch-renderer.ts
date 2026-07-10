@@ -1,6 +1,26 @@
 import type { StitchPlan } from '@/lib/processing/stitch';
 import { STITCH, JUMP } from '@/lib/processing/stitch';
 
+/**
+ * Return block indices in render (Z) order.
+ *
+ * Honors the order produced by `assemblePlan`, which already sorts blocks
+ * into layer ranks (regular fills → light topstitches → dark details) so
+ * dark accents like cartoon pupils paint on top of surrounding light fills.
+ *
+ * Earlier versions of this function re-sorted by stitch count to push
+ * small white "highlights" on top of large black outlines, but that
+ * heuristic gets it backwards for cartoons whose dark features (pupils,
+ * mouth flecks) sit ON TOP of a smaller white sclera. The plan assembler
+ * is now the single source of truth for layer ordering.
+ *
+ * Stitching order (machine sequence) is unchanged — paint order matches
+ * machine order.
+ */
+export function getRenderOrderedBlockIndices(plan: StitchPlan): number[] {
+  return plan.blocks.map((_, i) => i);
+}
+
 /** Layout info returned after fitting a stitch plan to a canvas. */
 export interface StitchLayout {
   /** Transform design X coordinate to canvas pixel X. */
@@ -44,7 +64,7 @@ export function fitPlanToCanvas(
   const avgStitchGap = plan.stitchCount > 1
     ? Math.sqrt(designW * designH) / Math.sqrt(plan.stitchCount)
     : 1;
-  const lineWidth = Math.max(1.5, Math.min(5, scale * avgStitchGap * 2.2));
+  const lineWidth = Math.max(2, Math.min(6, scale * avgStitchGap * 3.0));
 
   return {
     tx: (x: number) => x * scale + offsetX,
@@ -78,7 +98,9 @@ export function renderStitches(
   const { tx, ty, lineWidth } = layout;
   const { showJumps = false, showDots = false, rowSkip = 1 } = options;
 
-  for (const block of plan.blocks) {
+  const renderOrder = getRenderOrderedBlockIndices(plan);
+  for (const bi of renderOrder) {
+    const block = plan.blocks[bi];
     if (block.stitches.length === 0) continue;
 
     const BATCH_SIZE = 5000;
@@ -166,7 +188,8 @@ export function renderStitches(
   }
 
   if (showDots) {
-    for (const block of plan.blocks) {
+    for (const bi of renderOrder) {
+      const block = plan.blocks[bi];
       ctx.fillStyle = block.color;
       for (const s of block.stitches) {
         if (s.cmd === STITCH) {

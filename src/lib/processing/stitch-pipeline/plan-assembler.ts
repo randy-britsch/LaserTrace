@@ -1,7 +1,24 @@
 import type { StitchElement, StitchBlock, Stitch } from './types';
 import { STITCH, JUMP, TRIM } from './types';
 import type { EmbroiderySettings } from '../../types';
-import { hexLuminance } from './element-factory';
+import { hexLuminance, hexSaturation } from './element-factory';
+
+const SMALL_LIGHT_DETAIL_LUMINANCE = 232;
+const SMALL_LIGHT_DETAIL_MAX_DIM = 10;
+const SMALL_LIGHT_DETAIL_MAX_STITCHES = 500;
+const TOPSTITCH_LIGHT_NEUTRAL_LUMINANCE = 170;
+const TOPSTITCH_LIGHT_NEUTRAL_SATURATION_MAX = 0.35;
+const DARK_DETAIL_LUMINANCE = 35;
+const SATURATED_DETAIL_LUMINANCE_MAX = 115;
+const SATURATED_DETAIL_SATURATION_MIN = 0.45;
+
+function isCoolDetailColor(hex: string): boolean {
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return b >= r && b >= g;
+}
 
 function reorderNearestNeighbor(groups: Stitch[][]): Stitch[][] {
   if (groups.length <= 1) return groups;
@@ -38,6 +55,76 @@ function reorderNearestNeighbor(groups: Stitch[][]): Stitch[][] {
   return ordered;
 }
 
+function appendStitches(target: Stitch[], stitches: readonly Stitch[]): void {
+  for (const stitch of stitches) {
+    target.push(stitch);
+  }
+}
+
+function blockMetrics(block: StitchBlock): { stitchCount: number; width: number; height: number } {
+  let stitchCount = 0;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const stitch of block.stitches) {
+    if (stitch.cmd !== STITCH) continue;
+    stitchCount++;
+    minX = Math.min(minX, stitch.x);
+    minY = Math.min(minY, stitch.y);
+    maxX = Math.max(maxX, stitch.x);
+    maxY = Math.max(maxY, stitch.y);
+  }
+
+  return {
+    stitchCount,
+    width: Number.isFinite(minX) ? maxX - minX : 0,
+    height: Number.isFinite(minY) ? maxY - minY : 0,
+  };
+}
+
+function blockLayerRank(block: StitchBlock, settings: EmbroiderySettings): number {
+  const luminance = hexLuminance(block.color);
+  const saturation = hexSaturation(block.color);
+  if (
+    luminance >= TOPSTITCH_LIGHT_NEUTRAL_LUMINANCE
+    && saturation <= TOPSTITCH_LIGHT_NEUTRAL_SATURATION_MAX
+  ) {
+    return settings.artworkStyle === 'cartoon_render' ? 5 : 1;
+  }
+
+  if (luminance >= SMALL_LIGHT_DETAIL_LUMINANCE) {
+    const metrics = blockMetrics(block);
+    const scale = Math.max(1, settings.stitchScaleCompensation ?? 1);
+    const maxDim = Math.max(metrics.width, metrics.height) / scale;
+    if (
+      metrics.stitchCount > 0
+      && metrics.stitchCount <= SMALL_LIGHT_DETAIL_MAX_STITCHES
+      && maxDim <= SMALL_LIGHT_DETAIL_MAX_DIM
+    ) {
+      return settings.artworkStyle === 'cartoon_render' ? 5 : 1;
+    }
+  }
+
+  if (luminance < DARK_DETAIL_LUMINANCE) return 4;
+  if (
+    settings.artworkStyle === 'cartoon_render'
+    && luminance <= SATURATED_DETAIL_LUMINANCE_MAX
+    && saturation >= SATURATED_DETAIL_SATURATION_MIN
+  ) {
+    return isCoolDetailColor(block.color) ? 3 : 2;
+  }
+  return 0;
+}
+
+function compareBlocksByLayer(a: StitchBlock, b: StitchBlock, settings: EmbroiderySettings): number {
+  const rankA = blockLayerRank(a, settings);
+  const rankB = blockLayerRank(b, settings);
+  if (rankA !== rankB) return rankA - rankB;
+  return hexLuminance(b.color) - hexLuminance(a.color);
+}
+
 export function assemblePlan(
   elements: StitchElement[],
   settings: EmbroiderySettings,
@@ -60,6 +147,8 @@ export function assemblePlan(
   for (const [colorKey, groups] of colorGroups) {
     const ordered = reorderNearestNeighbor(groups);
     const merged: Stitch[] = [];
+    const directBridgeGap = settings.artworkStyle === 'cartoon_render' ? 0.15 : 0.5;
+    const trimGap = settings.artworkStyle === 'cartoon_render' ? 0.75 : 3;
 
     for (let gi = 0; gi < ordered.length; gi++) {
       const group = ordered[gi];
@@ -71,9 +160,9 @@ export function assemblePlan(
         const dx = first.x - last.x;
         const dy = first.y - last.y;
         const gap = Math.sqrt(dx * dx + dy * dy);
-        if (gap < 0.5) {
-          // Sub-0.5mm gap: bridge directly without a jump
-        } else if (gap > 3) {
+        if (gap < directBridgeGap) {
+          // Tiny gap: bridge directly without a jump.
+        } else if (gap > trimGap) {
           merged.push({ x: first.x, y: first.y, cmd: TRIM });
           merged.push({ x: first.x, y: first.y, cmd: JUMP });
         } else {
@@ -81,7 +170,7 @@ export function assemblePlan(
         }
       }
 
-      merged.push(...group);
+      appendStitches(merged, group);
     }
 
     if (merged.length === 0) continue;
@@ -94,9 +183,10 @@ export function assemblePlan(
     blocks.push({ stitches: merged, color: originalColor });
   }
 
-  // Sort blocks: lightest colors first, darkest last (standard embroidery layering)
+  // Sort regular fills light-to-dark, then top-stitch tiny light details
+  // before the darkest outlines/details finish the design.
   if (blocks.length > 1) {
-    blocks.sort((a, b) => hexLuminance(b.color) - hexLuminance(a.color));
+    blocks.sort((a, b) => compareBlocksByLayer(a, b, settings));
   }
 
   // Add TRIM between color blocks

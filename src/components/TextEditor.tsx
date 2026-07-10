@@ -7,6 +7,7 @@ import TextRegionOverlay from './TextRegionOverlay';
 export interface EditableTextRegion extends TextRegion {
   fontId?: string;
   sizeMode?: string;
+  textColor?: string;
 }
 
 interface TextEditorProps {
@@ -16,9 +17,21 @@ interface TextEditorProps {
   onEnabledChange: (enabled: boolean) => void;
   imageDims?: { w: number; h: number } | null;
   imageData?: string | null;
+  defaultTextColor?: string;
 }
 
 let manualIdCounter = 0;
+
+function fontFamilyForFontId(fontId?: string): string {
+  return `LaserTraceText-${fontId ?? FONT_OPTIONS[0].id}`;
+}
+
+const fontFaceCss = FONT_OPTIONS.map(font => `
+@font-face {
+  font-family: "${fontFamilyForFontId(font.id)}";
+  src: url("${font.path}") format("truetype");
+  font-display: swap;
+}`).join('\n');
 
 export default function TextEditor({
   regions,
@@ -27,6 +40,7 @@ export default function TextEditor({
   onEnabledChange,
   imageDims,
   imageData,
+  defaultTextColor = '#000000',
 }: TextEditorProps) {
   function handleTextChange(regionId: string, newText: string) {
     onRegionsChange(
@@ -54,6 +68,14 @@ export default function TextEditor({
     );
   }
 
+  function handleColorChange(regionId: string, textColor: string) {
+    onRegionsChange(
+      regions.map(r =>
+        r.id === regionId ? { ...r, textColor } : r,
+      ) as EditableTextRegion[],
+    );
+  }
+
   function addRegionAt(y: number) {
     const w = imageDims?.w ?? 800;
     const regionH = Math.round(w * 0.06);
@@ -69,6 +91,7 @@ export default function TextEditor({
       fontSize: Math.round(regionH * 0.85),
       fontId: 'dancing-script',
       sizeMode: 'auto',
+      textColor: defaultTextColor,
     };
 
     onRegionsChange([...regions, newRegion]);
@@ -91,6 +114,7 @@ export default function TextEditor({
 
   return (
     <div className="border border-purple-500/40 rounded-lg overflow-hidden my-3">
+      <style data-testid="text-editor-font-faces">{fontFaceCss}</style>
       {/* Header */}
       <div className="bg-purple-900/20 px-3 py-2 flex items-center justify-between border-b border-purple-500/20">
         <div className="flex items-center gap-2">
@@ -142,6 +166,7 @@ export default function TextEditor({
             imageData={imageData}
             regions={regions}
             onRegionsChange={onRegionsChange}
+            defaultTextColor={defaultTextColor}
           />
         </div>
       )}
@@ -206,6 +231,32 @@ export default function TextEditor({
                 <option value="medium">Medium</option>
                 <option value="large">Large</option>
               </select>
+            </div>
+
+            <div className="w-20">
+              <label className="text-xs text-gray-500 block mb-1">Color</label>
+              <input
+                type="color"
+                value={region.textColor ?? defaultTextColor}
+                onChange={e => handleColorChange(region.id, e.target.value)}
+                className="h-[31px] w-full rounded border border-gray-600 bg-gray-900 p-1"
+                aria-label={`Text color for region ${i + 1}`}
+              />
+            </div>
+          </div>
+
+          <div className="mt-2 rounded border border-gray-700 bg-gray-100 px-3 py-2 overflow-hidden">
+            <div
+              data-testid={`text-preview-${region.id}`}
+              className="truncate text-center text-gray-950"
+              style={{
+                fontFamily: `"${fontFamilyForFontId(region.fontId)}", ${FONT_OPTIONS.find(f => f.id === region.fontId)?.style ?? 'cursive'}`,
+                fontSize: region.sizeMode === 'large' ? 30 : region.sizeMode === 'small' ? 20 : 25,
+                lineHeight: 1.15,
+                color: region.textColor ?? defaultTextColor,
+              }}
+            >
+              {region.text || 'Text preview'}
             </div>
           </div>
         </div>

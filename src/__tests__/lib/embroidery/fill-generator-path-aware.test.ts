@@ -1,0 +1,166 @@
+import { generateFillCommands } from '@/lib/embroidery/fill-generator';
+import type { StitchOperation } from '@/lib/embroidery/stitch-plan';
+
+function makeFillOperation(overrides: Partial<StitchOperation> = {}): StitchOperation {
+  return {
+    id: 'fill-1',
+    type: 'fill',
+    objectId: 'obj-1',
+    colorHex: '#111111',
+    geometry: {
+      pathData: 'M 0 0 L 12 0 L 12 6 L 0 6 Z',
+      bounds: { x: 0, y: 0, width: 12, height: 6 },
+    },
+    stitchSettings: {},
+    estimatedStitches: 100,
+    warnings: [],
+    ...overrides,
+  };
+}
+
+describe('fill-generator path-aware routing', () => {
+  it('uses clipped scanline path-aware fill for rectangle path data', () => {
+    const result = generateFillCommands(makeFillOperation(), {
+      defaultFillSpacingMm: 2,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+    });
+
+    expect(result.strategy).toBe('path-aware');
+    expect(result.points.length).toBeGreaterThan(0);
+    expect(result.warnings.length).toBe(0);
+  });
+
+  it('clips triangle rows so higher rows are shorter', () => {
+    const result = generateFillCommands(makeFillOperation({
+      geometry: {
+        pathData: 'M 0 0 L 12 0 L 6 8 Z',
+        bounds: { x: 0, y: 0, width: 12, height: 8 },
+      },
+    }), {
+      defaultFillSpacingMm: 2,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+    });
+
+    const byRow = new Map<number, Array<{ x: number; y: number }>>();
+    for (const point of result.points) {
+      const y = Number(point.y.toFixed(6));
+      const row = byRow.get(y) ?? [];
+      row.push(point);
+      byRow.set(y, row);
+    }
+
+    const rows = [...byRow.entries()].sort((a, b) => a[0] - b[0]).map((entry) => entry[1]);
+    expect(rows.length).toBeGreaterThan(2);
+
+    const firstWidth = Math.max(...rows[0].map((p) => p.x)) - Math.min(...rows[0].map((p) => p.x));
+    const lastWidth = Math.max(...rows[rows.length - 1].map((p) => p.x)) - Math.min(...rows[rows.length - 1].map((p) => p.x));
+    expect(firstWidth).toBeGreaterThan(lastWidth);
+  });
+
+  it('falls back when path data has unsupported commands', () => {
+    const result = generateFillCommands(makeFillOperation({
+      geometry: {
+        pathData: 'M 0 0 A 6 6 0 0 1 12 0 Z',
+        bounds: { x: 0, y: 0, width: 12, height: 6 },
+      },
+    }), {
+      defaultFillSpacingMm: 1,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 2,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+    });
+
+    expect(result.strategy).toBe('bounds');
+    expect(result.warnings.some((warning) => warning.includes('Unsupported path command'))).toBe(true);
+    expect(result.warnings.some((warning) => warning.includes('used bounds-based fill fallback'))).toBe(true);
+  });
+
+  it('supports non-zero angle in path-aware mode without angle fallback warning', () => {
+    const result = generateFillCommands(makeFillOperation({
+      stitchSettings: { angleDeg: 90 },
+    }), {
+      defaultFillSpacingMm: 1,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 2,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+    });
+
+    expect(result.strategy).toBe('path-aware');
+    expect(result.points.length).toBeGreaterThan(0);
+    expect(result.warnings.some((warning) => warning.includes('supports 0-degree fill only'))).toBe(false);
+  });
+
+  it('subdivides long path-aware clipped segments by max stitch length', () => {
+    const result = generateFillCommands(makeFillOperation(), {
+      defaultFillSpacingMm: 2,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 1.5,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+    });
+
+    for (let i = 1; i < result.points.length; i++) {
+      const a = result.points[i - 1];
+      const b = result.points[i];
+      if (Math.abs(a.y - b.y) > 1e-6) continue;
+      expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeLessThanOrEqual(1.51);
+    }
+  });
+
+  it('alternates row direction in path-aware scanline traversal', () => {
+    const result = generateFillCommands(makeFillOperation(), {
+      defaultFillSpacingMm: 2,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 2,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+    });
+
+    const byRow = new Map<number, Array<{ x: number; y: number }>>();
+    for (const point of result.points) {
+      const y = Number(point.y.toFixed(6));
+      const row = byRow.get(y) ?? [];
+      row.push(point);
+      byRow.set(y, row);
+    }
+    const rows = [...byRow.entries()].sort((a, b) => a[0] - b[0]).map((entry) => entry[1]);
+
+    expect(rows.length).toBeGreaterThan(1);
+    const row0 = rows[0];
+    const row1 = rows[1];
+    expect(row0[0].x).toBeLessThan(row0[row0.length - 1].x);
+    expect(row1[0].x).toBeGreaterThan(row1[row1.length - 1].x);
+  });
+
+  it('can preserve tiny logo detail rings with outline stitches', () => {
+    const result = generateFillCommands(makeFillOperation({
+      geometry: {
+        pathData: 'M 0 0 L 20 0 L 20 20 L 0 20 Z M 8 6 L 9.2 6 L 9.2 7.2 L 8 7.2 Z',
+        bounds: { x: 0, y: 0, width: 20, height: 20 },
+      },
+    }), {
+      defaultFillSpacingMm: 5,
+      defaultFillAngleDeg: 45,
+      maxFillStitchLengthMm: 2,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+      fitPathDataToBounds: true,
+      compoundFillRule: 'even-odd',
+      preserveSmallDetails: true,
+    });
+
+    const detailJumps = result.points.filter((point) => point.jump);
+
+    expect(result.strategy).toBe('path-aware');
+    expect(detailJumps.length).toBeGreaterThan(0);
+    expect(result.warnings.some((warning) => warning.includes('Preserved'))).toBe(true);
+  });
+});

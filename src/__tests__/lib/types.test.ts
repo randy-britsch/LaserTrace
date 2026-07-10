@@ -83,6 +83,7 @@ describe('types', () => {
       expect(e.stitchType).toBe('outline_light_fill');
       expect(e.hoopWidth).toBe(100);
       expect(e.hoopHeight).toBe(100);
+      expect(e.pesVersion).toBe('v1');
       expect(e.threadColors.length).toBeGreaterThan(0);
       expect(e.runningStitchLength).toBeGreaterThan(0);
       expect(e.fillStitchLength).toBeGreaterThan(0);
@@ -180,16 +181,100 @@ describe('types', () => {
       expect(layers).toHaveLength(8);
       expect(layers[0].label).toBe('Lightest');
       expect(layers[layers.length - 1].label).toBe('Deepest');
-      // Power increases monotonically from ~25 to ~50
+      // Falcon power increases monotonically from light to deep
       expect(layers[0].power).toBeLessThan(layers[layers.length - 1].power);
-      // Speed decreases monotonically
+      // Falcon speed decreases monotonically (fast engrave → slow cutting)
       expect(layers[0].speed).toBeGreaterThan(layers[layers.length - 1].speed);
+      // Lightest layer speed should be in thousands (diode engraving range)
+      expect(layers[0].speed).toBeGreaterThanOrEqual(3000);
+      // Deepest layer speed should be in hundreds (cutting range)
+      expect(layers[layers.length - 1].speed).toBeLessThan(1000);
     });
 
     it('labels intermediate layers as "Layer N"', () => {
       const layers = generateDeepReliefLayers(6);
       expect(layers[1].label).toMatch(/^Layer \d+$/);
       expect(layers[2].label).toMatch(/^Layer \d+$/);
+    });
+
+    it('includes falcon and general profiles on every layer', () => {
+      const layers = generateDeepReliefLayers(4);
+      for (const l of layers) {
+        expect(l.falcon).toBeDefined();
+        expect(l.general).toBeDefined();
+        expect(l.falcon.power_percent).toBeGreaterThan(0);
+        expect(l.falcon.speed_mm_min).toBeGreaterThan(0);
+        expect(l.falcon.passes).toBeGreaterThanOrEqual(1);
+        expect(l.general.power_percent).toBeGreaterThan(0);
+        expect(l.general.speed_mm_min).toBeGreaterThan(0);
+        expect(l.general.passes).toBeGreaterThanOrEqual(1);
+        // Both profiles must have a confidence level
+        expect(['calibrated', 'estimated', 'reference_only']).toContain(l.falcon.confidence);
+        expect(['calibrated', 'estimated', 'reference_only']).toContain(l.general.confidence);
+      }
+    });
+
+    it('keeps falcon and general values independent (not identical)', () => {
+      const layers = generateDeepReliefLayers(4);
+      // At least one layer should have different falcon vs general values
+      const hasDifference = layers.some(l =>
+        l.falcon.power_percent !== l.general.power_percent ||
+        l.falcon.speed_mm_min !== l.general.speed_mm_min
+      );
+      expect(hasDifference).toBe(true);
+    });
+
+    it('includes purpose and mode on every layer', () => {
+      const layers = generateDeepReliefLayers(6);
+      for (const l of layers) {
+        expect(typeof l.purpose).toBe('string');
+        expect(l.purpose.length).toBeGreaterThan(0);
+        expect(l.mode).toBe('fill');
+      }
+    });
+
+    it('interpolated layers also have dual profiles', () => {
+      const layers = generateDeepReliefLayers(8);
+      for (const l of layers) {
+        expect(l.falcon).toBeDefined();
+        expect(l.general).toBeDefined();
+      }
+      // Most layers should have different falcon vs general values
+      // (lightest layer may coincide since both start at ~15% power)
+      const diffCount = layers.filter(l =>
+        l.falcon.power_percent !== l.general.power_percent ||
+        l.falcon.speed_mm_min !== l.general.speed_mm_min
+      ).length;
+      expect(diffCount).toBeGreaterThanOrEqual(layers.length - 1);
+    });
+
+    it('falcon light-layer speeds are in the thousands (diode engraving)', () => {
+      const layers = generateDeepReliefLayers(4);
+      // Light Pass should have a Falcon speed well above 1000 mm/min
+      expect(layers[0].falcon.speed_mm_min).toBeGreaterThanOrEqual(5000);
+      // Deepest Cut should be in the hundreds (cutting speed)
+      expect(layers[3].falcon.speed_mm_min).toBeLessThan(1000);
+    });
+
+    it('falcon profiles include speed and power ranges', () => {
+      const layers = generateDeepReliefLayers(4);
+      for (const l of layers) {
+        expect(l.falcon.speed_range).toBeDefined();
+        expect(l.falcon.power_range).toBeDefined();
+        expect(l.falcon.speed_range![0]).toBeLessThan(l.falcon.speed_range![1]);
+        expect(l.falcon.power_range![0]).toBeLessThan(l.falcon.power_range![1]);
+      }
+    });
+
+    it('reference_only values are never presented as exact (confidence flag set)', () => {
+      const layers = generateDeepReliefLayers(6);
+      for (const l of layers) {
+        if (l.falcon.confidence === 'reference_only') {
+          // Must have ranges when reference_only
+          expect(l.falcon.speed_range).toBeDefined();
+          expect(l.falcon.power_range).toBeDefined();
+        }
+      }
     });
   });
 });

@@ -52,8 +52,13 @@ const DEFAULTS = Object.freeze<ThresholdProfile>({
   whiteMin: 235,
   /** Per-color CC must be at least this many pixels. */
   minComponentArea: 24,
-  /** Edge-sharpness score must clear this for full confidence. */
-  minEdgeSharpness: 0.5,
+  /** Edge-sharpness score must clear this for full confidence.
+   * Default 0.3 accommodates anti-aliased PNGs with transparency (e.g.
+   * mascot logos) whose Sobel distribution is softer than vector/pixel-
+   * art logos. Values below this are still penalized but mildly — see
+   * the 0.75 cap in detect().
+   */
+  minEdgeSharpness: 0.3,
   /** Edge-sharpness gate threshold for the Sobel pre-step. */
   edgeThreshold: 32,
   /**
@@ -203,7 +208,7 @@ export class LogoDetector implements Detector {
     let confidence = 1.0;
     if (features.length === 0) confidence = Math.min(confidence, 0.1);
     if (colorRegions.length < 2) confidence = Math.min(confidence, 0.4);
-    if (sharpness < minSharpness) confidence = Math.min(confidence, 0.6);
+    if (sharpness < minSharpness) confidence = Math.min(confidence, 0.75);
     if (features.length > maxComponentCount) {
       // Photographs and dense scanned scenes routinely produce hundreds
       // of marks. Hard fail-close so the classifier picks a different

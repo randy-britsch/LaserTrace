@@ -1,0 +1,530 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import React, { StrictMode } from 'react';
+import { TextEncoder } from 'util';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import EmbroideryExport from '@/components/EmbroideryExport';
+import { readPes } from '@/lib/processing/embroidery-reader';
+import type { BetaHarnessVerdict } from '@/lib/embroidery/beta-harness-gate';
+
+jest.mock('@/lib/text-detection', () => ({
+  detectText: jest.fn().mockResolvedValue({ regions: [], imageWidth: 200, imageHeight: 100 }),
+}));
+
+jest.mock('@/lib/text-renderer', () => ({
+  FONT_OPTIONS: [
+    { id: 'dancing-script', label: 'Dancing Script (Cursive)', style: 'cursive', path: '/fonts/DancingScript-Regular.ttf' },
+  ],
+  renderTextToSvgPaths: jest.fn().mockResolvedValue(''),
+  defaultFontForText: jest.fn().mockReturnValue('dancing-script'),
+}));
+
+jest.mock('@/lib/svg-merge', () => ({
+  mergeSvgWithTextPaths: jest.fn((svg: string) => svg),
+}));
+
+class ResizeObserverMock {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+(global as unknown as { ResizeObserver: typeof ResizeObserverMock }).ResizeObserver = ResizeObserverMock;
+(global as unknown as { TextEncoder: typeof TextEncoder }).TextEncoder = TextEncoder;
+
+const SVG_CONTENT = '<svg viewBox="0 0 100 100"><path d="M0 0 L20 20"/></svg>';
+const PATCH_FILLED_SVG = '<svg viewBox="0 0 100 100"><path d="M10 10 L90 10 L90 90 L10 90 Z" fill="#111111" data-trace-mode="cartoon_render" data-fill-mode="solid"/></svg>';
+const MODERN_COMPARE_PREVIEW_SVG = '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g id="coordinate-preview"><path d="M0 0 L20 20"/></g></svg>';
+
+type TestPipeline = 'logo-fill' | 'line-running' | 'patch-simplified' | 'manual-review';
+
+function makeAnalyzeResponse(recommendedPipeline: TestPipeline) {
+  const manualReviewWarning = 'This rendered transparent character has too much hair/shadow texture for automatic PES export. Use a simplified embroidery-ready image or manual digitizing.';
+  return {
+    success: true,
+    analysis: {
+      detectedType: recommendedPipeline === 'logo-fill'
+        ? 'logo'
+        : recommendedPipeline === 'patch-simplified'
+          ? 'illustration'
+          : recommendedPipeline === 'manual-review'
+            ? 'illustration'
+            : 'line-art',
+      recommendedPipeline,
+      confidence: 0.9,
+      image: { width: 100, height: 100, hasAlpha: false, hasTransparentBackground: false },
+      color: { estimatedColorCount: 2, dominantColors: ['#111111'], hasGradients: false, isMostlyMonochrome: true },
+      geometry: { edgeDensity: 0.4, tinyDetailScore: 0.2 },
+      stitchability: {
+        score: recommendedPipeline === 'manual-review' ? 3 : 85,
+        recommendedMinWidthMm: recommendedPipeline === 'manual-review' ? 205 : 1.4,
+        warnings: recommendedPipeline === 'manual-review' ? [manualReviewWarning] : [],
+      },
+    },
+  };
+}
+
+function makePrepareResponse() {
+  return {
+    success: true,
+    objects: [
+      {
+        id: 'obj-1',
+        source: { kind: 'svg-path' },
+        role: 'fill',
+        color: { hex: '#111111' },
+        geometry: {
+          pathData: 'M 0 0 L 10 0 L 10 10 L 0 10 Z',
+          bounds: { x: 0, y: 0, width: 10, height: 10 },
+          areaMm2: 100,
+          minWidthMm: 10,
+          maxWidthMm: 10,
+        },
+        stitch: { density: 0.45, stitchAngle: 45, underlay: true, pullCompensationMm: 0.2 },
+        warnings: [],
+      },
+    ],
+    summary: {
+      objectCount: 1,
+      fillCount: 1,
+      satinCount: 0,
+      runningCount: 0,
+      ignoredCount: 0,
+      reviewCount: 0,
+      warnings: [],
+    },
+  };
+}
+
+function makeDigitizeResponse() {
+  return {
+    success: true,
+    plan: {
+      id: 'plan-1',
+      sourceObjectIds: ['obj-1'],
+      widthMm: 100,
+      heightMm: 100,
+      units: 'mm',
+      threadPalette: [{ id: 'thread-1', colorHex: '#111111' }],
+      operations: [
+        {
+          id: 'op-1',
+          type: 'fill',
+          objectId: 'obj-1',
+          colorHex: '#111111',
+          geometry: {
+            rings: [[{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 }, { x: 0, y: 0 }]],
+          },
+          stitchSettings: { fillSpacingMm: 0.4, fillAngleDeg: 0 },
+          estimatedStitches: 20,
+          warnings: [],
+        },
+      ],
+      summary: {
+        operationCount: 1,
+        fillCount: 1,
+        satinCount: 0,
+        runningCount: 0,
+        colorChangeCount: 0,
+        trimCount: 0,
+        estimatedStitchCount: 20,
+        estimatedThreadChanges: 0,
+      },
+      warnings: [],
+    },
+  };
+}
+
+function makeCoordinateResponse(stitchCount = 12) {
+  return {
+    success: true,
+    coordinatePlan: {
+      id: 'coord-1',
+      units: 'mm',
+      widthMm: 100,
+      heightMm: 100,
+      threadPalette: [{ id: 'thread-1', colorHex: '#111111' }],
+      commands: [
+        { type: 'jump', x: 0, y: 0 },
+        { type: 'stitch', x: 1, y: 1, colorHex: '#111111' },
+        { type: 'stitch', x: 2, y: 2, colorHex: '#111111' },
+      ],
+      summary: {
+        commandCount: 3,
+        stitchCount,
+        jumpCount: 1,
+        trimCount: 0,
+        colorChangeCount: 0,
+        stopCount: 0,
+        threadChanges: 0,
+      },
+      warnings: [],
+    },
+  };
+}
+
+function makeCompareResponse(stitchCount = 25011) {
+  return {
+    success: true,
+    format: 'dst',
+    legacy: {
+      pipeline: 'legacy',
+      success: true,
+      metrics: { stitchCount: 170, colorChangeCount: 0, warningCount: 0 },
+      warnings: [],
+      errors: [],
+    },
+    modern: {
+      pipeline: 'modern',
+      success: true,
+      filename: 'modern-comparison.pes',
+      fileBase64: btoa('modern-pes-bytes'),
+      mimeType: 'application/octet-stream',
+      metrics: { stitchCount, colorChangeCount: 0, threadChanges: 1, warningCount: 0 },
+      warnings: [],
+      errors: [],
+      previewSvg: MODERN_COMPARE_PREVIEW_SVG,
+    },
+    comparison: {
+      modernWarningsOnly: [],
+      legacyWarningsOnly: [],
+    },
+  };
+}
+
+function makeJsonResponse(data: unknown, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => data };
+}
+
+function normalizeUrl(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.toString();
+  if (typeof Request !== 'undefined' && input instanceof Request) return input.url;
+  return String(input);
+}
+
+function installFetchMock(pipeline: TestPipeline, traceSvg = SVG_CONTENT) {
+  const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const url = normalizeUrl(input);
+    if (url.endsWith('/api/color-trace') || url.endsWith('/api/convert')) {
+      return makeJsonResponse({ success: true, svg: traceSvg, detectedColors: ['#111111'] });
+    }
+    if (url.endsWith('/api/embroidery/analyze')) return makeJsonResponse(makeAnalyzeResponse(pipeline));
+    if (url.endsWith('/api/embroidery/prepare')) return makeJsonResponse(makePrepareResponse());
+    if (url.endsWith('/api/embroidery/digitize')) return makeJsonResponse(makeDigitizeResponse());
+    if (url.endsWith('/api/embroidery/coordinates')) return makeJsonResponse(makeCoordinateResponse(12));
+    if (url.endsWith('/api/embroidery/compare')) return makeJsonResponse(makeCompareResponse());
+    return makeJsonResponse({ success: true });
+  });
+  Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
+  return fetchMock;
+}
+
+function blobToBytes(blob: Blob): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error('Could not read exported Blob.'));
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+async function driveToCoordinates() {
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze for Embroidery' }));
+  await waitFor(() => expect(screen.getByText(/Recommended pipeline:/)).toBeInTheDocument());
+
+  fireEvent.click(screen.getByText('Prepare Embroidery Objects'));
+  await waitFor(() => expect(screen.getByText('Object summary')).toBeInTheDocument());
+
+  fireEvent.click(screen.getByText('Create Stitch Plan'));
+  await waitFor(() => expect(screen.getByText('Stitch Plan Summary')).toBeInTheDocument());
+
+  fireEvent.click(screen.getByText('Generate Stitch Coordinates'));
+  await waitFor(() => expect(screen.getByText('Coordinate Summary')).toBeInTheDocument());
+}
+
+function previewSource(): string | null {
+  return screen.getByTestId('embroidery-preview-source').getAttribute('data-preview-source');
+}
+
+function renderExport(
+  verdict: BetaHarnessVerdict,
+  onColorSvgChange: (svg: string | null) => void,
+  onStitchPlanChange: jest.Mock,
+  onModernPreviewChange?: jest.Mock,
+  onPreviewDiagnosticsChange?: jest.Mock,
+) {
+  render(
+    <EmbroideryExport
+      svgContent={SVG_CONTENT}
+      imageData="data:image/png;base64,abc"
+      defaultOpen
+      logoFlatBetaVerdict={verdict}
+      onColorSvgChange={onColorSvgChange}
+      onStitchPlanChange={onStitchPlanChange}
+      onModernPreviewChange={onModernPreviewChange}
+      onPreviewDiagnosticsChange={onPreviewDiagnosticsChange}
+    />,
+  );
+}
+
+function renderExportStrict(
+  verdict: BetaHarnessVerdict,
+  onColorSvgChange: (svg: string | null) => void,
+  onStitchPlanChange: jest.Mock,
+  onModernPreviewChange?: jest.Mock,
+  onPreviewDiagnosticsChange?: jest.Mock,
+) {
+  render(
+    <StrictMode>
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        defaultOpen
+        logoFlatBetaVerdict={verdict}
+        onColorSvgChange={onColorSvgChange}
+        onStitchPlanChange={onStitchPlanChange}
+        onModernPreviewChange={onModernPreviewChange}
+        onPreviewDiagnosticsChange={onPreviewDiagnosticsChange}
+      />
+    </StrictMode>,
+  );
+}
+
+describe('EmbroideryExport logo-flat preview routing', () => {
+  beforeEach(() => {
+    Object.defineProperty(URL, 'createObjectURL', { writable: true, value: jest.fn(() => 'blob:mock-url') });
+    Object.defineProperty(URL, 'revokeObjectURL', { writable: true, value: jest.fn() });
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { writable: true, value: jest.fn(() => null) });
+    Object.defineProperty(HTMLAnchorElement.prototype, 'click', { writable: true, value: jest.fn() });
+  });
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('routes the logo-flat preview to the modern output when beta-ready without requiring the export opt-in', async () => {
+    const fetchMock = installFetchMock('logo-fill');
+    let lastPreviewSvg: string | null = null;
+    const onColorSvgChange = jest.fn((svg: string | null) => {
+      lastPreviewSvg = svg;
+    });
+    const onStitchPlanChange = jest.fn();
+    const onModernPreviewChange = jest.fn();
+    const onPreviewDiagnosticsChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
+
+    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
+    expect(lastPreviewSvg).toContain('coordinate-preview');
+    expect(screen.queryByLabelText('Enable modern pipeline export')).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(true);
+
+    // The parent receives the modern preview payload (SVG + stitch/color counts).
+    const lastModern = onModernPreviewChange.mock.calls.at(-1)?.[0];
+    expect(lastModern).not.toBeNull();
+    expect(lastModern.svg).toContain('coordinate-preview');
+    expect(lastModern.svg).not.toMatch(/^<\?xml/);
+    expect(lastModern.stitchCount).toBe(25011);
+
+    // The diagnostics report modern-logo-flat with the modern count,
+    // and the count comes from the same source as the rendered preview.
+    const diagnostics = onPreviewDiagnosticsChange.mock.calls.at(-1)?.[0];
+    expect(diagnostics.status).toBe('modern-logo-flat');
+    expect(diagnostics.actionNeeded).toBeNull();
+    expect(diagnostics.modernStitchCount).toBe(25011);
+    expect(diagnostics.modernOptIn).toBe(false);
+
+    // The legacy export plan keeps flowing to the parent (export path unchanged).
+    await waitFor(() => {
+      const lastPlan = onStitchPlanChange.mock.calls.at(-1)?.[0];
+      expect(lastPlan).not.toBeNull();
+    });
+  });
+
+  it('pins color tracing to logo mode after auto analysis recommends logo-fill', async () => {
+    const fetchMock = installFetchMock('logo-fill');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+    const onModernPreviewChange = jest.fn();
+    const onPreviewDiagnosticsChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
+
+    await waitFor(() => {
+      const traceCalls = fetchMock.mock.calls.filter(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
+      const logoTraceCall = traceCalls.find(([, init]) => {
+        const body = JSON.parse((init as RequestInit).body as string);
+        return body.artworkStyle === 'logo';
+      });
+      expect(logoTraceCall).toBeTruthy();
+    });
+  });
+
+  it('routes patch-simplified artwork to the cartoon trace preview instead of legacy stitches', async () => {
+    const fetchMock = installFetchMock('patch-simplified', PATCH_FILLED_SVG);
+    let lastPreviewSvg: string | null = null;
+    const onColorSvgChange = jest.fn((svg: string | null) => {
+      lastPreviewSvg = svg;
+    });
+    const onStitchPlanChange = jest.fn();
+    const onModernPreviewChange = jest.fn();
+    const onPreviewDiagnosticsChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
+
+    await waitFor(() => expect(previewSource()).toBe('modern-patch'));
+    expect(lastPreviewSvg).toBe(PATCH_FILLED_SVG);
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
+
+    const lastModern = onModernPreviewChange.mock.calls.at(-1)?.[0];
+    expect(lastModern).not.toBeNull();
+    expect(lastModern.source).toBe('modern-patch');
+    expect(lastModern.svg).toBe(PATCH_FILLED_SVG);
+
+    const diagnostics = onPreviewDiagnosticsChange.mock.calls.at(-1)?.[0];
+    expect(diagnostics.status).toBe('modern-patch');
+    expect(diagnostics.detectedFamily).toBe('patch-illustration');
+    expect(diagnostics.actionNeeded).toBeNull();
+    expect(diagnostics.modernPreviewAvailable).toBe(true);
+  });
+
+  it('exports patch-simplified machine files from the visible preview plan without retracing', async () => {
+    const fetchMock = installFetchMock('patch-simplified');
+    let exportedBlob: Blob | null = null;
+    jest.mocked(URL.createObjectURL).mockImplementation((blob: Blob | MediaSource) => {
+      exportedBlob = blob instanceof Blob ? blob : null;
+      return 'blob:mock-url';
+    });
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+    const onModernPreviewChange = jest.fn();
+    const onPreviewDiagnosticsChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
+
+    await waitFor(() => expect(previewSource()).toBe('modern-patch'));
+    await waitFor(() => {
+      const lastPlan = onStitchPlanChange.mock.calls.at(-1)?.[0];
+      expect(lastPlan).not.toBeNull();
+    });
+
+    const previewPlan = onStitchPlanChange.mock.calls.at(-1)?.[0];
+    const modernPreview = onModernPreviewChange.mock.calls.at(-1)?.[0];
+    expect(previewPlan.stitchCount).toBeGreaterThan(0);
+    expect(modernPreview.stitchCount).toBe(previewPlan.stitchCount);
+    const traceCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
+    const traceBody = JSON.parse((traceCall?.[1] as RequestInit).body as string);
+    expect(traceBody.imageData).toBe('data:image/png;base64,abc');
+
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
+
+    await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
+    expect(exportedBlob).not.toBeNull();
+    const exportedBytes = await blobToBytes(exportedBlob!);
+    const exportedPlan = readPes(exportedBytes);
+    const stitchDelta = Math.abs(exportedPlan.stitchCount - previewPlan.stitchCount);
+
+    expect(exportedBytes.length).toBeGreaterThan(0);
+    expect(String.fromCharCode(...exportedBytes.slice(0, 8))).toBe('#PES0060');
+    expect(stitchDelta).toBeLessThanOrEqual(Math.max(150, previewPlan.stitchCount * 0.02));
+    expect(exportedPlan.blocks.length).toBe(previewPlan.blocks.length);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('downloads the modern pipeline file when the visible logo-flat preview is modern', async () => {
+    const fetchMock = installFetchMock('logo-fill');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+    const onModernPreviewChange = jest.fn();
+    const onPreviewDiagnosticsChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
+
+    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
+    await waitFor(() => {
+      const lastPlan = onStitchPlanChange.mock.calls.at(-1)?.[0];
+      expect(lastPlan).not.toBeNull();
+    });
+
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
+
+    await waitFor(() => {
+      const compareCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'));
+      expect(compareCall).toBeTruthy();
+      const body = JSON.parse((compareCall?.[1] as RequestInit).body as string);
+      expect(body.format).toBe('pes');
+      expect(body.options.classificationMode).toBe('logo-fill');
+      expect(body.options.includePreviewSvg).toBe(false);
+    });
+    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled();
+  });
+
+  it('disables direct machine export for manual-review sources', async () => {
+    const fetchMock = installFetchMock('manual-review');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText(/Recommended pipeline:/)).toBeInTheDocument());
+    await waitFor(() => expect(previewSource()).toBe('blocked'));
+
+    const downloadButton = screen.getByRole('button', { name: 'Download PES file' });
+    expect(downloadButton).toBeDisabled();
+    expect(screen.getByText('Automatic machine export is disabled for this source.')).toBeInTheDocument();
+    expect(screen.getAllByText(/too much hair\/shadow texture for automatic PES export/i).length).toBeGreaterThanOrEqual(2);
+
+    fetchMock.mockClear();
+    fireEvent.click(downloadButton);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  });
+
+  it('still auto-analyzes and routes the modern preview under React Strict Mode', async () => {
+    const fetchMock = installFetchMock('logo-fill');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+    const onModernPreviewChange = jest.fn();
+    const onPreviewDiagnosticsChange = jest.fn();
+
+    renderExportStrict('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
+
+    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/analyze'))).toBe(true);
+    expect(onModernPreviewChange.mock.calls.at(-1)?.[0]?.svg).toContain('coordinate-preview');
+  });
+
+  it('keeps the logo-flat preview on the legacy path until the decision matrix says beta-ready', async () => {
+    const fetchMock = installFetchMock('logo-fill');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+
+    renderExport('not-yet-ready', onColorSvgChange, onStitchPlanChange);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await driveToCoordinates();
+
+    fireEvent.click(screen.getByLabelText('Enable modern pipeline export'));
+
+    // Opted in with a modern artifact available, but the gate verdict is not beta-ready.
+    expect(previewSource()).toBe('legacy');
+  });
+
+  it('keeps non-logo families on the legacy preview even when logo-flat is beta-ready', async () => {
+    const fetchMock = installFetchMock('line-running');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await driveToCoordinates();
+
+    // The modern toggle is disabled for non-logo-fill pipelines; preview stays legacy.
+    expect(previewSource()).toBe('legacy');
+  });
+});

@@ -97,7 +97,10 @@ export async function POST(request: NextRequest) {
     );
 
     // Step 4: Optimize
-    const optimizedSvg = optimizeSvg(rawSvg, width, height, validatedSettings);
+    let optimizedSvg = optimizeSvg(rawSvg, width, height, validatedSettings);
+    if (validatedSettings.lineArtFillOverlays) {
+      optimizedSvg = await appendLineArtFillOverlays(optimizedSvg, maskedBuffer, width, height);
+    }
 
     const processingTimeMs = Date.now() - startTime;
 
@@ -148,6 +151,8 @@ function validateSettings(settings: ConversionSettings): ConversionSettings {
     pathSimplification: clamp(settings.pathSimplification ?? 5, 0, 10),
     minFeatureSize: clamp(settings.minFeatureSize ?? 4, 0, 100),
     despeckle: clamp(settings.despeckle ?? 2, 0, 20),
+    lineArtFillOverlays: Boolean(settings.lineArtFillOverlays),
+    lineArtStrictOutline: Boolean(settings.lineArtStrictOutline),
     outputWidth: clamp(settings.outputWidth ?? 100, 1, 2000),
     outputHeight: clamp(settings.outputHeight ?? 100, 1, 2000),
     outputUnit: settings.outputUnit === 'in' ? 'in' : 'mm',
@@ -168,4 +173,140 @@ function validateSettings(settings: ConversionSettings): ConversionSettings {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+async function appendLineArtFillOverlays(
+  svg: string,
+  imageBuffer: Buffer,
+  width: number,
+  height: number,
+): Promise<string> {
+  const overlayMask = await buildLineArtOverlayMaskFromSource(imageBuffer, width, height);
+  if (!overlayMask) return svg;
+
+  const png = await sharp(overlayMask, { raw: { width, height, channels: 1 } }).png().toBuffer();
+  const potrace = await import('potrace');
+  const overlaySvg = await new Promise<string>((resolve, reject) => {
+    potrace.trace(png, {
+      turdSize: 2,
+      alphaMax: 0.7,
+      optTolerance: 0.12,
+      threshold: 128,
+      color: '#000000',
+      background: 'transparent',
+      turnPolicy: 'minority' as const,
+    }, (err: Error | null, tracedSvg: string) => {
+      if (err) reject(err);
+      else resolve(tracedSvg);
+    });
+  });
+
+  const overlayPaths = [...overlaySvg.matchAll(/<path\b[^>]*>/gi)].flatMap(match => {
+    const d = match[0].match(/\bd="([^"]*)"/i)?.[1];
+    if (!d) return [];
+    return splitSvgSubpaths(d).map((subpath, index) => {
+      const closedSubpath = /[zZ]\s*$/.test(subpath) ? subpath : `${subpath} Z`;
+      return `  <path id="line-art-fill-overlay-${index + 1}" fill="#000000" stroke="none" fill-rule="evenodd" data-fill-mode="solid" data-line-art-fill-overlay="true" d="${closedSubpath}"/>`;
+    });
+  });
+
+  if (overlayPaths.length === 0) return svg;
+  return svg.replace(/\s*<\/svg>\s*$/i, `\n${overlayPaths.join('\n')}\n</svg>`);
+}
+
+function splitSvgSubpaths(d: string): string[] {
+  return d.split(/(?=M)/g).map(part => part.trim()).filter(Boolean);
+}
+
+async function buildLineArtOverlayMaskFromSource(
+  imageBuffer: Buffer,
+  width: number,
+  height: number,
+): Promise<Buffer | null> {
+  const { data } = await sharp(imageBuffer)
+    .resize(width, height, { fit: 'fill' })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const foreground = new Uint8Array(width * height);
+  for (let i = 0; i < foreground.length; i++) {
+    const r = data[i * 3];
+    const g = data[i * 3 + 1];
+    const b = data[i * 3 + 2];
+    const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (luminance < 70) foreground[i] = 1;
+  }
+
+  const visited = new Uint8Array(foreground.length);
+  const overlay = Buffer.alloc(width * height, 255);
+  const components: Array<{ pixels: number[]; count: number; width: number; height: number; fillRatio: number }> = [];
+  const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+
+  for (let i = 0; i < foreground.length; i++) {
+    if (!foreground[i] || visited[i]) continue;
+    const stack = [i];
+    const pixels: number[] = [];
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    visited[i] = 1;
+
+    while (stack.length > 0) {
+      const current = stack.pop() as number;
+      pixels.push(current);
+      const x = current % width;
+      const y = (current - x) / width;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+
+      for (const [dx, dy] of neighbors) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+        const next = ny * width + nx;
+        if (!foreground[next] || visited[next]) continue;
+        visited[next] = 1;
+        stack.push(next);
+      }
+    }
+
+    const componentWidth = maxX - minX + 1;
+    const componentHeight = maxY - minY + 1;
+    components.push({
+      pixels,
+      count: pixels.length,
+      width: componentWidth,
+      height: componentHeight,
+      fillRatio: pixels.length / Math.max(1, componentWidth * componentHeight),
+    });
+  }
+
+  const largest = Math.max(0, ...components.map(component => component.count));
+  const maxOverlayPixels = Math.max(80, Math.round(width * height * 0.0045));
+  const maxOverlayDimension = Math.max(18, Math.round(Math.max(width, height) * 0.16));
+  let hasOverlay = false;
+
+  for (const component of components) {
+    const minDimension = Math.min(component.width, component.height);
+    const maxDimension = Math.max(component.width, component.height);
+    const aspectRatio = maxDimension / Math.max(1, minDimension);
+    const isMainLinework = component.count === largest && component.count > width * height * 0.02;
+    const isCompactFilledDetail = !isMainLinework
+      && component.count >= 80
+      && component.count <= maxOverlayPixels
+      && maxDimension <= maxOverlayDimension
+      && minDimension >= 8
+      && component.fillRatio >= 0.55
+      && aspectRatio >= 1.5;
+    if (!isCompactFilledDetail) continue;
+    hasOverlay = true;
+    for (const index of component.pixels) {
+      overlay[index] = 0;
+    }
+  }
+
+  return hasOverlay ? overlay : null;
 }

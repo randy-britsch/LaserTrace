@@ -24,6 +24,7 @@ export const FONT_OPTIONS: FontOption[] = [
 export interface TextRenderRequest {
   text: string;
   fontId: string;
+  color?: string;
   bbox: { x: number; y: number; width: number; height: number };
   baseline: { x0: number; y0: number; x1: number; y1: number };
   sizeMode: 'auto' | 'small' | 'medium' | 'large';
@@ -86,8 +87,13 @@ export async function renderTextToSvgPaths(request: TextRenderRequest): Promise<
 
   const path = font.getPath(request.text, x, y, fontSize);
   const svgPathData = path.toSVG(2);
+  const fillColor = normalizeTextColor(request.color);
 
-  return svgPathData.replace(/<path /, '<path fill="black" data-text="true" ');
+  return svgPathData.replace(/<path /, `<path fill="${fillColor}" data-text="true" `);
+}
+
+function normalizeTextColor(color?: string): string {
+  return /^#[0-9a-f]{6}$/i.test(color ?? '') ? color! : '#000000';
 }
 
 export function defaultFontForText(text: string): string {

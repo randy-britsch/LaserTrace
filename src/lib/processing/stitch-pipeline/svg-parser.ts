@@ -90,12 +90,23 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
     const isText = /data-text\s*=\s*"true"/i.test(attrs);
     const hasSolidFillMode = /data-fill-mode\s*=\s*"solid"/i.test(attrs)
       || /data-solid-fill\s*=\s*"true"/i.test(attrs);
+    const hasSparseFillMode = /data-fill-mode\s*=\s*"sparse"/i.test(attrs)
+      || /data-sparse-fill\s*=\s*"true"/i.test(attrs);
+    const hasLineArtFillOverlay = /data-line-art-fill-overlay\s*=\s*"true"/i.test(attrs);
+    const hasLineArtSourceInk = /data-line-art-source-ink\s*=\s*"true"/i.test(attrs);
+    const hasDetailLineMode = /data-detail-mode\s*=\s*"line"/i.test(attrs)
+      || /data-stitch-role\s*=\s*"detail-line"/i.test(attrs);
+    const hasCartoonTraceMode = /data-trace-mode\s*=\s*"cartoon[_-]render"/i.test(attrs);
     results.push({
       d: dMatch[1],
       color: normalizeColor(color),
       paintType,
       isText: isText || undefined,
-      fillMode: hasSolidFillMode ? 'solid' : undefined,
+      fillMode: hasSolidFillMode || hasLineArtSourceInk ? 'solid' : hasSparseFillMode ? 'sparse' : undefined,
+      lineArtFillOverlay: hasLineArtFillOverlay || undefined,
+      lineArtSourceInk: hasLineArtSourceInk || undefined,
+      detailMode: hasDetailLineMode ? 'line' : undefined,
+      traceMode: hasCartoonTraceMode ? 'cartoon_render' : undefined,
     });
   }
 

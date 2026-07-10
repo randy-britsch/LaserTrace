@@ -264,6 +264,8 @@ async function vectorizeDeepRelief(
         power: layerDef.power,
         speed: layerDef.speed,
         pass: layerDef.pass,
+        falcon: layerDef.falcon,
+        general: layerDef.general,
       },
     });
   }
@@ -340,8 +342,14 @@ function buildDeepReliefSvg(layers: TraceLayer[], width: number, height: number)
       return p.replace('<path', `<path fill="${fillColor}"`);
     });
     const hint = layer.laserHint;
+    const falconLine = hint?.falcon
+      ? ` | Falcon: ${hint.falcon.power_percent}% @ ${hint.falcon.speed_mm_min} mm/min x${hint.falcon.passes}`
+      : '';
+    const generalLine = hint?.general
+      ? ` | General: ${hint.general.power_percent}% @ ${hint.general.speed_mm_min} mm/min x${hint.general.passes}`
+      : '';
     const comment = hint
-      ? `    <!-- ${layer.label} | Power: ${hint.power} | Speed: ${hint.speed} | Pass: ${hint.pass} -->`
+      ? `    <!-- ${layer.label} | Power: ${hint.power}% | Speed: ${hint.speed} mm/min | Pass: ${hint.pass}${falconLine}${generalLine} -->`
       : '';
     return `${comment}\n  <g id="layer-${i + 1}" inkscape:groupmode="layer" inkscape:label="${layer.label || `Layer ${i + 1}`}" data-label="${layer.label || ''}" opacity="1">\n${styledPaths.join('\n')}\n  </g>`;
   });
@@ -382,9 +390,9 @@ async function vectorizeCenterLine(
   const skeleton = thinBinaryMask(foreground, width, height);
   const minLength = Math.max(2, settings.minFeatureSize * 0.5);
   const tolerance = Math.max(0.35, settings.pathSimplification * 0.18);
-  const paths = traceSkeletonPaths(skeleton, width, height)
+  const paths = mergeNearbyCenterlinePaths(traceSkeletonPaths(skeleton, width, height)
     .map(path => simplifyCenterlinePath(path, tolerance))
-    .filter(path => path.length >= 2 && centerlinePathLength(path) >= minLength);
+    .filter(path => path.length >= 2 && centerlinePathLength(path) >= minLength));
 
   return {
     svg: buildCenterlineSvg(paths, width, height),
@@ -650,6 +658,106 @@ function centerlinePathLength(points: CenterlinePoint[]): number {
   return length;
 }
 
+function mergeNearbyCenterlinePaths(paths: CenterlinePoint[][]): CenterlinePoint[][] {
+  const remaining = paths.map(path => path.slice());
+  const merged: CenterlinePoint[][] = [];
+  const maxGap = 4.25;
+
+  while (remaining.length > 0) {
+    let current = remaining.shift() as CenterlinePoint[];
+    let changed = true;
+
+    while (changed) {
+      changed = false;
+      let bestIndex = -1;
+      let best: { distance: number; currentReversed: boolean; nextReversed: boolean } | null = null;
+
+      for (let i = 0; i < remaining.length; i++) {
+        const candidate = evaluateCenterlineMerge(current, remaining[i]);
+        if (!candidate) continue;
+        if (candidate.distance > maxGap) continue;
+
+        if (!best || candidate.distance < best.distance) {
+          bestIndex = i;
+          best = {
+            distance: candidate.distance,
+            currentReversed: candidate.currentReversed,
+            nextReversed: candidate.nextReversed,
+          };
+        }
+      }
+
+      if (best && bestIndex >= 0) {
+        current = joinCenterlinePaths(current, remaining.splice(bestIndex, 1)[0], best.currentReversed, best.nextReversed);
+        changed = true;
+      }
+    }
+
+    merged.push(current);
+  }
+
+  return merged;
+}
+
+function evaluateCenterlineMerge(
+  current: CenterlinePoint[],
+  next: CenterlinePoint[],
+): { distance: number; angleDeltaDeg: number; currentReversed: boolean; nextReversed: boolean } | null {
+  if (current.length < 2 || next.length < 2) return null;
+
+  const combos = [
+    { currentReversed: false, nextReversed: false },
+    { currentReversed: false, nextReversed: true },
+    { currentReversed: true, nextReversed: false },
+    { currentReversed: true, nextReversed: true },
+  ];
+
+  let best: { distance: number; angleDeltaDeg: number; currentReversed: boolean; nextReversed: boolean } | null = null;
+  for (const combo of combos) {
+    const a = combo.currentReversed ? current.slice().reverse() : current;
+    const b = combo.nextReversed ? next.slice().reverse() : next;
+    const distance = centerlinePointDistance(a[a.length - 1], b[0]);
+    const angleDeltaDeg = centerlineAngleDeltaDegrees(centerlineHeadingAtEnd(a), centerlineHeadingAtStart(b));
+    if (!best || distance < best.distance || (distance === best.distance && angleDeltaDeg < best.angleDeltaDeg)) {
+      best = { distance, angleDeltaDeg, ...combo };
+    }
+  }
+
+  return best;
+}
+
+function joinCenterlinePaths(
+  current: CenterlinePoint[],
+  next: CenterlinePoint[],
+  currentReversed: boolean,
+  nextReversed: boolean,
+): CenterlinePoint[] {
+  const a = currentReversed ? current.slice().reverse() : current.slice();
+  const b = nextReversed ? next.slice().reverse() : next.slice();
+  return centerlinePointDistance(a[a.length - 1], b[0]) <= 0.01
+    ? a.concat(b.slice(1))
+    : a.concat(b);
+}
+
+function centerlineHeadingAtStart(points: CenterlinePoint[]): number {
+  return Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
+}
+
+function centerlineHeadingAtEnd(points: CenterlinePoint[]): number {
+  const last = points.length - 1;
+  return Math.atan2(points[last].y - points[last - 1].y, points[last].x - points[last - 1].x);
+}
+
+function centerlineAngleDeltaDegrees(a: number, b: number): number {
+  let delta = Math.abs(a - b) % (Math.PI * 2);
+  if (delta > Math.PI) delta = Math.PI * 2 - delta;
+  return delta * 180 / Math.PI;
+}
+
+function centerlinePointDistance(a: CenterlinePoint, b: CenterlinePoint): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
 function buildCenterlineSvg(paths: CenterlinePoint[][], width: number, height: number): string {
   const pathElements = paths.map(path => {
     const [start, ...rest] = path;
@@ -704,7 +812,7 @@ async function vectorizeWithPotrace(
   };
 
   return new Promise((resolve, reject) => {
-    if (settings.mode === 'fill' && !settings.centerLine) {
+    if ((settings.mode === 'fill' && !settings.centerLine) || settings.lineArtStrictOutline) {
       potrace.trace(imageBuffer, params, (err: Error | null, svg: string) => {
         if (err) return reject(err);
         const result = processSvgOutput(svg, width, height, settings, false);

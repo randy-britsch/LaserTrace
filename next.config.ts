@@ -12,6 +12,10 @@ const nextConfig: NextConfig = {
   },
   // Webpack fallbacks for when Next.js is run with --webpack flag
   webpack: (config, { isServer }) => {
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      'opentype.js': 'opentype.js/dist/opentype.js',
+    };
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,
