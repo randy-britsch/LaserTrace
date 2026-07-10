@@ -2427,22 +2427,26 @@ export async function POST(request: NextRequest) {
             return markSourceDetailPath(colorizePath(path, threadColors[c], fillMode));
           })
           : [];
+        const paletteStat = paletteStats[c];
+        const paletteHue = paletteStat?.hue;
         const sourceBlueDetailPaths = useCartoonRenderTrace
           && !isBlackIdx[c]
           && !isWhiteIdx[c]
-          && paletteStats[c]?.hue !== null
-          && paletteStats[c].hue >= 175
-          && paletteStats[c].hue <= 230
-          && paletteStats[c].luminance <= 100
+          && paletteHue !== null
+          && paletteHue !== undefined
+          && paletteHue >= 175
+          && paletteHue <= 230
+          && paletteStat.luminance <= 100
           ? (await traceSourceBlueDetailPaths(c)).map(path => markSourceDetailPath(colorizePath(path, threadColors[c], 'solid')))
           : [];
         const sourceMagentaLinePaths = useCartoonRenderTrace
           && !isBlackIdx[c]
           && !isWhiteIdx[c]
-          && paletteStats[c]?.hue !== null
-          && paletteStats[c].hue >= 300
-          && paletteStats[c].hue <= 350
-          && paletteStats[c].luminance <= 90
+          && paletteHue !== null
+          && paletteHue !== undefined
+          && paletteHue >= 300
+          && paletteHue <= 350
+          && paletteStat.luminance <= 90
           ? (await traceSourceMagentaLinePaths(c)).map(path => markCartoonRenderPath(colorizePath(path, threadColors[c])))
           : [];
         const originalDetailPaths = useCartoonRenderTrace && smoothingProtection[c]

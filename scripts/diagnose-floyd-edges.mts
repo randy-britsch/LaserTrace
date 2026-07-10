@@ -90,7 +90,7 @@ async function main(): Promise<void> {
   console.log(`SVG written → ${outPath}`);
 }
 
-function describeFeature(f: { kind: string } & Record<string, unknown>): string {
+function describeFeature(f: { kind: string }): string {
   const bbox = (f as { bbox?: { x: number; y: number; width: number; height: number } }).bbox;
   const polygon = (f as { polygon?: { outer: unknown[]; holes: unknown[] } }).polygon;
   const polyline = (f as { polyline?: unknown[] }).polyline;

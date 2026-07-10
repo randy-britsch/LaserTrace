@@ -258,12 +258,12 @@ function withWarning(object: EmbroideryObject, warning: string): EmbroideryObjec
 }
 
 function clampInt(value: number | undefined, min: number, max: number, fallback: number): number {
-  if (!Number.isFinite(value)) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
 function clampNumber(value: number | undefined, min: number, max: number, fallback: number): number {
-  if (!Number.isFinite(value)) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, value));
 }
 

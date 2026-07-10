@@ -4,7 +4,7 @@ import type {
   StitchCoordinateOptions,
   StitchCoordinatePlan,
 } from './stitch-coordinates';
-import { generateFillCommands } from './fill-generator';
+import { generateFillCommands, type Point2D } from './fill-generator';
 import { generateSatinStitches } from './satin-generator';
 import { evaluateFillSafety } from './fill-safety';
 
@@ -284,7 +284,7 @@ function generateFillPoints(
   warnings: string[],
   currentTotalFillStitches: number,
   designAreaMm2: number,
-): Array<{ x: number; y: number }> {
+): Point2D[] {
   const areaMm2 = Math.max(
     0,
     operation.geometry.bounds
@@ -401,8 +401,9 @@ function generateFillPoints(
     }
     result = {
       points: [...result.points, ...crossFill.points],
+      rowCount: result.rowCount + crossFill.rowCount,
       warnings: [...result.warnings, ...crossFill.warnings],
-      strategy: result.strategy === 'path' && crossFill.strategy === 'path' ? 'path' : 'bounds',
+      strategy: result.strategy === 'path-aware' && crossFill.strategy === 'path-aware' ? 'path-aware' : 'bounds',
     };
   }
 

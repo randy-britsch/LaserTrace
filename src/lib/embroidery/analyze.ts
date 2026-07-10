@@ -207,6 +207,7 @@ function isOpaqueWhiteBackgroundLogo(
   metrics: EmbroideryImageMetrics,
   signals: LogoDetectionSignals,
 ): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
   return (
     !metrics.hasTransparentBackground
     && (metrics.nearWhiteRatio ?? 0) >= 0.45
@@ -216,8 +217,8 @@ function isOpaqueWhiteBackgroundLogo(
     && metrics.edgeDensity >= 0.04
     && metrics.edgeDensity <= 0.34
     && metrics.connectedComponentCount <= 64
-    && metrics.aspectRatio >= 0.7
-    && metrics.aspectRatio <= 1.4
+    && aspectRatio >= 0.7
+    && aspectRatio <= 1.4
     && metrics.width <= 1200
     && metrics.height <= 1200
   );
@@ -259,6 +260,7 @@ function isFlatTransparentCharacterArt(
   metrics: EmbroideryImageMetrics,
   signals: LogoDetectionSignals,
 ): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
   return (
     metrics.hasTransparentBackground
     && metrics.hasGradients
@@ -270,8 +272,8 @@ function isFlatTransparentCharacterArt(
     && metrics.edgeDensity >= 0.08
     && metrics.edgeDensity <= 0.24
     && metrics.connectedComponentCount <= 96
-    && metrics.aspectRatio >= 0.45
-    && metrics.aspectRatio <= 1.1
+    && aspectRatio >= 0.45
+    && aspectRatio <= 1.1
   );
 }
 
@@ -280,6 +282,7 @@ function isFlatOpaqueWhiteBackgroundCharacterArt(
   signals: LogoDetectionSignals,
 ): boolean {
   const format = metrics.format?.toLowerCase();
+  const aspectRatio = aspectRatioForMetrics(metrics);
   return (
     !metrics.hasTransparentBackground
     && format !== 'jpeg'
@@ -294,8 +297,8 @@ function isFlatOpaqueWhiteBackgroundCharacterArt(
     && metrics.edgeDensity >= 0.08
     && metrics.edgeDensity <= 0.24
     && metrics.connectedComponentCount <= 96
-    && metrics.aspectRatio >= 0.45
-    && metrics.aspectRatio <= 1.4
+    && aspectRatio >= 0.45
+    && aspectRatio <= 1.4
     && Math.max(metrics.width, metrics.height) >= 600
   );
 }
@@ -352,6 +355,7 @@ function isDetailedTransparentEmblemLogo(
   metrics: EmbroideryImageMetrics,
   signals: LogoDetectionSignals,
 ): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
   return (
     metrics.hasTransparentBackground
     && metrics.estimatedColorCount <= 128
@@ -361,8 +365,8 @@ function isDetailedTransparentEmblemLogo(
     && metrics.edgeDensity >= 0.04
     && metrics.edgeDensity <= 0.28
     && metrics.connectedComponentCount <= 64
-    && metrics.aspectRatio >= 0.7
-    && metrics.aspectRatio <= 1.4
+    && aspectRatio >= 0.7
+    && aspectRatio <= 1.4
   );
 }
 
@@ -370,6 +374,7 @@ function isTransparentMascotLogo(
   metrics: EmbroideryImageMetrics,
   signals: LogoDetectionSignals,
 ): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
   return (
     metrics.hasTransparentBackground
     && metrics.hasGradients
@@ -380,10 +385,14 @@ function isTransparentMascotLogo(
     && metrics.edgeDensity >= 0.12
     && metrics.edgeDensity <= 0.28
     && metrics.connectedComponentCount <= 16
-    && metrics.aspectRatio >= 0.7
-    && metrics.aspectRatio <= 1.15
+    && aspectRatio >= 0.7
+    && aspectRatio <= 1.15
     && Math.max(metrics.width, metrics.height) >= 600
   );
+}
+
+function aspectRatioForMetrics(metrics: EmbroideryImageMetrics): number {
+  return metrics.aspectRatio ?? (metrics.width / Math.max(metrics.height, 1));
 }
 
 /**

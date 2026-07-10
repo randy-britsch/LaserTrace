@@ -186,6 +186,7 @@ interface CoordinatesResponse {
       stopCount: number;
       threadChanges?: number;
     };
+    warnings: string[];
   };
   previewSvg?: string;
   error?: string;

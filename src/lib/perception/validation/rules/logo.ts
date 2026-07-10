@@ -41,14 +41,14 @@ export const logoValidationRule: ValidationRule = {
         code: 'logo.insufficient-colors',
         severity: 'error',
         message: `Logo designs need ≥2 distinct color regions; got ${colorRegions.length}.`,
-        observed: colorRegions.length,
+        observed: [`colorRegions:${colorRegions.length}`],
       });
     } else if (colorRegions.length > MAX_REASONABLE_COLORS) {
       issues.push({
         code: 'logo.too-many-colors',
         severity: 'warning',
         message: `Detected ${colorRegions.length} color regions; logos rarely have more than ${MAX_REASONABLE_COLORS}. Consider re-classifying as cartoon-render.`,
-        observed: colorRegions.length,
+        observed: [`colorRegions:${colorRegions.length}`],
       });
     }
 

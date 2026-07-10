@@ -69,7 +69,7 @@ export function recoverReviewedLogoRegions(
   let recoveredSatinCount = 0;
   let skippedBackgroundLikeCount = 0;
 
-  const nextObjects = objects.flatMap((object) => {
+  const nextObjects: EmbroideryObject[] = objects.flatMap((object) => {
     if (object.role !== 'review') return object;
 
     const metrics = computeShapeMetrics({
@@ -253,7 +253,7 @@ function mergeContainedFillCounters(objects: EmbroideryObject[]): EmbroideryObje
     const parent = objects
       .filter((candidate) => candidate.id !== child.id && candidate.role === 'fill')
       .filter((candidate) => containsBounds(candidate.geometry.bounds, child.geometry.bounds))
-      .sort((a, b) => a.geometry.areaMm2 - b.geometry.areaMm2)[0];
+      .sort((a, b) => objectAreaMm2(a) - objectAreaMm2(b))[0];
 
     if (parent) {
       parentByChildId.set(child.id, parent.id);
@@ -346,6 +346,11 @@ function estimatePathBounds(pathData: string): { x: number; y: number; width: nu
     return { x: 0, y: 0, width: 0, height: 0 };
   }
   return { x: minX, y: minY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) };
+}
+
+function objectAreaMm2(object: EmbroideryObject): number {
+  return object.geometry.areaMm2
+    ?? Math.max(0, object.geometry.bounds.width) * Math.max(0, object.geometry.bounds.height);
 }
 
 function containsBounds(
