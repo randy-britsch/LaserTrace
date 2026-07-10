@@ -86,6 +86,31 @@ interface EmbroideryExportProps {
 
 type DebugExportFormat = 'dst' | 'pes' | 'jef' | 'vp3' | 'exp';
 
+const CUSTOM_HOOP_VALUE = 'custom';
+const MIN_HOOP_SIZE_MM = 10;
+const MAX_HOOP_SIZE_MM = 400;
+
+const HOOP_SIZE_PRESETS = [
+  { width: 40, height: 60, label: '1.5 × 2.5 in — 40 × 60 mm' },
+  { width: 50, height: 50, label: '2 × 2 in — 50 × 50 mm' },
+  { width: 60, height: 40, label: '2.5 × 1.5 in — 60 × 40 mm' },
+  { width: 80, height: 80, label: '3 × 3 in — 80 × 80 mm' },
+  { width: 100, height: 100, label: '4 × 4 in — 100 × 100 mm' },
+  { width: 100, height: 170, label: '4 × 6.75 in — 100 × 170 mm' },
+  { width: 130, height: 130, label: '5 × 5 in — 130 × 130 mm' },
+  { width: 130, height: 180, label: '5 × 7 in — 130 × 180 mm' },
+  { width: 180, height: 130, label: '7 × 5 in — 180 × 130 mm' },
+  { width: 160, height: 260, label: '6 × 10 in — 160 × 260 mm' },
+  { width: 260, height: 160, label: '10 × 6 in — 260 × 160 mm' },
+  { width: 200, height: 200, label: '8 × 8 in — 200 × 200 mm' },
+  { width: 200, height: 300, label: '8 × 12 in — 200 × 300 mm' },
+  { width: 300, height: 200, label: '12 × 8 in — 300 × 200 mm' },
+  { width: 200, height: 360, label: '8 × 14 in — 200 × 360 mm' },
+  { width: 360, height: 200, label: '14 × 8 in — 360 × 200 mm' },
+  { width: 240, height: 360, label: '9.5 × 14 in — 240 × 360 mm' },
+  { width: 280, height: 400, label: '10⅝ × 16 in — 280 × 400 mm' },
+] as const;
+
 type ColorTraceResponse = {
   success: boolean;
   svg?: string;
@@ -1582,6 +1607,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     ?? EMBROIDERY_FORMAT_OPTIONS[0];
   const selectedStitchType = STITCH_TYPE_OPTIONS.find((option) => option.value === settings.stitchType)
     ?? STITCH_TYPE_OPTIONS[0];
+  const selectedHoopValue = HOOP_SIZE_PRESETS.some((preset) => (
+    preset.width === settings.hoopWidth && preset.height === settings.hoopHeight
+  ))
+    ? `${settings.hoopWidth}x${settings.hoopHeight}`
+    : CUSTOM_HOOP_VALUE;
 
   const previewResult = useMemo(() => {
     const svg = colorSvg ?? svgContent;
@@ -2021,6 +2051,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   ) => {
     clearActivePreset();
     setSettings((current) => ({ ...current, [key]: value }));
+    setLastResult(null);
+  };
+
+  const updateHoopSize = (nextSize: Partial<Pick<EmbroiderySettings, 'hoopWidth' | 'hoopHeight'>>) => {
+    clearActivePreset();
+    setSettings((current) => ({ ...current, ...nextSize }));
     setLastResult(null);
   };
 
@@ -2913,25 +2949,44 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               <div>
                 <label className="text-xs font-medium text-text-secondary block mb-1">Hoop Size</label>
                 <select
-                  value={`${settings.hoopWidth}x${settings.hoopHeight}`}
+                  value={selectedHoopValue}
                   onChange={(e) => {
+                    if (e.target.value === CUSTOM_HOOP_VALUE) return;
                     const [w, h] = e.target.value.split('x').map(Number);
-                    clearActivePreset();
-                    setSettings(current => ({ ...current, hoopWidth: w, hoopHeight: h }));
-                    setLastResult(null);
+                    updateHoopSize({ hoopWidth: w, hoopHeight: h });
                   }}
                   className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
+                  aria-label="Hoop size"
                 >
-                  <option value="100x100">4 × 4 in — 100 × 100 mm</option>
-                  <option value="130x130">5 × 5 in — 130 × 130 mm</option>
-                  <option value="130x180">5 × 7 in — 130 × 180 mm</option>
-                  <option value="160x260">6 × 10 in — 160 × 260 mm</option>
-                  <option value="200x200">8 × 8 in — 200 × 200 mm</option>
-                  <option value="200x300">8 × 12 in — 200 × 300 mm</option>
-                  <option value="200x360">8 × 14 in — 200 × 360 mm</option>
-                  <option value="240x360">9.5 × 14 in — 240 × 360 mm</option>
-                  <option value="280x400">10⅝ × 16 in — 280 × 400 mm</option>
+                  {HOOP_SIZE_PRESETS.map((preset) => (
+                    <option key={`${preset.width}x${preset.height}`} value={`${preset.width}x${preset.height}`}>
+                      {preset.label}
+                    </option>
+                  ))}
+                  {selectedHoopValue === CUSTOM_HOOP_VALUE && (
+                    <option value={CUSTOM_HOOP_VALUE}>
+                      Custom — {settings.hoopWidth} × {settings.hoopHeight} mm
+                    </option>
+                  )}
                 </select>
+                <div className="grid grid-cols-2 gap-2 mt-2">
+                  <NumberField
+                    label="Width (mm)"
+                    value={settings.hoopWidth}
+                    min={MIN_HOOP_SIZE_MM}
+                    max={MAX_HOOP_SIZE_MM}
+                    step={1}
+                    onChange={(value) => updateHoopSize({ hoopWidth: value })}
+                  />
+                  <NumberField
+                    label="Height (mm)"
+                    value={settings.hoopHeight}
+                    min={MIN_HOOP_SIZE_MM}
+                    max={MAX_HOOP_SIZE_MM}
+                    step={1}
+                    onChange={(value) => updateHoopSize({ hoopHeight: value })}
+                  />
+                </div>
               </div>
             </div>
 

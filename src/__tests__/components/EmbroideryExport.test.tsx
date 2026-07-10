@@ -159,6 +159,24 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Direct Export')).toBeInTheDocument();
   });
 
+  it('supports preset and custom hoop sizes', () => {
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
+
+    fireEvent.change(screen.getByLabelText('Hoop size'), {
+      target: { value: '180x130' },
+    });
+    expect(screen.getByDisplayValue('7 × 5 in — 180 × 130 mm')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Width (mm)'), {
+      target: { value: '123' },
+    });
+    fireEvent.change(screen.getByLabelText('Height (mm)'), {
+      target: { value: '87' },
+    });
+
+    expect(screen.getByDisplayValue('Custom — 123 × 87 mm')).toBeInTheDocument();
+  });
+
   it('disables download when no SVG exists', () => {
     render(<EmbroideryExport svgContent={null} />);
 
