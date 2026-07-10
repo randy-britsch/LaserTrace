@@ -11,6 +11,7 @@ import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
 import { digitize } from '@/lib/processing/stitch';
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
+import { readPes, readDst } from '@/lib/processing/embroidery-reader';
 import type { StitchPlan } from '@/lib/processing/stitch';
 
 const detectTextMock = detectText as jest.MockedFunction<typeof detectText>;
@@ -19,6 +20,8 @@ const defaultFontForTextMock = defaultFontForText as jest.MockedFunction<typeof 
 const mergeSvgWithTextPathsMock = mergeSvgWithTextPaths as jest.MockedFunction<typeof mergeSvgWithTextPaths>;
 const digitizeMock = digitize as jest.MockedFunction<typeof digitize>;
 const digitizeWithEngineMock = digitizeWithEngine as jest.MockedFunction<typeof digitizeWithEngine>;
+const readPesMock = readPes as jest.MockedFunction<typeof readPes>;
+const readDstMock = readDst as jest.MockedFunction<typeof readDst>;
 
 const SVG_CONTENT = '<svg viewBox="0 0 100 100"><path d="M0 0 L20 20"/></svg>';
 const MULTI_COLOR_SVG = `
@@ -83,6 +86,15 @@ jest.mock('@/lib/embroidery-engine', () => {
   return { ...actual, digitizeWithEngine: jest.fn(actual.digitizeWithEngine) };
 });
 
+jest.mock('@/lib/processing/embroidery-reader', () => {
+  const actual = jest.requireActual('@/lib/processing/embroidery-reader');
+  return {
+    ...actual,
+    readPes: jest.fn(actual.readPes),
+    readDst: jest.fn(actual.readDst),
+  };
+});
+
 class ResizeObserverMock {
   observe() {}
   unobserve() {}
@@ -126,6 +138,9 @@ describe('EmbroideryExport', () => {
     digitizeMock.mockImplementation(actualStitch.digitize);
     const actualEngine = jest.requireActual('@/lib/embroidery-engine');
     digitizeWithEngineMock.mockImplementation(actualEngine.digitizeWithEngine);
+    const actualReader = jest.requireActual('@/lib/processing/embroidery-reader');
+    readPesMock.mockImplementation(actualReader.readPes);
+    readDstMock.mockImplementation(actualReader.readDst);
   });
 
   afterEach(() => {
@@ -175,6 +190,47 @@ describe('EmbroideryExport', () => {
     });
 
     expect(screen.getByDisplayValue('Custom — 123 × 87 mm')).toBeInTheDocument();
+  });
+
+  it('announces imported PES files and routes preview to the imported stitch plan', async () => {
+    const importedPlan: StitchPlan = {
+      ...MINIMAL_STITCH_PLAN,
+      stitchCount: 42,
+      blocks: [
+        MINIMAL_STITCH_PLAN.blocks[0],
+        { color: '#ff0000', stitches: [{ x: 2, y: 2, cmd: 0 }] },
+      ],
+    };
+    readPesMock.mockReturnValue(importedPlan);
+    const onColorSvgChange = jest.fn();
+    const onModernPreviewChange = jest.fn();
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        defaultOpen
+        onColorSvgChange={onColorSvgChange}
+        onModernPreviewChange={onModernPreviewChange}
+      />,
+    );
+
+    const file = new File([new Uint8Array([1, 2, 3])], 'sample.pes', {
+      type: 'application/octet-stream',
+    });
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: jest.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer),
+    });
+    fireEvent.change(screen.getByLabelText('Import PES or DST file'), {
+      target: { files: [file] },
+    });
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Imported sample.pes: 42 stitches, 2 color(s)',
+    );
+    expect(readPesMock).toHaveBeenCalled();
+    await waitFor(() => expect(onModernPreviewChange).toHaveBeenCalledWith(null));
+    expect(onColorSvgChange).toHaveBeenCalledWith(expect.stringContaining('<svg'));
+    expect(screen.getByText('Clear import')).toBeInTheDocument();
   });
 
   it('disables download when no SVG exists', () => {

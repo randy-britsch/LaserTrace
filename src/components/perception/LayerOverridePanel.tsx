@@ -59,6 +59,9 @@ function LayerRow({ id, threadColor, stitchOrder, disabled, onUpdate }: RowProps
         <input
           type="number"
           value={stitchOrder}
+          min={0}
+          max={9999}
+          step={1}
           aria-label={`Stitch order for ${id}`}
           onChange={(e) => {
             const v = Number(e.target.value);

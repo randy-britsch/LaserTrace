@@ -1998,6 +1998,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   // Send color SVG to parent preview
   useEffect(() => {
+    if (importedPlan) {
+      setPreviewSource('legacy');
+      onModernPreviewChange?.(null);
+      onColorSvgChange?.(stitchPlanToSvg(importedPlan));
+      return;
+    }
     if (modernPatchPreview) {
       setPreviewSource('modern-patch');
       onModernPreviewChange?.(modernPatchPreview);
@@ -2032,7 +2038,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       onColorSvgChange?.(colorSvg ?? null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colorSvg, stitchPlan, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
+  }, [colorSvg, stitchPlan, importedPlan, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
 
   // Notify parent when fabric color changes
   useEffect(() => {
@@ -2153,11 +2159,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     if (!file) return;
     clearActivePreset();
     setImportStatus(null);
-    const buffer = await file.arrayBuffer();
-    const data = new Uint8Array(buffer);
     const ext = file.name.split('.').pop()?.toLowerCase();
 
     try {
+      const buffer = await file.arrayBuffer();
+      const data = new Uint8Array(buffer);
       let imported: StitchPlan | null = null;
       if (ext === 'pes') {
         imported = readPes(data);
@@ -2166,8 +2172,17 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       }
       if (imported) {
         setImportedPlan(imported);
+        setAutoModernPreview(null);
+        setAutoModernPreviewFingerprint(null);
+        setAutoModernPreviewError(null);
+        setLineArtExportPlan(null);
+        setLineArtExportPreview(null);
+        setLineArtExportFingerprint(null);
+        setComparisonResult(null);
+        setLatestComparisonFingerprint(null);
         setImportStatus(`Imported ${file.name}: ${imported.stitchCount.toLocaleString()} stitches, ${imported.blocks.length} color(s)`);
         // Generate SVG from stitch data for the embroidery preview canvas
+        onModernPreviewChange?.(null);
         onColorSvgChange?.(stitchPlanToSvg(imported));
       } else {
         setImportStatus('Unsupported file format.');
@@ -3424,7 +3439,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             </div>
             <p className="text-[10px] text-text-muted mt-1">Supported: .pes, .dst</p>
             {importStatus && (
-              <p className={`text-[10px] mt-1 ${importStatus.startsWith('Failed') || importStatus.startsWith('Unsupported') ? 'text-red-500' : 'text-emerald-600'}`}>
+              <p
+                role="status"
+                aria-live="polite"
+                className={`text-[10px] mt-1 ${importStatus.startsWith('Failed') || importStatus.startsWith('Unsupported') ? 'text-red-500' : 'text-emerald-600'}`}
+              >
                 {importStatus}
               </p>
             )}

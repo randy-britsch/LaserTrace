@@ -64,6 +64,7 @@ interface PreviewPanelProps {
   /** Routing diagnosis backing the visible preview-source indicator / debug panel. */
   previewDiagnostics?: PreviewDiagnostics | null;
   isEmbroideryMode?: boolean;
+  importedEmbroideryName?: string | null;
   /** Fabric background color for embroidery preview (hex). */
   fabricColor?: string;
 }
@@ -78,6 +79,7 @@ export default function PreviewPanel({
   embroideryModernPreview,
   previewDiagnostics,
   isEmbroideryMode = false,
+  importedEmbroideryName,
   fabricColor,
 }: PreviewPanelProps) {
   const showEmbroideryPreview = isEmbroideryMode || Boolean(embroideryStitchPlan || embroideryPreview || embroideryModernPreview);
@@ -116,7 +118,9 @@ export default function PreviewPanel({
             />
           ) : embroideryPreview ? (
             <div className="text-center">
-              <p className="text-sm text-text-muted">Imported embroidery file</p>
+              <p className="text-sm text-text-muted">
+                {importedEmbroideryName ? `Imported ${importedEmbroideryName}` : 'Imported embroidery file'}
+              </p>
               <p className="text-xs text-text-muted mt-1">No source image — previewing stitch data directly</p>
             </div>
           ) : (

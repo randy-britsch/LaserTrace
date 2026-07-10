@@ -48,7 +48,12 @@ describe('LayerOverridePanel', () => {
   it('calls onChange with stitchOrder when the order input changes', () => {
     const onChange = jest.fn();
     render(<LayerOverridePanel layered={fixture()} overrides={{}} onChange={onChange} />);
-    fireEvent.change(screen.getByLabelText('Stitch order for center'), {
+    const orderInput = screen.getByLabelText('Stitch order for center');
+    expect(orderInput).toHaveAttribute('min', '0');
+    expect(orderInput).toHaveAttribute('max', '9999');
+    expect(orderInput).toHaveAttribute('step', '1');
+
+    fireEvent.change(orderInput, {
       target: { value: '5' },
     });
     expect(onChange).toHaveBeenCalledWith({ center: { stitchOrder: 5 } });

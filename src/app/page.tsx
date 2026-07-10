@@ -49,6 +49,7 @@ export default function Home() {
   const [logoFlatBetaVerdict, setLogoFlatBetaVerdict] = useState<BetaHarnessVerdict>('unknown');
   const [directImportPlan, setDirectImportPlan] = useState<StitchPlan | null>(null);
   const [directImportName, setDirectImportName] = useState<string>('');
+  const [directImportStatus, setDirectImportStatus] = useState<string | null>(null);
   const [laserInputs, setLaserInputs] = useState<LaserSetupInputs>(DEFAULT_LASER_SETUP);
 
   // Fetch the canonical logo-flat beta verdict once so the embroidery preview can
@@ -87,11 +88,12 @@ export default function Home() {
   const handleEmbroideryImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setDirectImportStatus(null);
     const ext = file.name.split('.').pop()?.toLowerCase();
     const reader = new FileReader();
     reader.onload = () => {
-      const data = new Uint8Array(reader.result as ArrayBuffer);
       try {
+        const data = new Uint8Array(reader.result as ArrayBuffer);
         let plan: StitchPlan | null = null;
         if (ext === 'pes') plan = readPes(data);
         else if (ext === 'dst') plan = readDst(data);
@@ -100,9 +102,19 @@ export default function Home() {
           setDirectImportName(file.name.replace(/\.[^.]+$/, ''));
           setEmbroideryPreview(stitchPlanToSvg(plan));
           setEmbroideryStitchPlan(plan);
+          setEmbroideryModernPreview(null);
+          setEmbroideryPreviewDiagnostics(null);
+          setDirectImportStatus(`Imported ${file.name}: ${plan.stitchCount.toLocaleString()} stitches, ${plan.blocks.length} color(s)`);
           setWorkflowMode('embroidery');
+        } else {
+          setDirectImportStatus('Unsupported file format.');
         }
-      } catch { /* ignore */ }
+      } catch {
+        setDirectImportStatus('Failed to read file — it may be corrupted or in an unsupported format.');
+      }
+    };
+    reader.onerror = () => {
+      setDirectImportStatus('Failed to read file — it may be corrupted or in an unsupported format.');
     };
     reader.readAsArrayBuffer(file);
     e.target.value = '';
@@ -116,6 +128,7 @@ export default function Home() {
     setError(null);
     setDirectImportPlan(null);
     setDirectImportName('');
+    setDirectImportStatus(null);
     setEmbroideryPreview(null);
     setEmbroideryStitchPlan(null);
     setEmbroideryModernPreview(null);
@@ -386,6 +399,11 @@ export default function Home() {
                 <span className="text-xs text-text-muted">Import .pes or .dst</span>
                 <input type="file" accept=".pes,.dst" onChange={handleEmbroideryImport} className="hidden" />
               </label>
+              {directImportStatus && (
+                <p role="status" aria-live="polite" className={`text-[10px] mt-2 ${directImportStatus.startsWith('Failed') || directImportStatus.startsWith('Unsupported') ? 'text-red-500' : 'text-emerald-600'}`}>
+                  {directImportStatus}
+                </p>
+              )}
             </div>
 
             <div className="mt-8 p-4 bg-accent-soft rounded-xl border border-accent/10 animate-fade-up delay-2">
@@ -658,8 +676,14 @@ export default function Home() {
                   embroideryModernPreview={workflowMode === 'embroidery' ? embroideryModernPreview : null}
                   previewDiagnostics={workflowMode === 'embroidery' ? embroideryPreviewDiagnostics : null}
                   isEmbroideryMode={workflowMode === 'embroidery'}
+                  importedEmbroideryName={workflowMode === 'embroidery' ? directImportName : null}
                   fabricColor={workflowMode === 'embroidery' ? embroideryFabricColor : undefined}
                 />
+                {workflowMode === 'embroidery' && directImportStatus && (
+                  <p role="status" aria-live="polite" className={`mt-2 text-xs ${directImportStatus.startsWith('Failed') || directImportStatus.startsWith('Unsupported') ? 'text-red-500' : 'text-emerald-600'}`}>
+                    {directImportStatus}
+                  </p>
+                )}
               </div>
 
               {/* ── Embroidery mode content ── */}
