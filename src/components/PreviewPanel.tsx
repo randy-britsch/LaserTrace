@@ -21,7 +21,7 @@ export interface EmbroideryModernPreview {
   colorCount: number;
 }
 
-export type EmbroideryPreviewSource = 'modern-logo-flat' | 'modern-patch' | 'source-faithful-line-art' | 'legacy' | 'blocked' | 'none';
+export type EmbroideryPreviewSource = 'modern-logo-flat' | 'modern-patch' | 'source-faithful-line-art' | 'text-svg' | 'legacy' | 'blocked' | 'none';
 
 /**
  * Operator-facing diagnosis of the embroidery preview routing decision. Drives the
@@ -65,6 +65,7 @@ interface PreviewPanelProps {
   previewDiagnostics?: PreviewDiagnostics | null;
   isEmbroideryMode?: boolean;
   importedEmbroideryName?: string | null;
+  isTextOnlyEmbroidery?: boolean;
   /** Fabric background color for embroidery preview (hex). */
   fabricColor?: string;
 }
@@ -80,9 +81,13 @@ export default function PreviewPanel({
   previewDiagnostics,
   isEmbroideryMode = false,
   importedEmbroideryName,
+  isTextOnlyEmbroidery = false,
   fabricColor,
 }: PreviewPanelProps) {
   const showEmbroideryPreview = isEmbroideryMode || Boolean(embroideryStitchPlan || embroideryPreview || embroideryModernPreview);
+  const textSvgPreviewNeedsContrast = Boolean(embroideryPreview)
+    && isLightHexColor(fabricColor)
+    && /fill="\s*#(?:fff|ffffff|f5f0e6)\s*"/i.test(embroideryPreview ?? '');
 
   // The source the panel ACTUALLY renders below, derived from the same branch order
   // used in the preview body. This is the single source of truth for the visible
@@ -92,6 +97,8 @@ export default function PreviewPanel({
     ? 'blocked'
     : embroideryModernPreview
     ? (embroideryModernPreview.source ?? 'modern-logo-flat')
+    : embroideryPreview && !embroideryStitchPlan
+      ? 'text-svg'
     : embroideryStitchPlan
       ? 'legacy'
       : 'none';
@@ -119,9 +126,11 @@ export default function PreviewPanel({
           ) : embroideryPreview ? (
             <div className="text-center">
               <p className="text-sm text-text-muted">
-                {importedEmbroideryName ? `Imported ${importedEmbroideryName}` : 'Imported embroidery file'}
+                {isTextOnlyEmbroidery ? 'Text embroidery design' : importedEmbroideryName ? `Imported ${importedEmbroideryName}` : 'Imported embroidery file'}
               </p>
-              <p className="text-xs text-text-muted mt-1">No source image — previewing stitch data directly</p>
+              <p className="text-xs text-text-muted mt-1">
+                {isTextOnlyEmbroidery ? 'No source image — generated from lettering' : 'No source image — previewing stitch data directly'}
+              </p>
             </div>
           ) : (
             <p className="text-sm text-text-muted">No image loaded</p>
@@ -209,6 +218,25 @@ export default function PreviewPanel({
                   : 'Modern logo-flat preview (beta) — legacy export remains unchanged.'}
               </p>
             </div>
+          ) : embroideryPreview && !embroideryStitchPlan ? (
+            <div className="w-full" data-testid="embroidery-text-svg-preview" data-preview-source={renderedSource}>
+              <div
+                className="max-w-full max-h-[400px] overflow-auto animate-scale-in mx-auto flex items-center justify-center [&_svg]:max-h-[400px] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto"
+                style={{ backgroundColor: fabricColor ?? '#ede8df' }}
+              >
+                <div
+                  style={{
+                    filter: textSvgPreviewNeedsContrast
+                      ? 'drop-shadow(0 0 0.65px rgba(15, 23, 42, 0.9)) drop-shadow(0 1px 1px rgba(15, 23, 42, 0.45))'
+                      : undefined,
+                  }}
+                  dangerouslySetInnerHTML={{ __html: embroideryPreview }}
+                />
+              </div>
+              <p className="text-[10px] text-text-muted text-center mt-2 opacity-70">
+                Text SVG preview — use Ink/Stitch handoff or review direct machine export before stitching.
+              </p>
+            </div>
           ) : embroideryStitchPlan ? (
             <div className="w-full">
               <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor ?? '#ede8df'} height={400} hideHeader />
@@ -239,11 +267,21 @@ export default function PreviewPanel({
   );
 }
 
+function isLightHexColor(color?: string): boolean {
+  const match = /^#([0-9a-f]{6})$/i.exec(color ?? '');
+  if (!match) return true;
+  const r = Number.parseInt(match[1].slice(0, 2), 16);
+  const g = Number.parseInt(match[1].slice(2, 4), 16);
+  const b = Number.parseInt(match[1].slice(4, 6), 16);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) >= 190;
+}
+
 function PreviewSourceIndicator({ source }: { source: EmbroideryPreviewSource }) {
   const styles: Record<typeof source, string> = {
     'modern-logo-flat': 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/50',
     'modern-patch': 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/50',
     'source-faithful-line-art': 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/50 dark:text-cyan-300 dark:border-cyan-800/50',
+    'text-svg': 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/50',
     legacy: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/50',
     blocked: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/50',
     none: 'bg-background text-text-muted border-border-subtle',

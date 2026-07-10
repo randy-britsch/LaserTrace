@@ -28,6 +28,7 @@ export interface TextRenderRequest {
   bbox: { x: number; y: number; width: number; height: number };
   baseline: { x0: number; y0: number; x1: number; y1: number };
   sizeMode: 'auto' | 'small' | 'medium' | 'large';
+  fontSize?: number;
   imageWidth: number;
   imageHeight: number;
 }
@@ -71,7 +72,9 @@ export async function renderTextToSvgPaths(request: TextRenderRequest): Promise<
   const font = await loadFont(request.fontId);
 
   let fontSize: number;
-  if (request.sizeMode === 'auto') {
+  if (typeof request.fontSize === 'number' && Number.isFinite(request.fontSize)) {
+    fontSize = scaleFontToFitBbox(font, request.text, request.bbox.width, Math.max(1, request.fontSize));
+  } else if (request.sizeMode === 'auto') {
     fontSize = Math.round(request.bbox.height * 0.85);
     fontSize = scaleFontToFitBbox(font, request.text, request.bbox.width, fontSize);
   } else {

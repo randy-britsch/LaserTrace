@@ -476,6 +476,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [textRegions, setTextRegions] = useState<EditableTextRegion[]>([]);
   const [textReplaceEnabled, setTextReplaceEnabled] = useState(false);
+  const [textOnlySvg, setTextOnlySvg] = useState<string | null>(null);
   const [ocrImageDims, setOcrImageDims] = useState<{ w: number; h: number } | null>(null);
   const [tracedBaseSvg, setTracedBaseSvg] = useState<string | null>(null);
   // M-perc-7b step 4: surface the perception verdict from /api/color-trace.
@@ -561,6 +562,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const colorSvg = showTextOverlay && mergedSvg?.for === tracedBaseSvg
     ? mergedSvg.svg
     : tracedBaseSvg;
+  const textOnlyEditorMode = !imageData && !svgContent && !importedPlan;
+  const textOnlyDesignActive = textOnlyEditorMode && showTextOverlay;
+  const activeTextOnlySvg = textOnlyDesignActive ? textOnlySvg : null;
+  const embroideryInputSvg = activeTextOnlySvg ?? colorSvg ?? svgContent;
+  const effectiveExportMode = exportMode;
 
   // Wrap setIsColorTracing to notify parent
   const setIsColorTracing = (v: boolean) => {
@@ -1273,7 +1279,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const textMaskKey = textReplaceEnabled
     ? textRegions.filter(r => r.bbox.y < ocrH).map(r => `${r.id}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|')
     : '';
-  const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}:${r.textColor}`).join('|');
+  const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}:${r.textColor}:${r.fontSizeMm ?? ''}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|');
 
   const renderTextOverlaySvg = async (baseSvg: string): Promise<string> => {
     const vbMatch = baseSvg.match(/viewBox="([^"]*)"/);
@@ -1318,7 +1324,26 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     return mergeSvgWithTextPaths(baseSvg, textPaths.join('\n'), expandHeight);
   };
 
+  const renderTextOnlyDesignSvg = async (): Promise<string> => {
+    const width = Math.max(MIN_HOOP_SIZE_MM, settings.hoopWidth);
+    const height = Math.max(MIN_HOOP_SIZE_MM, settings.hoopHeight);
+    const textPathPromises = textRegions.map(r => renderTextToSvgPaths({
+      text: r.text,
+      fontId: r.fontId ?? 'dancing-script',
+      color: r.textColor ?? settings.threadColors[0] ?? '#000000',
+      bbox: r.bbox,
+      baseline: r.baseline,
+      sizeMode: (r.sizeMode ?? 'auto') as 'auto' | 'small' | 'medium' | 'large',
+      fontSize: r.fontSizeMm,
+      imageWidth: width,
+      imageHeight: height,
+    }));
+    const textPaths = await Promise.all(textPathPromises);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${height}mm" viewBox="0 0 ${width} ${height}"><g data-text-only-embroidery="true">${textPaths.join('\n')}</g></svg>`;
+  };
+
   const resolveTextAwareExportSvg = async (): Promise<string | null> => {
+    if (textOnlyDesignActive) return textOnlySvg ?? renderTextOnlyDesignSvg();
     if (!showTextOverlay) return colorSvg ?? svgContent;
     if (mergedSvg?.for === tracedBaseSvg) return mergedSvg.svg;
     if (tracedBaseSvg) return renderTextOverlaySvg(tracedBaseSvg);
@@ -1598,6 +1623,23 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tracedBaseSvg, textReplaceEnabled, textRegionsKey, ocrImageDims, threadColorsKey]);
 
+  useEffect(() => {
+    if (!textOnlyDesignActive) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const svg = await renderTextOnlyDesignSvg();
+        if (!cancelled) setTextOnlySvg(svg);
+      } catch (err) {
+        console.warn('[text render] text-only design failed:', err);
+        if (!cancelled) setTextOnlySvg(null);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [textOnlyDesignActive, textRegionsKey, settings.hoopWidth, settings.hoopHeight, threadColorsKey]);
+
   if (defaultOpen && !prevDefaultOpen) {
     setIsOpen(true);
     setPrevDefaultOpen(defaultOpen);
@@ -1614,18 +1656,18 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     : CUSTOM_HOOP_VALUE;
 
   const previewResult = useMemo(() => {
-    const svg = colorSvg ?? svgContent;
+    const svg = embroideryInputSvg;
     if (!svg) return null;
     return prepareEmbroiderySvg(svg, settings, fileName);
-  }, [fileName, settings, colorSvg, svgContent]);
+  }, [fileName, settings, embroideryInputSvg]);
 
   const basePlan: StitchPlan | null = useMemo(() => {
     if (importedPlan) return importedPlan;
     // Prefer color-traced SVG for multi-color stitch preview
-    const svgForDigitize = colorSvg ?? svgContent;
+    const svgForDigitize = embroideryInputSvg;
     if (!svgForDigitize) return null;
     return digitizeWithEngine(svgForDigitize, settings);
-  }, [colorSvg, svgContent, settings, importedPlan]);
+  }, [embroideryInputSvg, settings, importedPlan]);
 
   // Apply user-edited thread colors to the plan's blocks.
   // When the user hasn't edited colors, skip remapping — the plan blocks already
@@ -1704,8 +1746,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   // Notify parent when stitch plan changes
   useEffect(() => {
-    onStitchPlanChange?.(stitchPlan);
-  }, [stitchPlan, onStitchPlanChange]);
+    onStitchPlanChange?.(textOnlyDesignActive ? null : stitchPlan);
+  }, [stitchPlan, textOnlyDesignActive, onStitchPlanChange]);
 
   const autoModernPreviewInput = colorSvg ?? svgContent;
   const useModernLogoPathPreview = canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings);
@@ -1998,6 +2040,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   // Send color SVG to parent preview
   useEffect(() => {
+    if (textOnlyDesignActive) {
+      setPreviewSource('none');
+      onModernPreviewChange?.(null);
+      onColorSvgChange?.(embroideryInputSvg ?? null);
+      return;
+    }
     if (importedPlan) {
       setPreviewSource('legacy');
       onModernPreviewChange?.(null);
@@ -2019,7 +2067,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     if (previewDiagnostics.status === 'blocked' && previewDiagnostics.recommendedPipeline === 'manual-review') {
       setPreviewSource('blocked');
       onModernPreviewChange?.(null);
-      onColorSvgChange?.(colorSvg ?? null);
+      onColorSvgChange?.(embroideryInputSvg ?? null);
       return;
     }
     if (previewDiagnosis.diagnosis.status === 'modern-logo-flat' && modernLogoFlatPreview) {
@@ -2035,10 +2083,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     if (stitchPlan) {
       onColorSvgChange?.(stitchPlanToSvg(stitchPlan));
     } else {
-      onColorSvgChange?.(colorSvg ?? null);
+      onColorSvgChange?.(embroideryInputSvg ?? null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colorSvg, stitchPlan, importedPlan, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
+  }, [textOnlyDesignActive, embroideryInputSvg, stitchPlan, importedPlan, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
 
   // Notify parent when fabric color changes
   useEffect(() => {
@@ -2195,7 +2243,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   };
 
   const downloadInkstitchSvg = () => {
-    const svg = colorSvg ?? svgContent;
+    const svg = embroideryInputSvg;
     if (!svg) return;
 
     const result = prepareEmbroiderySvg(svg, settings, fileName);
@@ -2463,6 +2511,20 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setDebugExportFilename(`${safeFileName(fileName)}.${directFormat}`);
   };
 
+  const textEditorPanel = (
+    <TextEditor
+      regions={textRegions}
+      enabled={textReplaceEnabled}
+      onRegionsChange={setTextRegions}
+      onEnabledChange={setTextReplaceEnabled}
+      imageDims={textOnlyEditorMode ? { w: settings.hoopWidth, h: settings.hoopHeight } : ocrImageDims}
+      imageData={imageData}
+      defaultTextColor={settings.threadColors[0] ?? '#000000'}
+      textOnlyMode={textOnlyEditorMode}
+      panelId={textOnlyEditorMode ? 'text-only-embroidery-editor' : undefined}
+    />
+  );
+
   return (
     <div className="border border-border-subtle rounded-xl overflow-hidden">
       <span hidden data-testid="embroidery-preview-source" data-preview-source={previewSource}>
@@ -2509,6 +2571,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               );
             })}
           </div>
+
+          {textOnlyEditorMode && textEditorPanel}
 
           <div className="rounded-lg border border-border-subtle bg-background p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3228,33 +3292,24 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             </div>
           </div>
 
-          {/* Text Overlay Panel */}
-          <TextEditor
-            regions={textRegions}
-            enabled={textReplaceEnabled}
-            onRegionsChange={setTextRegions}
-            onEnabledChange={setTextReplaceEnabled}
-            imageDims={ocrImageDims}
-            imageData={imageData}
-            defaultTextColor={settings.threadColors[0] ?? '#000000'}
-          />
+          {!textOnlyEditorMode && textEditorPanel}
 
           <div className="rounded-lg border border-border-subtle bg-background p-3 text-xs text-text-secondary">
             <div className="flex items-center gap-3 mb-2">
               <button
                 onClick={() => setExportMode('direct')}
-                className={`text-xs font-semibold px-2 py-1 rounded transition-colors ${exportMode === 'direct' ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300' : 'text-text-muted hover:text-foreground'}`}
+                className={`text-xs font-semibold px-2 py-1 rounded transition-colors ${effectiveExportMode === 'direct' ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300' : 'text-text-muted hover:text-foreground'}`}
               >
                 Direct Export
               </button>
               <button
                 onClick={() => setExportMode('handoff')}
-                className={`text-xs font-semibold px-2 py-1 rounded transition-colors ${exportMode === 'handoff' ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300' : 'text-text-muted hover:text-foreground'}`}
+                className={`text-xs font-semibold px-2 py-1 rounded transition-colors ${effectiveExportMode === 'handoff' ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300' : 'text-text-muted hover:text-foreground'}`}
               >
                 Ink/Stitch Handoff
               </button>
             </div>
-            {exportMode === 'direct' ? (
+            {effectiveExportMode === 'direct' ? (
               <p className="text-text-muted">
                 Download a machine-ready .{settings.targetFormat} file directly.
                 {!['pes', 'dst', 'jef', 'vp3', 'exp'].includes(settings.targetFormat) && (
@@ -3315,7 +3370,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             </div>
           )}
 
-          {exportMode === 'direct' && (
+          {effectiveExportMode === 'direct' && (
             isColorTracing ? (
               <div className="flex items-center justify-center h-[60px] rounded-lg border border-border-subtle bg-white">
                 <p className="text-sm text-text-muted animate-pulse">Tracing colors…</p>
@@ -3369,7 +3424,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           )}
 
           <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
-            {exportMode === 'direct' ? (
+            {effectiveExportMode === 'direct' ? (
               <button
                 onClick={downloadMachineFile}
                 disabled={(!stitchPlan && !imageData) || isColorTracing}
@@ -3381,7 +3436,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             ) : (
               <button
                 onClick={downloadInkstitchSvg}
-                disabled={!svgContent && !colorSvg}
+                disabled={!embroideryInputSvg}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 rounded-lg"
                 aria-label="Download Ink/Stitch SVG"
               >
@@ -3395,7 +3450,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             )}
           </div>
 
-          {exportMode === 'direct' && manualReviewExportReason && (
+          {effectiveExportMode === 'direct' && manualReviewExportReason && (
             <div className="rounded-lg border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800/60 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
               <p className="font-semibold">Automatic machine export may need review for this source.</p>
               <p className="mt-1">{manualReviewExportReason}</p>

@@ -50,7 +50,15 @@ export default function Home() {
   const [directImportPlan, setDirectImportPlan] = useState<StitchPlan | null>(null);
   const [directImportName, setDirectImportName] = useState<string>('');
   const [directImportStatus, setDirectImportStatus] = useState<string | null>(null);
+  const [textOnlyEmbroidery, setTextOnlyEmbroidery] = useState(false);
   const [laserInputs, setLaserInputs] = useState<LaserSetupInputs>(DEFAULT_LASER_SETUP);
+
+  const embroideryExportPanel = workflowMode === 'embroidery' ? (
+    <div className="mt-4">
+      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={setEmbroideryModernPreview} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} />
+    </div>
+  ) : null;
+  const showTextOnlyEditorFirst = workflowMode === 'embroidery' && textOnlyEmbroidery;
 
   // Fetch the canonical logo-flat beta verdict once so the embroidery preview can
   // route logo-flat to the modern output when the decision matrix says beta-ready.
@@ -68,6 +76,17 @@ export default function Home() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!textOnlyEmbroidery) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById('text-only-embroidery-editor')?.scrollIntoView({
+        block: 'center',
+        behavior: 'auto',
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [textOnlyEmbroidery]);
 
   // Refined per-layer recommendations based on wizard inputs
   const layerRecs = useMemo(() => {
@@ -105,6 +124,7 @@ export default function Home() {
           setEmbroideryModernPreview(null);
           setEmbroideryPreviewDiagnostics(null);
           setDirectImportStatus(`Imported ${file.name}: ${plan.stitchCount.toLocaleString()} stitches, ${plan.blocks.length} color(s)`);
+          setTextOnlyEmbroidery(false);
           setWorkflowMode('embroidery');
         } else {
           setDirectImportStatus('Unsupported file format.');
@@ -133,6 +153,7 @@ export default function Home() {
     setEmbroideryStitchPlan(null);
     setEmbroideryModernPreview(null);
     setEmbroideryPreviewDiagnostics(null);
+    setTextOnlyEmbroidery(false);
   }, []);
 
   const handleConvert = async () => {
@@ -202,7 +223,25 @@ export default function Home() {
     setEmbroideryStitchPlan(null);
     setEmbroideryModernPreview(null);
     setEmbroideryPreviewDiagnostics(null);
+    setTextOnlyEmbroidery(false);
     window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+  };
+
+  const handleStartTextOnlyEmbroidery = () => {
+    setTextOnlyEmbroidery(true);
+    setWorkflowMode('embroidery');
+    setFileName('towel-name');
+    setOriginalImage(null);
+    setSvgContent(null);
+    setStats(null);
+    setError(null);
+    setDirectImportPlan(null);
+    setDirectImportName('');
+    setDirectImportStatus(null);
+    setEmbroideryPreview(null);
+    setEmbroideryStitchPlan(null);
+    setEmbroideryModernPreview(null);
+    setEmbroideryPreviewDiagnostics(null);
   };
 
   const handleOptimizeForLaser = async () => {
@@ -341,7 +380,7 @@ export default function Home() {
               </p>
             </div>
           </Link>
-          {originalImage && (
+          {(originalImage || directImportPlan || textOnlyEmbroidery) && (
             <button
               onClick={handleReset}
               className="text-sm text-text-muted hover:text-accent transition-colors"
@@ -353,7 +392,7 @@ export default function Home() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 py-6">
-        {!originalImage && !directImportPlan ? (
+        {!originalImage && !directImportPlan && !textOnlyEmbroidery ? (
           /* ── Upload State ──────────────────────────────────── */
           <div className="max-w-xl mx-auto mt-8 sm:mt-16 px-2 sm:px-0">
             <div className="animate-fade-up">
@@ -404,6 +443,18 @@ export default function Home() {
                   {directImportStatus}
                 </p>
               )}
+            </div>
+
+            <div className="mt-4 text-center animate-fade-up delay-1">
+              <p className="text-xs text-text-muted mb-2">No image? Create embroidery from lettering:</p>
+              <button
+                type="button"
+                onClick={handleStartTextOnlyEmbroidery}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 hover:border-indigo-400 transition-colors card-hover"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 7h16M8 7v10m8-10v10M6 17h4m4 0h4" /></svg>
+                <span className="text-xs font-semibold">Create text embroidery</span>
+              </button>
             </div>
 
             <div className="mt-8 p-4 bg-accent-soft rounded-xl border border-accent/10 animate-fade-up delay-2">
@@ -664,6 +715,8 @@ export default function Home() {
                 </div>
               )}
 
+              {showTextOnlyEditorFirst && embroideryExportPanel}
+
               {/* Preview */}
               <div className="mt-4">
                 <PreviewPanel
@@ -672,11 +725,12 @@ export default function Home() {
                   isProcessing={workflowMode === 'laser' ? isProcessing : embroideryProcessing}
                   stats={workflowMode === 'laser' ? stats : null}
                   embroideryPreview={workflowMode === 'embroidery' ? embroideryPreview : null}
-                  embroideryStitchPlan={workflowMode === 'embroidery' ? embroideryStitchPlan : null}
+                  embroideryStitchPlan={workflowMode === 'embroidery' && !textOnlyEmbroidery ? embroideryStitchPlan : null}
                   embroideryModernPreview={workflowMode === 'embroidery' ? embroideryModernPreview : null}
                   previewDiagnostics={workflowMode === 'embroidery' ? embroideryPreviewDiagnostics : null}
                   isEmbroideryMode={workflowMode === 'embroidery'}
                   importedEmbroideryName={workflowMode === 'embroidery' ? directImportName : null}
+                  isTextOnlyEmbroidery={workflowMode === 'embroidery' && textOnlyEmbroidery}
                   fabricColor={workflowMode === 'embroidery' ? embroideryFabricColor : undefined}
                 />
                 {workflowMode === 'embroidery' && directImportStatus && (
@@ -687,11 +741,7 @@ export default function Home() {
               </div>
 
               {/* ── Embroidery mode content ── */}
-              {workflowMode === 'embroidery' && (
-                <div className="mt-4">
-                  <EmbroideryExport svgContent={svgContent} imageData={originalImage} fileName={directImportName || fileName} defaultOpen initialPlan={directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={setEmbroideryModernPreview} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} />
-                </div>
-              )}
+              {workflowMode === 'embroidery' && !showTextOnlyEditorFirst && embroideryExportPanel}
 
               {/* ── Laser mode content ── */}
               {workflowMode === 'laser' && (

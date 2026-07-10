@@ -227,4 +227,29 @@ describe('PreviewPanel', () => {
     });
     expect(mockStitchPreview.mock.calls[0][0]).not.toHaveProperty('sourceImageUrl');
   });
+
+  it('keeps white text SVG previews visible on white fabric', () => {
+    render(
+      <PreviewPanel
+        originalImage={null}
+        svgContent={null}
+        isProcessing={false}
+        stats={null}
+        isEmbroideryMode
+        isTextOnlyEmbroidery
+        fabricColor="#ffffff"
+        embroideryPreview={'<svg viewBox="0 0 100 40"><path fill="#ffffff" d="M 10 10 L 90 10 L 90 30 L 10 30 Z" /></svg>'}
+      />,
+    );
+
+    const preview = screen.getByTestId('embroidery-text-svg-preview');
+    expect(screen.getByTestId('preview-source-indicator')).toHaveTextContent('source: text-svg');
+    expect(preview).toHaveTextContent('Text SVG preview');
+
+    const canvas = preview.querySelector('div[style]') as HTMLElement;
+    expect(canvas).toHaveStyle({ backgroundColor: '#ffffff' });
+
+    const svgWrapper = canvas.firstElementChild as HTMLElement;
+    expect(svgWrapper.style.filter).toContain('drop-shadow');
+  });
 });

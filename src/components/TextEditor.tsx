@@ -8,6 +8,7 @@ export interface EditableTextRegion extends TextRegion {
   fontId?: string;
   sizeMode?: string;
   textColor?: string;
+  fontSizeMm?: number;
 }
 
 interface TextEditorProps {
@@ -18,6 +19,8 @@ interface TextEditorProps {
   imageDims?: { w: number; h: number } | null;
   imageData?: string | null;
   defaultTextColor?: string;
+  textOnlyMode?: boolean;
+  panelId?: string;
 }
 
 let manualIdCounter = 0;
@@ -41,6 +44,8 @@ export default function TextEditor({
   imageDims,
   imageData,
   defaultTextColor = '#000000',
+  textOnlyMode = false,
+  panelId,
 }: TextEditorProps) {
   function handleTextChange(regionId: string, newText: string) {
     onRegionsChange(
@@ -76,15 +81,38 @@ export default function TextEditor({
     );
   }
 
+  function handleFontSizeChange(regionId: string, nextSize: number) {
+    if (!Number.isFinite(nextSize)) return;
+    const fontSizeMm = Math.max(4, Math.min(80, nextSize));
+    onRegionsChange(
+      regions.map(r => {
+        if (r.id !== regionId) return r;
+        const nextHeight = Math.max(6, Math.round(fontSizeMm / 0.85));
+        const nextBaselineY = r.bbox.y + Math.round(nextHeight * 0.85);
+        return {
+          ...r,
+          fontSizeMm,
+          bbox: { ...r.bbox, height: nextHeight },
+          baseline: {
+            ...r.baseline,
+            y0: nextBaselineY,
+            y1: nextBaselineY,
+          },
+        };
+      }) as EditableTextRegion[],
+    );
+  }
+
   function addRegionAt(y: number) {
     const w = imageDims?.w ?? 800;
-    const regionH = Math.round(w * 0.06);
-    const regionW = Math.round(w * 0.6);
+    const isTextOnly = textOnlyMode;
+    const regionH = isTextOnly ? Math.max(10, Math.round(w * 0.18)) : Math.round(w * 0.06);
+    const regionW = Math.round(w * (isTextOnly ? 0.82 : 0.6));
     const x = Math.round((w - regionW) / 2);
 
     const newRegion: EditableTextRegion = {
       id: `manual-text-${++manualIdCounter}`,
-      text: 'Your text here',
+      text: isTextOnly ? 'Name' : 'Your text here',
       confidence: 100,
       bbox: { x, y, width: regionW, height: regionH },
       baseline: { x0: x, y0: y + Math.round(regionH * 0.85), x1: x + regionW, y1: y + Math.round(regionH * 0.85) },
@@ -92,6 +120,7 @@ export default function TextEditor({
       fontId: 'dancing-script',
       sizeMode: 'auto',
       textColor: defaultTextColor,
+      fontSizeMm: isTextOnly ? Math.round(regionH * 0.85) : undefined,
     };
 
     onRegionsChange([...regions, newRegion]);
@@ -100,7 +129,7 @@ export default function TextEditor({
 
   function handleAddOnImage() {
     const h = imageDims?.h ?? 800;
-    addRegionAt(h - Math.round(h * 0.15));
+    addRegionAt(textOnlyMode ? Math.round(h * 0.42) : h - Math.round(h * 0.15));
   }
 
   function handleAddBelow() {
@@ -113,7 +142,7 @@ export default function TextEditor({
   }
 
   return (
-    <div className="border border-purple-500/40 rounded-lg overflow-hidden my-3">
+    <div id={panelId} className="border border-purple-500/40 rounded-lg overflow-hidden my-3">
       <style data-testid="text-editor-font-faces">{fontFaceCss}</style>
       {/* Header */}
       <div className="bg-purple-900/20 px-3 py-2 flex items-center justify-between border-b border-purple-500/20">
@@ -133,15 +162,17 @@ export default function TextEditor({
             onClick={handleAddOnImage}
             className="text-xs text-purple-300 border border-purple-500/40 px-2 py-0.5 rounded hover:bg-purple-500/20 transition-colors"
           >
-            + Replace Text
+            {textOnlyMode ? '+ Add Text' : '+ Replace Text'}
           </button>
-          <button
-            type="button"
-            onClick={handleAddBelow}
-            className="text-xs text-purple-300 border border-purple-500/40 px-2 py-0.5 rounded hover:bg-purple-500/20 transition-colors"
-          >
-            + Add Below
-          </button>
+          {!textOnlyMode && (
+            <button
+              type="button"
+              onClick={handleAddBelow}
+              className="text-xs text-purple-300 border border-purple-500/40 px-2 py-0.5 rounded hover:bg-purple-500/20 transition-colors"
+            >
+              + Add Below
+            </button>
+          )}
           {regions.length > 0 && (
             <label className="flex items-center gap-1.5 text-xs text-gray-400 cursor-pointer">
               <input
@@ -150,7 +181,7 @@ export default function TextEditor({
                 onChange={e => onEnabledChange(e.target.checked)}
                 className="accent-purple-500"
               />
-              Replace in embroidery
+              {textOnlyMode ? 'Use in embroidery' : 'Replace in embroidery'}
             </label>
           )}
         </div>
@@ -173,7 +204,9 @@ export default function TextEditor({
 
       {regions.length === 0 && !imageData && (
         <div className="px-3 py-3 text-center">
-          <p className="text-xs text-gray-500">Add text to overlay on your embroidery design.</p>
+          <p className="text-xs text-gray-500">
+            {textOnlyMode ? 'Add a name or lettering for a text-only embroidery design.' : 'Add text to overlay on your embroidery design.'}
+          </p>
         </div>
       )}
 
@@ -243,6 +276,22 @@ export default function TextEditor({
                 aria-label={`Text color for region ${i + 1}`}
               />
             </div>
+
+            {textOnlyMode && (
+              <div className="w-24">
+                <label className="text-xs text-gray-500 block mb-1">Height mm</label>
+                <input
+                  type="number"
+                  min={4}
+                  max={80}
+                  step={1}
+                  value={region.fontSizeMm ?? Math.round((region.fontSize || region.bbox.height * 0.85))}
+                  onChange={e => handleFontSizeChange(region.id, Number(e.target.value))}
+                  className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1.5 rounded text-xs"
+                  aria-label={`Text height in millimeters for region ${i + 1}`}
+                />
+              </div>
+            )}
           </div>
 
           <div className="mt-2 rounded border border-gray-700 bg-gray-100 px-3 py-2 overflow-hidden">
