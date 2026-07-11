@@ -1,12 +1,12 @@
 'use client';
 
-import { FONT_OPTIONS } from '@/lib/text-renderer';
+import { FONT_OPTIONS, TEXT_SIZE_OPTIONS, getTextSizeOption, type TextSizeMode } from '@/lib/text-renderer';
 import type { TextRegion } from '@/lib/text-detection';
 import TextRegionOverlay from './TextRegionOverlay';
 
 export interface EditableTextRegion extends TextRegion {
   fontId?: string;
-  sizeMode?: string;
+  sizeMode?: TextSizeMode;
   textColor?: string;
   fontSizeMm?: number;
 }
@@ -65,11 +65,34 @@ export default function TextEditor({
     );
   }
 
-  function handleSizeChange(regionId: string, sizeMode: string) {
+  function applyFontSizeMm(region: EditableTextRegion, nextSize: number): EditableTextRegion {
+    const fontSizeMm = Math.max(4, Math.min(80, nextSize));
+    const nextHeight = Math.max(6, Math.round(fontSizeMm / 0.85));
+    const nextBaselineY = region.bbox.y + Math.round(nextHeight * 0.85);
+    return {
+      ...region,
+      fontSizeMm,
+      fontSize: Math.round(fontSizeMm),
+      bbox: { ...region.bbox, height: nextHeight },
+      baseline: {
+        ...region.baseline,
+        y0: nextBaselineY,
+        y1: nextBaselineY,
+      },
+    };
+  }
+
+  function handleSizeChange(regionId: string, sizeMode: TextSizeMode) {
+    const option = getTextSizeOption(sizeMode);
     onRegionsChange(
-      regions.map(r =>
-        r.id === regionId ? { ...r, sizeMode } : r,
-      ) as EditableTextRegion[],
+      regions.map(r => {
+        if (r.id !== regionId) return r;
+        const nextRegion = { ...r, sizeMode };
+        if (textOnlyMode && option.textOnlyFontSizeMm) {
+          return applyFontSizeMm(nextRegion, option.textOnlyFontSizeMm);
+        }
+        return nextRegion;
+      }) as EditableTextRegion[],
     );
   }
 
@@ -83,22 +106,10 @@ export default function TextEditor({
 
   function handleFontSizeChange(regionId: string, nextSize: number) {
     if (!Number.isFinite(nextSize)) return;
-    const fontSizeMm = Math.max(4, Math.min(80, nextSize));
     onRegionsChange(
       regions.map(r => {
         if (r.id !== regionId) return r;
-        const nextHeight = Math.max(6, Math.round(fontSizeMm / 0.85));
-        const nextBaselineY = r.bbox.y + Math.round(nextHeight * 0.85);
-        return {
-          ...r,
-          fontSizeMm,
-          bbox: { ...r.bbox, height: nextHeight },
-          baseline: {
-            ...r.baseline,
-            y0: nextBaselineY,
-            y1: nextBaselineY,
-          },
-        };
+        return applyFontSizeMm(r, nextSize);
       }) as EditableTextRegion[],
     );
   }
@@ -256,13 +267,14 @@ export default function TextEditor({
               <label className="text-xs text-gray-500 block mb-1">Size</label>
               <select
                 value={region.sizeMode ?? 'auto'}
-                onChange={e => handleSizeChange(region.id, e.target.value)}
+                onChange={e => handleSizeChange(region.id, e.target.value as TextSizeMode)}
                 className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1.5 rounded text-xs"
               >
-                <option value="auto">Auto (match original)</option>
-                <option value="small">Small</option>
-                <option value="medium">Medium</option>
-                <option value="large">Large</option>
+                {TEXT_SIZE_OPTIONS.map(option => (
+                  <option key={option.value} value={option.value}>
+                    {textOnlyMode && option.textOnlyFontSizeMm ? option.label : option.label.replace(/ - \d+ mm$/, '')}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -300,7 +312,9 @@ export default function TextEditor({
               className="truncate text-center text-gray-950"
               style={{
                 fontFamily: `"${fontFamilyForFontId(region.fontId)}", ${FONT_OPTIONS.find(f => f.id === region.fontId)?.style ?? 'cursive'}`,
-                fontSize: region.sizeMode === 'large' ? 30 : region.sizeMode === 'small' ? 20 : 25,
+                fontSize: textOnlyMode && region.fontSizeMm
+                  ? Math.max(16, Math.min(52, Math.round(region.fontSizeMm * 1.1)))
+                  : getTextSizeOption(region.sizeMode).previewFontSizePx,
                 lineHeight: 1.15,
                 color: region.textColor ?? defaultTextColor,
               }}

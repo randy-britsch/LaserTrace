@@ -148,9 +148,6 @@ export default function PreviewPanel({
             <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>
               {showEmbroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
             </h3>
-            {showEmbroideryPreview && (
-              <PreviewSourceIndicator source={renderedSource} />
-            )}
           </div>
           {embroideryModernPreview ? (
             <span className="text-[10px] text-text-muted font-mono" data-testid="embroidery-preview-stats" data-preview-source={renderedSource}>
@@ -167,6 +164,9 @@ export default function PreviewPanel({
             </span>
           )}
         </div>
+        {showEmbroideryPreview && (
+          <PreviewSourceMetadata source={renderedSource} />
+        )}
         {showEmbroideryPreview && previewDiagnostics && (
           <PreviewSourceDebugPanel diagnostics={previewDiagnostics} renderedSource={renderedSource} />
         )}
@@ -276,26 +276,14 @@ function isLightHexColor(color?: string): boolean {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) >= 190;
 }
 
-function PreviewSourceIndicator({ source }: { source: EmbroideryPreviewSource }) {
-  const styles: Record<typeof source, string> = {
-    'modern-logo-flat': 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/50',
-    'modern-patch': 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/50',
-    'source-faithful-line-art': 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/50 dark:text-cyan-300 dark:border-cyan-800/50',
-    'text-svg': 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/50',
-    legacy: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/50',
-    blocked: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/50',
-    none: 'bg-background text-text-muted border-border-subtle',
-  };
-  const label = source === 'none' ? 'no preview' : source;
+function PreviewSourceMetadata({ source }: { source: EmbroideryPreviewSource }) {
   return (
     <span
-      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${styles[source]}`}
+      hidden
       data-testid="preview-source-indicator"
       data-preview-source={source}
       title="The output currently rendered in the preview panel"
-    >
-      source: {label}
-    </span>
+    />
   );
 }
 
@@ -318,28 +306,33 @@ function PreviewSourceDebugPanel({
     ['modern stitches', diagnostics.modernStitchCount?.toLocaleString() ?? '—'],
   ];
   return (
-    <div
+    <details
       className="border-b border-border-subtle bg-background px-4 py-2 text-[10px] text-text-muted"
       data-testid="preview-source-debug"
       data-decision={diagnostics.status}
       data-rendered={renderedSource}
     >
-      <p className="font-mono text-text-secondary" data-testid="preview-source-reason">
-        {diagnostics.reason}
-      </p>
-      {diagnostics.actionNeeded && (
-        <p className="mt-1 font-semibold text-accent" data-testid="preview-source-action">
-          Action: {diagnostics.actionNeeded}
+      <summary className="w-fit cursor-pointer select-none font-semibold text-text-secondary hover:text-foreground">
+        Debug details
+      </summary>
+      <div className="mt-2">
+        <p className="font-mono text-text-secondary" data-testid="preview-source-reason">
+          {diagnostics.reason}
         </p>
-      )}
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 font-mono">
-        {rows.map(([key, value]) => (
-          <span key={key}>
-            <span className="opacity-60">{key}:</span> {value}
-          </span>
-        ))}
+        {diagnostics.actionNeeded && (
+          <p className="mt-1 font-semibold text-accent" data-testid="preview-source-action">
+            Action: {diagnostics.actionNeeded}
+          </p>
+        )}
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 font-mono">
+          {rows.map(([key, value]) => (
+            <span key={key}>
+              <span className="opacity-60">{key}:</span> {value}
+            </span>
+          ))}
+        </div>
       </div>
-    </div>
+    </details>
   );
 }
 

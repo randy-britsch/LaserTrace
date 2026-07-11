@@ -243,7 +243,8 @@ describe('PreviewPanel', () => {
     );
 
     const preview = screen.getByTestId('embroidery-text-svg-preview');
-    expect(screen.getByTestId('preview-source-indicator')).toHaveTextContent('source: text-svg');
+    expect(screen.getByTestId('preview-source-indicator')).toHaveAttribute('data-preview-source', 'text-svg');
+    expect(screen.getByTestId('preview-source-indicator')).not.toBeVisible();
     expect(preview).toHaveTextContent('Text SVG preview');
 
     const canvas = preview.querySelector('div[style]') as HTMLElement;

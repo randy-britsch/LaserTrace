@@ -109,7 +109,7 @@ describe('PreviewPanel embroidery preview source selection', () => {
   });
 });
 
-describe('PreviewPanel visible source indicator and debug panel', () => {
+describe('PreviewPanel preview source metadata and debug panel', () => {
   const LEGACY_DIAGNOSTICS: PreviewDiagnostics = {
     status: 'legacy',
     reason: 'Modern logo-flat preview has not been generated yet.',
@@ -136,7 +136,7 @@ describe('PreviewPanel visible source indicator and debug panel', () => {
     modernStitchCount: 25011,
   };
 
-  it('shows the visible indicator as legacy and surfaces the required action when modern is not active', () => {
+  it('keeps source metadata available and collapses required action details when modern is not active', () => {
     render(
       <PreviewPanel
         originalImage={null}
@@ -150,19 +150,21 @@ describe('PreviewPanel visible source indicator and debug panel', () => {
       />,
     );
 
-    // The indicator reflects the ACTUAL rendered source (legacy stitch plan).
+    // The metadata reflects the ACTUAL rendered source (legacy stitch plan), but is not visible UI chrome.
     const indicator = screen.getByTestId('preview-source-indicator');
     expect(indicator).toHaveAttribute('data-preview-source', 'legacy');
-    expect(indicator).toHaveTextContent('legacy');
+    expect(indicator).not.toBeVisible();
 
-    // The debug panel explains the pending preview artifact and the unlocking action.
+    // The debug panel explains the pending preview artifact and unlocking action only when expanded.
     const debug = screen.getByTestId('preview-source-debug');
     expect(debug).toHaveAttribute('data-rendered', 'legacy');
     expect(debug).toHaveAttribute('data-decision', 'legacy');
+    expect(debug).not.toHaveAttribute('open');
     expect(screen.getByTestId('preview-source-action')).toHaveTextContent('Wait for the automatic logo-flat preview');
+    expect(screen.getByTestId('preview-source-action')).not.toBeVisible();
   });
 
-  it('shows the indicator as modern-logo-flat and the count matches the rendered modern source', () => {
+  it('stores modern-logo-flat metadata and the count matches the rendered modern source', () => {
     render(
       <PreviewPanel
         originalImage={null}
@@ -176,9 +178,10 @@ describe('PreviewPanel visible source indicator and debug panel', () => {
       />,
     );
 
-    // The visible indicator says modern-logo-flat, matching the rendered modern preview.
+    // The hidden metadata says modern-logo-flat, matching the rendered modern preview.
     const indicator = screen.getByTestId('preview-source-indicator');
     expect(indicator).toHaveAttribute('data-preview-source', 'modern-logo-flat');
+    expect(indicator).not.toBeVisible();
 
     // The header stitch count and the rendered source agree (both modern), not 170.
     const stats = screen.getByTestId('embroidery-preview-stats');
@@ -189,6 +192,7 @@ describe('PreviewPanel visible source indicator and debug panel', () => {
     const debug = screen.getByTestId('preview-source-debug');
     expect(debug).toHaveAttribute('data-rendered', 'modern-logo-flat');
     expect(debug).toHaveAttribute('data-decision', 'modern-logo-flat');
+    expect(debug).not.toHaveAttribute('open');
     expect(screen.queryByTestId('preview-source-action')).not.toBeInTheDocument();
   });
 

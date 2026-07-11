@@ -2,7 +2,7 @@
 
 import NextImage from 'next/image';
 import { useRef, useState, useEffect } from 'react';
-import { FONT_OPTIONS } from '@/lib/text-renderer';
+import { FONT_OPTIONS, getTextSizeOption } from '@/lib/text-renderer';
 import type { EditableTextRegion } from './TextEditor';
 
 interface TextRegionOverlayProps {
@@ -171,6 +171,8 @@ export default function TextRegionOverlay({
         {regions.map((region) => {
           const box = toDisplay(region.bbox);
           const isBelow = region.bbox.y >= imgSize.h;
+          const textSizeScale = region.sizeMode === 'auto' ? 1 : getTextSizeOption(region.sizeMode).scale;
+          const previewFontSize = Math.max(8, Math.min(48, box.height * 0.82 * textSizeScale));
           return (
             <div key={region.id}>
               <div
@@ -190,7 +192,7 @@ export default function TextRegionOverlay({
                   className="absolute inset-x-1 top-1/2 -translate-y-1/2 overflow-hidden text-center whitespace-nowrap pointer-events-none"
                   style={{
                     fontFamily: fontFamilyForFontId(region.fontId),
-                    fontSize: Math.max(8, Math.min(30, box.height * 0.82)),
+                    fontSize: previewFontSize,
                     lineHeight: 1,
                     color: region.textColor ?? defaultTextColor,
                     textShadow: isBelow ? 'none' : '0 0 2px white, 0 0 4px white',

@@ -19,6 +19,24 @@ jest.mock('@/lib/text-renderer', () => ({
     { id: 'crimson-text', label: 'Crimson Text (Serif)', style: 'serif', path: '/fonts/CrimsonText-Regular.ttf' },
     { id: 'montserrat', label: 'Montserrat (Sans-serif)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf' },
   ],
+  TEXT_SIZE_OPTIONS: [
+    { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 },
+    { value: 'tiny', label: 'Tiny - 8 mm', scale: 0.55, previewFontSizePx: 16, textOnlyFontSizeMm: 8 },
+    { value: 'small', label: 'Small - 12 mm', scale: 0.7, previewFontSizePx: 20, textOnlyFontSizeMm: 12 },
+    { value: 'medium', label: 'Medium - 18 mm', scale: 1.0, previewFontSizePx: 25, textOnlyFontSizeMm: 18 },
+    { value: 'large', label: 'Large - 26 mm', scale: 1.3, previewFontSizePx: 30, textOnlyFontSizeMm: 26 },
+    { value: 'xlarge', label: 'Extra large - 36 mm', scale: 1.65, previewFontSizePx: 38, textOnlyFontSizeMm: 36 },
+    { value: 'xxlarge', label: 'Jumbo - 50 mm', scale: 2.1, previewFontSizePx: 46, textOnlyFontSizeMm: 50 },
+  ],
+  getTextSizeOption: (sizeMode: string | undefined) => ([
+    { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 },
+    { value: 'tiny', label: 'Tiny - 8 mm', scale: 0.55, previewFontSizePx: 16, textOnlyFontSizeMm: 8 },
+    { value: 'small', label: 'Small - 12 mm', scale: 0.7, previewFontSizePx: 20, textOnlyFontSizeMm: 12 },
+    { value: 'medium', label: 'Medium - 18 mm', scale: 1.0, previewFontSizePx: 25, textOnlyFontSizeMm: 18 },
+    { value: 'large', label: 'Large - 26 mm', scale: 1.3, previewFontSizePx: 30, textOnlyFontSizeMm: 26 },
+    { value: 'xlarge', label: 'Extra large - 36 mm', scale: 1.65, previewFontSizePx: 38, textOnlyFontSizeMm: 36 },
+    { value: 'xxlarge', label: 'Jumbo - 50 mm', scale: 2.1, previewFontSizePx: 46, textOnlyFontSizeMm: 50 },
+  ].find(option => option.value === sizeMode) ?? { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 }),
 }));
 
 const mockRegions: TextRegion[] = [
@@ -140,6 +158,42 @@ describe('TextEditor', () => {
     const selects = screen.getAllByRole('combobox');
     // 2 regions × 2 selects each (font + size) = 4
     expect(selects.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('offers expanded text size choices', () => {
+    render(
+      <TextEditor
+        regions={[mockRegions[0]]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole('option', { name: 'Tiny' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Extra large' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Jumbo' })).toBeInTheDocument();
+  });
+
+  it('maps text-only dropdown sizes to actual millimeter height', () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[{ ...mockRegions[0], sizeMode: 'medium', fontSizeMm: 18 }]}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+        imageDims={{ w: 100, h: 100 }}
+        textOnlyMode={true}
+      />,
+    );
+
+    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'xlarge' } });
+
+    const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
+    expect(lastCall[0]).toMatchObject({ sizeMode: 'xlarge', fontSizeMm: 36 });
+    expect(lastCall[0].bbox.height).toBe(42);
+    expect(lastCall[0].baseline.y0).toBe(106);
   });
 
   it('shows a real-font preview for each editable region', () => {

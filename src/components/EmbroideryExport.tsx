@@ -5,7 +5,7 @@ import { prepareEmbroiderySvg } from '@/lib/embroidery';
 import { JUMP, STITCH, stitchPlanToSvg, TRIM, type StitchPlan } from '@/lib/processing/stitch';
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
 import { encode } from '@/lib/processing/stitch-encoder';
-import { writePes, writePesV6, type PesThreadInfo } from '@/lib/processing/pes-writer';
+import { writePes } from '@/lib/processing/pes-writer';
 import { writeDst } from '@/lib/processing/dst-writer';
 import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
@@ -16,7 +16,7 @@ import ThreadPaletteSelector from './ThreadPaletteSelector';
 import NumberField from './embroidery/NumberField';
 import TextEditor, { type EditableTextRegion } from './TextEditor';
 import { detectText } from '@/lib/text-detection';
-import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
+import { renderTextToSvgPaths, defaultFontForText, type TextSizeMode } from '@/lib/text-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
 import type {
   EmbroideryAnalysis,
@@ -1309,7 +1309,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           x1: r.baseline.x1 * scaleX,
           y1: r.baseline.y1 * scaleY,
         },
-        sizeMode: (r.sizeMode ?? 'auto') as 'auto' | 'small' | 'medium' | 'large',
+        sizeMode: (r.sizeMode ?? 'auto') as TextSizeMode,
         imageWidth: 0,
         imageHeight: 0,
       }),
@@ -1333,7 +1333,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       color: r.textColor ?? settings.threadColors[0] ?? '#000000',
       bbox: r.bbox,
       baseline: r.baseline,
-      sizeMode: (r.sizeMode ?? 'auto') as 'auto' | 'small' | 'medium' | 'large',
+      sizeMode: (r.sizeMode ?? 'auto') as TextSizeMode,
       fontSize: r.fontSizeMm,
       imageWidth: width,
       imageHeight: height,
@@ -2423,38 +2423,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           mimeType = 'application/octet-stream';
           break;
         default: {
-          if ((settings.pesVersion ?? 'v1') === 'v6') {
-            const isacordThreads: Record<string, PesThreadInfo> = {
-              '#ffffff': {
-                catalogNumber: '0015',
-                description: 'White',
-                brand: 'Isacord',
-                chart: 'Polyester',
-              },
-              '#000000': {
-                catalogNumber: '0020',
-                description: 'Black',
-                brand: 'Isacord',
-                chart: 'Polyester',
-              },
-            };
-            const threads: PesThreadInfo[] = encoded.colors.map((hex, index) => {
-              const isacordThread = isacordThreads[hex.toLowerCase()];
-              return isacordThread ?? {
-                catalogNumber: String(index + 1),
-                description: hexToThreadName(hex),
-                brand: 'LaserTrace',
-                chart: 'Custom RGB',
-              };
-            });
-            data = writePesV6(encoded, {
-              designName: safeFileName(fileName),
-              author: 'LaserTrace',
-              threads,
-            });
-          } else {
-            data = writePes(encoded);
-          }
+          data = writePes(encoded);
           ext = 'pes';
           mimeType = 'application/octet-stream';
           break;
@@ -2971,26 +2940,6 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   {selectedFormat.machineHint}. Export the final .{settings.targetFormat} from Inkscape with Ink/Stitch.
                 </p>
               </div>
-
-              {settings.targetFormat === 'pes' && (
-                <div>
-                  <label className="text-xs font-medium text-text-secondary block mb-1">
-                    PES Version
-                  </label>
-                  <select
-                    value={settings.pesVersion ?? 'v1'}
-                    onChange={(e) => update('pesVersion', e.target.value as 'v1' | 'v6')}
-                    className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
-                    aria-label="PES file version"
-                  >
-                    <option value="v6">PES v6 (true thread colors)</option>
-                    <option value="v1">PES v1 (legacy compatibility)</option>
-                  </select>
-                  <p className="text-[10px] text-text-muted mt-0.5">
-                    Use v6 for accurate thread colors in viewers. Use v1 only for older software or machines that reject v6 files.
-                  </p>
-                </div>
-              )}
 
               <div>
                 <label className="text-xs font-medium text-text-secondary block mb-1">

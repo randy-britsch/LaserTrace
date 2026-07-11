@@ -501,15 +501,6 @@ export interface EmbroiderySettings {
    * see `src/lib/embroidery-v2/feature-flag.ts`.
    */
   engine?: 'v1' | 'v2' | 'perception';
-  /**
-  * PES file format variant for direct export. `'v1'` (default) writes the
-  * minimal PES v1 truncated file for older machines and viewers. `'v6'` writes a
-  * PES v6 truncated file with explicit thread RGB metadata, design name,
-  * and per-thread brand/code/description labels. PEC stitch data is
-  * byte-identical between the two.
-   * Has no effect when `targetFormat` is not `'pes'`.
-   */
-  pesVersion?: 'v1' | 'v6';
 }
 
 export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
@@ -525,7 +516,6 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   rowSpacing: 0.7,
   pullCompensation: 0.1,
   fabricColor: '#ede8df',
-  pesVersion: 'v1',
 };
 
 // ─── API Types ──────────────────────────────────────────────────────────────

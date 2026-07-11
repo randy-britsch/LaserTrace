@@ -83,7 +83,6 @@ describe('types', () => {
       expect(e.stitchType).toBe('outline_light_fill');
       expect(e.hoopWidth).toBe(100);
       expect(e.hoopHeight).toBe(100);
-      expect(e.pesVersion).toBe('v1');
       expect(e.threadColors.length).toBeGreaterThan(0);
       expect(e.runningStitchLength).toBeGreaterThan(0);
       expect(e.fillStitchLength).toBeGreaterThan(0);

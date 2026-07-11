@@ -7,6 +7,16 @@ export interface FontOption {
   path: string;
 }
 
+export type TextSizeMode = 'auto' | 'tiny' | 'small' | 'medium' | 'large' | 'xlarge' | 'xxlarge';
+
+export interface TextSizeOption {
+  value: TextSizeMode;
+  label: string;
+  scale: number;
+  previewFontSizePx: number;
+  textOnlyFontSizeMm?: number;
+}
+
 export const FONT_OPTIONS: FontOption[] = [
   { id: 'dancing-script', label: 'Dancing Script (Cursive)', style: 'cursive', path: '/fonts/DancingScript-Regular.ttf' },
   { id: 'satisfy', label: 'Satisfy (Calligraphy)', style: 'script', path: '/fonts/Satisfy-Regular.ttf' },
@@ -21,13 +31,27 @@ export const FONT_OPTIONS: FontOption[] = [
   { id: 'montserrat', label: 'Montserrat (Sans-serif)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf' },
 ];
 
+export const TEXT_SIZE_OPTIONS: TextSizeOption[] = [
+  { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 },
+  { value: 'tiny', label: 'Tiny - 8 mm', scale: 0.55, previewFontSizePx: 16, textOnlyFontSizeMm: 8 },
+  { value: 'small', label: 'Small - 12 mm', scale: 0.7, previewFontSizePx: 20, textOnlyFontSizeMm: 12 },
+  { value: 'medium', label: 'Medium - 18 mm', scale: 1.0, previewFontSizePx: 25, textOnlyFontSizeMm: 18 },
+  { value: 'large', label: 'Large - 26 mm', scale: 1.3, previewFontSizePx: 30, textOnlyFontSizeMm: 26 },
+  { value: 'xlarge', label: 'Extra large - 36 mm', scale: 1.65, previewFontSizePx: 38, textOnlyFontSizeMm: 36 },
+  { value: 'xxlarge', label: 'Jumbo - 50 mm', scale: 2.1, previewFontSizePx: 46, textOnlyFontSizeMm: 50 },
+];
+
+export function getTextSizeOption(sizeMode: string | undefined): TextSizeOption {
+  return TEXT_SIZE_OPTIONS.find(option => option.value === sizeMode) ?? TEXT_SIZE_OPTIONS[0];
+}
+
 export interface TextRenderRequest {
   text: string;
   fontId: string;
   color?: string;
   bbox: { x: number; y: number; width: number; height: number };
   baseline: { x0: number; y0: number; x1: number; y1: number };
-  sizeMode: 'auto' | 'small' | 'medium' | 'large';
+  sizeMode: TextSizeMode;
   fontSize?: number;
   imageWidth: number;
   imageHeight: number;
@@ -51,12 +75,6 @@ async function loadFont(fontId: string): Promise<opentype.Font> {
   return font;
 }
 
-const SIZE_SCALE: Record<string, number> = {
-  small: 0.7,
-  medium: 1.0,
-  large: 1.3,
-};
-
 export function scaleFontToFitBbox(
   font: opentype.Font,
   text: string,
@@ -78,7 +96,7 @@ export async function renderTextToSvgPaths(request: TextRenderRequest): Promise<
     fontSize = Math.round(request.bbox.height * 0.85);
     fontSize = scaleFontToFitBbox(font, request.text, request.bbox.width, fontSize);
   } else {
-    const scale = SIZE_SCALE[request.sizeMode] ?? 1.0;
+    const scale = getTextSizeOption(request.sizeMode).scale;
     const base = Math.round(request.bbox.height * 0.85 * scale);
     fontSize = scaleFontToFitBbox(font, request.text, request.bbox.width, base);
   }
