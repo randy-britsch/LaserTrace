@@ -85,6 +85,7 @@ interface EmbroideryExportProps {
 }
 
 type DebugExportFormat = 'dst' | 'pes' | 'jef' | 'vp3' | 'exp';
+type ManualArtworkClassification = 'logo' | 'cartoon' | 'line_art' | 'photo';
 
 const CUSTOM_HOOP_VALUE = 'custom';
 const MIN_HOOP_SIZE_MM = 10;
@@ -489,7 +490,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [analysis, setAnalysis] = useState<EmbroideryAnalysis | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [analysisChoice, setAnalysisChoice] = useState<'none' | 'recommended' | 'manual' | 'continue'>('none');
+  const [analysisChoice, setAnalysisChoice] = useState<'none' | 'recommended' | 'manual' | 'continue' | 'override'>('none');
   // Diagnostic: which preview output is currently driving the visible UI preview.
   const [previewSource, setPreviewSource] = useState<EmbroideryPreviewSource>('legacy');
   const [preparedObjects, setPreparedObjects] = useState<EmbroideryObject[] | null>(null);
@@ -632,6 +633,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const manualReviewExportReason = useMemo(() => {
     if (analysisChoice === 'continue') return null;
+    if (analysisChoice === 'override') return null;
     if (canContinueWithLogoPath(analysis)) return null;
     if (analysis?.recommendedPipeline !== 'manual-review') return null;
     return analysis.stitchability.warnings[0]
@@ -797,6 +799,45 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       artworkStyle: 'logo',
       stitchType: 'auto_fill',
       perceptionCategoryHint: 'logo',
+    }));
+  };
+
+  const applyManualArtworkClassification = (classification: ManualArtworkClassification) => {
+    clearActivePreset();
+    setAnalysisChoice('override');
+    setLastResult(null);
+    if (classification === 'logo') {
+      setSettings((current) => ({
+        ...current,
+        artworkStyle: 'logo',
+        stitchType: 'auto_fill',
+        perceptionCategoryHint: 'logo',
+      }));
+      return;
+    }
+    if (classification === 'cartoon') {
+      setSettings((current) => ({
+        ...current,
+        artworkStyle: 'cartoon_render',
+        stitchType: 'auto_fill',
+        perceptionCategoryHint: 'cartoon',
+      }));
+      return;
+    }
+    if (classification === 'line_art') {
+      setSettings((current) => ({
+        ...current,
+        artworkStyle: 'line_art',
+        stitchType: 'running_stitch',
+        perceptionCategoryHint: 'auto',
+      }));
+      return;
+    }
+    setSettings((current) => ({
+      ...current,
+      artworkStyle: 'shaded',
+      stitchType: 'outline_light_fill',
+      perceptionCategoryHint: 'other',
     }));
   };
 
@@ -1982,7 +2023,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const isLogoFlat = detectedFamily === 'logo-flat';
     const isPatchPreview = modernPatchPreview !== null;
     const isSourceFaithfulLineArtPreview = sourceFaithfulLineArtPreview !== null;
-    const isManualReview = analysis?.recommendedPipeline === 'manual-review' && !canContinueWithLogoPath(analysis) && analysisChoice !== 'continue';
+    const isManualReview = analysis?.recommendedPipeline === 'manual-review'
+      && !canContinueWithLogoPath(analysis)
+      && analysisChoice !== 'continue'
+      && analysisChoice !== 'override';
     const status: PreviewDiagnostics['status'] = isManualReview ? 'blocked' : isPatchPreview ? 'modern-patch' : isSourceFaithfulLineArtPreview ? 'source-faithful-line-art' : diagnosis.status;
     const reason = isPatchPreview
       ? 'Patch illustration uses the cartoon color-trace preview instead of the legacy stitch renderer.'
@@ -2259,6 +2303,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const downloadMachineFile = async () => {
     if (!stitchPlan && !imageData) return;
+    if (manualReviewExportReason) return;
 
     setDebugExportError(null);
     setDebugExportWarnings([]);
@@ -2300,6 +2345,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       : null;
     const shouldUseModernImageTraceExport = settings.artworkStyle !== 'line_art'
       && Boolean(imageData)
+      && (analysisChoice === 'override' || exportAnalysis?.recommendedPipeline !== 'manual-review')
       && !isAntialiasedMonochromeLineArtAnalysis(exportAnalysis);
     const shouldUseModernLogoExport = previewSource === 'modern-logo-flat'
       || previewDiagnosis.detectedFamily === 'logo-flat'
@@ -2562,6 +2608,65 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               <p className="mt-2 text-xs text-red-600 dark:text-red-400">{analysisError}</p>
             )}
 
+            {imageData && (
+              <div className="mt-3 rounded-lg border border-border-subtle bg-surface/60 p-2">
+                <p className="text-[11px] font-semibold text-foreground">Classify source manually</p>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <button
+                    type="button"
+                    onClick={() => applyManualArtworkClassification('logo')}
+                    aria-pressed={settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'}
+                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
+                      settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'
+                        ? 'border-indigo-400 bg-indigo-600 text-white'
+                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
+                    }`}
+                  >
+                    Logo / brand
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyManualArtworkClassification('cartoon')}
+                    aria-pressed={settings.artworkStyle === 'cartoon_render' && settings.perceptionCategoryHint === 'cartoon'}
+                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
+                      settings.artworkStyle === 'cartoon_render' && settings.perceptionCategoryHint === 'cartoon'
+                        ? 'border-indigo-400 bg-indigo-600 text-white'
+                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
+                    }`}
+                  >
+                    Cartoon
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyManualArtworkClassification('line_art')}
+                    aria-pressed={settings.artworkStyle === 'line_art'}
+                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
+                      settings.artworkStyle === 'line_art'
+                        ? 'border-indigo-400 bg-indigo-600 text-white'
+                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
+                    }`}
+                  >
+                    Line art
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyManualArtworkClassification('photo')}
+                    aria-pressed={settings.artworkStyle === 'shaded' && settings.perceptionCategoryHint === 'other'}
+                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
+                      settings.artworkStyle === 'shaded' && settings.perceptionCategoryHint === 'other'
+                        ? 'border-indigo-400 bg-indigo-600 text-white'
+                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
+                    }`}
+                  >
+                    Photo
+                  </button>
+                </div>
+                {analysisChoice === 'override' && (
+                  <p className="mt-2 text-[11px] text-emerald-600 dark:text-emerald-400">Manual classification applied. The next trace/export will use these settings.</p>
+                )}
+              </div>
+            )}
+
             {analysis && (
               <div className="mt-3 space-y-2 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -2623,6 +2728,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                       ? 'Using the cleaner logo-style path for this detailed transparent illustration. Analysis is shown as guidance only.'
                       : 'Keeping current settings. Analysis is shown as guidance only.'}
                   </p>
+                )}
+                {analysisChoice === 'override' && (
+                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400">Using your manual classification instead of the automatic recommendation.</p>
                 )}
 
                 {prepareError && (
@@ -3376,7 +3484,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             {effectiveExportMode === 'direct' ? (
               <button
                 onClick={downloadMachineFile}
-                disabled={(!stitchPlan && !imageData) || isColorTracing}
+                disabled={(!stitchPlan && !imageData) || isColorTracing || Boolean(manualReviewExportReason)}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
                 aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
               >
@@ -3401,9 +3509,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
           {effectiveExportMode === 'direct' && manualReviewExportReason && (
             <div className="rounded-lg border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800/60 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-              <p className="font-semibold">Automatic machine export may need review for this source.</p>
+              <p className="font-semibold">Automatic machine export is disabled for this source.</p>
               <p className="mt-1">{manualReviewExportReason}</p>
-              <p className="mt-1 text-amber-700 dark:text-amber-300">You can still download the current preview plan, but review the result before stitching.</p>
+              <p className="mt-1 text-amber-700 dark:text-amber-300">Choose a manual classification above if this is a clean logo, cartoon, line drawing, or photo-ready source.</p>
             </div>
           )}
 

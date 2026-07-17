@@ -28,11 +28,13 @@ const DEFAULTS: Required<StitchCoordinateOptions> = {
   logoFlatFill: false,
 };
 
+const LOGO_FLAT_EDGE_MARGIN_MM = 0.03;
+
 function getCompactDenseLogoFillKind(
   bounds: NonNullable<StitchOperation['geometry']['bounds']>,
   areaMm2: number,
   colorHex?: string,
-): 'accent' | 'saturated-wordmark' | 'dark-wordmark' | null {
+): 'accent' | 'saturated-wordmark' | 'dark-wordmark' | 'large-dark-wordmark' | 'large-saturated-wordmark' | null {
   const maxDim = Math.max(bounds.width, bounds.height);
   const minDim = Math.max(0.01, Math.min(bounds.width, bounds.height));
   const compactAccent = areaMm2 <= 700 && maxDim <= 80 && minDim <= 18;
@@ -41,10 +43,9 @@ function getCompactDenseLogoFillKind(
     && maxDim <= 90
     && minDim <= 24
     && maxDim / minDim >= 1.3;
-  if (!compactWordmarkRegion) return null;
 
   const hex = colorHex?.match(/^#?([0-9a-f]{6})$/i)?.[1];
-  if (!hex) return 'saturated-wordmark';
+  if (!hex) return compactWordmarkRegion ? 'saturated-wordmark' : null;
   const r = Number.parseInt(hex.slice(0, 2), 16);
   const g = Number.parseInt(hex.slice(2, 4), 16);
   const b = Number.parseInt(hex.slice(4, 6), 16);
@@ -52,6 +53,22 @@ function getCompactDenseLogoFillKind(
   const min = Math.min(r, g, b);
   const saturation = max > 0 ? (max - min) / max : 0;
   const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  const largeDarkWordmarkRegion = luminance <= 45
+    && saturation < 0.2
+    && areaMm2 <= 5500
+    && maxDim <= 105
+    && minDim <= 55
+    && maxDim / minDim >= 1.3;
+  if (largeDarkWordmarkRegion) return 'large-dark-wordmark';
+  const largeSaturatedWordmarkRegion = saturation >= 0.35
+    && luminance >= 25
+    && luminance <= 190
+    && areaMm2 <= 4200
+    && maxDim <= 105
+    && minDim <= 45
+    && maxDim / minDim >= 1.8;
+  if (largeSaturatedWordmarkRegion) return 'large-saturated-wordmark';
+  if (!compactWordmarkRegion) return null;
   return luminance <= 45 && saturation < 0.2 ? 'dark-wordmark' : 'saturated-wordmark';
 }
 
@@ -310,7 +327,7 @@ function generateFillPoints(
     maxEstimatedFillStitchesPerObject: options.maxEstimatedFillStitchesPerObject,
     maxEstimatedFillStitchesTotal: options.maxEstimatedFillStitchesTotal,
     minFillSpacingMm: compactDenseLogoFill
-      ? Math.min(options.minFillSpacingMm, compactDenseLogoFillKind === 'accent' ? 0.22 : compactDenseLogoFillKind === 'dark-wordmark' ? 0.38 : 0.32)
+      ? Math.min(options.minFillSpacingMm, compactDenseLogoFillKind === 'accent' ? 0.22 : compactDenseLogoFillKind === 'large-dark-wordmark' || compactDenseLogoFillKind === 'large-saturated-wordmark' ? 0.3 : compactDenseLogoFillKind === 'dark-wordmark' ? 0.38 : 0.32)
       : options.minFillSpacingMm,
     backgroundLikeAreaRatio: options.logoFlatFill ? 0.98 : undefined,
     reviewLightBackgroundFills: !options.logoFlatFill,
@@ -335,15 +352,21 @@ function generateFillPoints(
   // rule so letter counters/holes stay open and letters read as letterforms.
   const effectivePathAwareFill = options.logoFlatFill || options.pathAwareFill;
   const compoundFillRule: 'independent' | 'even-odd' = options.logoFlatFill ? 'even-odd' : 'independent';
+  const effectiveFillEdgeMarginMm = options.logoFlatFill
+    ? Math.min(options.fillEdgeMarginMm, LOGO_FLAT_EDGE_MARGIN_MM)
+    : options.fillEdgeMarginMm;
+  const preserveLogoOutline = options.logoFlatFill && compactDenseLogoFill;
   let result = generateFillCommands(operation, {
     defaultFillSpacingMm: fillSpacingMm,
     defaultFillAngleDeg: options.defaultFillAngleDeg,
     maxFillStitchLengthMm: options.maxFillStitchLengthMm,
-    fillEdgeMarginMm: options.fillEdgeMarginMm,
+    fillEdgeMarginMm: effectiveFillEdgeMarginMm,
     pathAwareFill: effectivePathAwareFill,
     fitPathDataToBounds: options.logoFlatFill,
     compoundFillRule,
     preserveSmallDetails: options.logoFlatFill,
+    preserveLargeThinStrokes: options.logoFlatFill,
+    preserveExteriorOutline: false,
   });
 
   const perObjectCap = options.maxEstimatedFillStitchesPerObject;
@@ -354,11 +377,13 @@ function generateFillPoints(
       defaultFillSpacingMm: retrySpacing,
       defaultFillAngleDeg: options.defaultFillAngleDeg,
       maxFillStitchLengthMm: options.maxFillStitchLengthMm,
-      fillEdgeMarginMm: options.fillEdgeMarginMm,
+      fillEdgeMarginMm: effectiveFillEdgeMarginMm,
       pathAwareFill: effectivePathAwareFill,
       fitPathDataToBounds: options.logoFlatFill,
       compoundFillRule,
       preserveSmallDetails: options.logoFlatFill,
+      preserveLargeThinStrokes: options.logoFlatFill,
+      preserveExteriorOutline: false,
     });
     fillSpacingMm = retrySpacing;
   }
@@ -371,11 +396,13 @@ function generateFillPoints(
       defaultFillSpacingMm: retrySpacing,
       defaultFillAngleDeg: options.defaultFillAngleDeg,
       maxFillStitchLengthMm: options.maxFillStitchLengthMm,
-      fillEdgeMarginMm: options.fillEdgeMarginMm,
+      fillEdgeMarginMm: effectiveFillEdgeMarginMm,
       pathAwareFill: effectivePathAwareFill,
       fitPathDataToBounds: options.logoFlatFill,
       compoundFillRule,
       preserveSmallDetails: options.logoFlatFill,
+      preserveLargeThinStrokes: options.logoFlatFill,
+      preserveExteriorOutline: false,
     });
   }
 
@@ -390,11 +417,13 @@ function generateFillPoints(
       defaultFillSpacingMm: fillSpacingMm,
       defaultFillAngleDeg: options.defaultFillAngleDeg,
       maxFillStitchLengthMm: options.maxFillStitchLengthMm,
-      fillEdgeMarginMm: options.fillEdgeMarginMm,
+      fillEdgeMarginMm: effectiveFillEdgeMarginMm,
       pathAwareFill: effectivePathAwareFill,
       fitPathDataToBounds: options.logoFlatFill,
       compoundFillRule,
       preserveSmallDetails: options.logoFlatFill,
+      preserveLargeThinStrokes: options.logoFlatFill,
+      preserveExteriorOutline: false,
     });
     if (crossFill.points.length > 0) {
       crossFill.points[0] = { ...crossFill.points[0], jump: true };
@@ -404,6 +433,30 @@ function generateFillPoints(
       rowCount: result.rowCount + crossFill.rowCount,
       warnings: [...result.warnings, ...crossFill.warnings],
       strategy: result.strategy === 'path-aware' && crossFill.strategy === 'path-aware' ? 'path-aware' : 'bounds',
+    };
+  }
+
+  if (preserveLogoOutline) {
+    const outline = generateFillCommands(operation, {
+      defaultFillSpacingMm: fillSpacingMm,
+      defaultFillAngleDeg: options.defaultFillAngleDeg,
+      maxFillStitchLengthMm: options.maxFillStitchLengthMm,
+      fillEdgeMarginMm: effectiveFillEdgeMarginMm,
+      pathAwareFill: effectivePathAwareFill,
+      fitPathDataToBounds: options.logoFlatFill,
+      compoundFillRule,
+      preserveSmallDetails: false,
+      preserveExteriorOutline: true,
+      outlineOnly: true,
+    });
+    if (outline.points.length > 0) {
+      outline.points[0] = { ...outline.points[0], jump: true };
+    }
+    result = {
+      points: [...result.points, ...outline.points],
+      rowCount: result.rowCount,
+      warnings: [...result.warnings, ...outline.warnings],
+      strategy: result.strategy === 'path-aware' && outline.strategy === 'path-aware' ? 'path-aware' : 'bounds',
     };
   }
 

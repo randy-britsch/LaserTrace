@@ -72,6 +72,16 @@ export function classifyEmbroideryMetrics(
     && metrics.edgeDensity >= 0.03
     && !metrics.hasGradients;
   const antialiasedMonochromeLineArt = isAntialiasedMonochromeLineArt(metrics);
+  const opaqueMonochromeWordmarkLogo = isOpaqueMonochromeWordmarkLogo(metrics);
+
+  if (opaqueMonochromeWordmarkLogo) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: 0.78,
+      classificationReason: 'opaque-monochrome-wordmark-logo',
+    };
+  }
 
   if (lineArtSignal || antialiasedMonochromeLineArt) {
     return {
@@ -88,6 +98,7 @@ export function classifyEmbroideryMetrics(
   const detailedTransparentEmblem = isDetailedTransparentEmblemLogo(metrics, logoSignals);
   const transparentMascotLogo = isTransparentMascotLogo(metrics, logoSignals);
   const opaqueWhiteBackgroundLogo = isOpaqueWhiteBackgroundLogo(metrics, logoSignals);
+  const opaqueEmblemLogo = isOpaqueEmblemLogo(metrics, logoSignals);
   const transparentRenderedCharacter = isTransparentRenderedCharacter(metrics, logoSignals);
   const flatTransparentCharacter = isFlatTransparentCharacterArt(metrics, logoSignals);
   const flatOpaqueCharacter = isFlatOpaqueWhiteBackgroundCharacterArt(metrics, logoSignals);
@@ -101,7 +112,7 @@ export function classifyEmbroideryMetrics(
   const wordmarkPromoted = flatWordmark && metrics.isMostlyMonochrome && !metrics.hasTransparentBackground;
   const logoSignal =
     (logoDetection.isLogoLike || detailedTransparentEmblem || opaqueWhiteBackgroundLogo)
-    && (!photoLike || detailedTransparentEmblem || opaqueWhiteBackgroundLogo)
+    && (!photoLike || detailedTransparentEmblem || opaqueWhiteBackgroundLogo || opaqueEmblemLogo)
     && metrics.tinyDetailScore < 0.85
     && (!metrics.isMostlyMonochrome || metrics.hasTransparentBackground || flatWordmark);
 
@@ -168,6 +179,15 @@ export function classifyEmbroideryMetrics(
     };
   }
 
+  if (opaqueEmblemLogo) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: Math.max(0.72, roundTo(logoDetection.confidence, 2)),
+      classificationReason: 'opaque-emblem-logo',
+    };
+  }
+
   if (detailedTransparentEmblem) {
     return {
       detectedType: 'logo',
@@ -221,6 +241,28 @@ function isOpaqueWhiteBackgroundLogo(
     && aspectRatio <= 1.4
     && metrics.width <= 1200
     && metrics.height <= 1200
+  );
+}
+
+function isOpaqueEmblemLogo(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
+  return (
+    !metrics.hasTransparentBackground
+    && (metrics.nearWhiteRatio ?? 0) >= 0.35
+    && metrics.estimatedColorCount <= 192
+    && !metrics.hasGradients
+    && metrics.tinyDetailScore <= 0.22
+    && metrics.edgeDensity >= 0.035
+    && metrics.edgeDensity <= 0.22
+    && metrics.connectedComponentCount <= 32
+    && signals.dominantColorCount <= 12
+    && signals.largeFlatRegionRatio >= 0.55
+    && signals.gradientScore <= 0.35
+    && aspectRatio >= 0.7
+    && aspectRatio <= 2.2
   );
 }
 
@@ -312,6 +354,27 @@ function isAntialiasedMonochromeLineArt(metrics: EmbroideryImageMetrics): boolea
     && metrics.edgeDensity <= 0.55
     && metrics.tinyDetailScore <= 1
     && (metrics.nearWhiteRatio ?? 0) >= 0.35
+    && metrics.dominantColors.length >= 2
+    && metrics.dominantColors.every(isNearBlackWhiteOrGrey)
+  );
+}
+
+function isOpaqueMonochromeWordmarkLogo(metrics: EmbroideryImageMetrics): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
+  return (
+    metrics.isMostlyMonochrome
+    && !metrics.hasTransparentBackground
+    && !metrics.hasGradients
+    && metrics.estimatedColorCount <= 160
+    && metrics.tinyDetailScore <= 0.2
+    && metrics.edgeDensity >= 0.055
+    && metrics.edgeDensity <= 0.26
+    && metrics.connectedComponentCount >= 1
+    && metrics.connectedComponentCount <= 32
+    && (metrics.nearWhiteRatio ?? 0) >= 0.35
+    && aspectRatio >= 1.65
+    && aspectRatio <= 8
+    && Math.max(metrics.width, metrics.height) >= 250
     && metrics.dominantColors.length >= 2
     && metrics.dominantColors.every(isNearBlackWhiteOrGrey)
   );

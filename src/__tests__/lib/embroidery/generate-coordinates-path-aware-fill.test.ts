@@ -221,6 +221,37 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(longVisibleSegments).toHaveLength(0);
   });
 
+  it('adds geometry-scaled contour passes for large thin logo border strokes', () => {
+    const outer = Array.from({ length: 48 }, (_, index) => {
+      const angle = (Math.PI * 2 * index) / 48;
+      return { x: 50 + Math.cos(angle) * 25, y: 50 + Math.sin(angle) * 25 };
+    });
+    const inner = Array.from({ length: 48 }, (_, index) => {
+      const angle = (Math.PI * 2 * (47 - index)) / 48;
+      return { x: 50 + Math.cos(angle) * 24, y: 50 + Math.sin(angle) * 24 };
+    });
+    const pathData = [...outer, ...inner]
+      .map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x.toFixed(3)} ${point.y.toFixed(3)}`)
+      .join(' ') + ' Z';
+    const plan = planWithFill({ x: 25, y: 25, width: 50, height: 50 }, pathData);
+    plan.operations[0].stitchSettings = { density: 0.9 };
+
+    const coords = generateStitchCoordinates(plan, {
+      pathAwareFill: true,
+      logoFlatFill: true,
+      defaultFillSpacingMm: 1.2,
+      defaultFillAngleDeg: 45,
+      maxFillStitchLengthMm: 2,
+      fillEdgeMarginMm: 0,
+      minFillSpacingMm: 0.6,
+    });
+
+    const contourJumps = coords.commands.filter((command) => command.type === 'jump' && command.sourceOperationId === 'fill-1');
+
+    expect(coords.warnings.some((warning) => warning.includes('large thin logo stroke contour passes'))).toBe(true);
+    expect(contourJumps.length).toBeGreaterThanOrEqual(3);
+  });
+
   it('keeps fill/satin/running behavior unaffected when option is disabled', () => {
     const plan: StitchPlan = {
       id: 'plan-mixed-path-aware',

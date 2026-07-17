@@ -86,4 +86,105 @@ describe('logo object prep background review', () => {
 
     expect(result.objects[0].role).toBe('fill');
   });
+
+  it('ignores overlapping neutral white and grey artifacts in monochrome logos', () => {
+    const result = prepareLogoObjects([
+      makeObject({
+        id: 'white-gap',
+        color: { hex: '#ffffff' },
+        geometry: {
+          pathData: 'M 15 20 L 78 20 L 78 47 L 15 47 Z',
+          bounds: { x: 15, y: 20, width: 63, height: 27 },
+          areaMm2: 1701,
+          minWidthMm: 27,
+          maxWidthMm: 63,
+        },
+      }),
+      makeObject({
+        id: 'dark-logo',
+        color: { hex: '#000000' },
+        geometry: {
+          pathData: 'M 1 20 L 98 20 L 98 71 L 1 71 Z',
+          bounds: { x: 1, y: 20, width: 97, height: 51 },
+          areaMm2: 4947,
+          minWidthMm: 51,
+          maxWidthMm: 97,
+        },
+      }),
+      makeObject({
+        id: 'grey-antialias',
+        color: { hex: '#c3c7c9' },
+        geometry: {
+          pathData: 'M 3 21 L 76 21 L 76 69 L 3 69 Z',
+          bounds: { x: 3, y: 21, width: 73, height: 48 },
+          areaMm2: 3504,
+          minWidthMm: 48,
+          maxWidthMm: 73,
+        },
+      }),
+    ]);
+
+    expect(result.objects.find((object) => object.id === 'white-gap')?.role).toBe('ignore');
+    expect(result.objects.find((object) => object.id === 'grey-antialias')?.role).toBe('ignore');
+    expect(result.objects.find((object) => object.id === 'dark-logo')?.role).toBe('fill');
+  });
+
+  it('keeps light neutral regions in chromatic logos stitchable', () => {
+    const result = prepareLogoObjects([
+      makeObject({
+        id: 'light-detail',
+        color: { hex: '#c3c7c9' },
+        geometry: {
+          pathData: 'M 20 20 L 40 20 L 40 35 L 20 35 Z',
+          bounds: { x: 20, y: 20, width: 20, height: 15 },
+          areaMm2: 300,
+          minWidthMm: 15,
+          maxWidthMm: 20,
+        },
+      }),
+      makeObject({
+        id: 'blue-logo',
+        color: { hex: '#224d68' },
+        geometry: {
+          pathData: 'M 10 10 L 90 10 L 90 80 L 10 80 Z',
+          bounds: { x: 10, y: 10, width: 80, height: 70 },
+          areaMm2: 5600,
+          minWidthMm: 70,
+          maxWidthMm: 80,
+        },
+      }),
+    ]);
+
+    expect(result.objects.find((object) => object.id === 'light-detail')?.role).toBe('fill');
+  });
+
+  it('ignores pure-white negative-space artifacts over chromatic logo fills', () => {
+    const result = prepareLogoObjects([
+      makeObject({
+        id: 'white-counter',
+        color: { hex: '#ffffff' },
+        geometry: {
+          pathData: 'M 16 38 L 88 38 L 88 62 L 16 62 Z',
+          bounds: { x: 16, y: 38, width: 72, height: 24 },
+          areaMm2: 1728,
+          minWidthMm: 24,
+          maxWidthMm: 72,
+        },
+      }),
+      makeObject({
+        id: 'red-script',
+        color: { hex: '#d11710' },
+        geometry: {
+          pathData: 'M 2 35 L 97 35 L 97 65 L 2 65 Z',
+          bounds: { x: 2, y: 35, width: 95, height: 30 },
+          areaMm2: 2850,
+          minWidthMm: 30,
+          maxWidthMm: 95,
+        },
+      }),
+    ]);
+
+    expect(result.objects.find((object) => object.id === 'white-counter')?.role).toBe('ignore');
+    expect(result.objects.find((object) => object.id === 'red-script')?.role).toBe('fill');
+  });
 });

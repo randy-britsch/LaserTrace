@@ -48,6 +48,9 @@ export interface FillCommandsOptions {
    */
   compoundFillRule?: CompoundFillRule;
   preserveSmallDetails?: boolean;
+  preserveLargeThinStrokes?: boolean;
+  preserveExteriorOutline?: boolean;
+  outlineOnly?: boolean;
 }
 
 export interface FillCommandsResult {
@@ -115,6 +118,24 @@ export function generateFillCommands(
       };
     }
 
+    const outlinePoints = options.preserveExteriorOutline
+      ? logoOutlinePoints(operation.geometry.pathData, {
+          targetBounds,
+          maxStitchLengthMm: Math.min(0.55, options.maxFillStitchLengthMm),
+        })
+      : [];
+    if (options.outlineOnly) {
+      return {
+        points: outlinePoints,
+        rowCount: 0,
+        warnings: dedupeWarnings([
+          ...clipped.warnings,
+          ...(outlinePoints.length > 0 ? [`Preserved ${countJumpStarts(outlinePoints)} logo outline ring${countJumpStarts(outlinePoints) === 1 ? '' : 's'}.`] : []),
+        ]),
+        strategy: 'path-aware',
+      };
+    }
+
     const pathAware = segmentsToSerpentinePoints(clipped.segments, options.maxFillStitchLengthMm);
     const fillPoints = isZeroDegreeFill(angleDeg)
       ? pathAware.points
@@ -123,12 +144,20 @@ export function generateFillCommands(
           y: bounds.y + bounds.height / 2,
         }, angleDeg);
     const detailPoints = options.preserveSmallDetails
+      && !options.preserveExteriorOutline
       ? smallDetailOutlinePoints(operation.geometry.pathData, {
           targetBounds,
           maxStitchLengthMm: Math.min(0.6, options.maxFillStitchLengthMm),
         })
       : [];
-    const points = [...fillPoints, ...detailPoints];
+    const largeStrokePoints = options.preserveLargeThinStrokes
+      && !options.preserveExteriorOutline
+      ? largeThinLogoStrokeContourPoints(operation.geometry.pathData, {
+          targetBounds,
+          maxStitchLengthMm: Math.min(0.42, options.maxFillStitchLengthMm),
+        })
+      : [];
+    const points = [...fillPoints, ...outlinePoints, ...detailPoints, ...largeStrokePoints];
 
     if (points.some((point) => !Number.isFinite(point.x) || !Number.isFinite(point.y))) {
       const fallback = generateFillStitches({
@@ -154,7 +183,9 @@ export function generateFillCommands(
       rowCount: pathAware.rowCount,
       warnings: dedupeWarnings([
         ...clipped.warnings,
+        ...(outlinePoints.length > 0 ? [`Preserved ${countJumpStarts(outlinePoints)} logo outline ring${countJumpStarts(outlinePoints) === 1 ? '' : 's'}.`] : []),
         ...(detailPoints.length > 0 ? [`Preserved ${countJumpStarts(detailPoints)} small logo detail outline${countJumpStarts(detailPoints) === 1 ? '' : 's'}.`] : []),
+        ...(largeStrokePoints.length > 0 ? [`Preserved ${countJumpStarts(largeStrokePoints)} large thin logo stroke contour pass${countJumpStarts(largeStrokePoints) === 1 ? '' : 'es'}.`] : []),
       ]),
       strategy: 'path-aware',
     };
@@ -420,6 +451,45 @@ function smallDetailOutlinePoints(
   return detailRings.flatMap((ring) => sampleRingOutline(ring, options.maxStitchLengthMm));
 }
 
+function logoOutlinePoints(
+  pathData: string,
+  options: {
+    targetBounds?: { x: number; y: number; width: number; height: number };
+    maxStitchLengthMm: number;
+  },
+): Point2D[] {
+  const flatten = flattenSvgPathData(pathData);
+  const normalized = normalizeRings(flatten.rings);
+  const rings = options.targetBounds
+    ? fitRingsToBounds(normalized.rings, options.targetBounds)
+    : normalized.rings;
+  const outlineRings = rings
+    .filter((ring) => Math.abs(signedArea(ring)) >= 0.12)
+    .sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)))
+    .slice(0, 48);
+  return outlineRings.flatMap((ring) => sampleRingOutline(ring, options.maxStitchLengthMm));
+}
+
+function largeThinLogoStrokeContourPoints(
+  pathData: string,
+  options: {
+    targetBounds?: { x: number; y: number; width: number; height: number };
+    maxStitchLengthMm: number;
+  },
+): Point2D[] {
+  const flatten = flattenSvgPathData(pathData);
+  const normalized = normalizeRings(flatten.rings);
+  const rings = options.targetBounds
+    ? fitRingsToBounds(normalized.rings, options.targetBounds)
+    : normalized.rings;
+
+  return rings
+    .filter(isLargeThinLogoStrokeRing)
+    .sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)))
+    .slice(0, 8)
+    .flatMap((ring) => sampleStrokeContourPasses(ring, options.maxStitchLengthMm));
+}
+
 function isSmallDetailRing(ring: Point[]): boolean {
   const bounds = boundsOfPoints(ring);
   const areaMm2 = Math.abs(signedArea(ring));
@@ -427,29 +497,105 @@ function isSmallDetailRing(ring: Point[]): boolean {
   return areaMm2 >= 0.08 && areaMm2 <= 18 && maxDimension <= 8;
 }
 
+function isLargeThinLogoStrokeRing(ring: Point[]): boolean {
+  const bounds = boundsOfPoints(ring);
+  const areaMm2 = Math.abs(signedArea(ring));
+  const boundsAreaMm2 = Math.max(0.01, bounds.width * bounds.height);
+  const maxDimension = Math.max(bounds.width, bounds.height);
+  const minDimension = Math.min(bounds.width, bounds.height);
+  const perimeterMm = ringPerimeter(ring);
+
+  return areaMm2 >= 8
+    && perimeterMm >= 24
+    && maxDimension >= 18
+    && minDimension >= 6
+    && areaMm2 / boundsAreaMm2 <= 0.14;
+}
+
 function sampleRingOutline(ring: Point[], maxStitchLengthMm: number): Point2D[] {
   const points: Point2D[] = [];
   const spacing = Math.max(0.2, maxStitchLengthMm);
+  let distanceSinceLastPoint = 0;
+
+  if (ring.length > 0) {
+    points.push(roundPoint(ring[0]));
+  }
 
   for (let index = 0; index < ring.length - 1; index++) {
     const start = ring[index];
     const end = ring[index + 1];
     const length = Math.hypot(end.x - start.x, end.y - start.y);
-    const steps = Math.max(1, Math.ceil(length / spacing));
-    for (let step = 0; step <= steps; step++) {
-      if (index > 0 && step === 0) continue;
-      const t = step / steps;
+    if (length < 0.001) continue;
+
+    let nextDistance = spacing - distanceSinceLastPoint;
+    while (nextDistance <= length) {
+      const t = nextDistance / length;
       points.push(roundPoint({
         x: start.x + (end.x - start.x) * t,
         y: start.y + (end.y - start.y) * t,
       }));
+      nextDistance += spacing;
     }
+    distanceSinceLastPoint = (distanceSinceLastPoint + length) % spacing;
+  }
+
+  const last = ring[ring.length - 1];
+  const previous = points[points.length - 1];
+  if (last && previous && Math.hypot(last.x - previous.x, last.y - previous.y) > spacing * 0.5) {
+    points.push(roundPoint(last));
   }
 
   if (points.length > 0) {
     points[0].jump = true;
   }
   return points;
+}
+
+function sampleStrokeContourPasses(ring: Point[], maxStitchLengthMm: number): Point2D[] {
+  const areaMm2 = Math.abs(signedArea(ring));
+  const perimeterMm = Math.max(0.01, ringPerimeter(ring));
+  const strokeWidthMm = clamp((2 * areaMm2) / perimeterMm, 0.55, 2.4);
+  const passSpacingMm = 0.22;
+  const passCount = Math.max(3, Math.min(9, Math.ceil(strokeWidthMm / passSpacingMm)));
+  const center = ringCenter(ring);
+  const midpoint = (passCount - 1) / 2;
+
+  const points: Point2D[] = [];
+  for (let pass = 0; pass < passCount; pass++) {
+    const offsetMm = (pass - midpoint) * passSpacingMm;
+    const offsetRing = offsetRingRadially(ring, center, offsetMm);
+    points.push(...sampleRingOutline(offsetRing, maxStitchLengthMm));
+  }
+  return points;
+}
+
+function ringPerimeter(ring: Point[]): number {
+  let perimeter = 0;
+  for (let index = 0; index < ring.length - 1; index++) {
+    perimeter += Math.hypot(ring[index + 1].x - ring[index].x, ring[index + 1].y - ring[index].y);
+  }
+  return perimeter;
+}
+
+function ringCenter(ring: Point[]): Point {
+  const bounds = boundsOfPoints(ring);
+  return {
+    x: bounds.x + bounds.width / 2,
+    y: bounds.y + bounds.height / 2,
+  };
+}
+
+function offsetRingRadially(ring: Point[], center: Point, offsetMm: number): Point[] {
+  return ring.map((point) => {
+    const dx = point.x - center.x;
+    const dy = point.y - center.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 0.001) return point;
+    return {
+      x: point.x + (dx / length) * offsetMm,
+      y: point.y + (dy / length) * offsetMm,
+    };
+  });
 }
 
 function countJumpStarts(points: Point2D[]): number {

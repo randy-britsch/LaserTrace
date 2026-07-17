@@ -61,6 +61,74 @@ const WORDMARK_BASELINE_BAND_RATIO = 0.6;
 /** Reject regions far taller than the median letter (likely a background block). */
 const WORDMARK_MAX_LETTER_HEIGHT_RATIO = 1.8;
 
+interface LogoColorStats {
+  luminance: number;
+  saturation: number;
+}
+
+function getLogoColorStats(hexColor: string): LogoColorStats | null {
+  const hex = hexColor.match(/^#?([0-9a-f]{6})$/i)?.[1];
+  if (!hex) return null;
+  const red = Number.parseInt(hex.slice(0, 2), 16);
+  const green = Number.parseInt(hex.slice(2, 4), 16);
+  const blue = Number.parseInt(hex.slice(4, 6), 16);
+  const max = Math.max(red, green, blue);
+  const min = Math.min(red, green, blue);
+  return {
+    luminance: 0.299 * red + 0.587 * green + 0.114 * blue,
+    saturation: max > 0 ? (max - min) / max : 0,
+  };
+}
+
+function boundsArea(object: EmbroideryObject): number {
+  return Math.max(0, object.geometry.bounds.width) * Math.max(0, object.geometry.bounds.height);
+}
+
+function boundsOverlapArea(a: EmbroideryObject['geometry']['bounds'], b: EmbroideryObject['geometry']['bounds']): number {
+  const minX = Math.max(a.x, b.x);
+  const minY = Math.max(a.y, b.y);
+  const maxX = Math.min(a.x + a.width, b.x + b.width);
+  const maxY = Math.min(a.y + a.height, b.y + b.height);
+  return Math.max(0, maxX - minX) * Math.max(0, maxY - minY);
+}
+
+function isMonochromeLogoPalette(objects: readonly EmbroideryObject[]): boolean {
+  return !objects.some((object) => {
+    const stats = getLogoColorStats(object.color.hex);
+    return !!stats
+      && stats.saturation >= 0.18
+      && stats.luminance >= 45
+      && stats.luminance <= 235;
+  });
+}
+
+function isNeutralLogoBackgroundArtifact(object: EmbroideryObject, objects: readonly EmbroideryObject[]): boolean {
+  const stats = getLogoColorStats(object.color.hex);
+  if (!stats || stats.saturation > 0.16 || stats.luminance < 110) return false;
+
+  const objectBoundsArea = Math.max(1, boundsArea(object));
+  return objects.some((candidate) => {
+    if (candidate.id === object.id) return false;
+    const candidateStats = getLogoColorStats(candidate.color.hex);
+    if (!candidateStats) return false;
+    const monochromeDarkBody = isMonochromeLogoPalette(objects)
+      && candidateStats.luminance <= 80
+      && candidateStats.saturation <= 0.25;
+    const candidateHex = candidate.color.hex.match(/^#?([0-9a-f]{6})$/i)?.[1];
+    const candidateRed = candidateHex ? Number.parseInt(candidateHex.slice(0, 2), 16) : 0;
+    const candidateGreen = candidateHex ? Number.parseInt(candidateHex.slice(2, 4), 16) : 0;
+    const candidateBlue = candidateHex ? Number.parseInt(candidateHex.slice(4, 6), 16) : 0;
+    const warmScriptBody = candidateRed > candidateGreen * 1.35 && candidateRed > candidateBlue * 1.35;
+    const pureWhiteOverChromaticBody = stats.luminance >= 245
+      && warmScriptBody
+      && candidateStats.saturation >= 0.35
+      && candidateStats.luminance >= 25
+      && candidateStats.luminance <= 170;
+    if (!monochromeDarkBody && !pureWhiteOverChromaticBody) return false;
+    return boundsOverlapArea(object.geometry.bounds, candidate.geometry.bounds) / objectBoundsArea >= 0.45;
+  });
+}
+
 function isCompactSaturatedAccent(object: EmbroideryObject): boolean {
   const hex = object.color.hex.match(/^#?([0-9a-f]{6})$/i)?.[1];
   if (!hex) return false;
@@ -132,21 +200,26 @@ export function prepareLogoObjects(
       return object;
     }
 
-    if (isLikelyLogoRegion(object)) {
+    if (isNeutralLogoBackgroundArtifact(object, objects)) {
+      role = 'ignore';
+      if (!warnings.some((warning) => warning.includes('Neutral logo background'))) {
+        warnings.push('Neutral logo background/anti-alias region ignored.');
+      }
+    } else if (isLikelyLogoRegion(object)) {
       if (metrics.areaMm2 < effectiveMinFillAreaMm2) {
         role = 'ignore';
         if (!warnings.some((warning) => warning.includes('Tiny region'))) {
           warnings.push(`Tiny region (${metrics.areaMm2.toFixed(2)} mm2) ignored.`);
         }
-      } else if (isCompactSaturatedAccent(object)) {
-        role = 'fill';
-        promotedFillCount++;
       } else if (isSatinCandidate(metrics, resolved.maxSatinWidthMm, resolved.minSatinAreaMm2)) {
         role = 'satin';
         promotedSatinCount++;
         if (wordmarkDetected && metrics.areaMm2 < resolved.minFillAreaMm2) {
           preservedWordmarkLetterCount++;
         }
+      } else if (isCompactSaturatedAccent(object)) {
+        role = 'fill';
+        promotedFillCount++;
       } else {
         role = 'fill';
         promotedFillCount++;

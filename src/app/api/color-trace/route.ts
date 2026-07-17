@@ -528,6 +528,47 @@ function sourcePixelStats(pixels: Uint8Array, index: number): ColorStats {
   );
 }
 
+function buildSaturatedLogoSourceHueMask(
+  pixels: Uint8Array,
+  alphaMask: Uint8Array,
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  colorIndex: number,
+  target: ColorStats | undefined,
+): Buffer | null {
+  if (!target || target.hue === null || target.saturation < 0.32 || target.luminance < 20 || target.luminance > 210) {
+    return null;
+  }
+
+  const mask = Buffer.alloc(width * height, 255);
+  let sourcePixels = 0;
+  let assignedPixels = 0;
+
+  for (let i = 0; i < width * height; i++) {
+    if (assignment[i] === colorIndex) assignedPixels++;
+    if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+    const stats = sourcePixelStats(pixels, i);
+    if (
+      stats.hue === null
+      || hueDistance(stats.hue, target.hue) > 32
+      || stats.saturation < 0.12
+      || stats.luminance > 245
+    ) {
+      continue;
+    }
+    mask[i] = 0;
+    sourcePixels++;
+  }
+
+  if (sourcePixels < Math.max(24, assignedPixels * 0.45)) return null;
+
+  removeSmallMaskComponents(mask, width, height, Math.max(12, Math.round(width * height * 0.000025)));
+  fillSmallMaskHoles(mask, width, height, Math.max(18, Math.round(width * height * 0.000035)));
+
+  return mask.includes(0) ? mask : null;
+}
+
 function localLuminanceSpread(
   pixels: Uint8Array,
   alphaMask: Uint8Array,
@@ -663,6 +704,120 @@ function collapseFlatWordmarkAliasColors(
     const stats = paletteStats[color];
     if (stats.hue === null || stats.saturation < 0.25 || stats.chroma < 32) continue;
     if (hueDistance(stats.hue, targetHue) <= 32) assignment[i] = target.index;
+  }
+}
+
+function collapseMonochromeLogoAliasColors(
+  assignment: Uint8Array,
+  paletteStats: readonly ColorStats[],
+  isBlackIdx: readonly boolean[],
+  isWhiteIdx: readonly boolean[],
+): boolean {
+  const blackIndex = largestColorIndex(assignment, isBlackIdx);
+  if (blackIndex === null) return false;
+
+  const counts = new Array(paletteStats.length).fill(0);
+  let total = 0;
+  for (const color of assignment) {
+    if (color === 255) continue;
+    counts[color]++;
+    total++;
+  }
+  if (total === 0) return false;
+
+  const chromaticTotal = counts.reduce((sum, count, index) => {
+    const stats = paletteStats[index];
+    return stats.hue !== null && stats.saturation >= 0.22 && stats.chroma >= 24 ? sum + count : sum;
+  }, 0);
+  if (chromaticTotal / total > 0.08) return false;
+
+  const neutralInk = paletteStats.map((stats, index) => {
+    return !isWhiteIdx[index]
+      && (isBlackIdx[index] || (stats.saturation < 0.2 && stats.luminance <= 185));
+  });
+  const neutralInkTotal = counts.reduce((sum, count, index) => neutralInk[index] ? sum + count : sum, 0);
+  if (neutralInkTotal / total < 0.35) return false;
+
+  let changed = false;
+  for (let i = 0; i < assignment.length; i++) {
+    const color = assignment[i];
+    if (color !== 255 && color !== blackIndex && neutralInk[color]) {
+      assignment[i] = blackIndex;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function collapseSameHueLogoAliasColors(
+  assignment: Uint8Array,
+  paletteStats: readonly ColorStats[],
+  isWhiteIdx: readonly boolean[],
+): void {
+  const counts = new Array(paletteStats.length).fill(0);
+  let total = 0;
+  for (const color of assignment) {
+    if (color === 255) continue;
+    counts[color]++;
+    total++;
+  }
+  if (total === 0) return;
+
+  const saturated = paletteStats
+    .map((stats, index) => ({ stats, index, count: counts[index] }))
+    .filter(({ stats, index, count }) => {
+      return count > 0
+        && !isWhiteIdx[index]
+        && stats.hue !== null
+        && stats.saturation >= 0.28
+        && stats.chroma >= 28
+        && stats.luminance >= 20
+        && stats.luminance <= 230;
+    });
+  if (saturated.length < 2) return;
+
+  const sorted = [...saturated].sort((a, b) => {
+    if (a.count !== b.count) return b.count - a.count;
+    return b.stats.saturation - a.stats.saturation;
+  });
+  const consumed = new Set<number>();
+  const minClusterCount = Math.max(8, Math.round(total * 0.004));
+
+  for (const seed of sorted) {
+    if (consumed.has(seed.index) || seed.stats.hue === null) continue;
+
+    const sameHue = saturated.filter(candidate => {
+      return !consumed.has(candidate.index)
+        && candidate.stats.hue !== null
+        && hueDistance(candidate.stats.hue, seed.stats.hue!) <= 28;
+    });
+    const sameHueCount = sameHue.reduce((sum, candidate) => sum + candidate.count, 0);
+    if (sameHue.length < 2 || sameHueCount < minClusterCount) continue;
+
+    const target = sameHue.reduce((best, candidate) => {
+      if (candidate.count !== best.count) return candidate.count > best.count ? candidate : best;
+      if (candidate.stats.saturation !== best.stats.saturation) {
+        return candidate.stats.saturation > best.stats.saturation ? candidate : best;
+      }
+      return candidate.stats.luminance < best.stats.luminance ? candidate : best;
+    });
+    const targetHue = target.stats.hue;
+    if (targetHue === null || target.count / sameHueCount < 0.34) continue;
+
+    const aliasIndices = new Set(
+      sameHue
+        .filter(candidate => candidate.index !== target.index
+          && candidate.stats.hue !== null
+          && hueDistance(candidate.stats.hue, targetHue) <= 28)
+        .map(candidate => candidate.index),
+    );
+    if (aliasIndices.size === 0) continue;
+
+    for (const candidate of sameHue) consumed.add(candidate.index);
+    for (let i = 0; i < assignment.length; i++) {
+      const color = assignment[i];
+      if (color !== 255 && aliasIndices.has(color)) assignment[i] = target.index;
+    }
   }
 }
 
@@ -1801,6 +1956,8 @@ export async function POST(request: NextRequest) {
     }
     if (useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors) {
       collapseFlatWordmarkAliasColors(assignment, paletteStats, threadColors, isBlackIdx, isWhiteIdx);
+      collapseMonochromeLogoAliasColors(assignment, paletteStats, isBlackIdx, isWhiteIdx);
+      collapseSameHueLogoAliasColors(assignment, paletteStats, isWhiteIdx);
     }
     if (useCartoonRenderTrace) {
       const isDarkCartoonTargetIdx = palette.map((_, index) => isBlackIdx[index] || isMutedDarkCartoonIdx[index]);
@@ -2287,6 +2444,13 @@ export async function POST(request: NextRequest) {
 
       if (!hasPixels) continue;
 
+      const sourceHueLogoMask = useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors
+        ? buildSaturatedLogoSourceHueMask(pixels, alphaMask, traceAssignment, w, h, c, paletteStats[c])
+        : null;
+      if (sourceHueLogoMask) {
+        mask.set(sourceHueLogoMask);
+      }
+
       // Clear outer 2px border to eliminate edge artifacts (spurious vertical/horizontal lines)
       const EDGE_CLEAR = 2;
       for (let y = 0; y < h; y++) {
@@ -2370,9 +2534,22 @@ export async function POST(request: NextRequest) {
         fillSmallMaskHoles(mask, w, h, CARTOON_RENDER_DARK_MAX_HOLE_PIXELS);
       }
 
+      const isMonochromeLogoInk = useFlatGraphicTrace
+        && preserveLogoDetailColors
+        && !usingProvidedColors
+        && isBlackIdx[c]
+        && !paletteStats.some((stats, index) => {
+          return !isWhiteIdx[index]
+            && !isBlackIdx[index]
+            && stats.hue !== null
+            && stats.saturation >= 0.22
+            && stats.chroma >= 24;
+        });
       const isCartoonRenderDetailColor = useCartoonRenderTrace && smoothingProtection[c];
       const turdSize = isLineArt
         ? 2
+        : isMonochromeLogoInk
+          ? 3
         : preserveFlatColorDetails && isBlackIdx[c]
           ? 1
           : preserveFlatColorDetails
@@ -2395,8 +2572,8 @@ export async function POST(request: NextRequest) {
                   ? CARTOON_RENDER_BLACK_TURD_SIZE
                   : CARTOON_RENDER_TURD_SIZE
               : 0;
-      const alphaMax = useCartoonRenderTrace && !isCartoonRenderDetailColor ? 0.85 : 0.7;
-      const optTolerance = useCartoonRenderTrace && !isCartoonRenderDetailColor ? 0.2 : 0.1;
+      const alphaMax = isMonochromeLogoInk ? 0.95 : useCartoonRenderTrace && !isCartoonRenderDetailColor ? 0.85 : 0.7;
+      const optTolerance = isMonochromeLogoInk ? 0.28 : useCartoonRenderTrace && !isCartoonRenderDetailColor ? 0.2 : 0.1;
 
       // Extract <path> elements from Potrace output
       const paths = await traceMaskPaths(mask, threadColors[c], { turdSize, alphaMax, optTolerance });

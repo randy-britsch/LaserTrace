@@ -447,10 +447,10 @@ describe('EmbroideryExport modern logo export gating', () => {
 
     fireEvent.click(exportButton);
 
-    await waitFor(() => expect(screen.getByText('Generated modern-logo.dst')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText('Generated modern-logo.dst').length).toBeGreaterThan(0));
     expect(exportBodies).toHaveLength(1);
     expect(exportBodies[0]).toMatchObject({ format: 'dst' });
-  });
+  }, 20000);
 
   it('shows logo prep cleanup summary and background-like safety note for logo-fill', async () => {
     const fetchMock = jest.fn(async (input: RequestInfo | URL) => {

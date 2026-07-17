@@ -128,6 +128,33 @@ describe('embroidery analyzer logo routing', () => {
     expect(result.classificationReason).toBe('flat-wordmark-logo');
   });
 
+  it('routes wide antialiased monochrome script wordmarks to logo-fill before line-art', () => {
+    const result = classifyEmbroideryMetrics(makeMetrics({
+      width: 687,
+      height: 291,
+      format: 'png',
+      estimatedColorCount: 16,
+      dominantColors: ['#ffffff', '#000000', '#fefefe', '#010101', '#fdfdfd', '#030303', '#020202', '#fcfcfc'],
+      hasGradients: false,
+      isMostlyMonochrome: true,
+      hasTransparentBackground: false,
+      hasAlpha: false,
+      edgeDensity: 0.1351,
+      tinyDetailScore: 0,
+      connectedComponentCount: 7,
+      dominantColorCount: 8,
+      largeFlatRegionRatio: 0.82,
+      gradientScore: 0.02,
+      textOrMarkLikeShapeCount: 7,
+      aspectRatio: 687 / 291,
+      nearWhiteRatio: 0.64,
+    }));
+
+    expect(result.detectedType).toBe('logo');
+    expect(result.recommendedPipeline).toBe('logo-fill');
+    expect(result.classificationReason).toBe('opaque-monochrome-wordmark-logo');
+  });
+
   it('routes a simple flat brand mark to logo-fill', () => {
     const result = classifyEmbroideryMetrics(makeMetrics({
       width: 512,
@@ -149,6 +176,33 @@ describe('embroidery analyzer logo routing', () => {
 
     expect(result.detectedType).toBe('logo');
     expect(result.recommendedPipeline).toBe('logo-fill');
+  });
+
+  it('routes clean opaque emblem logos with anti-aliased color variants to logo-fill', () => {
+    const result = classifyEmbroideryMetrics(makeMetrics({
+      width: 1410,
+      height: 846,
+      format: 'webp',
+      estimatedColorCount: 143,
+      dominantColors: ['#ffffff', '#0e0d8f', '#ff1301', '#fefefe', '#000000', '#010101', '#fdfdfd', '#020202'],
+      hasGradients: false,
+      isMostlyMonochrome: true,
+      hasTransparentBackground: false,
+      hasAlpha: false,
+      edgeDensity: 0.104,
+      tinyDetailScore: 0,
+      connectedComponentCount: 8,
+      dominantColorCount: 8,
+      largeFlatRegionRatio: 0.82,
+      gradientScore: 0.18,
+      textOrMarkLikeShapeCount: 8,
+      aspectRatio: 1410 / 846,
+      nearWhiteRatio: 0.62,
+    }));
+
+    expect(result.detectedType).toBe('logo');
+    expect(result.recommendedPipeline).toBe('logo-fill');
+    expect(result.classificationReason).toBe('opaque-emblem-logo');
   });
 
   it('keeps a detailed monochrome photo on an opaque background out of logo-fill', () => {

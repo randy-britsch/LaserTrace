@@ -162,6 +162,76 @@ async function createLogoWithSmallChromaticAccentImageDataUrl(): Promise<string>
   return `data:image/png;base64,${buffer.toString('base64')}`;
 }
 
+async function createSameHueRedLogoImageDataUrl(): Promise<string> {
+  const width = 160;
+  const height = 80;
+  const pixels = Buffer.alloc(width * height * 4, 255);
+
+  const fillRect = (
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+    color: [number, number, number, number],
+  ) => {
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = color[0];
+        pixels[i + 1] = color[1];
+        pixels[i + 2] = color[2];
+        pixels[i + 3] = color[3];
+      }
+    }
+  };
+
+  fillRect(22, 22, 138, 58, [209, 23, 16, 255]);
+  fillRect(24, 24, 136, 32, [203, 47, 41, 255]);
+  fillRect(24, 48, 136, 56, [222, 129, 125, 255]);
+  fillRect(42, 32, 118, 48, [209, 23, 16, 255]);
+
+  const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+  return `data:image/png;base64,${buffer.toString('base64')}`;
+}
+
+async function createTwoHueAliasLogoImageDataUrl(): Promise<string> {
+  const width = 180;
+  const height = 96;
+  const pixels = Buffer.alloc(width * height * 4, 255);
+
+  const fillRect = (
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+    color: [number, number, number, number],
+  ) => {
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = color[0];
+        pixels[i + 1] = color[1];
+        pixels[i + 2] = color[2];
+        pixels[i + 3] = color[3];
+      }
+    }
+  };
+
+  fillRect(18, 24, 84, 72, [221, 24, 16, 255]);
+  fillRect(20, 26, 82, 34, [237, 69, 54, 255]);
+  fillRect(20, 62, 82, 70, [239, 153, 145, 255]);
+  fillRect(96, 24, 162, 72, [18, 30, 145, 255]);
+  fillRect(98, 26, 160, 34, [44, 55, 166, 255]);
+  fillRect(98, 62, 160, 70, [117, 122, 197, 255]);
+
+  const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+  return `data:image/png;base64,${buffer.toString('base64')}`;
+}
+
 async function createRenderedCharacterImageDataUrl(): Promise<string> {
   const width = 80;
   const height = 80;
@@ -284,6 +354,43 @@ describe('POST /api/color-trace', () => {
     expect(data.traceMode).toBe('flat_graphic');
     expect(accentColor).toBeDefined();
     expect(getThreadGroup(data.svg, accentColor)).toContain('<path');
+  });
+
+  it('collapses same-hue saturated logo anti-alias shades into one foreground color', async () => {
+    const imageData = await createSameHueRedLogoImageDataUrl();
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    const redColors = data.detectedColors.filter((color: string) => color !== '#ffffff' && color !== '#c3c7c9');
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.traceMode).toBe('flat_graphic');
+    expect(redColors).toHaveLength(1);
+    expect(data.svg.match(new RegExp(`data-thread-color="${redColors[0]}"`, 'g'))).toHaveLength(1);
+  });
+
+  it('collapses saturated logo anti-alias shades within each hue family', async () => {
+    const imageData = await createTwoHueAliasLogoImageDataUrl();
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    const threadColors = data.detectedColors.filter((color: string) => color !== '#ffffff' && color !== '#c3c7c9');
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.traceMode).toBe('flat_graphic');
+    expect(threadColors).toHaveLength(2);
   });
 
   it('keeps tiny off-white cartoon eye details as white thread', async () => {

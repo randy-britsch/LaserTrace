@@ -23,7 +23,7 @@ test.describe('Embroidery export', () => {
     await switchToEmbroidery(page);
 
     await expect(page.getByText('Target Format')).toBeVisible();
-    await expect(page.getByText('Stitch Plan')).toBeVisible();
+  await expect(page.getByText('Stitch Plan', { exact: true })).toBeVisible();
     await expect(page.getByText('Hoop Size')).toBeVisible();
     await expect(page.getByText('Thread Colors')).toBeVisible();
   });
@@ -37,7 +37,7 @@ test.describe('Embroidery export', () => {
     await switchToEmbroidery(page);
 
     await expect(page.getByText('Target Format')).toBeVisible();
-    await expect(page.getByText('Stitch Plan')).toBeVisible();
+    await expect(page.getByText('Stitch Plan', { exact: true })).toBeVisible();
     await expect(page.getByText('Direct Export')).toBeVisible();
   });
 

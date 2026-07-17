@@ -33,10 +33,16 @@ function previewPathExtent(svg: string): {
   height: number;
 } {
   const points: Array<{ x: number; y: number }> = [];
-  for (const match of svg.matchAll(/<path\b[^>]*\bd="([^"]+)"/g)) {
-    const numbers = match[1].match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  const viewBox = svg.match(/\bviewBox="\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*"/);
+  const scaleX = viewBox && Number(viewBox[3]) > 100 ? 100 / Number(viewBox[3]) : 1;
+  const scaleY = viewBox && Number(viewBox[4]) > 60 ? 60 / Number(viewBox[4]) : 1;
+  for (const match of svg.matchAll(/<path\b([^>]*)>/g)) {
+    if (/\bfill="(?:#fff|#ffffff|white)"/i.test(match[1])) continue;
+    const d = match[1].match(/\bd="([^"]+)"/)?.[1];
+    if (!d) continue;
+    const numbers = d.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
     for (let i = 0; i + 1 < numbers.length; i += 2) {
-      points.push({ x: numbers[i], y: numbers[i + 1] });
+      points.push({ x: numbers[i] * scaleX, y: numbers[i + 1] * scaleY });
     }
   }
   const xs = points.map((point) => point.x);
@@ -189,6 +195,59 @@ describe('logo-flat wordmark fill fidelity', () => {
     expect(extent.maxY).toBeLessThanOrEqual(40.5);
     expect(extent.width).toBeGreaterThan(50);
     expect(extent.height).toBeGreaterThan(18);
+  });
+
+  const LARGE_MONOCHROME_WORDMARK_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60">'
+    + '<path d="M 15 18 L 78 18 L 78 45 L 15 45 Z" fill="#ffffff"/>'
+    + '<path d="M 1 5 L 98 5 L 98 56 L 1 56 Z" fill="#000000"/>'
+    + '<path d="M 3 8 L 76 8 L 76 54 L 3 54 Z" fill="#c3c7c9"/>'
+    + '</svg>';
+
+  const LARGE_SATURATED_SCRIPT_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60">'
+    + '<path d="M 16 18 L 88 18 L 88 42 L 16 42 Z" fill="#ffffff"/>'
+    + '<path d="M 2 15 L 97 15 L 97 45 L 2 45 Z" fill="#d11710"/>'
+    + '</svg>';
+
+  it('ignores neutral artifacts and densifies large dark monochrome wordmarks', async () => {
+    const response = await runModernPipelineSafely({
+      svg: LARGE_MONOCHROME_WORDMARK_SVG,
+      format: 'dst',
+      options: {
+        widthMm: 100,
+        heightMm: 60,
+        classificationMode: 'logo-fill',
+        includePreviewSvg: true,
+        defaultFillAngleDeg: 45,
+      },
+    });
+
+    expect(response.success).toBe(true);
+    expect(response.metrics.stitchCount ?? 0).toBeGreaterThan(10000);
+    expect(response.metrics.colorChangeCount ?? 0).toBe(0);
+    expect(response.pipelineDebug?.logoStageTrace?.stages.prepare.ignoredCount).toBe(2);
+    expect(response.warnings.some((warning) => warning.includes('0.30 mm'))).toBe(true);
+  });
+
+  it('ignores white counters and densifies large saturated script wordmarks', async () => {
+    const response = await runModernPipelineSafely({
+      svg: LARGE_SATURATED_SCRIPT_SVG,
+      format: 'dst',
+      options: {
+        widthMm: 100,
+        heightMm: 60,
+        classificationMode: 'logo-fill',
+        includePreviewSvg: true,
+        defaultFillAngleDeg: 45,
+      },
+    });
+
+    expect(response.success).toBe(true);
+    expect(response.metrics.stitchCount ?? 0).toBeGreaterThan(9000);
+    expect(response.metrics.colorChangeCount ?? 0).toBe(0);
+    expect(response.pipelineDebug?.logoStageTrace?.stages.prepare.ignoredCount).toBe(1);
+    expect(response.warnings.some((warning) => warning.includes('logo outline ring'))).toBe(true);
   });
 });
 

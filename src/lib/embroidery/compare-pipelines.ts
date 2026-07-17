@@ -152,8 +152,10 @@ const PATCH_COORDINATE_SAFETY_DEFAULTS = {
 const LOGO_FLAT_FILL_SAFETY = {
   maxEstimatedFillStitchesPerObject: 25000,
   maxEstimatedFillStitchesTotal: 75000,
-  minFillSpacingMm: 0.55,
+  minFillSpacingMm: 0.48,
 } as const;
+const LOGO_FLAT_BASE_FILL_DENSITY = 0.75;
+const LOGO_FLAT_DENSE_FILL_DENSITY = 1.05;
 
 function isCompactSaturatedLogoOperation(operation: StitchOperation): boolean {
   const bounds = operation.geometry.bounds;
@@ -174,7 +176,11 @@ function isCompactSaturatedLogoOperation(operation: StitchOperation): boolean {
     && maxDim <= 90
     && minDim <= 24
     && maxDim / minDim >= 1.3;
-  return saturation >= 0.25 && luminance >= 35 && (compactAccent || compactWordmarkRegion);
+  const largeSaturatedWordmarkRegion = area <= 4200
+    && maxDim <= 105
+    && minDim <= 45
+    && maxDim / minDim >= 1.8;
+  return saturation >= 0.25 && luminance >= 35 && (compactAccent || compactWordmarkRegion || largeSaturatedWordmarkRegion);
 }
 
 function isCompactDarkWordmarkOperation(operation: StitchOperation): boolean {
@@ -193,9 +199,9 @@ function isCompactDarkWordmarkOperation(operation: StitchOperation): boolean {
   const minDim = Math.max(0.01, Math.min(bounds.width, bounds.height));
   return luminance <= 45
     && saturation < 0.2
-    && area <= 1400
-    && maxDim <= 90
-    && minDim <= 24
+    && area <= 5500
+    && maxDim <= 105
+    && minDim <= 55
     && maxDim / minDim >= 1.35;
 }
 
@@ -410,18 +416,24 @@ export async function runModernPipelineSafely(
     if (isLogoFlat) {
       for (const operation of stitchPlan.operations) {
         if (operation.type !== 'fill' && operation.type !== 'satin') continue;
-        if (!isCompactSaturatedLogoOperation(operation) && !isCompactDarkWordmarkOperation(operation)) continue;
+        const denseLogoOperation = isCompactSaturatedLogoOperation(operation) || isCompactDarkWordmarkOperation(operation);
+        if (!denseLogoOperation && operation.type !== 'fill') continue;
         operation.type = 'fill';
         operation.stitchSettings = {
           ...operation.stitchSettings,
-          density: Math.max(operation.stitchSettings.density ?? 0, 0.9),
+          density: Math.max(
+            operation.stitchSettings.density ?? 0,
+            denseLogoOperation ? LOGO_FLAT_DENSE_FILL_DENSITY : LOGO_FLAT_BASE_FILL_DENSITY,
+          ),
         };
       }
     }
 
     const estimatedFillStitchesTotal = estimateFillStitchesTotalForPlan(
       stitchPlan,
-      patchPreviewEnabled ? patchSafetyConfig.minFillSpacingMm : 0.6,
+      patchPreviewEnabled
+        ? patchSafetyConfig.minFillSpacingMm
+        : (isLogoFlat ? LOGO_FLAT_FILL_SAFETY.minFillSpacingMm : 0.6),
     );
 
     const coordinatePlan = generateStitchCoordinates(stitchPlan, {

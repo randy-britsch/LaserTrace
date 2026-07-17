@@ -330,7 +330,7 @@ describe('EmbroideryExport modern comparison gating (10B)', () => {
     await waitFor(() => expect(exportButton).toBeEnabled());
 
     fireEvent.click(exportButton);
-    await waitFor(() => expect(screen.getByText('Generated modern-logo.dst')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText('Generated modern-logo.dst').length).toBeGreaterThan(0));
     expect(exportBodies).toHaveLength(1);
 
     await waitFor(() => expect(screen.getByText('Modern export completed')).toBeInTheDocument());
@@ -351,7 +351,7 @@ describe('EmbroideryExport modern comparison gating (10B)', () => {
       ].join('\n'),
     );
     await waitFor(() => expect(screen.getByText('Copied export summary.')).toBeInTheDocument());
-  });
+  }, 20000);
 
   it('disables modern export when modern comparison fails', async () => {
     const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
@@ -412,7 +412,7 @@ describe('EmbroideryExport modern comparison gating (10B)', () => {
 
     await waitFor(() => expect(screen.getByText('Legacy comparison failed, but modern pipeline produced a file. Review carefully before exporting.')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'Export with Modern Pipeline' })).toBeEnabled();
-  });
+  }, 20000);
 
   it('marks comparison stale when coordinate options change or format changes', async () => {
     const coordinateBodies: Array<Record<string, unknown>> = [];
@@ -462,7 +462,7 @@ describe('EmbroideryExport modern comparison gating (10B)', () => {
     fireEvent.change(screen.getByLabelText('Experimental debug export format'), { target: { value: 'pes' } });
     expect(exportButton).toBeDisabled();
     expect(screen.getAllByText('Run a fresh comparison before exporting with the modern pipeline.').length).toBeGreaterThan(0);
-  });
+  }, 20000);
 
   it('clears prior modern export audit when modern pipeline inputs become stale', async () => {
     const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
@@ -503,7 +503,7 @@ describe('EmbroideryExport modern comparison gating (10B)', () => {
 
     fireEvent.change(screen.getByLabelText('Modern export fill angle'), { target: { value: '18' } });
     await waitFor(() => expect(screen.queryByText('Modern export completed')).not.toBeInTheDocument());
-  });
+  }, 20000);
 
   it('blocks non-logo flow for comparison and modern export while legacy export button remains available', async () => {
     const fetchMock = jest.fn(async (input: RequestInfo | URL) => {

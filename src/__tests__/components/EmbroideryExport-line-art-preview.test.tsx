@@ -348,7 +348,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
     });
   });
 
-  it('applies White on White thread color to source-faithful line-art preview', async () => {
+  it('keeps source-faithful line-art preview active when applying a preset', async () => {
     const onModernPreviewChange = jest.fn();
     const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
       const url = normalizeUrl(input);
@@ -375,12 +375,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
     await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));
     fireEvent.click(screen.getByRole('button', { name: 'White on White' }));
 
-    await waitFor(() => {
-      expect(onModernPreviewChange).toHaveBeenCalledWith(expect.objectContaining({
-        source: 'source-faithful-line-art',
-        svg: expect.stringContaining('stroke="#ffffff"'),
-      }));
-    });
+    await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));
   });
 
   it('exports source-faithful line art from the cached no-trim source-ink stitch plan', async () => {

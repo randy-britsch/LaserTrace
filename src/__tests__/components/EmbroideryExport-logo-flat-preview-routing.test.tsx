@@ -391,7 +391,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(diagnostics.modernPreviewAvailable).toBe(true);
   });
 
-  it('exports patch-simplified machine files from the visible preview plan without retracing', async () => {
+  it('exports patch-simplified machine files through the modern image trace path', async () => {
     const fetchMock = installFetchMock('patch-simplified');
     let exportedBlob: Blob | null = null;
     jest.mocked(URL.createObjectURL).mockImplementation((blob: Blob | MediaSource) => {
@@ -425,14 +425,20 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
     expect(exportedBlob).not.toBeNull();
     const exportedBytes = await blobToBytes(exportedBlob!);
-    const exportedPlan = readPes(exportedBytes);
-    const stitchDelta = Math.abs(exportedPlan.stitchCount - previewPlan.stitchCount);
+    const compareCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'));
+    const exportTraceCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
+    const exportTraceBody = JSON.parse((exportTraceCall?.[1] as RequestInit).body as string);
+    const compareBody = JSON.parse((compareCall?.[1] as RequestInit).body as string);
 
     expect(exportedBytes.length).toBeGreaterThan(0);
-    expect(String.fromCharCode(...exportedBytes.slice(0, 8))).toBe('#PES0060');
-    expect(stitchDelta).toBeLessThanOrEqual(Math.max(150, previewPlan.stitchCount * 0.02));
-    expect(exportedPlan.blocks.length).toBe(previewPlan.blocks.length);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(String.fromCharCode(...exportedBytes)).toBe('modern-pes-bytes');
+    expect(compareCall).toBeTruthy();
+    expect(exportTraceCall).toBeTruthy();
+    expect(exportTraceBody.artworkStyle).toBe('logo');
+    expect(exportTraceBody.perceptionCategoryHint).toBe('logo');
+    expect(compareBody.format).toBe('pes');
+    expect(compareBody.options.classificationMode).toBe('logo-fill');
+    expect(compareBody.options.includePreviewSvg).toBe(false);
   });
 
   it('downloads the modern pipeline file when the visible logo-flat preview is modern', async () => {
@@ -486,6 +492,32 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
   });
 
+  it('lets the user manually classify a manual-review source as a logo', async () => {
+    const fetchMock = installFetchMock('manual-review');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+    const onModernPreviewChange = jest.fn();
+    const onPreviewDiagnosticsChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
+
+    await waitFor(() => expect(previewSource()).toBe('blocked'));
+
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Logo / brand' }));
+
+    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
+    await waitFor(() => {
+      const traceCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
+      expect(traceCall).toBeTruthy();
+      const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
+      expect(body.artworkStyle).toBe('logo');
+      expect(body.perceptionCategoryHint).toBe('logo');
+    });
+    expect(screen.getByText(/Using your manual classification/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download PES file' })).toBeEnabled();
+  });
+
   it('still auto-analyzes and routes the modern preview under React Strict Mode', async () => {
     const fetchMock = installFetchMock('logo-fill');
     const onColorSvgChange = jest.fn();
@@ -500,7 +532,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(onModernPreviewChange.mock.calls.at(-1)?.[0]?.svg).toContain('coordinate-preview');
   });
 
-  it('keeps the logo-flat preview on the legacy path until the decision matrix says beta-ready', async () => {
+  it('routes the logo-flat preview to modern output even when the decision matrix is not beta-ready', async () => {
     const fetchMock = installFetchMock('logo-fill');
     const onColorSvgChange = jest.fn();
     const onStitchPlanChange = jest.fn();
@@ -511,8 +543,8 @@ describe('EmbroideryExport logo-flat preview routing', () => {
 
     fireEvent.click(screen.getByLabelText('Enable modern pipeline export'));
 
-    // Opted in with a modern artifact available, but the gate verdict is not beta-ready.
-    expect(previewSource()).toBe('legacy');
+    // The logo-flat path is now driven by the analyzer/modern artifact, not the old beta gate.
+    expect(previewSource()).toBe('modern-logo-flat');
   });
 
   it('keeps non-logo families on the legacy preview even when logo-flat is beta-ready', async () => {
