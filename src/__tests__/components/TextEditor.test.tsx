@@ -196,6 +196,25 @@ describe('TextEditor', () => {
     expect(lastCall[0].baseline.y0).toBe(106);
   });
 
+  it('maps normal overlay dropdown sizes to exportable millimeter height', () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[{ ...mockRegions[0], sizeMode: 'medium' }]}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+        imageDims={{ w: 200, h: 100 }}
+      />,
+    );
+
+    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'xlarge' } });
+
+    const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
+    expect(lastCall[0]).toMatchObject({ sizeMode: 'xlarge', fontSizeMm: 36 });
+    expect(lastCall[0].bbox.height).toBe(42);
+  });
+
   it('shows a real-font preview for each editable region', () => {
     render(
       <TextEditor

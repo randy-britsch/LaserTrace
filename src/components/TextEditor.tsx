@@ -88,7 +88,7 @@ export default function TextEditor({
       regions.map(r => {
         if (r.id !== regionId) return r;
         const nextRegion = { ...r, sizeMode };
-        if (textOnlyMode && option.textOnlyFontSizeMm) {
+        if (option.textOnlyFontSizeMm) {
           return applyFontSizeMm(nextRegion, option.textOnlyFontSizeMm);
         }
         return nextRegion;

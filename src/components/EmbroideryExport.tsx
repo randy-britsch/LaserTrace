@@ -1324,17 +1324,23 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const renderTextOverlaySvg = async (baseSvg: string): Promise<string> => {
     const vbMatch = baseSvg.match(/viewBox="([^"]*)"/);
-    let scaleX = 1, scaleY = 1, vbH = 0;
+    let scaleX = 1, scaleY = 1, vbW = settings.hoopWidth, vbH = 0;
     if (vbMatch && ocrImageDims) {
       const parts = vbMatch[1].split(/\s+/).map(Number);
-      const vbW = parts[2];
+      vbW = parts[2];
       vbH = parts[3];
       scaleX = vbW / ocrImageDims.w;
       scaleY = vbH / ocrImageDims.h;
     }
+    const fontUnitsPerMm = vbW / Math.max(MIN_HOOP_SIZE_MM, settings.hoopWidth);
 
-    const textPathPromises = textRegions.map(r =>
-      renderTextToSvgPaths({
+    const textPathPromises = textRegions.map(r => {
+      const fontSize = typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
+        ? r.fontSizeMm * fontUnitsPerMm
+        : undefined;
+      const bboxHeight = fontSize ? Math.max(r.bbox.height * scaleY, fontSize / 0.85) : r.bbox.height * scaleY;
+      const baselineY = fontSize ? r.bbox.y * scaleY + fontSize : r.baseline.y0 * scaleY;
+      return renderTextToSvgPaths({
         text: r.text,
         fontId: r.fontId ?? 'dancing-script',
         color: r.textColor ?? settings.threadColors[0] ?? '#000000',
@@ -1342,23 +1348,30 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           x: r.bbox.x * scaleX,
           y: r.bbox.y * scaleY,
           width: r.bbox.width * scaleX,
-          height: r.bbox.height * scaleY,
+          height: bboxHeight,
         },
         baseline: {
           x0: r.baseline.x0 * scaleX,
-          y0: r.baseline.y0 * scaleY,
+          y0: baselineY,
           x1: r.baseline.x1 * scaleX,
-          y1: r.baseline.y1 * scaleY,
+          y1: baselineY,
         },
         sizeMode: (r.sizeMode ?? 'auto') as TextSizeMode,
+        fontSize,
         imageWidth: 0,
         imageHeight: 0,
-      }),
-    );
+      });
+    });
     const textPaths = await Promise.all(textPathPromises);
 
     const maxBottom = Math.max(
-      ...textRegions.map(r => (r.bbox.y + r.bbox.height) * scaleY),
+      ...textRegions.map(r => {
+        const fontSize = typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
+          ? r.fontSizeMm * fontUnitsPerMm
+          : undefined;
+        const bboxHeight = fontSize ? Math.max(r.bbox.height * scaleY, fontSize / 0.85) : r.bbox.height * scaleY;
+        return r.bbox.y * scaleY + bboxHeight;
+      }),
     );
     const expandHeight = maxBottom > vbH ? Math.round(maxBottom - vbH + vbH * 0.03) : 0;
 
