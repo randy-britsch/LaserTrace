@@ -125,6 +125,14 @@ function isNeutralLogoBackgroundArtifact(object: EmbroideryObject, objects: read
       && candidateStats.luminance >= 25
       && candidateStats.luminance <= 170;
     if (!monochromeDarkBody && !pureWhiteOverChromaticBody) return false;
+    const objectArea = object.geometry.areaMm2 ?? objectBoundsArea;
+    const candidateArea = candidate.geometry.areaMm2 ?? Math.max(1, boundsArea(candidate));
+    const objectMinWidth = object.geometry.minWidthMm ?? Math.min(object.geometry.bounds.width, object.geometry.bounds.height);
+    const broadNeutralBand = monochromeDarkBody
+      && stats.luminance < 235
+      && objectMinWidth >= 6
+      && objectArea / Math.max(1, candidateArea) >= 0.12;
+    if (broadNeutralBand) return false;
     return boundsOverlapArea(object.geometry.bounds, candidate.geometry.bounds) / objectBoundsArea >= 0.45;
   });
 }

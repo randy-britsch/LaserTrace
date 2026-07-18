@@ -102,6 +102,32 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(disconnectedJumpFollowedByStitch).toBeGreaterThan(-1);
   });
 
+  it('leaves small logo-flat cutout subpaths unstitched', () => {
+    const coords = generateStitchCoordinates(
+      planWithFill(
+        { x: 0, y: 0, width: 20, height: 20 },
+        'M 0 0 L 20 0 L 20 20 L 0 20 Z M 9 5 L 11 5 L 11 15 L 9 15 Z',
+      ),
+      {
+        pathAwareFill: true,
+        logoFlatFill: true,
+        defaultFillSpacingMm: 1,
+        defaultFillAngleDeg: 0,
+        maxFillStitchLengthMm: 1,
+        fillEdgeMarginMm: 0,
+      },
+    );
+
+    const stitches = coords.commands.filter((command) => command.type === 'stitch');
+    const stitchesInCutout = stitches.filter((stitch) => stitch.x > 9 && stitch.x < 11 && stitch.y > 5 && stitch.y < 15);
+    const stitchesLeftOfCutout = stitches.filter((stitch) => stitch.x < 8 && stitch.y > 5 && stitch.y < 15);
+    const stitchesRightOfCutout = stitches.filter((stitch) => stitch.x > 12 && stitch.y > 5 && stitch.y < 15);
+
+    expect(stitchesLeftOfCutout.length).toBeGreaterThan(0);
+    expect(stitchesRightOfCutout.length).toBeGreaterThan(0);
+    expect(stitchesInCutout).toHaveLength(0);
+  });
+
   it('fits logo-flat source path coordinates into millimeter operation bounds', () => {
     const coords = generateStitchCoordinates(
       planWithFill(

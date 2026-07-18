@@ -61,7 +61,10 @@ class StrokeLineworkElement implements StitchElement {
 // rather than visible stripes.
 const TEXT_FILL_ROW_SPACING_MAX = 0.25;
 const TEXT_FILL_STITCH_LENGTH_MAX = 1.0;
-const LINE_ART_SOURCE_INK_RUNNING_STITCH_LENGTH_MAX = 0.85;
+const LINE_ART_SOURCE_INK_ROW_SPACING_MAX = 0.28;
+const LINE_ART_SOURCE_INK_FILL_STITCH_LENGTH_MAX = 0.85;
+const LINE_ART_COMPLEX_SOURCE_INK_POLYLINE_COUNT = 8;
+const LINE_ART_COMPLEX_SOURCE_INK_POINT_COUNT = 260;
 
 class TextFillElement implements StitchElement {
   type = 'fill-stitch';
@@ -78,14 +81,30 @@ class TextFillElement implements StitchElement {
 }
 
 class SourceInkLineArtElement implements StitchElement {
-  type = 'source-ink-line-art';
+  type = 'fill-stitch';
 
   constructor(public polylines: Point[][], public color: string) {}
 
   digitize(settings: EmbroiderySettings) {
-    return new RunningStitchElement(this.polylines, this.color).digitize({
+    const pointCount = this.polylines.reduce((sum, polyline) => sum + polyline.length, 0);
+    if (
+      this.polylines.length >= LINE_ART_COMPLEX_SOURCE_INK_POLYLINE_COUNT
+      || pointCount >= LINE_ART_COMPLEX_SOURCE_INK_POINT_COUNT
+    ) {
+      return new RunningStitchElement(this.polylines, this.color).digitize({
+        ...settings,
+        runningStitchLength: Math.min(settings.runningStitchLength, 0.85),
+      });
+    }
+
+    return new FillStitchElement(this.polylines, this.color, {
+      solidFill: true,
+      respectHoles: true,
+      evenOddFill: true,
+    }).digitize({
       ...settings,
-      runningStitchLength: Math.min(settings.runningStitchLength, LINE_ART_SOURCE_INK_RUNNING_STITCH_LENGTH_MAX),
+      rowSpacing: Math.min(settings.rowSpacing, LINE_ART_SOURCE_INK_ROW_SPACING_MAX),
+      fillStitchLength: Math.min(settings.fillStitchLength, LINE_ART_SOURCE_INK_FILL_STITCH_LENGTH_MAX),
     });
   }
 }

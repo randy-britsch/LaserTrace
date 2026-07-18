@@ -612,8 +612,18 @@ function absorbOverlappingLogoAntialiasColorsIntoBlack(
   const blackWidth = Math.max(1, blackBounds.maxX - blackBounds.minX + 1);
   const blackHeight = Math.max(1, blackBounds.maxY - blackBounds.minY + 1);
 
+  const counts = new Array(paletteStats.length).fill(0);
+  let total = 0;
+  for (const color of assignment) {
+    if (color === 255) continue;
+    counts[color]++;
+    total++;
+  }
+  if (total === 0) return;
+
   for (let color = 0; color < paletteStats.length; color++) {
     if (color === blackIndex || isBlackIdx[color] || isWhiteIdx[color]) continue;
+    if (counts[color] / total >= 0.06) continue;
 
     const stats = paletteStats[color];
     if (!stats) continue;
@@ -732,8 +742,9 @@ function collapseMonochromeLogoAliasColors(
   if (chromaticTotal / total > 0.08) return false;
 
   const neutralInk = paletteStats.map((stats, index) => {
+    const share = counts[index] / total;
     return !isWhiteIdx[index]
-      && (isBlackIdx[index] || (stats.saturation < 0.2 && stats.luminance <= 185));
+      && (isBlackIdx[index] || (share < 0.06 && stats.saturation < 0.2 && stats.luminance <= 185));
   });
   const neutralInkTotal = counts.reduce((sum, count, index) => neutralInk[index] ? sum + count : sum, 0);
   if (neutralInkTotal / total < 0.35) return false;
@@ -956,6 +967,13 @@ function absorbSmallCoolOrLightIslandsIntoDarkRegions(
 
 function extractPathD(pathElement: string): string | null {
   return pathElement.match(/\bd\s*=\s*"([^"]*)"/i)?.[1] ?? null;
+}
+
+function appendPathDataToFirstPath(pathMarkup: string, appendedPathData: string): string {
+  if (!appendedPathData.trim()) return pathMarkup;
+  return pathMarkup.replace(/(<path\b[^>]*\bd\s*=\s*")([^"]*)(")/i, (_match, prefix: string, pathData: string, suffix: string) => {
+    return `${prefix}${pathData.trim()} ${appendedPathData.trim()}${suffix}`;
+  });
 }
 
 function splitPathElementSubpaths(pathElement: string): string[] {
@@ -2223,7 +2241,7 @@ export async function POST(request: NextRequest) {
       });
     };
 
-    const traceSourceNeutralHardwarePaths = async (): Promise<string[]> => {
+    const traceSourceNeutralHardwarePaths = async (expandPasses: number = 0): Promise<string[]> => {
       const candidate = new Uint8Array(w * h);
       for (let i = 0; i < w * h; i++) {
         if (alphaMask[i] < ALPHA_THRESHOLD) continue;
@@ -2293,6 +2311,10 @@ export async function POST(request: NextRequest) {
         if (touchesEdge || component.length < minPixels || component.length > maxPixels) continue;
         if (Math.max(widthPx, heightPx) > maxDim) continue;
         for (const index of component) mask[index] = 0;
+      }
+
+      if (expandPasses > 0) {
+        dilateBlackMask(mask, w, h, expandPasses);
       }
 
       return traceMaskPaths(mask, CARTOON_RENDER_HARDWARE_THREAD, {
@@ -2479,7 +2501,9 @@ export async function POST(request: NextRequest) {
           ? minLogoAccentComponentPixels
           : minLogoComponentPixels;
         removeSmallMaskComponents(mask, w, h, minComponentPixels);
-        fillSmallMaskHoles(mask, w, h, minComponentPixels * 2);
+        if (!(useFlatGraphicTrace && isBlackIdx[c])) {
+          fillSmallMaskHoles(mask, w, h, minComponentPixels * 2);
+        }
       }
 
       if (useCartoonRenderTrace && !isWhiteIdx[c]) {
@@ -2505,6 +2529,10 @@ export async function POST(request: NextRequest) {
           }
           for (let i = 0; i < w * h; i++) mask[i] = eroded[i];
         }
+      } else if (useFlatGraphicTrace && isBlackIdx[c]) {
+        // Do not grow black logo ink into source-owned negative spaces. Small
+        // separations between touching logo facets (like star center seams)
+        // are real unstitched gaps, not anti-alias background to absorb.
       } else {
         // Dilate non-black masks by 1px, but only into background pixels —
         // don't expand into pixels owned by another color region.
@@ -2653,19 +2681,32 @@ export async function POST(request: NextRequest) {
     }
 
     if (useCartoonRenderTrace || preserveLogoDetailColors) {
+      const hasOnlyBlackAndWhiteLogoThreads = useFlatGraphicTrace
+        && preserveLogoDetailColors
+        && !usingProvidedColors
+        && !pathGroups.some(group => !group.isWhite && !group.isBlack);
       const hardwarePaths = await traceSourceNeutralHardwarePaths();
       if (hardwarePaths.length > 0) {
-        pathGroups.push({
-          colorIndex: palette.length,
-          luminance: 198,
-          drawPriority: 3,
-          markup: `  <g id="color-hardware" data-thread-color="${CARTOON_RENDER_HARDWARE_THREAD}">\n${hardwarePaths
-            .map(path => {
-              const colored = colorizePath(path, CARTOON_RENDER_HARDWARE_THREAD, 'solid');
-              return useCartoonRenderTrace ? markCartoonRenderPath(colored) : addPathAttribute(colored, 'data-trace-mode', 'source-detail');
-            })
-            .join('\n')}\n  </g>`,
-        });
+        const neutralDetailPathData = hardwarePaths.map(extractPathD).filter((pathData): pathData is string => !!pathData).join(' ');
+        const blackGroupIndex = pathGroups.findIndex(group => group.isBlack);
+        if (hasOnlyBlackAndWhiteLogoThreads && blackGroupIndex >= 0 && neutralDetailPathData) {
+          pathGroups[blackGroupIndex] = {
+            ...pathGroups[blackGroupIndex],
+            markup: appendPathDataToFirstPath(pathGroups[blackGroupIndex].markup, neutralDetailPathData),
+          };
+        } else {
+          pathGroups.push({
+            colorIndex: palette.length,
+            luminance: 198,
+            drawPriority: 3,
+            markup: `  <g id="color-hardware" data-thread-color="${CARTOON_RENDER_HARDWARE_THREAD}">\n${hardwarePaths
+              .map(path => {
+                const colored = colorizePath(path, CARTOON_RENDER_HARDWARE_THREAD, 'solid');
+                return useCartoonRenderTrace ? markCartoonRenderPath(colored) : addPathAttribute(colored, 'data-trace-mode', 'source-detail');
+              })
+              .join('\n')}\n  </g>`,
+          });
+        }
       }
     }
 

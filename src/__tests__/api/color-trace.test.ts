@@ -98,6 +98,34 @@ async function createBlackHeavyLogoImageDataUrl(): Promise<string> {
   return `data:image/png;base64,${buffer.toString('base64')}`;
 }
 
+async function createBroadGrayscaleLogoImageDataUrl(): Promise<string> {
+  const width = 96;
+  const height = 96;
+  const pixels = Buffer.alloc(width * height * 4, 255);
+
+  const fillRect = (x0: number, y0: number, x1: number, y1: number, value: number) => {
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const index = (y * width + x) * 4;
+        pixels[index] = value;
+        pixels[index + 1] = value;
+        pixels[index + 2] = value;
+        pixels[index + 3] = 255;
+      }
+    }
+  };
+
+  fillRect(6, 6, 90, 90, 0);
+  fillRect(16, 16, 80, 80, 170);
+  fillRect(28, 28, 68, 68, 85);
+  fillRect(40, 40, 56, 56, 0);
+
+  const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+  return `data:image/png;base64,${buffer.toString('base64')}`;
+}
+
 async function createLogoWithSmallWhiteEyeImageDataUrl(): Promise<string> {
   const width = 400;
   const height = 400;
@@ -318,6 +346,24 @@ describe('POST /api/color-trace', () => {
     expect(data.traceMode).toBe('flat_graphic');
     expect(data.recommendedStitchType).toBe('auto_fill');
     expect(data.svg).not.toContain('data-fill-mode="sparse"');
+  });
+
+  it('preserves broad neutral grayscale logo regions as separate thread colors', async () => {
+    const imageData = await createBroadGrayscaleLogoImageDataUrl();
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.traceMode).toBe('flat_graphic');
+    expect(data.detectedColors).toEqual(expect.arrayContaining(['#000000', '#555555', '#aaaaaa']));
+    expect(data.svg).toContain('data-thread-color="#555555"');
+    expect(data.svg).toContain('data-thread-color="#aaaaaa"');
   });
 
   it('preserves small white logo components such as mascot eyes', async () => {

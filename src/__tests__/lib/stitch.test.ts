@@ -19,6 +19,10 @@ const LINE_ART_SOURCE_INK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="
   <path d="M 20 20 L 80 20 L 80 80 L 20 80 Z M 40 40 L 60 40 L 60 60 L 40 60 Z" fill="#000000" stroke="none" fill-rule="evenodd" data-line-art-source-ink="true"/>
 </svg>`;
 
+const COMPLEX_LINE_ART_SOURCE_INK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 200 120">
+  <path d="M 10 20 L 190 20 L 190 25 L 10 25 Z M 20 35 L 55 35 L 55 40 L 20 40 Z M 65 35 L 100 35 L 100 40 L 65 40 Z M 110 35 L 145 35 L 145 40 L 110 40 Z M 155 35 L 190 35 L 190 40 L 155 40 Z M 35 50 L 40 50 L 40 95 L 35 95 Z M 75 50 L 80 50 L 80 95 L 75 95 Z M 115 50 L 120 50 L 120 95 L 115 95 Z M 155 50 L 160 50 L 160 95 L 155 95 Z" fill="#000000" stroke="none" fill-rule="evenodd" data-line-art-source-ink="true"/>
+</svg>`;
+
 const TWO_PATHS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 100 100">
   <path d="M 10 10 L 50 10" fill="none" stroke="#ff0000"/>
   <path d="M 60 60 L 90 60" fill="none" stroke="#00ff00"/>
@@ -82,7 +86,7 @@ describe('digitize', () => {
     expect(plan.stitchCount).toBeGreaterThan(200);
   });
 
-  it('contour-stitches strict line-art source ink without fill hatch rows', () => {
+  it('fill-stitches strict line-art source ink while preserving holes', () => {
     const d = LINE_ART_SOURCE_INK_SVG.match(/d="([^"]*)"/)?.[1] ?? '';
     expect(flattenPath(d)).toHaveLength(2);
 
@@ -94,8 +98,15 @@ describe('digitize', () => {
     });
 
     expect(plan.blocks).toHaveLength(1);
-    expect(plan.stitchCount).toBeGreaterThan(150);
-    expect(plan.stitchCount).toBeLessThan(260);
+    expect(plan.stitchCount).toBeGreaterThan(1000);
+    const stitchesInInk = plan.blocks[0].stitches.filter((stitch) =>
+      stitch.cmd === STITCH
+      && stitch.x > 28
+      && stitch.x < 36
+      && stitch.y > 28
+      && stitch.y < 36,
+    );
+    expect(stitchesInInk.length).toBeGreaterThan(0);
     const stitchesInHole = plan.blocks[0].stitches.filter((stitch) =>
       stitch.cmd === STITCH
       && stitch.x > 47
@@ -104,15 +115,19 @@ describe('digitize', () => {
       && stitch.y < 53,
     );
     expect(stitchesInHole).toHaveLength(0);
-    const longInternalSegments = plan.blocks[0].stitches.filter((stitch, index, stitches) => {
-      const previous = stitches[index - 1];
-      if (!previous || stitch.cmd !== STITCH || previous.cmd !== STITCH) return false;
-      const dx = Math.abs(stitch.x - previous.x);
-      const dy = Math.abs(stitch.y - previous.y);
-      const length = Math.hypot(dx, dy);
-      return stitch.x > 38 && stitch.x < 62 && stitch.y > 38 && stitch.y < 62 && length > 2;
+  });
+
+  it('keeps complex strict line-art source ink as contour stitches', () => {
+    const plan = digitize(COMPLEX_LINE_ART_SOURCE_INK_SVG, {
+      ...settings,
+      stitchType: 'running_stitch',
+      rowSpacing: 2,
+      fillStitchLength: 3,
     });
-    expect(longInternalSegments).toHaveLength(0);
+
+    expect(plan.blocks).toHaveLength(1);
+    expect(plan.stitchCount).toBeGreaterThan(100);
+    expect(plan.stitchCount).toBeLessThan(900);
   });
 
   it('tracks color changes', () => {

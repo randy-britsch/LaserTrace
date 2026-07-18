@@ -1733,7 +1733,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     runningStitchLength: settings.runningStitchLength,
     pullCompensation: settings.pullCompensation,
     threadColors: validThreadColors(settings.threadColors),
-  }), [analysis, colorSvg, imageData, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors]);
+    textOverlay: showTextOverlay ? textRegionsKey : null,
+    textOnly: textOnlyDesignActive,
+  }), [analysis, colorSvg, imageData, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors, showTextOverlay, textRegionsKey, textOnlyDesignActive]);
 
   useEffect(() => {
     if (!isAntialiasedMonochromeLineArtAnalysis(analysis) || !imageData || !colorSvg?.includes('data-line-art-source-ink="true"')) {
@@ -1748,7 +1750,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     (async () => {
       try {
         if (cancelled) return;
-        const exportPlan = digitizeWithEngine(colorSvg, {
+        const sourceSvg = await resolveTextAwareExportSvg();
+        if (cancelled || !sourceSvg) return;
+        const exportPlan = digitizeWithEngine(sourceSvg, {
           ...settings,
           stitchType: 'outline_light_fill',
           runningStitchLength: Math.min(settings.runningStitchLength, 1.2),
@@ -1783,7 +1787,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       }
     })();
     return () => { cancelled = true; };
-  }, [analysis, colorSvg, imageData, lineArtExportFingerprint, lineArtExportInputFingerprint, lineArtExportPlan, lineArtExportPreview, settings]);
+  }, [analysis, colorSvg, imageData, lineArtExportFingerprint, lineArtExportInputFingerprint, lineArtExportPlan, lineArtExportPreview, resolveTextAwareExportSvg, settings]);
 
   // Notify parent when stitch plan changes
   useEffect(() => {
@@ -2489,7 +2493,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           return;
         }
 
-        const exportPlan = digitizeWithEngine(colorSvg, {
+        const sourceSvg = await resolveTextAwareExportSvg();
+        if (!sourceSvg) return;
+        const exportPlan = digitizeWithEngine(sourceSvg, {
           ...settings,
           stitchType: 'outline_light_fill',
           runningStitchLength: Math.min(settings.runningStitchLength, 1.2),

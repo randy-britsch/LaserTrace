@@ -115,10 +115,10 @@ describe('logo object prep background review', () => {
         id: 'grey-antialias',
         color: { hex: '#c3c7c9' },
         geometry: {
-          pathData: 'M 3 21 L 76 21 L 76 69 L 3 69 Z',
-          bounds: { x: 3, y: 21, width: 73, height: 48 },
-          areaMm2: 3504,
-          minWidthMm: 48,
+          pathData: 'M 3 21 L 76 21 L 76 25 L 3 25 Z',
+          bounds: { x: 3, y: 21, width: 73, height: 4 },
+          areaMm2: 292,
+          minWidthMm: 4,
           maxWidthMm: 73,
         },
       }),
@@ -127,6 +127,36 @@ describe('logo object prep background review', () => {
     expect(result.objects.find((object) => object.id === 'white-gap')?.role).toBe('ignore');
     expect(result.objects.find((object) => object.id === 'grey-antialias')?.role).toBe('ignore');
     expect(result.objects.find((object) => object.id === 'dark-logo')?.role).toBe('fill');
+  });
+
+  it('keeps broad grayscale logo bands stitchable in monochrome artwork', () => {
+    const result = prepareLogoObjects([
+      makeObject({
+        id: 'gray-band',
+        color: { hex: '#aaaaaa' },
+        geometry: {
+          pathData: 'M 20 20 L 80 20 L 80 80 L 20 80 Z',
+          bounds: { x: 20, y: 20, width: 60, height: 60 },
+          areaMm2: 3600,
+          minWidthMm: 60,
+          maxWidthMm: 60,
+        },
+      }),
+      makeObject({
+        id: 'dark-ring',
+        color: { hex: '#000000' },
+        geometry: {
+          pathData: 'M 5 5 L 95 5 L 95 95 L 5 95 Z',
+          bounds: { x: 5, y: 5, width: 90, height: 90 },
+          areaMm2: 8100,
+          minWidthMm: 90,
+          maxWidthMm: 90,
+        },
+      }),
+    ]);
+
+    expect(result.objects.find((object) => object.id === 'gray-band')?.role).toBe('fill');
+    expect(result.objects.find((object) => object.id === 'dark-ring')?.role).toBe('fill');
   });
 
   it('keeps light neutral regions in chromatic logos stitchable', () => {
