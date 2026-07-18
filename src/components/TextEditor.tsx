@@ -114,11 +114,11 @@ export default function TextEditor({
     );
   }
 
-  function addRegionAt(y: number) {
+  function addRegionAt(y: number, placement: 'image' | 'below' = 'image') {
     const w = imageDims?.w ?? 800;
     const isTextOnly = textOnlyMode;
-    const regionH = isTextOnly ? Math.max(10, Math.round(w * 0.18)) : Math.round(w * 0.06);
-    const regionW = Math.round(w * (isTextOnly ? 0.82 : 0.6));
+    const regionH = isTextOnly ? Math.max(10, Math.round(w * 0.18)) : Math.round(w * (placement === 'below' ? 0.08 : 0.06));
+    const regionW = Math.round(w * (isTextOnly ? 0.82 : placement === 'below' ? 0.9 : 0.6));
     const x = Math.round((w - regionW) / 2);
 
     const newRegion: EditableTextRegion = {
@@ -140,7 +140,7 @@ export default function TextEditor({
 
   function handleAddOnImage() {
     const h = imageDims?.h ?? 800;
-    addRegionAt(textOnlyMode ? Math.round(h * 0.42) : h - Math.round(h * 0.15));
+    addRegionAt(textOnlyMode ? Math.round(h * 0.42) : h - Math.round(h * 0.15), 'image');
   }
 
   function handleAddBelow() {
@@ -149,7 +149,7 @@ export default function TextEditor({
     const belowOffset = existingBelow.length > 0
       ? Math.max(...existingBelow.map(r => r.bbox.y + r.bbox.height)) + Math.round(h * 0.02)
       : h + Math.round(h * 0.03);
-    addRegionAt(belowOffset);
+    addRegionAt(belowOffset, 'below');
   }
 
   return (

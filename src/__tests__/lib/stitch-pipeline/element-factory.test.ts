@@ -704,6 +704,31 @@ describe('createElements', () => {
       expect(uniqueYs.size).toBeGreaterThanOrEqual(30);
     });
 
+    it('routes complex text overlays to contour running stitches instead of dense fill', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        rowSpacing: 2.0,
+        fillStitchLength: 4.0,
+        runningStitchLength: 2.0,
+      };
+      const complexGlyphPolylines: Point[][] = Array.from({ length: 11 }, (_, index) => {
+        const x = index * 12;
+        return [
+          { x, y: 0 },
+          { x: x + 10, y: 0 },
+          { x: x + 10, y: 10 },
+          { x, y: 10 },
+          { x, y: 0 },
+        ];
+      });
+      const elements = createElements(textPaths, [complexGlyphPolylines], settings, ['#000000']);
+      const stitches = elements[0].digitize(settings);
+
+      expect(elements[0].type).toBe('fill-stitch');
+      expect(stitches.length).toBeGreaterThan(0);
+      expect(stitches.length).toBeLessThan(1200);
+    });
+
     it('respects user settings when they are already denser than the text-fill caps', () => {
       const settings: EmbroiderySettings = {
         ...DEFAULT_EMBROIDERY_SETTINGS,

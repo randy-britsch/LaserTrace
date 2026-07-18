@@ -467,7 +467,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
   const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpen);
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
-  const [mergedSvg, setMergedSvg] = useState<{ for: string; svg: string } | null>(null);
+  const [mergedSvg, setMergedSvg] = useState<{ for: string; textKey: string; svg: string } | null>(null);
   const [isColorTracing, _setIsColorTracing] = useState(false);
   const [traceError, setTraceError] = useState<string | null>(null);
   const [showPaletteSelector, setShowPaletteSelector] = useState(false);
@@ -560,7 +560,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   // storing avoids cascading-render and the bug where a re-trace returning the
   // same string would wipe a previously-merged text overlay.
   const showTextOverlay = textReplaceEnabled && textRegions.length > 0;
-  const colorSvg = showTextOverlay && mergedSvg?.for === tracedBaseSvg
+  const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}:${r.textColor}:${r.fontSizeMm ?? ''}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|');
+  const colorSvg = showTextOverlay && mergedSvg?.for === tracedBaseSvg && mergedSvg.textKey === textRegionsKey
     ? mergedSvg.svg
     : tracedBaseSvg;
   const textOnlyEditorMode = !imageData && !svgContent && !importedPlan;
@@ -1320,7 +1321,6 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const textMaskKey = textReplaceEnabled
     ? textRegions.filter(r => r.bbox.y < ocrH).map(r => `${r.id}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|')
     : '';
-  const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}:${r.textColor}:${r.fontSizeMm ?? ''}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|');
 
   const renderTextOverlaySvg = async (baseSvg: string): Promise<string> => {
     const vbMatch = baseSvg.match(/viewBox="([^"]*)"/);
@@ -1335,7 +1335,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const fontUnitsPerMm = vbW / Math.max(MIN_HOOP_SIZE_MM, settings.hoopWidth);
 
     const textPathPromises = textRegions.map(r => {
-      const fontSize = typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
+      const isBelowImage = ocrImageDims ? r.bbox.y >= ocrImageDims.h : false;
+      const fontSize = isBelowImage && typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
         ? r.fontSizeMm * fontUnitsPerMm
         : undefined;
       const bboxHeight = fontSize ? Math.max(r.bbox.height * scaleY, fontSize / 0.85) : r.bbox.height * scaleY;
@@ -1366,7 +1367,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
     const maxBottom = Math.max(
       ...textRegions.map(r => {
-        const fontSize = typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
+        const isBelowImage = ocrImageDims ? r.bbox.y >= ocrImageDims.h : false;
+        const fontSize = isBelowImage && typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
           ? r.fontSizeMm * fontUnitsPerMm
           : undefined;
         const bboxHeight = fontSize ? Math.max(r.bbox.height * scaleY, fontSize / 0.85) : r.bbox.height * scaleY;
@@ -1399,7 +1401,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const resolveTextAwareExportSvg = async (): Promise<string | null> => {
     if (textOnlyDesignActive) return textOnlySvg ?? renderTextOnlyDesignSvg();
     if (!showTextOverlay) return colorSvg ?? svgContent;
-    if (mergedSvg?.for === tracedBaseSvg) return mergedSvg.svg;
+    if (mergedSvg?.for === tracedBaseSvg && mergedSvg.textKey === textRegionsKey) return mergedSvg.svg;
     if (tracedBaseSvg) return renderTextOverlaySvg(tracedBaseSvg);
     if (svgContent) return renderTextOverlaySvg(svgContent);
     return colorSvg ?? svgContent;
@@ -1667,6 +1669,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
         setMergedSvg({
           for: tracedBaseSvg,
+          textKey: textRegionsKey,
           svg,
         });
       } catch (err) {
