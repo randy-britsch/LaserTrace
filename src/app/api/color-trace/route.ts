@@ -953,6 +953,56 @@ function collapseFlatWordmarkAliasColors(
   }
 }
 
+function collapseFlatLogoNeutralFringeIntoChromaticForeground(
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  paletteStats: readonly ColorStats[],
+  isWhiteIdx: readonly boolean[],
+): void {
+  const counts = new Array(paletteStats.length).fill(0);
+  let total = 0;
+  for (const color of assignment) {
+    if (color === 255) continue;
+    counts[color]++;
+    total++;
+  }
+  if (total === 0) return;
+
+  const foreground = paletteStats
+    .map((stats, index) => ({ stats, index, count: counts[index] }))
+    .filter(({ stats, index, count }) => (
+      count > 0
+      && !isWhiteIdx[index]
+      && stats.hue !== null
+      && stats.saturation >= 0.25
+      && stats.chroma >= 32
+    ))
+    .sort((a, b) => b.count - a.count)[0];
+  if (!foreground) return;
+
+  const foregroundBounds = boundsForColor(assignment, width, height, foreground.index);
+  if (!foregroundBounds) return;
+
+  for (let color = 0; color < paletteStats.length; color++) {
+    if (color === foreground.index || isWhiteIdx[color] || counts[color] === 0) continue;
+    if (counts[color] / total > 0.2) continue;
+
+    const stats = paletteStats[color];
+    const isNeutralOrTintedFringe = stats.saturation < 0.24 || stats.chroma < 32;
+    if (!isNeutralOrTintedFringe || stats.luminance < 90 || stats.luminance > 235) continue;
+
+    const colorBounds = boundsForColor(assignment, width, height, color);
+    if (!colorBounds) continue;
+    const colorArea = Math.max(1, (colorBounds.maxX - colorBounds.minX + 1) * (colorBounds.maxY - colorBounds.minY + 1));
+    if (boundsOverlapArea(foregroundBounds, colorBounds) / colorArea < 0.6) continue;
+
+    for (let i = 0; i < assignment.length; i++) {
+      if (assignment[i] === color) assignment[i] = foreground.index;
+    }
+  }
+}
+
 function collapseMonochromeLogoAliasColors(
   assignment: Uint8Array,
   paletteStats: readonly ColorStats[],
@@ -2375,6 +2425,7 @@ export async function POST(request: NextRequest) {
     }
     if (useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors) {
       collapseFlatWordmarkAliasColors(assignment, paletteStats, threadColors, isBlackIdx, isWhiteIdx);
+      collapseFlatLogoNeutralFringeIntoChromaticForeground(assignment, w, h, paletteStats, isWhiteIdx);
       collapseMonochromeLogoAliasColors(assignment, paletteStats, isBlackIdx, isWhiteIdx);
       collapseSameHueLogoAliasColors(assignment, paletteStats, isWhiteIdx);
     }
@@ -3651,7 +3702,8 @@ export async function POST(request: NextRequest) {
           return centerInside || overlapRatio >= 0.42;
         });
       };
-      const hardwarePathEntries = (await traceSourceNeutralHardwarePaths())
+      const shouldRecoverNeutralHardware = useCartoonRenderTrace || hasOnlyBlackAndWhiteLogoThreads;
+      const hardwarePathEntries = (shouldRecoverNeutralHardware ? await traceSourceNeutralHardwarePaths() : [])
         .flatMap(splitPathElementSubpaths)
         .map(path => {
           const d = extractPathD(path);

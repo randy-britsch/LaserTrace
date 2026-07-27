@@ -260,6 +260,41 @@ async function createTwoHueAliasLogoImageDataUrl(): Promise<string> {
   return `data:image/png;base64,${buffer.toString('base64')}`;
 }
 
+async function createGreenLogoWithNeutralFringeImageDataUrl(): Promise<string> {
+  const width = 180;
+  const height = 120;
+  const pixels = Buffer.alloc(width * height * 4, 255);
+
+  const fillRect = (
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+    color: [number, number, number, number],
+  ) => {
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = color[0];
+        pixels[i + 1] = color[1];
+        pixels[i + 2] = color[2];
+        pixels[i + 3] = color[3];
+      }
+    }
+  };
+
+  fillRect(30, 16, 150, 24, [35, 93, 57, 255]);
+  fillRect(42, 38, 138, 72, [35, 93, 57, 255]);
+  fillRect(30, 94, 150, 102, [35, 93, 57, 255]);
+  fillRect(44, 40, 136, 45, [195, 199, 201, 255]);
+  fillRect(44, 65, 136, 70, [200, 215, 205, 255]);
+
+  const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+  return `data:image/png;base64,${buffer.toString('base64')}`;
+}
+
 async function createRenderedCharacterImageDataUrl(): Promise<string> {
   const width = 80;
   const height = 80;
@@ -437,6 +472,26 @@ describe('POST /api/color-trace', () => {
     expect(data.success).toBe(true);
     expect(data.traceMode).toBe('flat_graphic');
     expect(threadColors).toHaveLength(2);
+  });
+
+  it('collapses neutral flat-logo antialias fringe into the dominant foreground thread', async () => {
+    const imageData = await createGreenLogoWithNeutralFringeImageDataUrl();
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    const nonWhiteColors = data.detectedColors.filter((color: string) => color !== '#ffffff');
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.traceMode).toBe('flat_graphic');
+    expect(nonWhiteColors).toHaveLength(1);
+    expect(nonWhiteColors[0]).toBe('#235d39');
+    expect(data.svg).not.toContain('data-thread-color="#c3c7c9"');
   });
 
   it('keeps tiny off-white cartoon eye details as white thread', async () => {
