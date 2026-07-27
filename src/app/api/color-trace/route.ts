@@ -1484,6 +1484,83 @@ function summarizeSubpath(d: string): SubpathSummary | null {
   };
 }
 
+function collectOddDepthCounterBounds(pathElements: readonly string[]): Bounds[] {
+  const rings = pathElements.flatMap(pathElement => {
+    const d = extractPathD(pathElement);
+    return d ? splitSvgSubpaths(d) : [];
+  }).flatMap(d => flattenPath(d, 0.75))
+    .filter(points => points.length >= 4)
+    .map(points => ({ points, area: Math.abs(polygonArea(points)) }));
+
+  return rings.flatMap((ring) => {
+    const probe = polygonCentroid(ring.points);
+    const depth = rings.filter(candidate => (
+      candidate !== ring
+      && candidate.area > ring.area
+      && pointInPolygon(probe, candidate.points)
+    )).length;
+    if (depth % 2 === 0) return [];
+    const summary = summarizeSubpath(pointsToClosedPathData(ring.points));
+    return summary ? [summary.bounds] : [];
+  });
+}
+
+function polygonCentroid(points: readonly Point[]): Point {
+  const area = polygonArea(points);
+  if (Math.abs(area) < 1e-9) {
+    const x = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+    const y = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+    return { x, y };
+  }
+
+  let x = 0;
+  let y = 0;
+  for (let index = 0; index < points.length - 1; index++) {
+    const current = points[index];
+    const next = points[index + 1];
+    const cross = current.x * next.y - next.x * current.y;
+    x += (current.x + next.x) * cross;
+    y += (current.y + next.y) * cross;
+  }
+  const factor = 1 / (6 * area);
+  return { x: x * factor, y: y * factor };
+}
+
+function pointInPolygon(point: Point, polygon: readonly Point[]): boolean {
+  let inside = false;
+  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index++) {
+    const current = polygon[index];
+    const prior = polygon[previous];
+    if ((current.y > point.y) === (prior.y > point.y)) continue;
+    const xAtY = ((prior.x - current.x) * (point.y - current.y)) / (prior.y - current.y) + current.x;
+    if (point.x < xAtY) inside = !inside;
+  }
+  return inside;
+}
+
+function pointsToClosedPathData(points: readonly Point[]): string {
+  return points.length === 0
+    ? ''
+    : `M ${points.map(point => `${point.x} ${point.y}`).join(' L ')} Z`;
+}
+
+function isRecoveredDetailInsideCounter(pathElement: string, counterBounds: readonly Bounds[]): boolean {
+  const d = extractPathD(pathElement);
+  const summary = d ? summarizeSubpath(d) : null;
+  return !!summary && counterBounds.some(bounds => (
+    paddedBoundsContainMostOfBounds(summary.bounds, bounds, 1, 0.9)
+    || paddedBoundsContainMostOfBounds(bounds, summary.bounds, 1, 0.9)
+  ));
+}
+
+export function filterRecoveredDetailsInsideCounters(
+  primaryPathElements: readonly string[],
+  recoveredPathElements: readonly string[],
+): string[] {
+  const counterBounds = collectOddDepthCounterBounds(primaryPathElements);
+  return recoveredPathElements.filter(path => !isRecoveredDetailInsideCounter(path, counterBounds));
+}
+
 function collectInternalFeatureBounds(
   assignment: Uint8Array,
   width: number,
@@ -3609,7 +3686,10 @@ export async function POST(request: NextRequest) {
           return useCartoonRenderTrace ? markCartoonRenderPath(rolePath) : markContractSourceDetailPath(rolePath);
         };
         const sourceDarkInkPaths = useSourceDetailTrace && isBlackIdx[c]
-          ? (await traceSourceDarkInkPaths(c)).flatMap(splitPathElementSubpaths).flatMap(path => {
+          ? filterRecoveredDetailsInsideCounters(
+            paths,
+            (await traceSourceDarkInkPaths(c)).flatMap(splitPathElementSubpaths),
+          ).flatMap(path => {
             if (isBroadLowerCartoonGarmentPath(path, w, h)) return [];
             const protectedSolidMark = isProtectedFeatureSolidDarkMark(path, protectedWhiteFeatureBounds, w, h);
             const shouldUseLineMode = !protectedSolidMark && (

@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import sharp from 'sharp';
-import { POST } from '@/app/api/color-trace/route';
+import { filterRecoveredDetailsInsideCounters, POST } from '@/app/api/color-trace/route';
 
 jest.mock('potrace', () => ({
   trace: jest.fn((_input, _options, callback) => {
@@ -939,6 +939,19 @@ describe('POST /api/color-trace', () => {
       .map(match => match[0]);
     expect(sourceOutlinePaths.join('\n')).toContain('M18 44L70 44L70 54L18 54Z');
     expect(sourceOutlinePaths.join('\n')).not.toContain('M34 18L54 18L54 42L34 42Z');
+  });
+
+  it('filters recovered details inside letter counters without dropping nearby linework', () => {
+    const primaryPaths = [
+      '<path d="M0 0L20 0L20 20L0 20Z M6 6L14 6L14 14L6 14Z"/>',
+    ];
+    const counterDetail = '<path d="M7 7L13 7L13 13L7 13Z"/>';
+    const counterParentDetail = '<path d="M1 1L19 1L19 19L1 19Z"/>';
+    const exteriorDetail = '<path d="M1 1L4 1L4 4L1 4Z"/>';
+    const nearbyDetail = '<path d="M22 6L28 6L28 12L22 12Z"/>';
+
+    expect(filterRecoveredDetailsInsideCounters(primaryPaths, [counterDetail, counterParentDetail, exteriorDetail, nearbyDetail]))
+      .toEqual([exteriorDetail, nearbyDetail]);
   });
 
   it('absorbs cool and white islands inside dark cartoon clothing', async () => {
