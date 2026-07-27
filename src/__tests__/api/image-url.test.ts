@@ -64,6 +64,29 @@ describe('POST /api/image-url', () => {
     expect(data.size).toBe(3);
   });
 
+  it('should fetch a public SVG URL as a data URL', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue(new Response(
+      '<svg viewBox="0 0 10 10"></svg>',
+      {
+        status: 200,
+        headers: {
+          'content-type': 'image/svg+xml; charset=utf-8',
+          'content-length': '31',
+        },
+      },
+    ));
+
+    const req = buildRequest({ imageUrl: 'https://example.com/artwork.svg' });
+    const res = await POST(req);
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.imageData).toBe(`data:image/svg+xml;base64,${Buffer.from('<svg viewBox="0 0 10 10"></svg>').toString('base64')}`);
+    expect(data.fileName).toBe('artwork.svg');
+    expect(data.contentType).toBe('image/svg+xml');
+  });
+
   it('should reject non-image content types', async () => {
     jest.spyOn(global, 'fetch').mockResolvedValue(new Response(
       'not an image',
@@ -79,7 +102,7 @@ describe('POST /api/image-url', () => {
 
     expect(res.status).toBe(415);
     expect(data.success).toBe(false);
-    expect(data.error).toContain('PNG, JPG, BMP, or WebP');
+    expect(data.error).toContain('PNG, JPEG, WebP, BMP, or SVG');
   });
 
   it('should reject images larger than 10 MB by content length', async () => {

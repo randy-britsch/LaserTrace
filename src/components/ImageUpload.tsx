@@ -3,7 +3,7 @@
 import { useCallback, useState } from 'react';
 
 interface ImageUploadProps {
-  onImageSelected: (dataUrl: string, file: File) => void;
+  onImageSelected: (imageData: string, file: File) => void;
 }
 
 interface ImageUrlResponse {
@@ -22,9 +22,10 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
 
   const handleFile = useCallback(
     (file: File) => {
-      const validTypes = ['image/png', 'image/jpeg', 'image/bmp', 'image/webp'];
-      if (!validTypes.includes(file.type)) {
-        alert('Please upload a PNG, JPG, BMP, or WebP image.');
+      const isSvgFile = file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
+      const validTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/svg+xml'];
+      if (!validTypes.includes(file.type) && !isSvgFile) {
+        alert('Please upload a PNG, JPEG, WebP, BMP, or SVG image.');
         return;
       }
       if (file.size > 10 * 1024 * 1024) {
@@ -37,7 +38,11 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
           onImageSelected(e.target.result as string, file);
         }
       };
-      reader.readAsDataURL(file);
+      if (isSvgFile) {
+        reader.readAsText(file);
+      } else {
+        reader.readAsDataURL(file);
+      }
     },
     [onImageSelected],
   );
@@ -109,7 +114,7 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
         <input
           id="file-input"
           type="file"
-          accept="image/png,image/jpeg,image/bmp,image/webp"
+          accept="image/png,image/jpeg,image/webp,image/bmp,image/svg+xml,.svg"
           className="hidden"
           onChange={(e) => {
             if (e.target.files?.[0]) handleFile(e.target.files[0]);
@@ -124,7 +129,7 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
               Drop an image here or click to upload
             </p>
             <p className="text-xs text-text-muted mt-1">
-              PNG, JPG, BMP, or WebP &bull; Max 10 MB
+              PNG, JPEG, WebP, BMP, or SVG &bull; Max 10 MB
             </p>
             <p className="text-xs text-text-muted mt-2 leading-snug">
               Best results: PNG with a <span className="font-semibold">transparent background</span> and a small margin around the subject. Flat-color art works best; photographic cartoons may need the &ldquo;Logo&rdquo; trace style.

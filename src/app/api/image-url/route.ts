@@ -20,6 +20,7 @@ const VALID_IMAGE_TYPES = new Set([
   'image/jpeg',
   'image/bmp',
   'image/webp',
+  'image/svg+xml',
 ]);
 
 type ImageUrlRequest = {
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
 
     const contentType = normalizeContentType(response.headers.get('content-type'));
     if (!contentType || !VALID_IMAGE_TYPES.has(contentType)) {
-      throw new ImageUrlError('URL must point to a PNG, JPG, BMP, or WebP image.', 415);
+      throw new ImageUrlError('URL must point to a PNG, JPEG, WebP, BMP, or SVG image.', 415);
     }
 
     const contentLength = Number(response.headers.get('content-length') ?? 0);
@@ -111,7 +112,7 @@ async function fetchRemoteImage(url: URL, redirects = 0): Promise<Response> {
       redirect: 'manual',
       signal: controller.signal,
       headers: {
-        Accept: 'image/png,image/jpeg,image/bmp,image/webp',
+        Accept: 'image/png,image/jpeg,image/webp,image/bmp,image/svg+xml',
         'User-Agent': 'LaserTrace image URL importer',
       },
     });
@@ -256,6 +257,8 @@ function getExtension(contentType: string): string {
       return '.bmp';
     case 'image/webp':
       return '.webp';
+    case 'image/svg+xml':
+      return '.svg';
     default:
       return '.png';
   }

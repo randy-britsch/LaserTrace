@@ -20,6 +20,21 @@ import { DEFAULT_SETTINGS, DEFAULT_LASER_SETUP, generateDeepReliefLayers } from 
 import type { ConversionSettings, LaserSetupInputs, RefinedRecommendation } from '@/lib/types';
 import { generateLayerRecommendations, generateRecommendation } from '@/lib/laser-recommender';
 
+function decodeSvgUpload(imageData: string): string | null {
+  const trimmed = imageData.trim();
+  if (trimmed.startsWith('<svg') || trimmed.startsWith('<?xml')) return imageData;
+  const match = imageData.match(/^data:image\/svg\+xml(;charset=[^;,]+)?(;base64)?,(.*)$/i);
+  if (!match) return null;
+  const payload = match[3] ?? '';
+  try {
+    return match[2]
+      ? atob(payload)
+      : decodeURIComponent(payload);
+  } catch {
+    return null;
+  }
+}
+
 export default function Home() {
   const [originalImage, setOriginalImage] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>('');
@@ -140,10 +155,14 @@ export default function Home() {
     e.target.value = '';
   }, []);
 
-  const handleImageSelected = useCallback((dataUrl: string, file: File) => {
-    setOriginalImage(dataUrl);
+  const handleImageSelected = useCallback((imageData: string, file: File) => {
+    const svgText = file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg') || imageData.startsWith('data:image/svg+xml') || imageData.trimStart().startsWith('<svg')
+      ? decodeSvgUpload(imageData)
+      : null;
+
+    setOriginalImage(svgText ? null : imageData);
     setFileName(file.name.replace(/\.[^.]+$/, ''));
-    setSvgContent(null);
+    setSvgContent(svgText);
     setStats(null);
     setError(null);
     setDirectImportPlan(null);
@@ -380,7 +399,7 @@ export default function Home() {
               </p>
             </div>
           </Link>
-          {(originalImage || directImportPlan || textOnlyEmbroidery) && (
+          {(originalImage || svgContent || directImportPlan || textOnlyEmbroidery) && (
             <button
               onClick={handleReset}
               className="text-sm text-text-muted hover:text-accent transition-colors"
@@ -392,7 +411,7 @@ export default function Home() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 py-6">
-        {!originalImage && !directImportPlan && !textOnlyEmbroidery ? (
+        {!originalImage && !svgContent && !directImportPlan && !textOnlyEmbroidery ? (
           /* ── Upload State ──────────────────────────────────── */
           <div className="max-w-xl mx-auto mt-8 sm:mt-16 px-2 sm:px-0">
             <div className="animate-fade-up">
@@ -462,8 +481,8 @@ export default function Home() {
                 How it works
               </h3>
               <ol className="text-xs text-text-secondary space-y-1 list-decimal list-inside">
-                <li>Upload a raster image (PNG, JPG, BMP, WebP — max 10 MB)</li>
-                <li>Choose a conversion mode — see the options below</li>
+                <li>Upload an image (PNG, JPEG, WebP, BMP, or SVG — max 10 MB)</li>
+                <li>Choose a conversion mode for raster images — SVG uploads are ready to preview and download</li>
                 <li>LaserTrace checks image quality and auto-upscales low-resolution sources before tracing</li>
                 <li>Review the SVG preview, quality report, and stats (paths, nodes, processing time)</li>
                 <li>If the result is too complex, click <strong>Optimize for Laser</strong> to auto-simplify</li>
@@ -540,7 +559,7 @@ export default function Home() {
                     <h4 className="text-sm font-semibold text-foreground mb-1">Quick-start steps</h4>
                     <ol className="text-xs text-text-secondary space-y-1 list-decimal list-inside leading-relaxed">
                       <li>Upload a high-contrast image (logo or clipart works best to start)</li>
-                      <li>Click <strong>Trace Image</strong> — check the preview, quality report, and stats</li>
+                      <li>For raster images, click <strong>Trace Image</strong> — SVG uploads open directly in the preview</li>
                       <li>Aim for under 500 paths / 5,000 nodes — use <strong>Optimize for Laser</strong> if too complex</li>
                       <li>Download the SVG and open it in your laser software (Inkscape, LightBurn, LaserGRBL, xTool, etc.)</li>
                       <li>Set power &amp; speed in your laser software, then test on scrap material first</li>
@@ -616,44 +635,48 @@ export default function Home() {
               {workflowMode === 'laser' && (
                 <div className="bg-surface border border-border-subtle rounded-xl px-4 py-3 shadow-sm space-y-3">
                   <div className="flex flex-wrap items-start gap-2 sm:gap-3">
-                    <div className="flex flex-col items-center gap-1">
-                      <button
-                        onClick={handleConvert}
-                        disabled={isProcessing}
-                        className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:bg-gray-400 rounded-lg"
-                        aria-label={isProcessing ? 'Converting image' : 'Trace Image'}
-                        title="Trace with the current Fine-Tune settings; default is single-pass brightness"
-                      >
-                        {isProcessing ? 'Converting...' : 'Trace Image'}
-                      </button>
-                      <span className="text-[10px] text-text-muted text-center leading-tight">Logos, text,<br />line art</span>
-                    </div>
+                    {originalImage && (
+                      <>
+                        <div className="flex flex-col items-center gap-1">
+                          <button
+                            onClick={handleConvert}
+                            disabled={isProcessing}
+                            className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:bg-gray-400 rounded-lg"
+                            aria-label={isProcessing ? 'Converting image' : 'Trace Image'}
+                            title="Trace with the current Fine-Tune settings; default is single-pass brightness"
+                          >
+                            {isProcessing ? 'Converting...' : 'Trace Image'}
+                          </button>
+                          <span className="text-[10px] text-text-muted text-center leading-tight">Logos, text,<br />line art</span>
+                        </div>
 
-                    <div className="flex flex-col items-center gap-1">
-                      <button
-                        onClick={handleDeepRelief}
-                        disabled={isProcessing}
-                        className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg"
-                        aria-label={`Deep relief engraving with ${deepReliefLayerCount} layers`}
-                        title={`${deepReliefLayerCount} depth layers with power/speed presets`}
-                      >
-                        Deep Relief ({deepReliefLayerCount} layers)
-                      </button>
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <span className="text-[10px] text-text-muted">Fast</span>
-                        <input
-                          type="range"
-                          min={4}
-                          max={12}
-                          step={1}
-                          value={deepReliefLayerCount}
-                          onChange={(e) => setDeepReliefLayerCount(parseInt(e.target.value))}
-                          className="w-20 h-1 accent-rose-500"
-                          aria-label="Number of depth layers"
-                        />
-                        <span className="text-[10px] text-text-muted">Smooth</span>
-                      </div>
-                    </div>
+                        <div className="flex flex-col items-center gap-1">
+                          <button
+                            onClick={handleDeepRelief}
+                            disabled={isProcessing}
+                            className="btn-lift w-full px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-700 rounded-lg"
+                            aria-label={`Deep relief engraving with ${deepReliefLayerCount} layers`}
+                            title={`${deepReliefLayerCount} depth layers with power/speed presets`}
+                          >
+                            Deep Relief ({deepReliefLayerCount} layers)
+                          </button>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            <span className="text-[10px] text-text-muted">Fast</span>
+                            <input
+                              type="range"
+                              min={4}
+                              max={12}
+                              step={1}
+                              value={deepReliefLayerCount}
+                              onChange={(e) => setDeepReliefLayerCount(parseInt(e.target.value))}
+                              className="w-20 h-1 accent-rose-500"
+                              aria-label="Number of depth layers"
+                            />
+                            <span className="text-[10px] text-text-muted">Smooth</span>
+                          </div>
+                        </div>
+                      </>
+                    )}
 
                     {svgContent && stats && (stats.nodeCount > 5000 || stats.pathCount > 200) && lastUsedTraceType === 'brightness' && (
                       <div className="flex flex-col items-center gap-1">
@@ -721,7 +744,7 @@ export default function Home() {
               <div className="mt-4">
                 <PreviewPanel
                   originalImage={originalImage}
-                  svgContent={workflowMode === 'laser' ? svgContent : null}
+                  svgContent={svgContent}
                   isProcessing={workflowMode === 'laser' ? isProcessing : embroideryProcessing}
                   stats={workflowMode === 'laser' ? stats : null}
                   embroideryPreview={workflowMode === 'embroidery' ? embroideryPreview : null}
