@@ -63,6 +63,40 @@ describe('fill-generator path-aware routing', () => {
     expect(firstWidth).toBeGreaterThan(lastWidth);
   });
 
+  it('fills preserved small logo details instead of only outlining them', () => {
+    const operation = makeFillOperation({
+      geometry: {
+        pathData: 'M 0 0 L 18 0 L 18 12 L 0 12 Z M 6 4 L 10 4 L 10 7 L 6 7 Z',
+        bounds: { x: 0, y: 0, width: 18, height: 12 },
+      },
+    });
+
+    const withoutDetails = generateFillCommands(operation, {
+      defaultFillSpacingMm: 2,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+      compoundFillRule: 'even-odd',
+      preserveSmallDetails: false,
+    });
+    const withDetails = generateFillCommands(operation, {
+      defaultFillSpacingMm: 2,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+      compoundFillRule: 'even-odd',
+      preserveSmallDetails: true,
+    });
+
+    expect(withDetails.points.length).toBeGreaterThan(withoutDetails.points.length);
+    expect(withDetails.warnings).toEqual(expect.arrayContaining([
+      expect.stringMatching(/Filled \d+ small logo detail rows?\./),
+      expect.stringMatching(/Preserved \d+ small logo detail outlines?\./),
+    ]));
+  });
+
   it('falls back when path data has unsupported commands', () => {
     const result = generateFillCommands(makeFillOperation({
       geometry: {

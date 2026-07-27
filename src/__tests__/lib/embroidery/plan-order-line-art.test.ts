@@ -134,4 +134,70 @@ describe('plan-order line-art integration', () => {
 
     expect(ordered.map((object) => object.id)).toEqual(['large-fill', 'small-fill']);
   });
+
+  it('stitches compact light logo details after surrounding logo fills', () => {
+    const objects = [
+      makeObject({
+        id: 'blue-logo-fill',
+        role: 'fill',
+        color: { hex: '#002e6d' },
+        source: { kind: 'svg-path', sourceId: 'blue' },
+        geometry: {
+          pathData: 'M 0 0 L 20 0 L 20 20 Z',
+          bounds: { x: 0, y: 0, width: 20, height: 20 },
+          areaMm2: 400,
+          minWidthMm: 20,
+          maxWidthMm: 20,
+        },
+      }),
+      makeObject({
+        id: 'small-white-fang',
+        role: 'satin',
+        color: { hex: '#f8f8fa' },
+        source: { kind: 'svg-path', sourceId: 'fang' },
+        geometry: {
+          pathData: 'M 0 0 L 2 0 L 1 4 Z',
+          bounds: { x: 6, y: 6, width: 2, height: 4 },
+          areaMm2: 4,
+          minWidthMm: 2,
+          maxWidthMm: 4,
+        },
+      }),
+      makeObject({
+        id: 'gold-mouth-detail',
+        role: 'fill',
+        color: { hex: '#c3aa7d' },
+        source: { kind: 'svg-path', sourceId: 'mouth' },
+        geometry: {
+          pathData: 'M 0 0 L 8 0 L 8 8 Z',
+          bounds: { x: 4, y: 4, width: 8, height: 8 },
+          areaMm2: 32,
+          minWidthMm: 8,
+          maxWidthMm: 8,
+        },
+      }),
+      makeObject({
+        id: 'large-white-letter',
+        role: 'fill',
+        color: { hex: '#ffffff' },
+        source: { kind: 'svg-path', sourceId: 'letter' },
+        geometry: {
+          pathData: 'M 0 0 L 30 0 L 30 30 Z',
+          bounds: { x: 30, y: 30, width: 30, height: 30 },
+          areaMm2: 900,
+          minWidthMm: 30,
+          maxWidthMm: 30,
+        },
+      }),
+    ];
+
+    const ordered = sortEmbroideryObjectsForPlanning(objects, true, { mode: 'logo-fill' });
+
+    expect(ordered.map((object) => object.id)).toEqual([
+      'blue-logo-fill',
+      'gold-mouth-detail',
+      'large-white-letter',
+      'small-white-fang',
+    ]);
+  });
 });

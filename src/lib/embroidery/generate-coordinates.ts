@@ -7,6 +7,7 @@ import type {
 import { generateFillCommands, type Point2D } from './fill-generator';
 import { generateSatinStitches } from './satin-generator';
 import { evaluateFillSafety } from './fill-safety';
+import { EMBROIDERY_SVG_ATTR } from '../embroidery-svg-contract';
 
 const DEFAULTS: Required<StitchCoordinateOptions> = {
   defaultStitchLengthMm: 2.5,
@@ -29,6 +30,8 @@ const DEFAULTS: Required<StitchCoordinateOptions> = {
 };
 
 const LOGO_FLAT_EDGE_MARGIN_MM = 0.03;
+
+type RunningSamplePoint = { x: number; y: number; jump?: boolean };
 
 function getCompactDenseLogoFillKind(
   bounds: NonNullable<StitchOperation['geometry']['bounds']>,
@@ -72,6 +75,29 @@ function getCompactDenseLogoFillKind(
   return luminance <= 45 && saturation < 0.2 ? 'dark-wordmark' : 'saturated-wordmark';
 }
 
+function isCompactLightLogoDetailFill(
+  bounds: NonNullable<StitchOperation['geometry']['bounds']>,
+  areaMm2: number,
+  colorHex?: string,
+): boolean {
+  const hex = colorHex?.match(/^#?([0-9a-f]{6})$/i)?.[1];
+  if (!hex) return false;
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const saturation = max > 0 ? (max - min) / max : 0;
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  const maxDim = Math.max(bounds.width, bounds.height);
+  const minDim = Math.max(0.01, Math.min(bounds.width, bounds.height));
+  return luminance >= 245
+    && saturation <= 0.05
+    && areaMm2 <= 140
+    && maxDim <= 16
+    && minDim <= 9;
+}
+
 export function generateStitchCoordinates(
   plan: StitchPlan,
   options: StitchCoordinateOptions = {},
@@ -101,6 +127,18 @@ export function generateStitchCoordinates(
     if (op.type === 'running') {
       const sampled = runningPointsFromOperation(op, cfg.defaultRunningStitchLengthMm, warnings);
       for (const p of sampled) {
+        if (p.jump) {
+          commands.push({
+            type: 'jump',
+            x: p.x,
+            y: p.y,
+            colorHex: op.colorHex,
+            sourceOperationId: op.id,
+            sourceObjectId: op.objectId,
+          });
+          currentX = p.x;
+          currentY = p.y;
+        }
         commands.push({
           type: 'stitch',
           x: p.x,
@@ -279,9 +317,9 @@ function runningPointsFromOperation(
   operation: StitchOperation,
   spacing: number,
   warnings: string[],
-): Array<{ x: number; y: number }> {
+): RunningSamplePoint[] {
   if (operation.geometry.points && operation.geometry.points.length >= 2) {
-    return samplePolyline(operation.geometry.points, spacing);
+    return samplePolylineWithJumps(operation.geometry.points as RunningSamplePoint[], spacing);
   }
 
   const b = operation.geometry.bounds;
@@ -293,6 +331,34 @@ function runningPointsFromOperation(
     { x: b.x + b.width, y: b.y + b.height / 2 },
   ];
   return samplePolyline(points, spacing);
+}
+
+function samplePolylineWithJumps(
+  points: RunningSamplePoint[],
+  spacing: number,
+): RunningSamplePoint[] {
+  const out: RunningSamplePoint[] = [];
+  let segment: RunningSamplePoint[] = [];
+
+  const flush = () => {
+    if (segment.length === 0) return;
+    const sampled = samplePolyline(segment, spacing) as RunningSamplePoint[];
+    if (sampled.length > 0 && segment[0].jump) {
+      sampled[0] = { ...sampled[0], jump: true };
+    }
+    out.push(...sampled);
+    segment = [];
+  };
+
+  for (const point of points) {
+    if (point.jump && segment.length > 0) {
+      flush();
+    }
+    segment.push(point);
+  }
+  flush();
+
+  return out;
 }
 
 function generateFillPoints(
@@ -316,6 +382,10 @@ function generateFillPoints(
       ? getCompactDenseLogoFillKind(operation.geometry.bounds, areaMm2, operation.colorHex)
       : null;
   const compactDenseLogoFill = Boolean(compactDenseLogoFillKind);
+  const compactLightLogoDetailFill = options.logoFlatFill
+    && operation.geometry.bounds
+    ? isCompactLightLogoDetailFill(operation.geometry.bounds, areaMm2, operation.colorHex)
+    : false;
   const safety = evaluateFillSafety({
     areaMm2,
     fillSpacingMm,
@@ -355,7 +425,7 @@ function generateFillPoints(
   const effectiveFillEdgeMarginMm = options.logoFlatFill
     ? Math.min(options.fillEdgeMarginMm, LOGO_FLAT_EDGE_MARGIN_MM)
     : options.fillEdgeMarginMm;
-  const preserveLogoOutline = options.logoFlatFill && compactDenseLogoFill;
+  const preserveLogoOutline = options.logoFlatFill && (compactDenseLogoFill || compactLightLogoDetailFill);
   let result = generateFillCommands(operation, {
     defaultFillSpacingMm: fillSpacingMm,
     defaultFillAngleDeg: options.defaultFillAngleDeg,
@@ -590,7 +660,7 @@ function renderRunningSegment(commands: NeedleCommand[], index: number): string 
   const pathData = `M ${first.x} ${first.y} ${rest.map((point) => `L ${point.x} ${point.y}`).join(' ')}`;
   const threadColor = normalizePreviewColor(first.colorHex);
   const displayColor = previewDisplayColor(threadColor);
-  return `<path d="${pathData}" class="emb-running" fill="none" stroke="${displayColor}" stroke-width="0.45" stroke-linecap="round" stroke-linejoin="round" data-segment="running-${index}" data-thread-color="${threadColor}"/>`;
+  return `<path d="${pathData}" class="emb-running" fill="none" stroke="${displayColor}" stroke-width="0.45" stroke-linecap="round" stroke-linejoin="round" data-segment="running-${index}" ${EMBROIDERY_SVG_ATTR.threadColor}="${threadColor}"/>`;
 }
 
 function normalizePreviewColor(colorHex?: string): string {

@@ -75,6 +75,26 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(coords.warnings.some((warning) => warning.includes('fill generated from bounds approximation'))).toBe(false);
   });
 
+  it('preserves compact light logo detail outlines after path-aware fill', () => {
+    const plan = planWithFill(
+      { x: 0, y: 0, width: 6, height: 2 },
+      'M 0 0 L 6 0 L 4 2 L 0 2 Z',
+    );
+    plan.operations[0].colorHex = '#ffffff';
+    plan.threadPalette[0].colorHex = '#ffffff';
+
+    const coords = generateStitchCoordinates(plan, {
+      pathAwareFill: true,
+      logoFlatFill: true,
+      defaultFillSpacingMm: 1,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 1,
+      fillEdgeMarginMm: 0,
+    });
+
+    expect(coords.warnings.some((warning) => warning.includes('Preserved 1 logo outline ring'))).toBe(true);
+  });
+
   it('uses jumps between disconnected path-aware fill segments instead of stitching across whitespace', () => {
     const coords = generateStitchCoordinates(
       planWithFill(

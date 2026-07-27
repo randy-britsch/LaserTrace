@@ -152,6 +152,16 @@ function isCompactSaturatedAccent(object: EmbroideryObject): boolean {
   return saturation >= 0.25 && luminance >= 45 && area <= 36 && maxDim <= 8;
 }
 
+function isCompactLightLogoForeground(object: EmbroideryObject, metrics: ReturnType<typeof computeShapeMetrics>): boolean {
+  const stats = getLogoColorStats(object.color.hex);
+  if (!stats) return false;
+  const maxDim = Math.max(metrics.maxWidthMm, metrics.minWidthMm);
+  return metrics.areaMm2 <= 40
+    && maxDim <= 12
+    && stats.luminance >= 235
+    && stats.saturation <= 0.08;
+}
+
 export function prepareLogoObjects(
   objects: EmbroideryObject[],
   options: LogoObjectPrepOptions = {},
@@ -263,6 +273,13 @@ export function prepareLogoObjects(
       }
     }
 
+    const compactLightForeground = isCompactLightLogoForeground(object, metrics);
+    if (compactLightForeground && role === 'satin') {
+      role = 'fill';
+      promotedFillCount++;
+      promotedSatinCount = Math.max(0, promotedSatinCount - 1);
+    }
+
     if (role === 'fill') {
       const fillSafety = evaluateFillSafety({
         areaMm2: metrics.areaMm2,
@@ -280,9 +297,14 @@ export function prepareLogoObjects(
       }
     }
 
+    const color = compactLightForeground
+      ? { ...object.color, hex: '#ffffff' }
+      : object.color;
+
     return {
       ...object,
       role,
+      color,
       stitch: role === 'fill' && isCompactSaturatedAccent(object)
         ? { ...object.stitch, density: Math.max(object.stitch.density ?? 0, 0.9) }
         : object.stitch,

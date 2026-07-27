@@ -8,6 +8,7 @@ import type {
 } from './stitch-plan';
 import { orderEmbroideryObjects } from './plan-order';
 import { decideLineArtTrim } from './line-art-trim-policy';
+import { logoOutlinePoints } from './fill-generator';
 
 export interface PlanStitchesOptions {
   widthMm?: number;
@@ -28,6 +29,7 @@ export function createStitchPlan(
 
   const ordered = orderEmbroideryObjects(objects, {
     groupByColor: options.groupByColor,
+    mode: options.classificationMode,
   });
 
   const threadPalette = buildThreadPalette(ordered);
@@ -124,6 +126,10 @@ export function createStitchPlan(
     previousColor = object.color.hex;
   }
 
+  if (options.classificationMode === 'logo-fill') {
+    operationIndex = appendCompactLightContrastOutlines(ordered, operations, operationIndex, previousColor);
+  }
+
   const extent = resolvePlanExtent(objects, options.widthMm, options.heightMm);
   const summary = summarizePlan(operations, objects);
   warnings.push(...collectObjectWarnings(objects));
@@ -141,6 +147,95 @@ export function createStitchPlan(
     operations,
     summary,
     warnings: dedupe(warnings),
+  };
+}
+
+function appendCompactLightContrastOutlines(
+  ordered: EmbroideryObject[],
+  operations: StitchOperation[],
+  operationIndex: number,
+  previousColor: string | null,
+): number {
+  const outlineColor = chooseLogoContrastThread(ordered);
+  if (!outlineColor) return operationIndex;
+
+  let currentColor = previousColor;
+  for (const object of ordered) {
+    if (!isCompactLightLogoDetail(object) || !object.geometry.pathData) continue;
+    const points = logoOutlinePoints(object.geometry.pathData, {
+      targetBounds: object.geometry.bounds,
+      maxStitchLengthMm: 1.2,
+    });
+    if (points.length < 2) continue;
+
+    if (!currentColor || currentColor.toLowerCase() !== outlineColor.toLowerCase()) {
+      operations.push({
+        id: `op-${operationIndex++}`,
+        type: 'color-change',
+        colorHex: outlineColor,
+        geometry: {},
+        stitchSettings: {},
+        estimatedStitches: 0,
+        warnings: [],
+      });
+      currentColor = outlineColor;
+    }
+
+    operations.push({
+      id: `op-${operationIndex++}`,
+      type: 'running',
+      objectId: object.id,
+      colorHex: outlineColor,
+      geometry: {
+        points,
+        bounds: object.geometry.bounds,
+      },
+      stitchSettings: {
+        stitchLengthMm: 1.2,
+      },
+      estimatedStitches: points.length,
+      warnings: ['Added contrast outline for compact light logo detail.'],
+    });
+  }
+
+  return operationIndex;
+}
+
+function chooseLogoContrastThread(objects: EmbroideryObject[]): string | null {
+  const candidates = objects
+    .filter((object) => object.role === 'fill' || object.role === 'satin')
+    .map((object) => ({ object, stats: colorStats(object.color.hex) }))
+    .filter(({ stats }) => stats && stats.luminance <= 95 && stats.saturation >= 0.2)
+    .sort((a, b) => (b.object.geometry.areaMm2 ?? 0) - (a.object.geometry.areaMm2 ?? 0));
+  return candidates[0]?.object.color.hex ?? null;
+}
+
+function isCompactLightLogoDetail(object: EmbroideryObject): boolean {
+  if (object.role !== 'fill') return false;
+  const stats = colorStats(object.color.hex);
+  if (!stats) return false;
+  const bounds = object.geometry.bounds;
+  const area = object.geometry.areaMm2 ?? bounds.width * bounds.height;
+  const maxDim = Math.max(bounds.width, bounds.height);
+  const minDim = Math.max(0.01, Math.min(bounds.width, bounds.height));
+  return stats.luminance >= 245
+    && stats.saturation <= 0.05
+    && area <= 140
+    && maxDim <= 16
+    && minDim <= 9;
+}
+
+function colorStats(hexColor: string): { luminance: number; saturation: number } | null {
+  const hex = hexColor.match(/^#?([0-9a-f]{6})$/i)?.[1];
+  if (!hex) return null;
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return {
+    luminance: 0.299 * r + 0.587 * g + 0.114 * b,
+    saturation: max > 0 ? (max - min) / max : 0,
   };
 }
 

@@ -61,6 +61,44 @@ describe('plan-stitches', () => {
     expect(plan.operations.some((op) => op.type === 'color-change')).toBe(true);
   });
 
+  it('adds late dark contrast outlines for compact light logo details', () => {
+    const plan = createStitchPlan([
+      obj({
+        id: 'blue-base',
+        role: 'fill',
+        color: { hex: '#333a72' },
+        geometry: {
+          pathData: 'M 0 0 L 20 0 L 20 20 L 0 20 Z',
+          bounds: { x: 0, y: 0, width: 20, height: 20 },
+          areaMm2: 400,
+          minWidthMm: 20,
+          maxWidthMm: 20,
+        },
+      }),
+      obj({
+        id: 'white-fang',
+        role: 'fill',
+        color: { hex: '#ffffff' },
+        geometry: {
+          pathData: 'M 0 0 L 6 0 L 4 2 L 0 2 Z',
+          bounds: { x: 6, y: 6, width: 6, height: 2 },
+          areaMm2: 12,
+          minWidthMm: 2,
+          maxWidthMm: 6,
+        },
+      }),
+    ], { classificationMode: 'logo-fill', groupByColor: true });
+
+    const outline = plan.operations.at(-1);
+    expect(outline).toMatchObject({
+      type: 'running',
+      objectId: 'white-fang',
+      colorHex: '#333a72',
+    });
+    expect(outline?.geometry.points?.length).toBeGreaterThan(2);
+    expect(outline?.warnings).toContain('Added contrast outline for compact light logo detail.');
+  });
+
   it('inserts trim operation for distant objects', () => {
     const plan = createStitchPlan([
       obj({ id: 'a', role: 'fill', color: { hex: '#111111' }, geometry: { pathData: 'M 0 0 L 5 0 L 5 5 L 0 5 Z', bounds: { x: 0, y: 0, width: 5, height: 5 }, areaMm2: 25, minWidthMm: 5, maxWidthMm: 5 } }),

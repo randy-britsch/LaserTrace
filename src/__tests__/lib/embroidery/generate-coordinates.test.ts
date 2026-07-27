@@ -91,6 +91,39 @@ describe('generate-stitch-coordinates', () => {
     expect(stitches.length).toBeGreaterThan(1);
   });
 
+  it('honors jump markers in running operation points', () => {
+    const plan = basePlan([
+      {
+        id: 'run-1',
+        type: 'running',
+        objectId: 'a',
+        colorHex: '#111111',
+        geometry: {
+          points: [
+            { x: 0, y: 0 },
+            { x: 2, y: 0 },
+            { x: 10, y: 10, jump: true } as { x: number; y: number },
+            { x: 12, y: 10 },
+          ],
+        },
+        stitchSettings: {},
+        estimatedStitches: 10,
+        warnings: [],
+      },
+    ]);
+
+    const coords = generateStitchCoordinates(plan, { defaultRunningStitchLengthMm: 1 });
+    const longConnector = coords.commands.some((command, index, commands) => {
+      const previous = commands[index - 1];
+      return previous?.type === 'stitch'
+        && command.type === 'stitch'
+        && Math.hypot(command.x - previous.x, command.y - previous.y) > 5;
+    });
+
+    expect(coords.commands.some((command) => command.type === 'jump' && command.x === 10 && command.y === 10)).toBe(true);
+    expect(longConnector).toBe(false);
+  });
+
   it('generates approximate fill commands from bounds', () => {
     const plan = basePlan([
       {

@@ -43,7 +43,9 @@ export function orderEmbroideryObjects(
     const bucket = byColor.get(color) ?? [];
     ordered.push(...sortWithinGroup(bucket, options));
   }
-  return ordered;
+  return options.mode === 'logo-fill'
+    ? moveCompactLightLogoDetailsLast(ordered)
+    : ordered;
 }
 
 export function sortEmbroideryObjectsForPlanning(
@@ -122,6 +124,55 @@ function objectArea(object: EmbroideryObject): number {
     return object.geometry.areaMm2;
   }
   return Math.max(0, bounds.width) * Math.max(0, bounds.height);
+}
+
+function moveCompactLightLogoDetailsLast(objects: EmbroideryObject[]): EmbroideryObject[] {
+  const base: EmbroideryObject[] = [];
+  const details: EmbroideryObject[] = [];
+
+  for (const object of objects) {
+    if (isCompactLightLogoDetail(object)) {
+      details.push(object);
+    } else {
+      base.push(object);
+    }
+  }
+
+  return [...base, ...details];
+}
+
+function isCompactLightLogoDetail(object: EmbroideryObject): boolean {
+  if (object.role !== 'fill' && object.role !== 'satin') return false;
+  const bounds = object.geometry.bounds;
+  const area = objectArea(object);
+  const maxDimension = Math.max(bounds.width, bounds.height);
+  return area <= 40
+    && maxDimension <= 12
+    && colorLuminance(object.color.hex) >= 0.82
+    && colorSaturation(object.color.hex) <= 0.18;
+}
+
+function colorLuminance(hex: string): number {
+  const [r, g, b] = parseHexColor(hex);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+function colorSaturation(hex: string): number {
+  const [r, g, b] = parseHexColor(hex).map((channel) => channel / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max <= 0) return 0;
+  return (max - min) / max;
+}
+
+function parseHexColor(hex: string): [number, number, number] {
+  const normalized = hex.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(normalized)) return [0, 0, 0];
+  return [
+    parseInt(normalized.slice(0, 2), 16),
+    parseInt(normalized.slice(2, 4), 16),
+    parseInt(normalized.slice(4, 6), 16),
+  ];
 }
 
 function normalizeColor(hex: string): string {

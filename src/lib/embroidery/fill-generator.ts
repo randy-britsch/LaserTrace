@@ -143,6 +143,13 @@ export function generateFillCommands(
           x: bounds.x + bounds.width / 2,
           y: bounds.y + bounds.height / 2,
         }, angleDeg);
+    const filledDetailPoints = options.preserveSmallDetails
+      && !options.preserveExteriorOutline
+      ? smallDetailFillPoints(operation.geometry.pathData, {
+          targetBounds,
+          maxStitchLengthMm: Math.min(0.45, options.maxFillStitchLengthMm),
+        })
+      : [];
     const detailPoints = options.preserveSmallDetails
       && !options.preserveExteriorOutline
       ? smallDetailOutlinePoints(operation.geometry.pathData, {
@@ -157,7 +164,7 @@ export function generateFillCommands(
           maxStitchLengthMm: Math.min(0.42, options.maxFillStitchLengthMm),
         })
       : [];
-    const points = [...fillPoints, ...outlinePoints, ...detailPoints, ...largeStrokePoints];
+    const points = [...fillPoints, ...outlinePoints, ...filledDetailPoints, ...detailPoints, ...largeStrokePoints];
 
     if (points.some((point) => !Number.isFinite(point.x) || !Number.isFinite(point.y))) {
       const fallback = generateFillStitches({
@@ -184,6 +191,7 @@ export function generateFillCommands(
       warnings: dedupeWarnings([
         ...clipped.warnings,
         ...(outlinePoints.length > 0 ? [`Preserved ${countJumpStarts(outlinePoints)} logo outline ring${countJumpStarts(outlinePoints) === 1 ? '' : 's'}.`] : []),
+        ...(filledDetailPoints.length > 0 ? [`Filled ${countJumpStarts(filledDetailPoints)} small logo detail row${countJumpStarts(filledDetailPoints) === 1 ? '' : 's'}.`] : []),
         ...(detailPoints.length > 0 ? [`Preserved ${countJumpStarts(detailPoints)} small logo detail outline${countJumpStarts(detailPoints) === 1 ? '' : 's'}.`] : []),
         ...(largeStrokePoints.length > 0 ? [`Preserved ${countJumpStarts(largeStrokePoints)} large thin logo stroke contour pass${countJumpStarts(largeStrokePoints) === 1 ? '' : 'es'}.`] : []),
       ]),
@@ -451,7 +459,38 @@ function smallDetailOutlinePoints(
   return detailRings.flatMap((ring) => sampleRingOutline(ring, options.maxStitchLengthMm));
 }
 
-function logoOutlinePoints(
+function smallDetailFillPoints(
+  pathData: string,
+  options: {
+    targetBounds?: { x: number; y: number; width: number; height: number };
+    maxStitchLengthMm: number;
+  },
+): Point2D[] {
+  const flatten = flattenSvgPathData(pathData);
+  const normalized = normalizeRings(flatten.rings);
+  const rings = options.targetBounds
+    ? fitRingsToBounds(normalized.rings, options.targetBounds)
+    : normalized.rings;
+  const detailRings = rings
+    .filter(isSmallDetailRing)
+    .sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)))
+    .slice(0, 24);
+
+  return detailRings.flatMap((ring) => {
+    const segments = generateClippedScanlineSegments([ring], {
+      spacingMm: 0.18,
+      marginMm: 0,
+      fillRule: 'independent',
+    });
+    const result = segmentsToSerpentinePoints(segments, options.maxStitchLengthMm);
+    if (result.points.length > 0) {
+      result.points[0].jump = true;
+    }
+    return result.points;
+  });
+}
+
+export function logoOutlinePoints(
   pathData: string,
   options: {
     targetBounds?: { x: number; y: number; width: number; height: number };

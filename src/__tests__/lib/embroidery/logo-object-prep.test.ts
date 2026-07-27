@@ -21,7 +21,7 @@ function makeObject(overrides: Partial<EmbroideryObject> = {}): EmbroideryObject
   };
 }
 
-function makeDesignExtent(): EmbroideryObject {
+function makeDesignExtent(overrides: Partial<EmbroideryObject> = {}): EmbroideryObject {
   return {
     id: 'extent',
     source: { kind: 'manual', sourceId: 'extent' },
@@ -36,6 +36,7 @@ function makeDesignExtent(): EmbroideryObject {
     stitch: {},
     order: 99,
     warnings: [],
+    ...overrides,
   };
 }
 
@@ -43,7 +44,14 @@ describe('prepareLogoObjects', () => {
   it('promotes large logo regions to fill even when the SVG path is open-ended', () => {
     const result = prepareLogoObjects([
       makeObject(),
-      makeDesignExtent(),
+      makeDesignExtent({
+        geometry: {
+          bounds: { x: 50, y: 50, width: 50, height: 50 },
+          areaMm2: 1,
+          minWidthMm: 1,
+          maxWidthMm: 1,
+        },
+      }),
     ]);
 
     expect(result.objects[0].role).toBe('fill');
@@ -67,6 +75,79 @@ describe('prepareLogoObjects', () => {
     expect(result.objects[0].role).toBe('satin');
     expect(result.summary.promotedSatinCount).toBe(1);
     expect(result.warnings).toContain('Converted 1 narrow logo region to satin candidates.');
+  });
+
+  it('normalizes compact near-white logo foreground details to white thread', () => {
+    const result = prepareLogoObjects([
+      makeObject({
+        role: 'fill',
+        color: { hex: '#f6f7f9' },
+        geometry: {
+          pathData: 'M 0 0 L 5 0 L 5 3 L 0 3 Z',
+          bounds: { x: 0, y: 0, width: 6, height: 4 },
+          areaMm2: 24,
+          minWidthMm: 4,
+          maxWidthMm: 6,
+        },
+      }),
+      makeDesignExtent({
+        geometry: {
+          bounds: { x: 50, y: 50, width: 50, height: 50 },
+          areaMm2: 1,
+          minWidthMm: 1,
+          maxWidthMm: 1,
+        },
+      }),
+    ]);
+
+    expect(result.objects[0].color.hex).toBe('#ffffff');
+    expect(result.objects[0].role).toBe('fill');
+  });
+
+  it('keeps compact near-white narrow foreground details as fills', () => {
+    const result = prepareLogoObjects([
+      makeObject({
+        role: 'running',
+        color: { hex: '#f6f7f9' },
+        geometry: {
+          pathData: 'M 0 0 L 6 0 L 4 2 L 0 2 Z',
+          bounds: { x: 0, y: 0, width: 6, height: 2 },
+          areaMm2: 12,
+          minWidthMm: 2,
+          maxWidthMm: 6,
+        },
+      }),
+      makeDesignExtent({
+        geometry: {
+          bounds: { x: 50, y: 50, width: 50, height: 50 },
+          areaMm2: 1,
+          minWidthMm: 1,
+          maxWidthMm: 1,
+        },
+      }),
+    ]);
+
+    expect(result.objects[0].color.hex).toBe('#ffffff');
+    expect(result.objects[0].role).toBe('fill');
+    expect(result.summary.promotedFillCount).toBe(1);
+    expect(result.summary.promotedSatinCount).toBe(0);
+  });
+
+  it('preserves large near-white logo fills as their source thread color', () => {
+    const result = prepareLogoObjects([
+      makeObject({
+        color: { hex: '#f6f7f9' },
+        geometry: {
+          pathData: 'M 0 0 L 40 0 L 40 20 L 0 20 Z',
+          bounds: { x: 0, y: 0, width: 40, height: 20 },
+          areaMm2: 800,
+          minWidthMm: 20,
+          maxWidthMm: 40,
+        },
+      }),
+    ]);
+
+    expect(result.objects[0].color.hex).toBe('#f6f7f9');
   });
 
   it('moves open stroke objects to review instead of leaving them as running', () => {
