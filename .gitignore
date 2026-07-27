@@ -47,6 +47,10 @@ next-env.d.ts
 # Local Claude Code agent state
 .claude/
 
+# Local Serena MCP state and generated spike validation artifacts
+.serena/
+.tmp-validation/
+
 # Throw-away debug captures from browser/dev sessions at the repo root.
 # Real assets live under public/ or src/.
 /*.png

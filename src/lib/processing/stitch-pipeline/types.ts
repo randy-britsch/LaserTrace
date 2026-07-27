@@ -1,5 +1,6 @@
 import type { Point } from '../svg-path';
 import type { EmbroiderySettings } from '../../types';
+import type { EmbroiderySvgFillMode, EmbroiderySvgSourceRegionRole, EmbroiderySvgStitchRole, EmbroiderySvgTraceModeCompat } from '../../embroidery-svg-contract';
 
 export const STITCH = 0;
 export const JUMP = 1;
@@ -17,6 +18,7 @@ export interface Stitch {
 export interface StitchBlock {
   stitches: Stitch[];
   color: string;
+  renderLayer?: number;
 }
 
 export interface StitchPlan {
@@ -41,11 +43,15 @@ export interface SvgPathData {
   color: string;
   paintType?: 'fill' | 'stroke' | 'unknown';
   isText?: boolean;
-  fillMode?: 'solid' | 'sparse';
+  fillMode?: EmbroiderySvgFillMode;
   lineArtFillOverlay?: boolean;
   lineArtSourceInk?: boolean;
   detailMode?: 'line';
-  traceMode?: 'cartoon_render';
+  stitchRole?: EmbroiderySvgStitchRole;
+  traceMode?: EmbroiderySvgTraceModeCompat;
+  sourceRegionId?: string;
+  sourceRegionIds?: string[];
+  sourceRegionRole?: EmbroiderySvgSourceRegionRole;
 }
 
 export interface ClassifiedContour {
@@ -58,6 +64,7 @@ export interface StitchElement {
   type: string;
   polylines: Point[][];
   color: string;
+  renderLayer?: number;
   digitize(settings: EmbroiderySettings): Stitch[];
 }
 

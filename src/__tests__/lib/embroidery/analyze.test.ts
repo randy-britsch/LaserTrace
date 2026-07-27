@@ -188,6 +188,33 @@ describe('embroidery analyzer classifier', () => {
     expect(result.classificationReason).toBe('antialiased-monochrome-line-art');
   });
 
+  it('routes transparent monochrome architectural renderings to source-faithful line art', () => {
+    const result = classifyEmbroideryMetrics(makeMetrics({
+      width: 719,
+      height: 875,
+      format: 'png',
+      hasAlpha: true,
+      hasTransparentBackground: true,
+      estimatedColorCount: 64,
+      dominantColors: ['#e7e7e5', '#e9e9e7', '#e9e8e6', '#e8e8e6', '#eae9e7', '#e8e7e5', '#e6e6e4', '#e9e8e7'],
+      hasGradients: false,
+      isMostlyMonochrome: true,
+      edgeDensity: 0.2597,
+      tinyDetailScore: 1,
+      connectedComponentCount: 40,
+      dominantColorCount: 8,
+      largeFlatRegionRatio: 0.4,
+      gradientScore: 0,
+      textOrMarkLikeShapeCount: 0,
+      aspectRatio: 719 / 875,
+      nearWhiteRatio: 0.08,
+    }));
+
+    expect(result.detectedType).toBe('line-art');
+    expect(result.recommendedPipeline).toBe('line-running');
+    expect(result.classificationReason).toBe('antialiased-monochrome-line-art');
+  });
+
   it('classifies gradient-rich artwork as patch-simplified', () => {
     const result = classifyEmbroideryMetrics(makeMetrics({
       estimatedColorCount: 36,

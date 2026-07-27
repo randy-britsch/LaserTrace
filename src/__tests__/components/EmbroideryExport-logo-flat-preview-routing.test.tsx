@@ -38,7 +38,7 @@ const SVG_CONTENT = '<svg viewBox="0 0 100 100"><path d="M0 0 L20 20"/></svg>';
 const PATCH_FILLED_SVG = '<svg viewBox="0 0 100 100"><path d="M10 10 L90 10 L90 90 L10 90 Z" fill="#111111" data-trace-mode="cartoon_render" data-fill-mode="solid"/></svg>';
 const MODERN_COMPARE_PREVIEW_SVG = '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g id="coordinate-preview"><path d="M0 0 L20 20"/></g></svg>';
 
-type TestPipeline = 'logo-fill' | 'line-running' | 'patch-simplified' | 'manual-review';
+type TestPipeline = 'logo-fill' | 'line-running' | 'patch-simplified' | 'manual-review' | 'flat-opaque-character';
 
 function makeAnalyzeResponse(recommendedPipeline: TestPipeline) {
   const manualReviewWarning = 'This rendered transparent character has too much hair/shadow texture for automatic PES export. Use a simplified embroidery-ready image or manual digitizing.';
@@ -47,16 +47,17 @@ function makeAnalyzeResponse(recommendedPipeline: TestPipeline) {
     analysis: {
       detectedType: recommendedPipeline === 'logo-fill'
         ? 'logo'
-        : recommendedPipeline === 'patch-simplified'
+        : recommendedPipeline === 'patch-simplified' || recommendedPipeline === 'flat-opaque-character'
           ? 'illustration'
           : recommendedPipeline === 'manual-review'
             ? 'illustration'
             : 'line-art',
-      recommendedPipeline,
+      recommendedPipeline: recommendedPipeline === 'flat-opaque-character' ? 'patch-simplified' : recommendedPipeline,
       confidence: 0.9,
       image: { width: 100, height: 100, hasAlpha: false, hasTransparentBackground: false },
       color: { estimatedColorCount: 2, dominantColors: ['#111111'], hasGradients: false, isMostlyMonochrome: true },
       geometry: { edgeDensity: 0.4, tinyDetailScore: 0.2 },
+      classificationReason: recommendedPipeline === 'flat-opaque-character' ? 'flat-opaque-character' : undefined,
       stitchability: {
         score: recommendedPipeline === 'manual-review' ? 3 : 85,
         recommendedMinWidthMm: recommendedPipeline === 'manual-review' ? 205 : 1.4,
@@ -470,6 +471,33 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled();
   });
 
+  it('keeps flat character PNGs on the detailed legacy preview and export route', async () => {
+    const fetchMock = installFetchMock('flat-opaque-character');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+    const onModernPreviewChange = jest.fn();
+    const onPreviewDiagnosticsChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
+
+    await waitFor(() => {
+      const traceCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
+      expect(traceCall).toBeTruthy();
+      const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
+      expect(body.artworkStyle).toBe('cartoon_render');
+      expect(body.perceptionCategoryHint).toBe('auto');
+    });
+    await waitFor(() => expect(previewSource()).toBe('legacy'));
+    expect(onModernPreviewChange.mock.calls.at(-1)?.[0]).toBeNull();
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
+
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
+
+    await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
+  });
+
   it('disables direct machine export for manual-review sources', async () => {
     const fetchMock = installFetchMock('manual-review');
     const onColorSvgChange = jest.fn();
@@ -490,6 +518,24 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     fireEvent.click(downloadButton);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  });
+
+  it('lets an explicit continue action unblock the current flow for manual-review sources', async () => {
+    const fetchMock = installFetchMock('manual-review');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange);
+
+    await waitFor(() => expect(previewSource()).toBe('blocked'));
+    expect(screen.getByRole('button', { name: 'Download PES file' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue with current flow' }));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Download PES file' })).toBeEnabled());
+    await waitFor(() => expect(previewSource()).toBe('legacy'));
+    expect(screen.getByText(/Keeping current settings/i)).toBeInTheDocument();
+    expect(screen.queryByText('Automatic machine export is disabled for this source.')).not.toBeInTheDocument();
   });
 
   it('lets the user manually classify a manual-review source as a logo', async () => {
@@ -545,6 +591,38 @@ describe('EmbroideryExport logo-flat preview routing', () => {
 
     // The logo-flat path is now driven by the analyzer/modern artifact, not the old beta gate.
     expect(previewSource()).toBe('modern-logo-flat');
+  });
+
+  it('uses dense fill spacing for logo-fill coordinate generation', async () => {
+    const fetchMock = installFetchMock('logo-fill');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+
+    renderExport('not-yet-ready', onColorSvgChange, onStitchPlanChange);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fetchMock.mockClear();
+
+    await driveToCoordinates();
+
+    const coordinateCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/embroidery/coordinates'));
+    expect(coordinateCall).toBeTruthy();
+    expect(JSON.parse((coordinateCall?.[1] as RequestInit).body as string).options.defaultFillSpacingMm).toBe(0.4);
+  });
+
+  it('uses sparse fill spacing for patch-simplified coordinate generation', async () => {
+    const fetchMock = installFetchMock('patch-simplified', PATCH_FILLED_SVG);
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+
+    renderExport('not-yet-ready', onColorSvgChange, onStitchPlanChange);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fetchMock.mockClear();
+
+    await driveToCoordinates();
+
+    const coordinateCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/embroidery/coordinates'));
+    expect(coordinateCall).toBeTruthy();
+    expect(JSON.parse((coordinateCall?.[1] as RequestInit).body as string).options.defaultFillSpacingMm).toBe(1.0);
   });
 
   it('keeps non-logo families on the legacy preview even when logo-flat is beta-ready', async () => {

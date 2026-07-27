@@ -304,6 +304,9 @@ function writePesThread(
 const TEXT_ENCODER: { current: TextEncoder | null } = { current: null };
 
 function encodeUtf8(value: string): Uint8Array {
+  if (typeof TextEncoder === 'undefined') {
+    return Uint8Array.from(Buffer.from(value, 'utf8'));
+  }
   if (TEXT_ENCODER.current === null) {
     TEXT_ENCODER.current = new TextEncoder();
   }

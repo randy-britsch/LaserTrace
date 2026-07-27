@@ -521,5 +521,24 @@ describe('color trace cleanup', () => {
       expect(mask[6]).toBe(255);
       expect(mask[12]).toBe(255);
     });
+
+    it('can preserve elongated enclosed holes such as cartoon leg gaps', () => {
+      const mask = new Uint8Array([
+        0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0,
+        0, 0, 255, 255, 255, 0, 0,
+        0, 0, 255, 255, 255, 0, 0,
+        0, 0, 255, 255, 255, 0, 0,
+        0, 0, 255, 255, 255, 0, 0,
+        0, 0, 255, 255, 255, 0, 0,
+        0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0,
+      ]);
+
+      fillSmallMaskHoles(mask, 7, 9, 15, { preserveElongatedHoles: true });
+
+      expect(mask[2 * 7 + 3]).toBe(255);
+      expect(mask[6 * 7 + 3]).toBe(255);
+    });
   });
 });

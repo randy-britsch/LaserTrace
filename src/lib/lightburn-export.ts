@@ -232,7 +232,7 @@ function subpathToLightBurn(segments: PathSegment[]): { vertList: string; primLi
 
   const verts: string[] = [];
   const prims: string[] = [];
-  let vertIdx = 0;
+  const vertIdx = 0;
   const isClosed = segments[segments.length - 1]?.type === 'Z';
 
   // First segment must be M
@@ -240,14 +240,14 @@ function subpathToLightBurn(segments: PathSegment[]): { vertList: string; primLi
   const startPt = segments[0].points[0];
 
   // Track previous vertex's outgoing control point
-  let prevOutC0x = '1';
-  let prevOutC0y = '1';
+  const prevOutC0x = '1';
+  const prevOutC0y = '1';
 
   // Process M point
   // We'll build vertices as we encounter L and C segments
   // The M point is vertex 0
-  let pendingInC1x = '1';
-  let pendingInC1y = '1';
+  const pendingInC1x = '1';
+  const pendingInC1y = '1';
 
   // Collect vertices from segments
   interface VertexInfo {

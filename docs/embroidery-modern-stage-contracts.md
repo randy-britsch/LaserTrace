@@ -87,6 +87,34 @@ This document defines stage-level contracts and invariants for the modern embroi
 - Coordinates enforce command safety caps independent of family-specific quality scores.
 - Compare and manual QA scoring remain diagnostics-only and must not auto-enable default export.
 
+## Legacy SVG Handoff Contract
+
+The legacy/default image-backed export path is still SVG-first. Its current boundary is:
+
+```text
+image/color trace -> canonical embroidery SVG roles -> stitch-pipeline parser -> stitch elements -> plan assembly -> machine writer
+```
+
+Shared SVG role names and values live in `src/lib/embroidery-svg-contract.ts`. Producer code should emit these constants, and parser/planner code should consume the same contract instead of matching ad hoc string literals.
+
+Current canonical role attributes:
+
+- `data-trace-mode`: trace provenance such as `cartoon-render` or `source-detail`
+- `data-fill-mode`: fill intent such as `solid` or `sparse`
+- `data-detail-mode`: detail intent such as `line`
+- `data-stitch-role`: explicit stitch roles such as `fill-region`, `underlay-fill`, `detail-line`, `final-outline`, `tiny-detail`, `source-outline`, and `source-detail`; `underlay-fill` is fill-equivalent for stitch planning but identifies base fill geometry that should render below later detail/color passes
+- `data-source-region-id`, `data-source-region-ids`, `data-source-region-role`: stable source-region ownership for image-backed paths; singular IDs mean one source region, plural IDs mean merged group provenance, and homogeneous groups may also carry a shared source-region role. This is separate from stitch behavior so a source region can preserve identity while family policy chooses fill, running, outline, review, or suppression
+- `data-thread-color`: thread/color-group metadata on generated SVG groups
+- `data-line-art-source-ink`, `data-line-art-fill-overlay`, `data-solid-fill`, `data-sparse-fill`: legacy compatibility flags consumed at the SVG parser boundary
+
+Rules for future changes:
+
+- Add or rename SVG role semantics in the contract module first.
+- Add a contract test proving emitted attributes parse into `SvgPathData` as intended.
+- Keep production references to embroidery SVG contract attributes routed through `src/lib/embroidery-svg-contract.ts`; `npm run test:embroidery-doc-contracts` audits this outside tests.
+- Keep PES/DST/JEF writers serialization-only; they must not infer visual roles from source images or SVG attributes.
+- Avoid adding sample-specific meaning in both color trace and stitch planning. If a visual role is needed, emit it once in canonical SVG and consume it downstream.
+
 ## Review Checklist For Changes
 
 1. Name the single stage contract being changed.

@@ -23,8 +23,7 @@ export type BuiltInCategory =
  * The `& {}` trick preserves autocomplete for built-ins while still allowing
  * arbitrary strings.
  */
-// eslint-disable-next-line @typescript-eslint/ban-types
-export type Category = BuiltInCategory | (string & {});
+export type Category = BuiltInCategory | (string & Record<never, never>);
 
 /**
  * User-supplied override of automatic classification.

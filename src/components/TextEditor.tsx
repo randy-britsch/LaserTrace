@@ -9,6 +9,7 @@ export interface EditableTextRegion extends TextRegion {
   sizeMode?: TextSizeMode;
   textColor?: string;
   fontSizeMm?: number;
+  placement?: 'image' | 'below';
 }
 
 interface TextEditorProps {
@@ -87,8 +88,10 @@ export default function TextEditor({
     onRegionsChange(
       regions.map(r => {
         if (r.id !== regionId) return r;
-        const nextRegion = { ...r, sizeMode };
-        if (option.textOnlyFontSizeMm) {
+        const nextRegion = textOnlyMode
+          ? { ...r, sizeMode }
+          : { ...r, sizeMode, fontSizeMm: undefined };
+        if (textOnlyMode && option.textOnlyFontSizeMm) {
           return applyFontSizeMm(nextRegion, option.textOnlyFontSizeMm);
         }
         return nextRegion;
@@ -132,6 +135,7 @@ export default function TextEditor({
       sizeMode: 'auto',
       textColor: defaultTextColor,
       fontSizeMm: isTextOnly ? Math.round(regionH * 0.85) : undefined,
+      placement,
     };
 
     onRegionsChange([...regions, newRegion]);

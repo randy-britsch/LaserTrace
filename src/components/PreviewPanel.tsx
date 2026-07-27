@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/lib/types';
 import type { StitchPlan } from '@/lib/processing/stitch';
+import { parseSvgGeometry } from '@/lib/processing/stitch-pipeline/svg-parser';
 import StitchPreview from './StitchPreview';
 
 /**
@@ -85,6 +86,7 @@ export default function PreviewPanel({
   fabricColor,
 }: PreviewPanelProps) {
   const showEmbroideryPreview = isEmbroideryMode || Boolean(embroideryStitchPlan || embroideryPreview || embroideryModernPreview);
+  const svgImageUrl = svgContent ? svgToImageDataUrl(buildSourcePreviewSvg(svgContent)) : null;
   const textSvgPreviewNeedsContrast = Boolean(embroideryPreview)
     && isLightHexColor(fabricColor)
     && /fill="\s*#(?:fff|ffffff|f5f0e6)\s*"/i.test(embroideryPreview ?? '');
@@ -121,6 +123,16 @@ export default function PreviewPanel({
               width={400}
               height={400}
               unoptimized
+              className="max-w-full max-h-[400px] object-contain w-auto h-auto animate-scale-in"
+            />
+          ) : svgImageUrl && !importedEmbroideryName && !isTextOnlyEmbroidery ? (
+            // Use an image URL for uploaded SVG sources so files with width="100%"
+            // and no explicit height still render from their viewBox.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={svgImageUrl}
+              alt="Original SVG"
+              data-testid="original-svg-preview"
               className="max-w-full max-h-[400px] object-contain w-auto h-auto animate-scale-in"
             />
           ) : embroideryPreview ? (
@@ -246,7 +258,7 @@ export default function PreviewPanel({
             </div>
           ) : svgContent ? (
             <div
-              className="max-w-full max-h-[400px] overflow-auto animate-scale-in"
+              className="max-w-full max-h-[400px] overflow-auto animate-scale-in [&_svg]:max-h-[400px] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto"
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
           ) : (
@@ -265,6 +277,45 @@ export default function PreviewPanel({
       </div>
     </div>
   );
+}
+
+function svgToImageDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function buildSourcePreviewSvg(svg: string): string {
+  try {
+    const geometry = parseSvgGeometry(svg);
+    const rootMatch = svg.match(/<svg\b([^>]*)>/i);
+    if (!rootMatch) return svg;
+
+    let attrs = rootMatch[1] ?? '';
+    if (!/\sxmlns\s*=/i.test(attrs)) {
+      attrs += ' xmlns="http://www.w3.org/2000/svg"';
+    }
+    if (!/\sviewBox\s*=/i.test(attrs)) {
+      attrs += ` viewBox="${geometry.offsetX} ${geometry.offsetY} ${geometry.viewBoxWidth} ${geometry.viewBoxHeight}"`;
+    }
+
+    attrs = replaceOrAppendDimension(attrs, 'width', formatSvgNumber(geometry.viewBoxWidth));
+    attrs = replaceOrAppendDimension(attrs, 'height', formatSvgNumber(geometry.viewBoxHeight));
+
+    return svg.replace(rootMatch[0], `<svg${attrs}>`);
+  } catch {
+    return svg;
+  }
+}
+
+function replaceOrAppendDimension(attrs: string, name: 'width' | 'height', value: string): string {
+  const dimensionPattern = new RegExp(`\\s${name}\\s*=\\s*(["'])[^"']*\\1`, 'i');
+  if (dimensionPattern.test(attrs)) {
+    return attrs.replace(dimensionPattern, ` ${name}="${value}"`);
+  }
+  return `${attrs} ${name}="${value}"`;
+}
+
+function formatSvgNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(3).replace(/\.?0+$/, '');
 }
 
 function isLightHexColor(color?: string): boolean {

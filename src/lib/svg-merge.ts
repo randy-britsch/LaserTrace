@@ -19,11 +19,14 @@ export function mergeSvgWithTextPaths(
         /viewBox="[^"]*"/,
         `viewBox="${minX} ${minY} ${vbW} ${newVbH}"`,
       );
+
+      const heightScale = vbH > 0 ? newVbH / vbH : 1;
+      svg = svg.replace(/height="([0-9.]+)([a-z%]*)"/, (_match, value: string, unit: string) => {
+        const numericHeight = Number(value);
+        if (!Number.isFinite(numericHeight)) return _match;
+        return `height="${formatScaledNumber(numericHeight * heightScale)}${unit}"`;
+      });
     }
-    svg = svg.replace(
-      /height="[^"]*"/,
-      `height="${expandHeight > 0 ? '100%' : '$&'}"`,
-    );
   }
 
   if (!textPaths || textPaths.trim().length === 0) return svg;
@@ -38,4 +41,8 @@ export function mergeSvgWithTextPaths(
     '\n' +
     svg.slice(closingIdx)
   );
+}
+
+function formatScaledNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.00$/, '');
 }

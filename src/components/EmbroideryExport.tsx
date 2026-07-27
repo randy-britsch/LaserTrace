@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { prepareEmbroiderySvg } from '@/lib/embroidery';
+import { EMBROIDERY_SVG_ATTR } from '@/lib/embroidery-svg-contract';
 import { JUMP, STITCH, stitchPlanToSvg, TRIM, type StitchPlan } from '@/lib/processing/stitch';
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
 import { encode } from '@/lib/processing/stitch-encoder';
-import { writePes } from '@/lib/processing/pes-writer';
+import { writePesV6 } from '@/lib/processing/pes-writer';
 import { writeDst } from '@/lib/processing/dst-writer';
 import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
@@ -18,6 +19,7 @@ import TextEditor, { type EditableTextRegion } from './TextEditor';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText, type TextSizeMode } from '@/lib/text-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
+import { extractPathsWithColors } from '@/lib/processing/stitch-pipeline/svg-parser';
 import type {
   EmbroideryAnalysis,
   EmbroideryPipelineRecommendation,
@@ -33,7 +35,6 @@ import {
   familyFromAnalysis,
   diagnoseLogoFlatPreview,
   type BetaHarnessVerdict,
-  type LogoFlatPreviewSource,
 } from '@/lib/embroidery/beta-harness-gate';
 import { renderCoordinatePreviewSvg } from '@/lib/embroidery/generate-coordinates';
 import type { EmbroideryModernPreview, EmbroideryPreviewSource, PreviewDiagnostics } from './PreviewPanel';
@@ -87,9 +88,105 @@ interface EmbroideryExportProps {
 type DebugExportFormat = 'dst' | 'pes' | 'jef' | 'vp3' | 'exp';
 type ManualArtworkClassification = 'logo' | 'cartoon' | 'line_art' | 'photo';
 
+const LINE_ART_SOURCE_INK_FLAG = `${EMBROIDERY_SVG_ATTR.lineArtSourceInk}="true"`;
+
 const CUSTOM_HOOP_VALUE = 'custom';
 const MIN_HOOP_SIZE_MM = 10;
 const MAX_HOOP_SIZE_MM = 400;
+
+function shouldAutoFillDirectSvg(paths: ReturnType<typeof extractPathsWithColors>): boolean {
+  const fillPaths = directSvgClosedFillPaths(paths);
+  if (fillPaths.length < 2) return false;
+
+  const colors = new Set(fillPaths.map((path) => path.color.toLowerCase()));
+  if (colors.size < 2) return false;
+
+  const substantialBounds = substantialDirectSvgFillBounds(fillPaths);
+
+  const substantialFillCount = substantialBounds.length;
+
+  if (substantialFillCount >= 2 && hasNestedSvgPathBounds(substantialBounds)) return true;
+
+  return substantialFillCount >= 3;
+}
+
+function isNestedDirectSvgLogo(paths: ReturnType<typeof extractPathsWithColors>): boolean {
+  const fillPaths = directSvgClosedFillPaths(paths);
+  const colors = new Set(fillPaths.map((path) => path.color.toLowerCase()));
+  if (colors.size < 2 || colors.size > 4) return false;
+  const substantialBounds = substantialDirectSvgFillBounds(fillPaths);
+  return substantialBounds.length >= 2 && hasNestedSvgPathBounds(substantialBounds);
+}
+
+function directSvgClosedFillPaths(paths: ReturnType<typeof extractPathsWithColors>) {
+  return paths.filter((path) => path.paintType === 'fill' && /[zZ]\s*$/.test(path.d.trim()));
+}
+
+function substantialDirectSvgFillBounds(paths: ReturnType<typeof directSvgClosedFillPaths>) {
+  return paths
+    .map((path) => estimateSvgPathBounds(path.d))
+    .filter((bounds): bounds is NonNullable<typeof bounds> => (
+      bounds !== null
+      && bounds.width >= 8
+      && bounds.height >= 8
+      && bounds.width * bounds.height >= 160
+    ));
+}
+
+function hasNestedSvgPathBounds(bounds: Array<NonNullable<ReturnType<typeof estimateSvgPathBounds>>>): boolean {
+  for (let outerIndex = 0; outerIndex < bounds.length; outerIndex++) {
+    const outer = bounds[outerIndex];
+    for (let innerIndex = 0; innerIndex < bounds.length; innerIndex++) {
+      if (outerIndex === innerIndex) continue;
+      const inner = bounds[innerIndex];
+      const outerArea = outer.width * outer.height;
+      const innerArea = inner.width * inner.height;
+      if (innerArea >= outerArea) continue;
+      if (
+        inner.minX >= outer.minX
+        && inner.maxX <= outer.maxX
+        && inner.minY >= outer.minY
+        && inner.maxY <= outer.maxY
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function estimateSvgPathBounds(pathData: string): { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number } | null {
+  const values = pathData.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  if (values.length < 2) return null;
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (let index = 0; index < values.length - 1; index += 2) {
+    const x = values[index];
+    const y = values[index + 1];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+
+  if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+    return null;
+  }
+
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: Math.max(0, maxX - minX),
+    height: Math.max(0, maxY - minY),
+  };
+}
 
 const HOOP_SIZE_PRESETS = [
   { width: 40, height: 60, label: '1.5 × 2.5 in — 40 × 60 mm' },
@@ -190,6 +287,36 @@ export interface ModernExportAuditRecord {
   };
 }
 
+function defaultCoordinateFillSpacingMm(
+  analysis: EmbroideryAnalysis | null,
+  context: { isDirectSvgUpload: boolean; artworkStyle?: EmbroiderySettings['artworkStyle']; stitchType?: EmbroiderySettings['stitchType'] },
+): number {
+  if (context.isDirectSvgUpload && (context.artworkStyle === 'cartoon_render' || context.stitchType === 'auto_fill')) return 0.55;
+  if (analysis?.recommendedPipeline === 'patch-simplified') return 1.0;
+  return 0.4;
+}
+
+function effectiveDirectSvgEmbroiderySettings(
+  settings: EmbroiderySettings,
+  isDirectSvgUpload: boolean,
+): EmbroiderySettings {
+  if (!isDirectSvgUpload || settings.stitchType !== 'auto_fill') return settings;
+  if (settings.artworkStyle === 'logo') {
+    return {
+      ...settings,
+      rowSpacing: Math.min(settings.rowSpacing, 0.3),
+      fillStitchLength: Math.min(settings.fillStitchLength, 3.0),
+      directSvgSparseFill: true,
+    };
+  }
+  return {
+    ...settings,
+    rowSpacing: Math.min(settings.rowSpacing, 0.55),
+    fillStitchLength: Math.max(settings.fillStitchLength, 4.0),
+    directSvgSparseFill: true,
+  };
+}
+
 function formatBytes(bytes?: number): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return 'n/a';
   if (bytes < 1024) return `${bytes} B`;
@@ -198,9 +325,12 @@ function formatBytes(bytes?: number): string {
 
 function canContinueWithLogoPath(analysis: EmbroideryAnalysis | null): boolean {
   if (!analysis || analysis.detectedType !== 'illustration') return false;
-  return analysis.classificationReason === 'over-detailed-transparent-render'
-    || analysis.classificationReason === 'flat-transparent-character'
-    || analysis.classificationReason === 'flat-opaque-character';
+  return analysis.classificationReason === 'over-detailed-transparent-render';
+}
+
+function isFlatCharacterAnalysis(analysis: EmbroideryAnalysis | null): boolean {
+  return analysis?.classificationReason === 'flat-transparent-character'
+    || analysis?.classificationReason === 'flat-opaque-character';
 }
 
 function isLogoAutoFillSettings(settings: EmbroiderySettings): boolean {
@@ -406,6 +536,8 @@ function resizeImageForApi(base64: string): Promise<string> {
 const ALWAYS_CENTERLINE_TYPES = new Set(['whitework']);
 const FILL_ONLY_TYPES = new Set(['auto_fill', 'auto_fill_outline', 'contour_fill', 'circular_fill', 'meander_fill', 'zigzag']);
 const CENTERLINE_IF_MONOCHROME_TYPES = new Set(['outline_light_fill', 'running_stitch', 'bean_stitch']);
+const LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH = 2.6;
+const TEXT_MERGE_VERSION = 2;
 
 function shouldUseCenterlineTrace(settings: EmbroiderySettings): boolean {
   if (settings.artworkStyle === 'line_art') {
@@ -467,7 +599,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
   const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpen);
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
-  const [mergedSvg, setMergedSvg] = useState<{ for: string; textKey: string; svg: string } | null>(null);
+  const [mergedSvg, setMergedSvg] = useState<{ for: string; textKey: string; version: number; svg: string } | null>(null);
   const [isColorTracing, _setIsColorTracing] = useState(false);
   const [traceError, setTraceError] = useState<string | null>(null);
   const [showPaletteSelector, setShowPaletteSelector] = useState(false);
@@ -560,12 +692,13 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   // storing avoids cascading-render and the bug where a re-trace returning the
   // same string would wipe a previously-merged text overlay.
   const showTextOverlay = textReplaceEnabled && textRegions.length > 0;
-  const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}:${r.textColor}:${r.fontSizeMm ?? ''}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|');
-  const colorSvg = showTextOverlay && mergedSvg?.for === tracedBaseSvg && mergedSvg.textKey === textRegionsKey
+  const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}:${r.textColor}:${r.fontSizeMm ?? ''}:${r.placement ?? 'image'}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|');
+  const colorSvg = showTextOverlay && mergedSvg?.for === tracedBaseSvg && mergedSvg.textKey === textRegionsKey && mergedSvg.version === TEXT_MERGE_VERSION
     ? mergedSvg.svg
     : tracedBaseSvg;
   const textOnlyEditorMode = !imageData && !svgContent && !importedPlan;
   const textOnlyDesignActive = textOnlyEditorMode && showTextOverlay;
+  const isDirectSvgUpload = Boolean(svgContent) && !imageData && !importedPlan && !textOnlyDesignActive;
   const activeTextOnlySvg = textOnlyDesignActive ? textOnlySvg : null;
   const embroideryInputSvg = activeTextOnlySvg ?? colorSvg ?? svgContent;
   const effectiveExportMode = exportMode;
@@ -600,7 +733,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const coordinateOptionsFingerprint = useMemo(() => JSON.stringify({
     pathAwareFill: modernPathAwareFill,
     defaultFillAngleDeg: parsedModernFillAngle,
-  }), [modernPathAwareFill, parsedModernFillAngle]);
+    defaultFillSpacingMm: defaultCoordinateFillSpacingMm(analysis, { isDirectSvgUpload, artworkStyle: settings.artworkStyle, stitchType: settings.stitchType }),
+  }), [analysis, isDirectSvgUpload, modernPathAwareFill, parsedModernFillAngle, settings.artworkStyle, settings.stitchType]);
 
   const coordinateOptionsStale = useMemo(() => {
     if (!coordinatePlan) return false;
@@ -614,7 +748,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     coordinateOptionsFingerprint,
     coordinatePlanId: coordinatePlan?.id,
     stitchCount: coordinatePlan?.summary.stitchCount,
-  }), [analysis?.recommendedPipeline, debugExportFormat, coordinateOptionsFingerprint, coordinatePlan?.id, coordinatePlan?.summary.stitchCount]);
+  }), [analysis?.recommendedPipeline, debugExportFormat, coordinateOptionsFingerprint, coordinatePlan?.id, coordinatePlan?.summary]);
 
   const latestComparisonIsFresh = useMemo(() => {
     if (!comparisonResult || !latestComparisonFingerprint) return false;
@@ -749,9 +883,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setCopyModernExportSummaryStatus(null);
   }, [modernExportAuditRecord, modernExportFingerprint]);
 
+  const clearActivePreset = () => {
+    setActivePreset(null);
+    settingsBeforePreset.current = null;
+    userEditedColorsBeforePreset.current = false;
+  };
+
   const applyPipelineRecommendation = (
     pipeline: EmbroideryPipelineRecommendation,
-    pipelineAnalysis: EmbroideryAnalysis | null = analysis,
   ) => {
     setAnalysisChoice('recommended');
     clearActivePreset();
@@ -916,7 +1055,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             || data.analysis.recommendedPipeline === 'line-running')
           && !userEditedStitchType.current
         ) {
-          applyPipelineRecommendation(data.analysis.recommendedPipeline, data.analysis);
+          applyPipelineRecommendation(data.analysis.recommendedPipeline);
         }
       } catch (error) {
         if (!cancelled) {
@@ -1066,6 +1205,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         })
       : null;
     const isLogoFlatFamily = detectedFamily === 'logo-flat';
+    const defaultFillSpacingMm = defaultCoordinateFillSpacingMm(analysis, { isDirectSvgUpload, artworkStyle: settings.artworkStyle, stitchType: settings.stitchType });
 
     try {
       const res = await fetch('/api/embroidery/coordinates', {
@@ -1075,7 +1215,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           plan: plannedStitchPlan,
           options: {
             defaultRunningStitchLengthMm: 2.5,
-            defaultFillSpacingMm: 0.4,
+            defaultFillSpacingMm,
             defaultSatinSpacingMm: 0.35,
             pathAwareFill: modernPathAwareFill,
             defaultFillAngleDeg: parsedModernFillAngle,
@@ -1314,13 +1454,47 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   userEditedColorsRef.current = userEditedColors;
   const autoAnalyzedForImage = useRef<string | null>(null);
   const autoAnalysisInFlight = useRef(false);
+  const directSvgDefaultsApplied = useRef<string | null>(null);
   // Serialize threadColors for stable dependency
   const threadColorsKey = settings.threadColors.join(',');
+  const isBelowImageTextRegion = (region: EditableTextRegion): boolean => (
+    region.placement === 'below'
+    || (ocrImageDims ? region.bbox.y >= ocrImageDims.h : false)
+    || (ocrImageDims
+      ? region.id.startsWith('manual-text-')
+        && region.bbox.width >= ocrImageDims.w * 0.8
+        && region.bbox.y >= ocrImageDims.h * 0.85
+      : false)
+  );
   // Mask key only changes when bbox positions change (not font/text edits) to avoid re-tracing
-  const ocrH = ocrImageDims?.h ?? Infinity;
   const textMaskKey = textReplaceEnabled
-    ? textRegions.filter(r => r.bbox.y < ocrH).map(r => `${r.id}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|')
+    ? textRegions.filter(r => !isBelowImageTextRegion(r)).map(r => `${r.id}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|')
     : '';
+
+  useEffect(() => {
+    if (!isDirectSvgUpload || !svgContent) {
+      directSvgDefaultsApplied.current = null;
+      return;
+    }
+    if (directSvgDefaultsApplied.current === svgContent || userEditedStitchType.current) return;
+
+    directSvgDefaultsApplied.current = svgContent;
+    const svgPaths = extractPathsWithColors(svgContent);
+    const svgThreadColors = [...new Set(svgPaths.map((path) => path.color))]
+      .filter((color) => /^#[0-9a-f]{6}$/i.test(color));
+    const useAutoFill = shouldAutoFillDirectSvg(svgPaths);
+    const useDenseLogoFill = useAutoFill && isNestedDirectSvgLogo(svgPaths);
+    setSettings((current) => ({
+      ...current,
+      stitchType: useAutoFill && current.stitchType === 'outline_light_fill'
+        ? 'auto_fill'
+        : current.stitchType,
+      artworkStyle: useDenseLogoFill && current.artworkStyle === 'auto'
+        ? 'logo'
+        : current.artworkStyle,
+      threadColors: svgThreadColors.length >= 2 ? svgThreadColors : current.threadColors,
+    }));
+  }, [svgContent, imageData, importedPlan, isDirectSvgUpload, textOnlyDesignActive]);
 
   const renderTextOverlaySvg = async (baseSvg: string): Promise<string> => {
     const vbMatch = baseSvg.match(/viewBox="([^"]*)"/);
@@ -1335,7 +1509,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const fontUnitsPerMm = vbW / Math.max(MIN_HOOP_SIZE_MM, settings.hoopWidth);
 
     const textPathPromises = textRegions.map(r => {
-      const isBelowImage = ocrImageDims ? r.bbox.y >= ocrImageDims.h : false;
+      const isBelowImage = isBelowImageTextRegion(r);
       const fontSize = isBelowImage && typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
         ? r.fontSizeMm * fontUnitsPerMm
         : undefined;
@@ -1367,7 +1541,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
     const maxBottom = Math.max(
       ...textRegions.map(r => {
-        const isBelowImage = ocrImageDims ? r.bbox.y >= ocrImageDims.h : false;
+        const isBelowImage = isBelowImageTextRegion(r);
         const fontSize = isBelowImage && typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
           ? r.fontSizeMm * fontUnitsPerMm
           : undefined;
@@ -1401,7 +1575,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const resolveTextAwareExportSvg = async (): Promise<string | null> => {
     if (textOnlyDesignActive) return textOnlySvg ?? renderTextOnlyDesignSvg();
     if (!showTextOverlay) return colorSvg ?? svgContent;
-    if (mergedSvg?.for === tracedBaseSvg && mergedSvg.textKey === textRegionsKey) return mergedSvg.svg;
+    if (mergedSvg?.for === tracedBaseSvg && mergedSvg.textKey === textRegionsKey && mergedSvg.version === TEXT_MERGE_VERSION) return mergedSvg.svg;
     if (tracedBaseSvg) return renderTextOverlaySvg(tracedBaseSvg);
     if (svgContent) return renderTextOverlaySvg(svgContent);
     return colorSvg ?? svgContent;
@@ -1443,7 +1617,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       }
 
       if (!useCenterline) {
-        const useLogoPathFallback = canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings);
+        const useLogoPathFallback = canContinueWithLogoPath(analysis)
+          || isLogoAutoFillSettings(settings);
         const traceArtworkStyle = useLogoPathFallback
           ? 'logo'
           : settings.artworkStyle === 'auto' && analysis?.recommendedPipeline === 'logo-fill'
@@ -1453,8 +1628,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         const colorResizeScale = ocrImageDims
           ? Math.min(1, MAX_API_DIMENSION / Math.max(ocrImageDims.w, ocrImageDims.h))
           : 1;
-        const colorImgH = ocrImageDims?.h ?? Infinity;
-        const colorOnImageRegions = textRegions.filter(r => r.bbox.y < colorImgH);
+        const colorOnImageRegions = textRegions.filter(r => !isBelowImageTextRegion(r));
         const colorTextMasks = textReplaceEnabled && colorOnImageRegions.length > 0
           ? colorOnImageRegions.map(r => ({
               x: r.bbox.x * colorResizeScale,
@@ -1534,8 +1708,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           const resizeScale = ocrImageDims
             ? Math.min(1, MAX_API_DIMENSION / Math.max(ocrImageDims.w, ocrImageDims.h))
             : 1;
-          const imgH = ocrImageDims?.h ?? Infinity;
-          const onImageRegions = textRegions.filter(r => r.bbox.y < imgH);
+          const onImageRegions = textRegions.filter(r => !isBelowImageTextRegion(r));
           const textMasks = textReplaceEnabled && onImageRegions.length > 0
             ? onImageRegions.map(r => ({
                 x: r.bbox.x * resizeScale,
@@ -1617,6 +1790,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             fontId: defaultFontForText(r.text),
             sizeMode: 'auto' as const,
             textColor: settings.threadColors[0] ?? '#000000',
+            placement: 'image' as const,
           }));
           setTextRegions(regions);
         }
@@ -1670,6 +1844,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         setMergedSvg({
           for: tracedBaseSvg,
           textKey: textRegionsKey,
+          version: TEXT_MERGE_VERSION,
           svg,
         });
       } catch (err) {
@@ -1678,7 +1853,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tracedBaseSvg, textReplaceEnabled, textRegionsKey, ocrImageDims, threadColorsKey]);
+  }, [tracedBaseSvg, textReplaceEnabled, textRegionsKey, ocrImageDims, threadColorsKey, TEXT_MERGE_VERSION]);
 
   useEffect(() => {
     if (!textOnlyDesignActive) return;
@@ -1715,16 +1890,16 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const previewResult = useMemo(() => {
     const svg = embroideryInputSvg;
     if (!svg) return null;
-    return prepareEmbroiderySvg(svg, settings, fileName);
-  }, [fileName, settings, embroideryInputSvg]);
+    return prepareEmbroiderySvg(svg, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload), fileName);
+  }, [fileName, settings, embroideryInputSvg, isDirectSvgUpload]);
 
   const basePlan: StitchPlan | null = useMemo(() => {
     if (importedPlan) return importedPlan;
     // Prefer color-traced SVG for multi-color stitch preview
     const svgForDigitize = embroideryInputSvg;
     if (!svgForDigitize) return null;
-    return digitizeWithEngine(svgForDigitize, settings);
-  }, [embroideryInputSvg, settings, importedPlan]);
+    return digitizeWithEngine(svgForDigitize, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload));
+  }, [embroideryInputSvg, settings, importedPlan, isDirectSvgUpload]);
 
   // Apply user-edited thread colors to the plan's blocks.
   // When the user hasn't edited colors, skip remapping — the plan blocks already
@@ -1740,7 +1915,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const lineArtExportInputFingerprint = useMemo(() => JSON.stringify({
     imageHead: imageData?.slice(0, 96) ?? null,
     imageLength: imageData?.length ?? 0,
-    strictSourceInk: Boolean(colorSvg?.includes('data-line-art-source-ink="true"')),
+    sourceSvgHead: colorSvg?.slice(0, 160) ?? svgContent?.slice(0, 160) ?? null,
+    sourceSvgTail: colorSvg?.slice(-160) ?? svgContent?.slice(-160) ?? null,
+    sourceSvgLength: (colorSvg ?? svgContent)?.length ?? 0,
+    strictSourceInk: Boolean(colorSvg?.includes(LINE_ART_SOURCE_INK_FLAG)),
     isStrictLineArt: isAntialiasedMonochromeLineArtAnalysis(analysis),
     hoopWidth: settings.hoopWidth,
     hoopHeight: settings.hoopHeight,
@@ -1751,13 +1929,15 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     threadColors: validThreadColors(settings.threadColors),
     textOverlay: showTextOverlay ? textRegionsKey : null,
     textOnly: textOnlyDesignActive,
-  }), [analysis, colorSvg, imageData, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors, showTextOverlay, textRegionsKey, textOnlyDesignActive]);
+  }), [analysis, colorSvg, svgContent, imageData, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors, showTextOverlay, textRegionsKey, textOnlyDesignActive]);
 
   useEffect(() => {
-    if (!isAntialiasedMonochromeLineArtAnalysis(analysis) || !imageData || !colorSvg?.includes('data-line-art-source-ink="true"')) {
-      setLineArtExportPlan(null);
-      setLineArtExportPreview(null);
-      setLineArtExportFingerprint(null);
+    if (!isAntialiasedMonochromeLineArtAnalysis(analysis) || !imageData || !colorSvg?.includes(LINE_ART_SOURCE_INK_FLAG)) {
+      if (lineArtExportPlan || lineArtExportPreview || lineArtExportFingerprint) {
+        setLineArtExportPlan(null);
+        setLineArtExportPreview(null);
+        setLineArtExportFingerprint(null);
+      }
       return;
     }
     if (lineArtExportFingerprint === lineArtExportInputFingerprint && lineArtExportPlan && lineArtExportPreview) return;
@@ -1771,8 +1951,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         const exportPlan = digitizeWithEngine(sourceSvg, {
           ...settings,
           stitchType: 'outline_light_fill',
-          runningStitchLength: Math.min(settings.runningStitchLength, 1.2),
-          outlineOnly: false,
+          runningStitchLength: Math.max(settings.runningStitchLength, LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH),
+          outlineOnly: true,
         });
         const noTrimPlan: StitchPlan = {
           ...exportPlan,
@@ -1811,7 +1991,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   }, [stitchPlan, textOnlyDesignActive, onStitchPlanChange]);
 
   const autoModernPreviewInput = colorSvg ?? svgContent;
-  const useModernLogoPathPreview = canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings);
+  const useModernLogoPathPreview = (canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings))
+    && !isFlatCharacterAnalysis(analysis);
   const imageDataFingerprint = imageData ? `${imageData.length}:${imageData.slice(0, 96)}` : null;
   const autoModernPreviewFingerprintInput = useMemo(() => JSON.stringify({
     svg: autoModernPreviewInput,
@@ -1981,6 +2162,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const modernPatchPreview = useMemo<EmbroideryModernPreview | null>(() => {
     if (analysis?.recommendedPipeline !== 'patch-simplified') return null;
+    if (isFlatCharacterAnalysis(analysis)) return null;
     if (canContinueWithLogoPath(analysis)) return null;
     if (!colorSvg) return null;
     const uniqueColors = new Set(stitchPlan?.blocks.map((block) => block.color.toLowerCase()) ?? []);
@@ -1994,7 +2176,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const sourceFaithfulLineArtPreview = useMemo<EmbroideryModernPreview | null>(() => {
     if (!isAntialiasedMonochromeLineArtAnalysis(analysis)) return null;
-    if (!colorSvg || !colorSvg.includes('data-line-art-source-ink="true"')) return null;
+    if (!colorSvg || !colorSvg.includes(LINE_ART_SOURCE_INK_FLAG)) return null;
     return lineArtExportPreview;
   }, [analysis, colorSvg, lineArtExportPreview]);
 
@@ -2156,12 +2338,6 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   useEffect(() => {
     onFabricColorChange?.(settings.fabricColor);
   }, [settings.fabricColor, onFabricColorChange]);
-
-  const clearActivePreset = () => {
-    setActivePreset(null);
-    settingsBeforePreset.current = null;
-    userEditedColorsBeforePreset.current = false;
-  };
 
   const update = <K extends keyof EmbroiderySettings>(
     key: K,
@@ -2366,14 +2542,17 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const shouldUseModernImageTraceExport = settings.artworkStyle !== 'line_art'
       && Boolean(imageData)
       && (analysisChoice === 'override' || exportAnalysis?.recommendedPipeline !== 'manual-review')
-      && !isAntialiasedMonochromeLineArtAnalysis(exportAnalysis);
-    const shouldUseModernLogoExport = previewSource === 'modern-logo-flat'
+      && !isAntialiasedMonochromeLineArtAnalysis(exportAnalysis)
+      && !isFlatCharacterAnalysis(exportAnalysis);
+    const shouldUseModernLogoExport = !isFlatCharacterAnalysis(exportAnalysis) && (
+      previewSource === 'modern-logo-flat'
       || previewDiagnosis.detectedFamily === 'logo-flat'
       || previewDiagnostics.detectedFamily === 'logo-flat'
       || exportFamily === 'logo-flat'
       || canContinueWithLogoPath(exportAnalysis)
       || isLogoAutoFillSettings(settings)
-      || shouldUseModernImageTraceExport;
+      || shouldUseModernImageTraceExport
+    );
 
     const downloadBytes = (bytes: Uint8Array, mimeType: string, filename: string) => {
       const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
@@ -2388,11 +2567,18 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
 
+    const uniqueMachineFilename = (extension: string): string => {
+      const timestamp = new Date().toISOString()
+        .replace(/[-:]/g, '')
+        .replace(/\.\d{3}Z$/, '')
+        .replace('T', '-');
+      return `${safeFileName(fileName)}-${timestamp}.${extension}`;
+    };
+
     const exportModernLogoFile = async (): Promise<boolean> => {
-      if (!imageData) return false;
       let exportSvg = await resolveTextAwareExportSvg();
 
-      if (!exportSvg || (!showTextOverlay && exportSvg === svgContent)) {
+      if ((!exportSvg || (!showTextOverlay && exportSvg === svgContent && imageData)) && imageData) {
         const resizedImage = await resizeImageForApi(imageData);
         const traceBody: Record<string, unknown> = {
           imageData: resizedImage,
@@ -2415,6 +2601,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         }
         exportSvg = traceData.svg;
       }
+
+      if (!exportSvg) return false;
 
       const res = await fetch('/api/embroidery/compare', {
         method: 'POST',
@@ -2443,7 +2631,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       }
 
       const bytes = Uint8Array.from(atob(data.modern.fileBase64), (char) => char.charCodeAt(0));
-      const exportFilename = `${safeFileName(fileName)}.${directFormat}`;
+      const exportFilename = uniqueMachineFilename(directFormat);
       downloadBytes(bytes, data.modern.mimeType, exportFilename);
       setDebugExportError(null);
       setDebugExportWarnings(data.modern.warnings ?? []);
@@ -2489,23 +2677,29 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           mimeType = 'application/octet-stream';
           break;
         default: {
-          data = writePes(encoded);
+          data = writePesV6(encoded, {
+            designName: fileName.replace(/\.[^.]+$/, '').slice(0, 255),
+            author: 'LaserTrace',
+            category: 'Embroidery',
+          });
           ext = 'pes';
           mimeType = 'application/octet-stream';
           break;
         }
       }
 
-      downloadBytes(data, mimeType, `${safeFileName(fileName)}.${ext}`);
+      const exportFilename = uniqueMachineFilename(ext);
+      downloadBytes(data, mimeType, exportFilename);
+      return exportFilename;
     };
 
-    if (previewSource === 'source-faithful-line-art' && colorSvg?.includes('data-line-art-source-ink="true"')) {
+    if (previewSource === 'source-faithful-line-art' && colorSvg?.includes(LINE_ART_SOURCE_INK_FLAG)) {
       try {
         if (lineArtExportPlan && lineArtExportFingerprint === lineArtExportInputFingerprint) {
-          writeMachineFile(encode(lineArtExportPlan));
+          const exportFilename = writeMachineFile(encode(lineArtExportPlan));
           setDebugExportError(null);
           setDebugExportWarnings(['Exported architecture line art from the same no-trim source-ink stitch plan shown in the preview.']);
-          setDebugExportFilename(`${safeFileName(fileName)}.${directFormat}`);
+          setDebugExportFilename(exportFilename);
           return;
         }
 
@@ -2514,20 +2708,20 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         const exportPlan = digitizeWithEngine(sourceSvg, {
           ...settings,
           stitchType: 'outline_light_fill',
-          runningStitchLength: Math.min(settings.runningStitchLength, 1.2),
-          outlineOnly: false,
+          runningStitchLength: Math.max(settings.runningStitchLength, LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH),
+          outlineOnly: true,
         });
-        const noTrimPlan: StitchPlan = {
-          ...exportPlan,
+          const noTrimPlan: StitchPlan = {
+            ...exportPlan,
           blocks: exportPlan.blocks.map(block => ({
             ...block,
             stitches: block.stitches.filter(stitch => stitch.cmd !== TRIM),
           })),
         };
-        writeMachineFile(encode(noTrimPlan));
+        const exportFilename = writeMachineFile(encode(noTrimPlan));
         setDebugExportError(null);
         setDebugExportWarnings(['Exported architecture line art from a no-trim source-ink stitch plan; preview updates to the same plan when generation completes.']);
-        setDebugExportFilename(`${safeFileName(fileName)}.${directFormat}`);
+        setDebugExportFilename(exportFilename);
         return;
       } catch (error) {
         setDebugExportError(error instanceof Error ? error.message : 'Could not export the source-faithful line-art machine file.');
@@ -2544,8 +2738,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       ? remapStitchPlanThreadColors(fallbackPlan, settings.threadColors)
       : fallbackPlan;
     const encoded = encode(planForEncoding);
-    writeMachineFile(encoded);
-    setDebugExportFilename(`${safeFileName(fileName)}.${directFormat}`);
+    const exportFilename = writeMachineFile(encoded);
+    setDebugExportFilename(exportFilename);
   };
 
   const textEditorPanel = (

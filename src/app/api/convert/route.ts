@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import sharp from 'sharp';
 import { analyzeAndEnhanceImage, preprocessImage, vectorize, optimizeSvg } from '@/lib/processing';
+import { EMBROIDERY_FILL_MODE, EMBROIDERY_SVG_ATTR } from '@/lib/embroidery-svg-contract';
 import type { ConversionSettings } from '@/lib/types';
 
 export const maxDuration = 30; // Allow up to 30s for large images
@@ -206,7 +207,7 @@ async function appendLineArtFillOverlays(
     if (!d) return [];
     return splitSvgSubpaths(d).map((subpath, index) => {
       const closedSubpath = /[zZ]\s*$/.test(subpath) ? subpath : `${subpath} Z`;
-      return `  <path id="line-art-fill-overlay-${index + 1}" fill="#000000" stroke="none" fill-rule="evenodd" data-fill-mode="solid" data-line-art-fill-overlay="true" d="${closedSubpath}"/>`;
+      return `  <path id="line-art-fill-overlay-${index + 1}" fill="#000000" stroke="none" fill-rule="evenodd" ${EMBROIDERY_SVG_ATTR.fillMode}="${EMBROIDERY_FILL_MODE.solid}" ${EMBROIDERY_SVG_ATTR.lineArtFillOverlay}="true" d="${closedSubpath}"/>`;
     });
   });
 

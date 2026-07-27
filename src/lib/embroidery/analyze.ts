@@ -346,6 +346,11 @@ function isFlatOpaqueWhiteBackgroundCharacterArt(
 }
 
 function isAntialiasedMonochromeLineArt(metrics: EmbroideryImageMetrics): boolean {
+  const transparentMonochromeLineArt = metrics.hasTransparentBackground
+    && metrics.connectedComponentCount >= 12
+    && metrics.edgeDensity >= 0.18
+    && metrics.dominantColors.every(isNearBlackWhiteOrGrey);
+
   return (
     metrics.isMostlyMonochrome
     && !metrics.hasGradients
@@ -353,7 +358,7 @@ function isAntialiasedMonochromeLineArt(metrics: EmbroideryImageMetrics): boolea
     && metrics.edgeDensity >= 0.12
     && metrics.edgeDensity <= 0.55
     && metrics.tinyDetailScore <= 1
-    && (metrics.nearWhiteRatio ?? 0) >= 0.35
+    && ((metrics.nearWhiteRatio ?? 0) >= 0.35 || transparentMonochromeLineArt)
     && metrics.dominantColors.length >= 2
     && metrics.dominantColors.every(isNearBlackWhiteOrGrey)
   );

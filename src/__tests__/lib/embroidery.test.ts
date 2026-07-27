@@ -104,6 +104,20 @@ describe('prepareEmbroiderySvg', () => {
     expect(colorMatches).toHaveLength(2);
   });
 
+  it('omits neutral edge-cover background paths from Ink/Stitch handoff output', () => {
+    const source = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+      <path d="M 0 0 L 100 0 L 100 45 L 0 45 Z" fill="#000000"/>
+      <path d="M 25 25 L 75 25 L 75 75 L 25 75 Z" fill="#013ea5"/>
+      <path d="M 35 35 L 65 35 L 65 65 L 35 65 Z" fill="#fdfdfe"/>
+    </svg>`;
+
+    const result = prepareEmbroiderySvg(source, DEFAULT_EMBROIDERY_SETTINGS);
+
+    expect(result.pathCount).toBe(2);
+    expect(result.svg).not.toContain('M 0 0 L 100 0 L 100 45 L 0 45 Z');
+    expect(result.svg).toContain('M 25 25 L 75 25 L 75 75 L 25 75 Z');
+  });
+
   it('clamps extreme hoop sizes to valid range', () => {
     const result = prepareEmbroiderySvg(SIMPLE_SVG, {
       ...DEFAULT_EMBROIDERY_SETTINGS,

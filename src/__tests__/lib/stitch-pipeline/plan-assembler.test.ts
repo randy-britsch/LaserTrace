@@ -170,7 +170,7 @@ describe('assemblePlan', () => {
     expect(blocks.map(block => block.color)).toEqual(['#ff0000', '#ffffff', '#000000']);
   });
 
-  it('stitches warm saturated details before cool saturated details and black outlines', () => {
+  it('stitches cartoon black outlines after light neutral topstitch details', () => {
     const fill: Stitch[] = [{ x: 0, y: 0, cmd: STITCH }, { x: 20, y: 0, cmd: STITCH }];
     const hairDetail: Stitch[] = [{ x: 1, y: 1, cmd: STITCH }, { x: 2, y: 1, cmd: STITCH }];
     const earringDetail: Stitch[] = [{ x: 3, y: 1, cmd: STITCH }, { x: 4, y: 1, cmd: STITCH }];
@@ -188,7 +188,7 @@ describe('assemblePlan', () => {
       { ...settings, artworkStyle: 'cartoon_render' },
     );
 
-    expect(blocks.map(block => block.color)).toEqual(['#bd3e72', '#61193e', '#1f4a65', '#050605', '#c3c7c9']);
+    expect(blocks.map(block => block.color)).toEqual(['#bd3e72', '#61193e', '#1f4a65', '#c3c7c9', '#050605']);
   });
 
   it('inserts JUMP between groups of the same color when gap > 3mm', () => {

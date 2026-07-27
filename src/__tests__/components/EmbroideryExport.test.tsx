@@ -180,6 +180,61 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Stitch Plan')).toBeInTheDocument();
   });
 
+  it('does not force direct SVG uploads into logo auto-fill defaults', () => {
+    render(<EmbroideryExport svgContent={MULTI_COLOR_SVG} defaultOpen />);
+
+    expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('outline_light_fill');
+    expect(screen.getByLabelText('Artwork style')).toHaveValue('auto');
+  });
+
+  it('uses auto-fill for direct SVG uploads that are clearly filled artwork', async () => {
+    const filledArtworkSvg = `<svg viewBox="0 0 100 100">
+      <path d="M 10 10 L 40 10 L 40 40 L 10 40 Z" fill="#bc3d71"/>
+      <path d="M 50 10 L 85 10 L 85 45 L 50 45 Z" fill="#294e67"/>
+      <path d="M 20 55 L 75 55 L 75 90 L 20 90 Z" fill="#72a3bb"/>
+    </svg>`;
+
+    render(<EmbroideryExport svgContent={filledArtworkSvg} defaultOpen />);
+
+    await waitFor(() => expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill'));
+    expect(screen.getByLabelText('Artwork style')).toHaveValue('auto');
+  });
+
+  it('uses auto-fill for direct SVG logos with a filled mark inside a filled badge', async () => {
+    const nestedLogoSvg = `<svg viewBox="0 0 330 215">
+      <path d="M 0 20 L 330 20 L 330 195 L 0 195 Z" fill="#013ea5"/>
+      <path d="M 95 50 L 235 50 L 235 165 L 95 165 Z" fill="#fdfdfe"/>
+    </svg>`;
+
+    render(<EmbroideryExport svgContent={nestedLogoSvg} defaultOpen />);
+
+    await waitFor(() => expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill'));
+    expect(screen.getByLabelText('Artwork style')).toHaveValue('logo');
+  });
+
+  it('uses sparse fill settings for direct SVG auto-fill previews', async () => {
+    const filledArtworkSvg = `<svg viewBox="0 0 100 100">
+      <path d="M 10 10 L 40 10 L 40 40 L 10 40 Z" fill="#bc3d71"/>
+      <path d="M 50 10 L 85 10 L 85 45 L 50 45 Z" fill="#294e67"/>
+      <path d="M 20 55 L 75 55 L 75 90 L 20 90 Z" fill="#72a3bb"/>
+    </svg>`;
+
+    render(<EmbroideryExport svgContent={filledArtworkSvg} defaultOpen />);
+
+    await waitFor(() => expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill'));
+    await waitFor(() => {
+      expect(digitizeWithEngineMock).toHaveBeenLastCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          stitchType: 'auto_fill',
+          rowSpacing: 0.55,
+          directSvgSparseFill: true,
+        }),
+      );
+    });
+    expect(screen.getByLabelText('Artwork style')).toHaveValue('auto');
+  });
+
   it('expands to show embroidery controls', () => {
     render(<EmbroideryExport svgContent={SVG_CONTENT} />);
 
@@ -391,10 +446,80 @@ describe('EmbroideryExport', () => {
     const compareCall = fetchMock.mock.calls.filter(([url]) => url === '/api/embroidery/compare').at(-1);
     const compareBody = JSON.parse(compareCall?.[1]?.body as string);
     expect(compareBody.options.classificationMode).toBe('logo-fill');
-    expect(downloadedFilename).toBe('floyd-simple.pes');
+    expect(downloadedFilename).toMatch(/^floyd-simple-\d{8}-\d{6}\.pes$/);
   });
 
-  it('routes flat transparent character downloads through modern logo export', async () => {
+  it('routes SVG-only logo-flat direct downloads through modern logo export', async () => {
+    let downloadedFilename: string | null = null;
+    const originalCreateElement = document.createElement.bind(document);
+    jest.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const element = originalCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        Object.defineProperty(element, 'click', {
+          configurable: true,
+          value: jest.fn(() => {
+            downloadedFilename = (element as HTMLAnchorElement).download;
+          }),
+        });
+      }
+      return element;
+    });
+
+    const nestedLogoSvg = `<svg viewBox="0 0 330 215">
+      <path d="M 0 20 L 330 20 L 330 195 L 0 195 Z" fill="#013ea5"/>
+      <path d="M 95 50 L 235 50 L 235 165 L 95 165 Z" fill="#fdfdfe"/>
+    </svg>`;
+    const fetchMock = jest.fn((url: string) => {
+      if (url === '/api/embroidery/compare') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            modern: {
+              success: true,
+              fileBase64: Buffer.from('modern-svg-logo-pes').toString('base64'),
+              mimeType: 'application/octet-stream',
+              warnings: [],
+              metrics: {
+                stitchCount: 24000,
+                colorChangeCount: 3,
+                threadChanges: 4,
+              },
+            },
+          }),
+        });
+      }
+
+      return Promise.resolve({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ success: true }),
+      });
+    });
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(<EmbroideryExport svgContent={nestedLogoSvg} fileName="byu-logo" defaultOpen />);
+
+    await waitFor(() => expect(screen.getByLabelText('Artwork style')).toHaveValue('logo'));
+    fetchMock.mockClear();
+
+    const downloadButton = screen.getByLabelText('Download PES file');
+    await waitFor(() => expect(downloadButton).not.toBeDisabled());
+    fireEvent.click(downloadButton);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object)));
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/color-trace', expect.any(Object));
+    const compareCall = fetchMock.mock.calls.find(([url]) => url === '/api/embroidery/compare');
+    const compareBody = JSON.parse(compareCall?.[1]?.body as string);
+    expect(compareBody.svg).toContain('#013ea5');
+    expect(compareBody.options.classificationMode).toBe('logo-fill');
+    expect(compareBody.options.pathAwareFill).toBe(true);
+    expect(downloadedFilename).toMatch(/^byu-logo-\d{8}-\d{6}\.pes$/);
+  });
+
+  it('keeps flat transparent character downloads on the legacy stitch plan export', async () => {
     let downloadedFilename: string | null = null;
     const originalCreateElement = document.createElement.bind(document);
     jest.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
@@ -476,18 +601,15 @@ describe('EmbroideryExport', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/analyze', expect.any(Object)));
 
+    fetchMock.mockClear();
     fireEvent.click(screen.getByLabelText('Download PES file'));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object)));
-
-    const traceCall = fetchMock.mock.calls.find(([url]) => url === '/api/color-trace');
-    const traceBody = JSON.parse(traceCall?.[1]?.body as string);
-    expect(traceBody.artworkStyle).toBe('logo');
-    expect(traceBody.perceptionCategoryHint).toBe('logo');
-    expect(downloadedFilename).toBe('floyd-simple.pes');
+    await waitFor(() => expect(downloadedFilename).toMatch(/^floyd-simple-\d{8}-\d{6}\.pes$/));
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object));
+    expect(downloadedFilename).toMatch(/^floyd-simple-\d{8}-\d{6}\.pes$/);
   });
 
-  it('routes flat opaque character downloads through modern logo export', async () => {
+  it('keeps flat opaque character downloads on the legacy stitch plan export', async () => {
     let downloadedFilename: string | null = null;
     const originalCreateElement = document.createElement.bind(document);
     jest.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
@@ -569,18 +691,12 @@ describe('EmbroideryExport', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/analyze', expect.any(Object)));
 
+    fetchMock.mockClear();
     fireEvent.click(screen.getByLabelText('Download PES file'));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object)));
-
-    const traceCall = fetchMock.mock.calls.find(([url]) => url === '/api/color-trace');
-    const traceBody = JSON.parse(traceCall?.[1]?.body as string);
-    expect(traceBody.artworkStyle).toBe('logo');
-    expect(traceBody.perceptionCategoryHint).toBe('logo');
-    const compareCall = fetchMock.mock.calls.filter(([url]) => url === '/api/embroidery/compare').at(-1);
-    const compareBody = JSON.parse(compareCall?.[1]?.body as string);
-    expect(compareBody.options.classificationMode).toBe('logo-fill');
-    expect(downloadedFilename).toBe('knuckles.pes');
+    await waitFor(() => expect(downloadedFilename).toMatch(/^knuckles-\d{8}-\d{6}\.pes$/));
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object));
+    expect(downloadedFilename).toMatch(/^knuckles-\d{8}-\d{6}\.pes$/);
   });
 
   it('routes image-backed auto-fill direct downloads through fresh modern logo export', async () => {
@@ -679,7 +795,7 @@ describe('EmbroideryExport', () => {
     const compareBody = JSON.parse(compareCall?.[1]?.body as string);
     expect(compareBody.options.classificationMode).toBe('logo-fill');
     expect(compareBody.options.pathAwareFill).toBe(true);
-    expect(downloadedFilename).toBe('NiCE-logo.pes');
+    expect(downloadedFilename).toMatch(/^NiCE-logo-\d{8}-\d{6}\.pes$/);
   });
 
   it('includes added-below text overlay in direct modern PES export', async () => {

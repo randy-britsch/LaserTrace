@@ -39,7 +39,7 @@ export interface Circle {
   r: number;
 }
 
-export interface Ring extends Array<Vec2> {}
+export type Ring = Vec2[];
 
 export interface PolygonWithHoles {
   outer: Ring;

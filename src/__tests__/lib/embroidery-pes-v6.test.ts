@@ -150,6 +150,13 @@ describe('writePesV6', () => {
       }
     });
 
+    it('preserves explicit RGB thread colors when read back from the v6 thread chart', () => {
+      const bytes = writePesV6(encoded);
+      const replan = readPes(bytes);
+
+      expect(replan.blocks.map((block) => block.color)).toEqual(['#ff0000', '#0000ff']);
+    });
+
     it('truncates strings longer than 255 bytes without throwing', () => {
       const longName = 'X'.repeat(500);
       const bytes = writePesV6(encoded, { designName: longName });

@@ -1,4 +1,5 @@
 import type { EmbroiderySettings } from './types';
+import { extractPathsWithColors } from './processing/stitch-pipeline/svg-parser';
 
 export interface EmbroiderySvgResult {
   svg: string;
@@ -20,7 +21,7 @@ export function prepareEmbroiderySvg(
   sourceName = 'design',
 ): EmbroiderySvgResult {
   const geometry = readSvgGeometry(sourceSvg);
-  const paths = extractPathData(sourceSvg);
+  const paths = extractPathsWithColors(sourceSvg).map((path) => path.d);
   const palette = normalizeThreadColors(settings.threadColors);
   const fittedSize = fitToHoop(geometry.width, geometry.height, settings.hoopWidth, settings.hoopHeight);
   const stitchLabel = settings.stitchType === 'auto_fill'
@@ -115,15 +116,6 @@ function parseViewBox(viewBox: string): [number, number, number, number] {
   }
 
   return [0, 0, 100, 100];
-}
-
-function extractPathData(svg: string): string[] {
-  const pathRegex = /<path\b[^>]*>/gi;
-  const paths = svg.match(pathRegex) ?? [];
-
-  return paths
-    .map((path) => readAttribute(path, 'd')?.trim())
-    .filter((d): d is string => Boolean(d));
 }
 
 function readAttribute(input: string, name: string): string | null {

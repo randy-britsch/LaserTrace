@@ -2,6 +2,7 @@ import { classifyEmbroideryObject } from '@/lib/embroidery/object-classifier';
 import { adaptSvgToEmbroideryObjects } from '@/lib/embroidery/object-adapter';
 import { createStitchPlan } from '@/lib/embroidery/plan-stitches';
 import { summarizeEmbroideryObjects } from '@/lib/embroidery/stitchability';
+import { EMBROIDERY_SOURCE_REGION_ROLE, EMBROIDERY_SVG_ATTR } from '@/lib/embroidery-svg-contract';
 import type { EmbroideryObject } from '@/lib/embroidery/object-model';
 
 function makeObject(overrides: Partial<EmbroideryObject> = {}): EmbroideryObject {
@@ -36,6 +37,26 @@ describe('embroidery object adapter + classifier', () => {
     expect(objects[0].geometry.bounds.height).toBeGreaterThan(0);
   });
 
+  it('preserves source-region provenance from svg paths', () => {
+    const svg = `<svg viewBox="0 0 100 100">
+      <path d="M 0 0 L 40 0 L 40 40 L 0 40 Z" fill="#ff0000" ${EMBROIDERY_SVG_ATTR.sourceRegionId}="src-fill-red" ${EMBROIDERY_SVG_ATTR.sourceRegionRole}="${EMBROIDERY_SOURCE_REGION_ROLE.fill}"/>
+      <path d="M 50 0 L 90 0 L 90 40 L 50 40 Z" fill="#000000" ${EMBROIDERY_SVG_ATTR.sourceRegionIds}="src-a src-b"/>
+    </svg>`;
+
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+    });
+
+    expect(objects[0].source).toMatchObject({
+      sourceRegionId: 'src-fill-red',
+      sourceRegionRole: EMBROIDERY_SOURCE_REGION_ROLE.fill,
+    });
+    expect(objects[1].source.sourceRegionIds).toEqual(['src-a', 'src-b']);
+    expect(objects[1].source.sourceRegionId).toBeUndefined();
+  });
+
   it('preserves source aspect ratio when fitting a wide logo into a square hoop', () => {
     const svg = '<svg viewBox="0 0 200 100"><path id="wordmark" d="M 20 30 L 180 30 L 180 70 L 20 70 Z" fill="#000000"/></svg>';
     const objects = adaptSvgToEmbroideryObjects({
@@ -52,6 +73,40 @@ describe('embroidery object adapter + classifier', () => {
       width: 80,
       height: 20,
     });
+  });
+
+  it('treats filled svg paths as closed when adapting objects', () => {
+    const svg = '<svg viewBox="0 0 100 100"><path d="M 10 10 L 80 10 L 80 80 L 10 80" fill="#ff0000"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'patch-simplified',
+    });
+
+    expect(objects).toHaveLength(1);
+    expect(objects[0].geometry.pathData?.trim().endsWith('Z')).toBe(true);
+    expect(objects[0].role).toBe('fill');
+  });
+
+  it('omits neutral edge-cover background paths before classifying SVG objects', () => {
+    const svg = `<svg viewBox="0 0 330 215">
+      <path d="M 147 1 L 184 1 L 331 98 L 331 117 L 179 216 L 153 216 L 1 119 L 1 97 Z" fill="#013EA5"/>
+      <path d="M 179 216 L 331 216 L 331 117 Z" fill="#000000"/>
+      <path d="M 1 119 L 153 216 L 1 216 Z" fill="#000000"/>
+      <path d="M 184 1 L 331 1 L 331 98 Z" fill="#000000"/>
+      <path d="M 147 1 L 1 97 L 1 1 Z" fill="#000000"/>
+      <path d="M 72 68 L 77 65 L 181 108 L 253 63 L 287 57 L 222 189 L 114 191 Z" fill="#FDFDFE"/>
+    </svg>`;
+
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'logo-fill',
+    });
+
+    expect(objects.map((object) => object.color.hex)).toEqual(['#013ea5', '#fdfdfe']);
   });
 
   it('fills closed data-text glyph paths densely in logo-fill exports', () => {

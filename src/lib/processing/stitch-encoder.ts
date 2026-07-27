@@ -26,9 +26,13 @@ export interface EncoderSettings {
   tieOff: boolean;           // Insert tie-off stitches at end of each block
 }
 
+const EZSTITCH_LONG_STITCH_LIMIT_MM = 7.5;
+const DEFAULT_MAX_TRAVEL_MM = 7.0;
+const DEFAULT_LOCK_STITCH_MM = 0.6;
+
 export const DEFAULT_ENCODER_SETTINGS: EncoderSettings = {
-  maxStitchLength: 12.1,     // DST max = 12.1mm, PES max = 12.7mm
-  maxJumpLength: 12.1,
+  maxStitchLength: DEFAULT_MAX_TRAVEL_MM,
+  maxJumpLength: DEFAULT_MAX_TRAVEL_MM,
   tieOn: true,
   tieOff: true,
 };
@@ -195,8 +199,7 @@ function generateTieOn(x: number, y: number, nextX: number, nextY: number): Enco
   const len = Math.sqrt(dx * dx + dy * dy);
   if (len < 0.1) return [{ x, y, cmd: STITCH }];
 
-  // Tiny stitches (0.3mm) in the direction of the first real stitch
-  const scale = Math.min(0.3, len / 4) / len;
+  const scale = Math.min(DEFAULT_LOCK_STITCH_MM, len / 3) / len;
   const sx = dx * scale;
   const sy = dy * scale;
 
@@ -218,7 +221,7 @@ function generateTieOff(x: number, y: number, prevX: number, prevY: number): Enc
   const len = Math.sqrt(dx * dx + dy * dy);
   if (len < 0.1) return [];
 
-  const scale = Math.min(0.3, len / 4) / len;
+  const scale = Math.min(DEFAULT_LOCK_STITCH_MM, len / 3) / len;
   const sx = dx * scale;
   const sy = dy * scale;
 

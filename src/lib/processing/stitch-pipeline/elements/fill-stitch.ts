@@ -222,12 +222,15 @@ function routeFillComponent(
 
   const rowIndexes = Array.from(rows.keys()).sort((a, b) => a - b);
   let direction = 1;
+  let previousSpan: FillRowSpan | null = null;
   for (const rowIndex of rowIndexes) {
     const rowSpans = rows.get(rowIndex) ?? [];
     rowSpans.sort((a, b) => direction > 0 ? a.xMin - b.xMin : b.xMax - a.xMax);
     for (const span of rowSpans) {
-      appendJumpToSpan(stitches, span, direction, rowConnectorMax, trimJumpDistance);
+      const connectorMax = previousSpan?.rowIndex === span.rowIndex ? 0 : rowConnectorMax;
+      appendJumpToSpan(stitches, span, direction, connectorMax, trimJumpDistance);
       appendFillSpan(stitches, span, stitchLen, direction);
+      previousSpan = span;
     }
     direction *= -1;
   }

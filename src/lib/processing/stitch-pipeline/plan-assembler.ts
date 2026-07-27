@@ -85,6 +85,8 @@ function blockMetrics(block: StitchBlock): { stitchCount: number; width: number;
 }
 
 function blockLayerRank(block: StitchBlock, settings: EmbroiderySettings): number {
+  if (typeof block.renderLayer === 'number') return block.renderLayer;
+
   const luminance = hexLuminance(block.color);
   const saturation = hexSaturation(block.color);
   if (
@@ -107,7 +109,7 @@ function blockLayerRank(block: StitchBlock, settings: EmbroiderySettings): numbe
     }
   }
 
-  if (luminance < DARK_DETAIL_LUMINANCE) return 4;
+  if (luminance < DARK_DETAIL_LUMINANCE) return settings.artworkStyle === 'cartoon_render' ? 6 : 4;
   if (
     settings.artworkStyle === 'cartoon_render'
     && luminance <= SATURATED_DETAIL_LUMINANCE_MAX
@@ -129,22 +131,25 @@ export function assemblePlan(
   elements: StitchElement[],
   settings: EmbroiderySettings,
 ): StitchBlock[] {
-  const colorGroups = new Map<string, Stitch[][]>();
+  const elementGroups = new Map<string, { colorKey: string; renderLayer?: number; stitches: Stitch[][] }>();
 
   for (const element of elements) {
     const stitches = element.digitize(settings);
     if (stitches.length === 0) continue;
 
     const colorKey = element.color.toLowerCase();
-    if (!colorGroups.has(colorKey)) {
-      colorGroups.set(colorKey, []);
+    const groupKey = typeof element.renderLayer === 'number'
+      ? `${colorKey}@${element.renderLayer}`
+      : colorKey;
+    if (!elementGroups.has(groupKey)) {
+      elementGroups.set(groupKey, { colorKey, renderLayer: element.renderLayer, stitches: [] });
     }
-    colorGroups.get(colorKey)!.push(stitches);
+    elementGroups.get(groupKey)!.stitches.push(stitches);
   }
 
   const blocks: StitchBlock[] = [];
 
-  for (const [colorKey, groups] of colorGroups) {
+  for (const { colorKey, renderLayer, stitches: groups } of elementGroups.values()) {
     const ordered = reorderNearestNeighbor(groups);
     const merged: Stitch[] = [];
     const directBridgeGap = settings.artworkStyle === 'cartoon_render' ? 0.15 : 0.5;
@@ -180,7 +185,7 @@ export function assemblePlan(
       e => e.color.toLowerCase() === colorKey,
     )?.color ?? colorKey;
 
-    blocks.push({ stitches: merged, color: originalColor });
+    blocks.push({ stitches: merged, color: originalColor, renderLayer });
   }
 
   // Sort regular fills light-to-dark, then top-stitch tiny light details

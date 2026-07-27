@@ -3,6 +3,7 @@ import type { EmbroideryObject } from './object-model';
 import { classifyEmbroideryObject } from './object-classifier';
 import type { EmbroideryObjectClassificationMode } from './object-classifier';
 import { computeShapeMetrics } from './shape-metrics';
+import { EMBROIDERY_SOURCE_REGION_ROLE, EMBROIDERY_SVG_ATTR, type EmbroiderySvgSourceRegionRole } from '../embroidery-svg-contract';
 import { flattenPath, type Point } from '@/lib/processing/svg-path';
 import {
   recoverLineArtObjects,
@@ -23,6 +24,9 @@ interface PathSource {
   d: string;
   color: string;
   id?: string;
+  sourceRegionId?: string;
+  sourceRegionIds?: string[];
+  sourceRegionRole?: EmbroiderySvgSourceRegionRole;
   sourceKind: EmbroideryObject['source']['kind'];
   points?: Point[];
 }
@@ -41,7 +45,10 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
     y: scale,
   };
 
-  const paths = extractPathSources(input.svgContent).flatMap(expandTextPathSource);
+  const paths = filterLikelyEdgeBackgroundSources(
+    extractPathSources(input.svgContent),
+    geometry,
+  ).flatMap(expandTextPathSource);
 
   const baseObjects = paths.map((path, index) => {
     const boundsPx = estimatePathBounds(path.d);
@@ -62,6 +69,9 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
       source: {
         kind: path.sourceKind,
         sourceId: path.id,
+        sourceRegionId: path.sourceRegionId,
+        sourceRegionIds: path.sourceRegionIds,
+        sourceRegionRole: path.sourceRegionRole,
       },
       role: 'review',
       color: {
@@ -127,11 +137,11 @@ function extractPathSources(svg: string): PathSource[] {
   const groupRegex = /<g\b([^>]*)>([\s\S]*?)<\/g>/gi;
   let groupMatch: RegExpExecArray | null;
 
-  // Group-first so data-thread-color can be inherited.
+  // Group-first so the embroidery thread color can be inherited.
   while ((groupMatch = groupRegex.exec(svg)) !== null) {
     const attrs = groupMatch[1] ?? '';
     const content = groupMatch[2] ?? '';
-    const groupColor = readAttribute(attrs, 'data-thread-color')
+    const groupColor = readAttribute(attrs, EMBROIDERY_SVG_ATTR.threadColor)
       ?? readAttribute(attrs, 'fill')
       ?? '#111827';
     const pathRegex = /<path\b([^>]*?)\/?\s*>/gi;
@@ -143,15 +153,19 @@ function extractPathSources(svg: string): PathSource[] {
       const stroke = readAttribute(pathAttrs, 'stroke');
       const fill = readAttribute(pathAttrs, 'fill');
       const textId = readTextSourceId(pathAttrs);
-      const textIsClosed = textId ? isClosedPathData(d) : false;
+      const pathData = textId ? d : pathDataForPaint(d, fill);
+      const textIsClosed = textId ? isClosedPathData(pathData) : false;
       const sourceKind: EmbroideryObject['source']['kind'] = isCenterlinePath(fill, stroke)
         ? 'centerline'
         : 'svg-path';
 
       sources.push({
-        d,
+        d: pathData,
         color: normalizeColor(fill ?? stroke ?? groupColor),
         id: textId ?? readPathSourceId(pathAttrs),
+        sourceRegionId: readSourceRegionId(pathAttrs),
+        sourceRegionIds: readSourceRegionIds(pathAttrs),
+        sourceRegionRole: readSourceRegionRole(pathAttrs),
         sourceKind: textId && !textIsClosed ? 'centerline' : sourceKind,
       });
     }
@@ -168,19 +182,61 @@ function extractPathSources(svg: string): PathSource[] {
     const stroke = readAttribute(attrs, 'stroke');
     const fill = readAttribute(attrs, 'fill');
     const textId = readTextSourceId(attrs);
-    const textIsClosed = textId ? isClosedPathData(d) : false;
+    const pathData = textId ? d : pathDataForPaint(d, fill);
+    const textIsClosed = textId ? isClosedPathData(pathData) : false;
     const sourceKind: EmbroideryObject['source']['kind'] = isCenterlinePath(fill, stroke)
       ? 'centerline'
       : 'svg-path';
     sources.push({
-      d,
+      d: pathData,
       color: normalizeColor(fill ?? stroke ?? '#111827'),
       id: textId ?? readPathSourceId(attrs),
+      sourceRegionId: readSourceRegionId(attrs),
+      sourceRegionIds: readSourceRegionIds(attrs),
+      sourceRegionRole: readSourceRegionRole(attrs),
       sourceKind: textId && !textIsClosed ? 'centerline' : sourceKind,
     });
   }
 
   return sources;
+}
+
+function filterLikelyEdgeBackgroundSources(
+  sources: PathSource[],
+  geometry: { width: number; height: number },
+): PathSource[] {
+  const hasForegroundPath = sources.some((source) => !isLikelyEdgeBackgroundSource(source, geometry));
+  if (!hasForegroundPath) return sources;
+  return sources.filter((source) => !isLikelyEdgeBackgroundSource(source, geometry));
+}
+
+function isLikelyEdgeBackgroundSource(source: PathSource, geometry: { width: number; height: number }): boolean {
+  if (source.sourceKind !== 'svg-path') return false;
+  if (!isClosedPathData(source.d)) return false;
+  if (!isNeutralBackgroundColor(source.color)) return false;
+
+  const bounds = estimatePathBounds(source.d);
+  const tolerance = Math.max(geometry.width, geometry.height) * 0.01 + 0.5;
+  const left = bounds.x <= tolerance;
+  const top = bounds.y <= tolerance;
+  const right = bounds.x + bounds.width >= geometry.width - tolerance;
+  const bottom = bounds.y + bounds.height >= geometry.height - tolerance;
+  const touchedEdges = [left, top, right, bottom].filter(Boolean).length;
+  if (touchedEdges < 2) return false;
+
+  const areaRatio = (bounds.width * bounds.height) / Math.max(1, geometry.width * geometry.height);
+  return areaRatio >= 0.12;
+}
+
+function isNeutralBackgroundColor(color: string): boolean {
+  const value = normalizeColor(color);
+  if (!HEX_COLOR_RE.test(value)) return false;
+  const r = Number.parseInt(value.slice(1, 3), 16);
+  const g = Number.parseInt(value.slice(3, 5), 16);
+  const b = Number.parseInt(value.slice(5, 7), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return max - min <= 10 && (max <= 30 || min >= 235);
 }
 
 function expandTextPathSource(path: PathSource): PathSource[] {
@@ -204,6 +260,12 @@ function isClosedPathData(pathData: string): boolean {
   return /[zZ]\s*$/.test(pathData.trim());
 }
 
+function pathDataForPaint(pathData: string, fill: string | null): string {
+  const fillValue = (fill ?? '').trim().toLowerCase();
+  if (!fillValue || fillValue === 'none' || isClosedPathData(pathData)) return pathData;
+  return `${pathData.trim()} Z`;
+}
+
 function readTextSourceId(attrs: string): string | undefined {
   return readAttribute(attrs, 'data-text') ? 'text-overlay' : undefined;
 }
@@ -222,8 +284,27 @@ function readPathSourceId(attrs: string): string | undefined {
   const id = readAttribute(attrs, 'id');
   if (id) return id;
   if (readAttribute(attrs, 'data-logo-detail-overlay') === 'true') return 'logo-detail-overlay';
-  return readAttribute(attrs, 'data-line-art-source-ink') === 'true'
+  return readAttribute(attrs, EMBROIDERY_SVG_ATTR.lineArtSourceInk) === 'true'
     ? 'line-art-source-ink'
+    : undefined;
+}
+
+function readSourceRegionId(attrs: string): string | undefined {
+  return readAttribute(attrs, EMBROIDERY_SVG_ATTR.sourceRegionId)?.trim() || undefined;
+}
+
+function readSourceRegionIds(attrs: string): string[] | undefined {
+  const ids = readAttribute(attrs, EMBROIDERY_SVG_ATTR.sourceRegionIds)
+    ?.split(/\s+/)
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return ids && ids.length > 0 ? ids : undefined;
+}
+
+function readSourceRegionRole(attrs: string): EmbroiderySvgSourceRegionRole | undefined {
+  const role = readAttribute(attrs, EMBROIDERY_SVG_ATTR.sourceRegionRole);
+  return Object.values(EMBROIDERY_SOURCE_REGION_ROLE).includes(role as EmbroiderySvgSourceRegionRole)
+    ? role as EmbroiderySvgSourceRegionRole
     : undefined;
 }
 

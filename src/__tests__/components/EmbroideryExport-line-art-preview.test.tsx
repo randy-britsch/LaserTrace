@@ -244,10 +244,11 @@ describe('EmbroideryExport line-art preview clarity', () => {
       writable: true,
       value: jest.fn(() => null),
     });
+    jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    jest.clearAllMocks();
+    jest.restoreAllMocks();
   });
 
   it('shows a compact line-art cleanup summary when line-art debug counts exist', async () => {

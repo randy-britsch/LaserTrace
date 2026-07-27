@@ -117,6 +117,44 @@ describe('digitize', () => {
     expect(stitchesInHole).toHaveLength(0);
   });
 
+  it('does not degrade strict line-art source ink to sparse outlines in outline-only exports', () => {
+    const plan = digitize(LINE_ART_SOURCE_INK_SVG, {
+      ...settings,
+      stitchType: 'outline_light_fill',
+      outlineOnly: true,
+      rowSpacing: 2,
+      fillStitchLength: 3,
+    });
+
+    expect(plan.blocks).toHaveLength(1);
+    expect(plan.stitchCount).toBeGreaterThan(1000);
+  });
+
+  it('preserves strict line-art source ink when text overlay paths are appended', () => {
+    const svgWithText = LINE_ART_SOURCE_INK_SVG.replace(
+      '</svg>',
+      '<path d="M 5 92 L 95 92 L 95 98 L 5 98 Z" fill="#000000" stroke="none" data-text="true"/></svg>',
+    );
+
+    const basePlan = digitize(LINE_ART_SOURCE_INK_SVG, {
+      ...settings,
+      stitchType: 'outline_light_fill',
+      outlineOnly: true,
+      rowSpacing: 2,
+      fillStitchLength: 3,
+    });
+    const textPlan = digitize(svgWithText, {
+      ...settings,
+      stitchType: 'outline_light_fill',
+      outlineOnly: true,
+      rowSpacing: 2,
+      fillStitchLength: 3,
+    });
+
+    expect(textPlan.stitchCount).toBeGreaterThan(basePlan.stitchCount);
+    expect(textPlan.stitchCount).toBeGreaterThan(1000);
+  });
+
   it('keeps complex strict line-art source ink as contour stitches', () => {
     const plan = digitize(COMPLEX_LINE_ART_SOURCE_INK_SVG, {
       ...settings,

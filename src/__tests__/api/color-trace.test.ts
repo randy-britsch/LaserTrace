@@ -501,13 +501,25 @@ describe('POST /api/color-trace', () => {
     expect(response.status).toBe(200);
     expect(data.success).toBe(true);
     expect(getThreadGroup(data.svg, '#6c5945')).toContain('data-fill-mode="solid"');
+    expect(getThreadGroup(data.svg, '#6c5945')).toContain('data-stitch-role="fill-region"');
     expect(getThreadGroup(data.svg, '#6c5945')).not.toContain('data-fill-mode="sparse"');
     expect(getThreadGroup(data.svg, '#1d1c1c')).toContain('data-fill-mode="solid"');
-    expect(data.svg.indexOf('data-thread-color="#1d1c1c"')).toBeGreaterThan(data.svg.indexOf('data-thread-color="#8fb0c2"'));
-    expect(data.svg.indexOf('data-thread-color="#1d1c1c"')).toBeGreaterThan(data.svg.indexOf('data-thread-color="#e65da9"'));
+    expect(getThreadGroup(data.svg, '#1d1c1c')).toContain('data-stitch-role="underlay-fill"');
+    expect(data.svg.indexOf('data-thread-color="#1d1c1c"')).toBeLessThan(data.svg.indexOf('data-thread-color="#8fb0c2"'));
+    expect(data.svg.indexOf('data-thread-color="#1d1c1c"')).toBeLessThan(data.svg.indexOf('data-thread-color="#e65da9"'));
   });
 
   it('adds neutral hardware detail over cartoon clothing', async () => {
+    const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
+    const defaultTrace = potrace.trace.getMockImplementation();
+    potrace.trace.mockImplementation((_input, options, callback) => {
+      if (options?.color === '#c3c7c9') {
+        callback(null, '<svg><path d="M42 62L60 62L60 76L42 76Z"/></svg>');
+        return;
+      }
+
+      callback(null, '<svg><path d="M0 0L10 0L10 10L0 10Z"/></svg>');
+    });
     const width = 96;
     const height = 96;
     const pixels = Buffer.alloc(width * height * 4, 0);
@@ -537,20 +549,237 @@ describe('POST /api/color-trace', () => {
       .png()
       .toBuffer();
     const imageData = `data:image/png;base64,${buffer.toString('base64')}`;
-    const response = await POST(buildRequest({
-      imageData,
-      hoopWidth: 100,
-      hoopHeight: 100,
-      artworkStyle: 'cartoon_render',
-      threadColors: ['#7eb5cf', '#1d1c1c', '#c3c7c9'],
-    }));
-    const data = await response.json();
+    try {
+      const response = await POST(buildRequest({
+        imageData,
+        hoopWidth: 100,
+        hoopHeight: 100,
+        artworkStyle: 'cartoon_render',
+        threadColors: ['#7eb5cf', '#1d1c1c', '#c3c7c9'],
+      }));
+      const data = await response.json();
 
-    expect(response.status).toBe(200);
-    expect(data.success).toBe(true);
-    expect(data.detectedColors).toContain('#c3c7c9');
-    expect(data.svg).toMatch(/<g id="color-hardware" data-thread-color="#c3c7c9">[\s\S]*data-fill-mode="solid"/);
-    expect(data.svg.indexOf('data-thread-color="#c3c7c9"')).toBeGreaterThan(data.svg.indexOf('data-thread-color="#1d1c1c"'));
+      expect(response.status).toBe(200);
+      expect(data.success).toBe(true);
+      expect(data.detectedColors).toContain('#c3c7c9');
+      expect(data.svg).toMatch(/<g id="color-hardware" data-thread-color="#c3c7c9">[\s\S]*data-fill-mode="solid"/);
+      expect(data.svg).toMatch(/<g id="color-hardware" data-thread-color="#c3c7c9">[\s\S]*data-stitch-role="source-detail"/);
+      expect(data.svg.indexOf('data-thread-color="#c3c7c9"')).toBeGreaterThan(data.svg.indexOf('data-thread-color="#1d1c1c"'));
+    } finally {
+      potrace.trace.mockImplementation(defaultTrace);
+    }
+  });
+
+  it('keeps neutral hardware out of detected cartoon eye whites while preserving lower hardware', async () => {
+    const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
+    const defaultTrace = potrace.trace.getMockImplementation();
+    potrace.trace.mockImplementation((_input, options, callback) => {
+      if (options?.color === '#c3c7c9') {
+        callback(
+          null,
+          '<svg>'
+            + '<path d="M92 84L122 84L122 112L92 112Z"/>'
+            + '<path d="M82 170L135 170L135 215L82 215Z"/>'
+            + '</svg>',
+        );
+        return;
+      }
+
+      callback(null, '<svg><path d="M0 0L10 0L10 10L0 10Z"/></svg>');
+    });
+
+    const width = 220;
+    const height = 260;
+    const pixels = Buffer.alloc(width * height * 4, 0);
+    const fillRect = (
+      left: number,
+      top: number,
+      right: number,
+      bottom: number,
+      color: [number, number, number, number],
+    ) => {
+      for (let y = top; y < bottom; y++) {
+        for (let x = left; x < right; x++) {
+          const i = (y * width + x) * 4;
+          pixels[i] = color[0];
+          pixels[i + 1] = color[1];
+          pixels[i + 2] = color[2];
+          pixels[i + 3] = color[3];
+        }
+      }
+    };
+
+    fillRect(32, 20, 188, 236, [126, 181, 207, 255]);
+    fillRect(72, 72, 142, 124, [250, 250, 248, 255]);
+    fillRect(94, 86, 120, 112, [190, 194, 196, 255]);
+    fillRect(50, 156, 176, 232, [29, 28, 28, 255]);
+    fillRect(82, 170, 135, 215, [190, 194, 196, 255]);
+
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+      .png()
+      .toBuffer();
+    const imageData = `data:image/png;base64,${buffer.toString('base64')}`;
+
+    try {
+      const response = await POST(buildRequest({
+        imageData,
+        hoopWidth: 100,
+        hoopHeight: 100,
+        artworkStyle: 'cartoon_render',
+        threadColors: ['#7eb5cf', '#1d1c1c', '#ffffff', '#c3c7c9'],
+      }));
+      const data = await response.json();
+      const hardwareGroup = data.svg.match(/<g id="color-hardware" data-thread-color="#c3c7c9">([\s\S]*?)<\/g>/)?.[1] ?? '';
+
+      expect(response.status).toBe(200);
+      expect(data.success).toBe(true);
+      expect(hardwareGroup).not.toContain('M92 84L122 84L122 112L92 112Z');
+      expect(hardwareGroup).toContain('M82 170L135 170L135 215L82 215Z');
+    } finally {
+      potrace.trace.mockImplementation(defaultTrace);
+    }
+  });
+
+  it('renders compact upper neutral cartoon accessories with the dark thread', async () => {
+    const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
+    const defaultTrace = potrace.trace.getMockImplementation();
+    potrace.trace.mockImplementation((_input, options, callback) => {
+      if (options?.color === '#c3c7c9') {
+        callback(
+          null,
+          '<svg>'
+            + '<path d="M22 24L34 24L34 34L22 34Z"/>'
+            + '<path d="M82 170L135 170L135 215L82 215Z"/>'
+            + '</svg>',
+        );
+        return;
+      }
+
+      callback(null, '<svg><path d="M0 0L10 0L10 10L0 10Z"/></svg>');
+    });
+
+    const width = 220;
+    const height = 260;
+    const pixels = Buffer.alloc(width * height * 4, 0);
+    const fillRect = (
+      left: number,
+      top: number,
+      right: number,
+      bottom: number,
+      color: [number, number, number, number],
+    ) => {
+      for (let y = top; y < bottom; y++) {
+        for (let x = left; x < right; x++) {
+          const i = (y * width + x) * 4;
+          pixels[i] = color[0];
+          pixels[i + 1] = color[1];
+          pixels[i + 2] = color[2];
+          pixels[i + 3] = color[3];
+        }
+      }
+    };
+
+    fillRect(32, 20, 188, 236, [126, 181, 207, 255]);
+    fillRect(22, 24, 34, 34, [190, 194, 196, 255]);
+    fillRect(50, 156, 176, 232, [29, 28, 28, 255]);
+    fillRect(82, 170, 135, 215, [190, 194, 196, 255]);
+
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+      .png()
+      .toBuffer();
+    const imageData = `data:image/png;base64,${buffer.toString('base64')}`;
+
+    try {
+      const response = await POST(buildRequest({
+        imageData,
+        hoopWidth: 100,
+        hoopHeight: 100,
+        artworkStyle: 'cartoon_render',
+        threadColors: ['#7eb5cf', '#1d1c1c', '#ffffff', '#c3c7c9'],
+      }));
+      const data = await response.json();
+      const darkHardwareGroup = data.svg.match(/<g id="color-hardware-dark" data-thread-color="#1d1c1c">([\s\S]*?)<\/g>/)?.[1] ?? '';
+      const neutralHardwareGroup = data.svg.match(/<g id="color-hardware" data-thread-color="#c3c7c9">([\s\S]*?)<\/g>/)?.[1] ?? '';
+
+      expect(response.status).toBe(200);
+      expect(data.success).toBe(true);
+      expect(darkHardwareGroup).toContain('M22 24L34 24L34 34L22 34Z');
+      expect(darkHardwareGroup).toContain('data-stitch-role="tiny-detail"');
+      expect(neutralHardwareGroup).not.toContain('M22 24L34 24L34 34L22 34Z');
+      expect(neutralHardwareGroup).toContain('M82 170L135 170L135 215L82 215Z');
+    } finally {
+      potrace.trace.mockImplementation(defaultTrace);
+    }
+  });
+
+  it('keeps tall-character ear accessories dark while preserving lower body hardware', async () => {
+    const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
+    const defaultTrace = potrace.trace.getMockImplementation();
+    potrace.trace.mockImplementation((_input, options, callback) => {
+      if (options?.color === '#c3c7c9') {
+        callback(
+          null,
+          '<svg>'
+            + '<path d="M24 148L34 148L34 158L24 158Z"/>'
+            + '<path d="M82 180L135 180L135 215L82 215Z"/>'
+            + '</svg>',
+        );
+        return;
+      }
+
+      callback(null, '<svg><path d="M0 0L10 0L10 10L0 10Z"/></svg>');
+    });
+
+    const width = 220;
+    const height = 240;
+    const pixels = Buffer.alloc(width * height * 4, 0);
+    const fillRect = (
+      left: number,
+      top: number,
+      right: number,
+      bottom: number,
+      color: [number, number, number, number],
+    ) => {
+      for (let y = top; y < bottom; y++) {
+        for (let x = left; x < right; x++) {
+          const i = (y * width + x) * 4;
+          pixels[i] = color[0];
+          pixels[i + 1] = color[1];
+          pixels[i + 2] = color[2];
+          pixels[i + 3] = color[3];
+        }
+      }
+    };
+
+    fillRect(32, 20, 188, 230, [126, 181, 207, 255]);
+    fillRect(24, 148, 34, 158, [190, 194, 196, 255]);
+    fillRect(50, 166, 176, 232, [29, 28, 28, 255]);
+    fillRect(82, 180, 135, 215, [190, 194, 196, 255]);
+
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+      .png()
+      .toBuffer();
+
+    try {
+      const response = await POST(buildRequest({
+        imageData: `data:image/png;base64,${buffer.toString('base64')}`,
+        hoopWidth: 100,
+        hoopHeight: 100,
+        artworkStyle: 'cartoon_render',
+        threadColors: ['#7eb5cf', '#1d1c1c', '#ffffff', '#c3c7c9'],
+      }));
+      const data = await response.json();
+      const darkHardwareGroup = data.svg.match(/<g id="color-hardware-dark" data-thread-color="#1d1c1c">([\s\S]*?)<\/g>/)?.[1] ?? '';
+      const neutralHardwareGroup = data.svg.match(/<g id="color-hardware" data-thread-color="#c3c7c9">([\s\S]*?)<\/g>/)?.[1] ?? '';
+
+      expect(response.status).toBe(200);
+      expect(data.success).toBe(true);
+      expect(darkHardwareGroup).toContain('M24 148L34 148L34 158L24 158Z');
+      expect(neutralHardwareGroup).not.toContain('M24 148L34 148L34 158L24 158Z');
+      expect(neutralHardwareGroup).toContain('M82 180L135 180L135 215L82 215Z');
+    } finally {
+      potrace.trace.mockImplementation(defaultTrace);
+    }
   });
 
   it('keeps long black cartoon outlines out of solid fill mode', async () => {
@@ -598,6 +827,63 @@ describe('POST /api/color-trace', () => {
     expect(data.success).toBe(true);
     expect(data.traceMode).toBe('cartoon_render');
     expect(getThreadGroup(data.svg, '#000000')).not.toContain('data-fill-mode="solid"');
+  });
+
+  it('drops eye-contained broad black outlines without erasing nearby glove linework', async () => {
+    const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
+    const defaultTrace = potrace.trace.getMockImplementation();
+    potrace.trace.mockImplementation((_input, _options, callback) => {
+      callback(null, '<svg><path d="M34 18L54 18L54 42L34 42Z M18 44L70 44L70 54L18 54Z"/></svg>');
+    });
+
+    const width = 96;
+    const height = 96;
+    const pixels = Buffer.alloc(width * height * 4, 255);
+    const fillRect = (
+      left: number,
+      top: number,
+      right: number,
+      bottom: number,
+      color: [number, number, number, number],
+    ) => {
+      for (let y = top; y < bottom; y++) {
+        for (let x = left; x < right; x++) {
+          const i = (y * width + x) * 4;
+          pixels[i] = color[0];
+          pixels[i + 1] = color[1];
+          pixels[i + 2] = color[2];
+          pixels[i + 3] = color[3];
+        }
+      }
+    };
+
+    fillRect(0, 0, width, height, [225, 40, 34, 255]);
+    fillRect(30, 14, 58, 46, [246, 246, 244, 255]);
+    fillRect(32, 18, 56, 44, [0, 0, 0, 255]);
+    fillRect(8, 42, 82, 70, [246, 246, 244, 255]);
+    fillRect(18, 44, 70, 54, [0, 0, 0, 255]);
+
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+      .png()
+      .toBuffer();
+    const imageData = `data:image/png;base64,${buffer.toString('base64')}`;
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'cartoon_render',
+      threadColors: ['#000000', '#e61e18', '#ffffff'],
+    }));
+    const data = await response.json();
+    potrace.trace.mockImplementation(defaultTrace);
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.traceMode).toBe('cartoon_render');
+    const sourceOutlinePaths = [...getThreadGroup(data.svg, '#000000').matchAll(/<path[^>]*data-stitch-role="source-outline"[^>]*>/g)]
+      .map(match => match[0]);
+    expect(sourceOutlinePaths.join('\n')).toContain('M18 44L70 44L70 54L18 54Z');
+    expect(sourceOutlinePaths.join('\n')).not.toContain('M34 18L54 18L54 42L34 42Z');
   });
 
   it('absorbs cool and white islands inside dark cartoon clothing', async () => {
@@ -649,6 +935,53 @@ describe('POST /api/color-trace', () => {
     expect(getThreadGroup(data.svg, '#b77728')).not.toBe('');
   });
 
+  it('does not recover dark cool source details through bright blue cartoon accents', async () => {
+    const width = 96;
+    const height = 96;
+    const pixels = Buffer.alloc(width * height * 4, 0);
+    const fillRect = (
+      left: number,
+      top: number,
+      right: number,
+      bottom: number,
+      color: [number, number, number, number],
+    ) => {
+      for (let y = top; y < bottom; y++) {
+        for (let x = left; x < right; x++) {
+          const i = (y * width + x) * 4;
+          pixels[i] = color[0];
+          pixels[i + 1] = color[1];
+          pixels[i + 2] = color[2];
+          pixels[i + 3] = color[3];
+        }
+      }
+    };
+
+    fillRect(8, 8, 88, 90, [126, 181, 207, 255]);
+    fillRect(28, 56, 76, 84, [0, 0, 0, 255]);
+    fillRect(34, 64, 70, 68, [14, 63, 134, 255]);
+    fillRect(20, 20, 30, 30, [37, 99, 235, 255]);
+
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+      .png()
+      .toBuffer();
+    const imageData = `data:image/png;base64,${buffer.toString('base64')}`;
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'cartoon_render',
+      threadColors: ['#7eb5cf', '#000000', '#2563eb'],
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(getThreadGroup(data.svg, '#000000')).toContain('data-fill-mode="solid"');
+    expect(getThreadGroup(data.svg, '#2563eb')).not.toContain('data-stitch-role="source-detail"');
+    expect(getThreadGroup(data.svg, '#2563eb')).not.toContain('fill="#000000"');
+  });
+
   it('adds line overlays for thin cartoon shadow details', async () => {
     const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
     potrace.trace.mockImplementationOnce((_input, _options, callback) => {
@@ -681,7 +1014,138 @@ describe('POST /api/color-trace', () => {
     expect(data.success).toBe(true);
     expect(data.traceMode).toBe('cartoon_render');
     expect(getThreadGroup(data.svg, '#32455c')).toContain('data-detail-mode="line"');
+    expect(getThreadGroup(data.svg, '#32455c')).toContain('data-stitch-role="detail-line"');
     expect(getThreadGroup(data.svg, '#32455c')).toContain('fill="none" stroke="#32455c"');
+    const detailLinePath = getThreadGroup(data.svg, '#32455c').match(/<path[^>]*data-stitch-role="detail-line"[^>]*>/)?.[0] ?? '';
+    expect(detailLinePath).toContain('data-source-region-id=');
+    expect(detailLinePath).toContain('data-source-region-role=');
+  });
+
+  it('uses the black thread for dark cartoon detail overlay lines when available', async () => {
+    const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
+    potrace.trace.mockImplementationOnce((_input, _options, callback) => {
+      callback(null, '<svg><path d="M0 0L16 0L16 3L0 3Z"/></svg>');
+    });
+
+    const width = 80;
+    const height = 80;
+    const pixels = Buffer.alloc(width * height * 4);
+    for (let i = 0; i < width * height; i++) {
+      pixels[i * 4] = 50;
+      pixels[i * 4 + 1] = 69;
+      pixels[i * 4 + 2] = 92;
+      pixels[i * 4 + 3] = 255;
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+      .png()
+      .toBuffer();
+    const imageData = `data:image/png;base64,${buffer.toString('base64')}`;
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'cartoon_render',
+      threadColors: ['#32455c', '#000000'],
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(getThreadGroup(data.svg, '#32455c')).toContain('data-detail-mode="line"');
+    expect(getThreadGroup(data.svg, '#32455c')).toContain('fill="none" stroke="#000000"');
+  });
+
+  it('uses a dark solid source detail for compact cool cartoon accessories', async () => {
+    const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
+    const defaultTrace = potrace.trace.getMockImplementation();
+    potrace.trace.mockImplementation((_input, options, callback) => {
+      if (options?.color === '#32455c') {
+        callback(null, '<svg><path d="M24 24L34 24L34 34L24 34Z"/></svg>');
+        return;
+      }
+      callback(null, '<svg><path d="M0 0L10 0L10 10L0 10Z"/></svg>');
+    });
+
+    const width = 100;
+    const height = 100;
+    const pixels = Buffer.alloc(width * height * 4, 0);
+    for (let y = 8; y < 92; y++) {
+      for (let x = 8; x < 92; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = 126;
+        pixels[i + 1] = 181;
+        pixels[i + 2] = 207;
+        pixels[i + 3] = 255;
+      }
+    }
+    for (let y = 20; y < 38; y++) {
+      for (let x = 20; x < 38; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = 50;
+        pixels[i + 1] = 69;
+        pixels[i + 2] = 92;
+        pixels[i + 3] = 255;
+      }
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+      .png()
+      .toBuffer();
+    const imageData = `data:image/png;base64,${buffer.toString('base64')}`;
+
+    try {
+      const response = await POST(buildRequest({
+        imageData,
+        hoopWidth: 100,
+        hoopHeight: 100,
+        artworkStyle: 'cartoon_render',
+        threadColors: ['#7eb5cf', '#32455c', '#000000'],
+      }));
+      const data = await response.json();
+      const blueGroup = getThreadGroup(data.svg, '#32455c');
+
+      expect(response.status).toBe(200);
+      expect(data.success).toBe(true);
+      expect(blueGroup).toContain('fill="#000000"');
+      expect(blueGroup).toContain('data-fill-mode="solid"');
+      expect(blueGroup).toContain('data-stitch-role="tiny-detail"');
+      expect(blueGroup).not.toContain('fill="none" stroke="#000000"');
+    } finally {
+      potrace.trace.mockImplementation(defaultTrace);
+    }
+  });
+
+  it('uses the black thread for light neutral cartoon detail overlay lines', async () => {
+    const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
+    potrace.trace.mockImplementationOnce((_input, _options, callback) => {
+      callback(null, '<svg><path d="M0 0L16 0L16 3L0 3Z"/></svg>');
+    });
+
+    const width = 80;
+    const height = 80;
+    const pixels = Buffer.alloc(width * height * 4);
+    for (let i = 0; i < width * height; i++) {
+      pixels[i * 4] = 198;
+      pixels[i * 4 + 1] = 202;
+      pixels[i * 4 + 2] = 210;
+      pixels[i * 4 + 3] = 255;
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+      .png()
+      .toBuffer();
+    const imageData = `data:image/png;base64,${buffer.toString('base64')}`;
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'cartoon_render',
+      threadColors: ['#c6cad2', '#000000'],
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(getThreadGroup(data.svg, '#c6cad2')).toContain('data-detail-mode="line"');
+    expect(getThreadGroup(data.svg, '#c6cad2')).toContain('fill="none" stroke="#000000"');
   });
 
   it('absorbs pinprick off-white clothing highlights into nearby colors', async () => {

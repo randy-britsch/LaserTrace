@@ -52,10 +52,68 @@ export function readPes(data: Uint8Array): StitchPlan {
   const pecOffset = view.getUint32(8, true);
   if (pecOffset >= data.length) throw new Error('PEC offset beyond file size');
 
-  return readPecBlock(data, pecOffset);
+  const threadColors = parsePesV6ThreadColors(data, pecOffset);
+  return readPecBlock(data, pecOffset, threadColors);
 }
 
-function readPecBlock(data: Uint8Array, offset: number): StitchPlan {
+function parsePesV6ThreadColors(data: Uint8Array, pecOffset: number): string[] | null {
+  const sig = String.fromCharCode(...data.slice(0, 8));
+  if (sig !== '#PES0060') return null;
+
+  try {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    let pos = 12;
+    if (pos + 4 > pecOffset) return null;
+    pos += 2; // hoop selector
+    pos += 2; // version sub-tag
+
+    for (let index = 0; index < 5; index++) {
+      pos = skipPesString8(data, pos, pecOffset);
+    }
+
+    pos += 36; // page / hoop layout uint16 fields
+    if (pos >= pecOffset) return null;
+    const fromImageLength = data[pos];
+    pos += 1 + fromImageLength;
+    pos += 24; // affine matrix floats
+    pos += 6; // pattern count uint16 fields
+    if (pos + 2 > pecOffset) return null;
+
+    const threadCount = view.getUint16(pos, true);
+    pos += 2;
+    const colors: string[] = [];
+    for (let index = 0; index < threadCount; index++) {
+      pos = skipPesString8(data, pos, pecOffset);
+      if (pos + 8 > pecOffset) return null;
+      const r = data[pos];
+      const g = data[pos + 1];
+      const b = data[pos + 2];
+      colors.push(rgbToHex(r, g, b));
+      pos += 4; // rgb + unknown byte
+      pos += 4; // custom color marker
+      pos = skipPesString8(data, pos, pecOffset);
+      pos = skipPesString8(data, pos, pecOffset);
+      pos = skipPesString8(data, pos, pecOffset);
+    }
+    return colors.length > 0 ? colors : null;
+  } catch {
+    return null;
+  }
+}
+
+function skipPesString8(data: Uint8Array, pos: number, end: number): number {
+  if (pos >= end) throw new Error('PES string offset beyond header');
+  const length = data[pos];
+  const next = pos + 1 + length;
+  if (next > end) throw new Error('PES string extends beyond header');
+  return next;
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
+function readPecBlock(data: Uint8Array, offset: number, threadColors: string[] | null = null): StitchPlan {
   // PEC header: label (20 bytes) + padding (12) + thumbnail meta (4) + padding (12) + colorChangeCount (1) + colorIndices
   const headerStart = offset;
 
@@ -98,7 +156,7 @@ function readPecBlock(data: Uint8Array, offset: number): StitchPlan {
   const rawStitches = decodePecStitches(data, pos);
 
   // Build stitch blocks by color
-  return buildStitchPlan(rawStitches, colorIndices);
+  return buildStitchPlan(rawStitches, colorIndices, threadColors);
 }
 
 interface RawStitch {
@@ -181,7 +239,7 @@ function decodePecStitches(data: Uint8Array, startPos: number): RawStitch[] {
   return stitches;
 }
 
-function buildStitchPlan(rawStitches: RawStitch[], colorIndices: number[]): StitchPlan {
+function buildStitchPlan(rawStitches: RawStitch[], colorIndices: number[], threadColors: string[] | null = null): StitchPlan {
   const blocks: StitchBlock[] = [];
   let colorIdx = 0;
   let currentBlock: RawStitch[] = [];
@@ -189,7 +247,7 @@ function buildStitchPlan(rawStitches: RawStitch[], colorIndices: number[]): Stit
   for (const s of rawStitches) {
     if (s.cmd === COLOR_CHANGE) {
       if (currentBlock.length > 0) {
-        const color = pecColor(colorIndices[colorIdx] ?? 20);
+        const color = threadColors?.[colorIdx] ?? pecColor(colorIndices[colorIdx] ?? 20);
         blocks.push({ stitches: currentBlock.map(st => ({ x: st.x, y: st.y, cmd: st.cmd })), color });
       }
       colorIdx++;
@@ -202,7 +260,7 @@ function buildStitchPlan(rawStitches: RawStitch[], colorIndices: number[]): Stit
 
   // Push final block
   if (currentBlock.length > 0) {
-    const color = pecColor(colorIndices[colorIdx] ?? 20);
+    const color = threadColors?.[colorIdx] ?? pecColor(colorIndices[colorIdx] ?? 20);
     blocks.push({ stitches: currentBlock.map(st => ({ x: st.x, y: st.y, cmd: st.cmd })), color });
   }
 

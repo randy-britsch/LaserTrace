@@ -1,4 +1,16 @@
 import type { SvgGeometry, SvgPathData } from './types';
+import {
+  EMBROIDERY_DETAIL_MODE,
+  EMBROIDERY_FILL_MODE,
+  EMBROIDERY_SOURCE_REGION_ROLE,
+  EMBROIDERY_STITCH_ROLE,
+  EMBROIDERY_SVG_ATTR,
+  EMBROIDERY_TRACE_MODE,
+  hasEmbroiderySvgFlag,
+  hasEmbroiderySvgValue,
+  isEmbroideryCartoonRenderTraceMode,
+  isEmbroideryLineworkRole,
+} from '../../embroidery-svg-contract';
 
 const CSS_NAMED_COLORS: Record<string, string> = {
   black: '#000000', white: '#ffffff', red: '#ff0000', green: '#008000',
@@ -7,6 +19,8 @@ const CSS_NAMED_COLORS: Record<string, string> = {
   silver: '#c0c0c0', aqua: '#00ffff', fuchsia: '#ff00ff', lime: '#00ff00',
   teal: '#008080', olive: '#808000',
 };
+
+const SIMILAR_THREAD_COLOR_DISTANCE = 32;
 
 function normalizeColor(raw: string): string {
   return CSS_NAMED_COLORS[raw.toLowerCase()] ?? raw;
@@ -28,8 +42,8 @@ export function parseSvgGeometry(svgContent: string): SvgGeometry {
     }
   }
 
-  const physicalWidth = wMatch ? parseFloat(wMatch[1]) : vbW;
-  const physicalHeight = hMatch ? parseFloat(hMatch[1]) : vbH;
+  const physicalWidth = parsePhysicalDimension(wMatch, vbW);
+  const physicalHeight = parsePhysicalDimension(hMatch, vbH);
 
   return {
     viewBoxWidth: vbW,
@@ -41,74 +55,363 @@ export function parseSvgGeometry(svgContent: string): SvgGeometry {
   };
 }
 
+function parsePhysicalDimension(match: RegExpMatchArray | null, fallback: number): number {
+  if (!match) return fallback;
+  if (match[2] === '%') return fallback;
+  return parseFloat(match[1]);
+}
+
 export function extractPathsWithColors(svgContent: string): SvgPathData[] {
-  const pathRegex = /<path\b([^>]*)\/?\s*>/gi;
-  const results: SvgPathData[] = [];
+  const geometry = parseSvgGeometry(svgContent);
+  const tagRegex = /<\/?(?:g|path)\b[^>]*>/gi;
+  const groupStack: SvgPaintContext[] = [];
+  const results: Array<SvgPathData & { attrs: string }> = [];
   let match;
 
-  while ((match = pathRegex.exec(svgContent)) !== null) {
-    const attrs = match[1];
-    const dMatch = attrs.match(/\bd\s*=\s*"([^"]*)"/i);
-    if (!dMatch || !dMatch[1].trim()) continue;
-
-    const fillAttr = attrs.match(/fill\s*=\s*"([^"]*)"/i);
-    const strokeAttr = attrs.match(/stroke\s*=\s*"([^"]*)"/i);
-    const styleAttr = attrs.match(/style\s*=\s*"([^"]*)"/i);
-
-    let color = '';
-    let paintType: SvgPathData['paintType'] = 'unknown';
-
-    if (fillAttr && fillAttr[1] !== 'none') {
-      color = fillAttr[1];
-      paintType = 'fill';
-    } else if (strokeAttr && strokeAttr[1] !== 'none') {
-      color = strokeAttr[1];
-      paintType = 'stroke';
+  while ((match = tagRegex.exec(svgContent)) !== null) {
+    const tag = match[0];
+    if (/^<\/g\b/i.test(tag)) {
+      groupStack.pop();
+      continue;
     }
 
-    // Fall back to inline style parsing if attributes didn't yield a color
-    if (!color && styleAttr) {
-      const style = styleAttr[1];
-      const styleFill = style.match(/(?:^|;)\s*fill\s*:\s*([^;]+)/i);
-      const styleStroke = style.match(/(?:^|;)\s*stroke\s*:\s*([^;]+)/i);
-      const fillVal = styleFill?.[1]?.trim();
-      const strokeVal = styleStroke?.[1]?.trim();
-
-      if (fillVal && fillVal !== 'none') {
-        color = fillVal;
-        paintType = 'fill';
-      } else if (strokeVal && strokeVal !== 'none') {
-        color = strokeVal;
-        paintType = 'stroke';
-      }
+    const attrs = tag.replace(/^<\/?(?:g|path)\b/i, '').replace(/\/?>$/i, '');
+    if (/^<g\b/i.test(tag)) {
+      groupStack.push(mergePaintContext(groupStack.at(-1), attrs));
+      if (/\/\s*>$/i.test(tag)) groupStack.pop();
+      continue;
     }
 
-    if (!color) {
-      color = '#000000';
-    }
+    const d = readAttribute(attrs, 'd')?.trim();
+    if (!d) continue;
+
+    const paint = resolvePathPaint(groupStack.at(-1), attrs, d);
+    if (!paint) continue;
 
     const isText = /data-text\s*=\s*"true"/i.test(attrs);
-    const hasSolidFillMode = /data-fill-mode\s*=\s*"solid"/i.test(attrs)
-      || /data-solid-fill\s*=\s*"true"/i.test(attrs);
-    const hasSparseFillMode = /data-fill-mode\s*=\s*"sparse"/i.test(attrs)
-      || /data-sparse-fill\s*=\s*"true"/i.test(attrs);
-    const hasLineArtFillOverlay = /data-line-art-fill-overlay\s*=\s*"true"/i.test(attrs);
-    const hasLineArtSourceInk = /data-line-art-source-ink\s*=\s*"true"/i.test(attrs);
-    const hasDetailLineMode = /data-detail-mode\s*=\s*"line"/i.test(attrs)
-      || /data-stitch-role\s*=\s*"detail-line"/i.test(attrs);
-    const hasCartoonTraceMode = /data-trace-mode\s*=\s*"cartoon[_-]render"/i.test(attrs);
+    const hasSolidFillMode = hasEmbroiderySvgValue(attrs, EMBROIDERY_SVG_ATTR.fillMode, EMBROIDERY_FILL_MODE.solid)
+      || hasEmbroiderySvgFlag(attrs, EMBROIDERY_SVG_ATTR.solidFill);
+    const hasSparseFillMode = hasEmbroiderySvgValue(attrs, EMBROIDERY_SVG_ATTR.fillMode, EMBROIDERY_FILL_MODE.sparse)
+      || hasEmbroiderySvgFlag(attrs, EMBROIDERY_SVG_ATTR.sparseFill);
+    const hasLineArtFillOverlay = hasEmbroiderySvgFlag(attrs, EMBROIDERY_SVG_ATTR.lineArtFillOverlay);
+    const hasLineArtSourceInk = hasEmbroiderySvgFlag(attrs, EMBROIDERY_SVG_ATTR.lineArtSourceInk);
+    const stitchRole = readEmbroideryStitchRole(attrs);
+    const sourceRegionId = readAttribute(attrs, EMBROIDERY_SVG_ATTR.sourceRegionId)?.trim() || undefined;
+    const sourceRegionIds = readAttribute(attrs, EMBROIDERY_SVG_ATTR.sourceRegionIds)
+      ?.split(/\s+/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    const sourceRegionRole = readEmbroiderySourceRegionRole(attrs);
+    const hasDetailLineMode = hasEmbroiderySvgValue(attrs, EMBROIDERY_SVG_ATTR.detailMode, EMBROIDERY_DETAIL_MODE.line)
+      || isEmbroideryLineworkRole(stitchRole);
+    const traceMode = readEmbroideryTraceMode(attrs);
+    const hasCartoonTraceMode = isEmbroideryCartoonRenderTraceMode(traceMode);
     results.push({
-      d: dMatch[1],
-      color: normalizeColor(color),
-      paintType,
+      d,
+      color: normalizeColor(paint.color),
+      paintType: paint.paintType,
       isText: isText || undefined,
-      fillMode: hasSolidFillMode || hasLineArtSourceInk ? 'solid' : hasSparseFillMode ? 'sparse' : undefined,
+      fillMode: hasSolidFillMode || hasLineArtSourceInk
+        ? EMBROIDERY_FILL_MODE.solid
+        : hasSparseFillMode
+          ? EMBROIDERY_FILL_MODE.sparse
+          : undefined,
       lineArtFillOverlay: hasLineArtFillOverlay || undefined,
       lineArtSourceInk: hasLineArtSourceInk || undefined,
-      detailMode: hasDetailLineMode ? 'line' : undefined,
-      traceMode: hasCartoonTraceMode ? 'cartoon_render' : undefined,
+      detailMode: hasDetailLineMode ? EMBROIDERY_DETAIL_MODE.line : undefined,
+      stitchRole,
+      traceMode: hasCartoonTraceMode ? EMBROIDERY_TRACE_MODE.cartoonRender : traceMode,
+      sourceRegionId,
+      sourceRegionIds: sourceRegionIds && sourceRegionIds.length > 0 ? sourceRegionIds : undefined,
+      sourceRegionRole,
+      attrs,
     });
   }
 
-  return results;
+  const hasForegroundPath = results.some((path) => !isLikelyBackgroundPath(path, geometry));
+  const hasNonArtifactForegroundPath = results.some((path) => !isLikelyBackgroundPath(path, geometry) && !isLikelyOuterStrokeArtifact(path, geometry));
+  return dedupeEquivalentPaths(clusterSimilarPathColors(results
+    .filter((path) => !hasForegroundPath || !isLikelyBackgroundPath(path, geometry))
+    .map((path) => hasNonArtifactForegroundPath && isLikelyOuterStrokeArtifact(path, geometry)
+      ? { ...path, paintType: 'stroke' as const, detailMode: EMBROIDERY_DETAIL_MODE.line }
+      : path)
+    .map(({ attrs: _attrs, ...path }) => path)));
+}
+
+interface SvgPaintContext {
+  fill?: string;
+  stroke?: string;
+  fillOpacity?: string;
+  strokeOpacity?: string;
+  opacity?: string;
+}
+
+function mergePaintContext(parent: SvgPaintContext | undefined, attrs: string): SvgPaintContext {
+  const child = readPaintContext(attrs);
+  return {
+    ...parent,
+    ...(child.fill !== undefined ? { fill: child.fill } : {}),
+    ...(child.stroke !== undefined ? { stroke: child.stroke } : {}),
+    ...(child.fillOpacity !== undefined ? { fillOpacity: child.fillOpacity } : {}),
+    ...(child.strokeOpacity !== undefined ? { strokeOpacity: child.strokeOpacity } : {}),
+    ...(child.opacity !== undefined ? { opacity: child.opacity } : {}),
+  };
+}
+
+function readPaintContext(attrs: string): SvgPaintContext {
+  const style = readAttribute(attrs, 'style') ?? '';
+  return {
+    fill: readAttribute(attrs, 'fill') ?? readStyleProperty(style, 'fill') ?? undefined,
+    stroke: readAttribute(attrs, 'stroke') ?? readStyleProperty(style, 'stroke') ?? undefined,
+    fillOpacity: readAttribute(attrs, 'fill-opacity') ?? readStyleProperty(style, 'fill-opacity') ?? undefined,
+    strokeOpacity: readAttribute(attrs, 'stroke-opacity') ?? readStyleProperty(style, 'stroke-opacity') ?? undefined,
+    opacity: readAttribute(attrs, 'opacity') ?? readStyleProperty(style, 'opacity') ?? undefined,
+  };
+}
+
+function resolvePathPaint(parent: SvgPaintContext | undefined, attrs: string, pathData: string): { color: string; paintType: SvgPathData['paintType'] } | null {
+  const pathContext = readPaintContext(attrs);
+  const context = mergePaintContext(parent, attrs);
+  const fill = context.fill?.trim();
+  const stroke = context.stroke?.trim();
+
+  if (isPaintVisible(fill, context.fillOpacity, context.opacity)) {
+    return { color: fill ?? '#000000', paintType: 'fill' };
+  }
+  if (isPaintVisible(stroke, context.strokeOpacity, context.opacity)) {
+    const color = compositePaintOverWhite(stroke ?? '#000000', parseOpacity(context.strokeOpacity) * parseOpacity(context.opacity));
+    return { color, paintType: shouldFillClosedStrokePath(pathData, color) ? 'fill' : 'stroke' };
+  }
+  if (!parent && !pathContext.fill && !pathContext.stroke) {
+    return { color: '#000000', paintType: 'unknown' };
+  }
+
+  return null;
+}
+
+function compositePaintOverWhite(color: string, opacity: number): string {
+  const normalized = normalizeColor(color).trim().toLowerCase();
+  const hex = /^#([0-9a-f]{6})$/i.exec(normalized)?.[1];
+  if (!hex || opacity >= 0.99) return color;
+  const alpha = Math.max(0, Math.min(1, opacity));
+  const r = Math.round(Number.parseInt(hex.slice(0, 2), 16) * alpha + 255 * (1 - alpha));
+  const g = Math.round(Number.parseInt(hex.slice(2, 4), 16) * alpha + 255 * (1 - alpha));
+  const b = Math.round(Number.parseInt(hex.slice(4, 6), 16) * alpha + 255 * (1 - alpha));
+  return `#${toHexByte(r)}${toHexByte(g)}${toHexByte(b)}`;
+}
+
+function toHexByte(value: number): string {
+  return value.toString(16).padStart(2, '0');
+}
+
+function shouldFillClosedStrokePath(pathData: string, color: string): boolean {
+  if (!/[zZ]\s*$/.test(pathData.trim())) return false;
+  if (!isNearBlackColor(color)) return true;
+
+  const bounds = estimatePathBounds(pathData);
+  if (!bounds) return false;
+  return bounds.width * bounds.height < 20000;
+}
+
+function isNearBlackColor(color: string): boolean {
+  const normalized = normalizeColor(color).trim().toLowerCase();
+  const hex = /^#([0-9a-f]{6})$/i.exec(normalized)?.[1];
+  if (!hex) return normalized === 'black';
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  return Math.max(r, g, b) <= 45;
+}
+
+function isPaintVisible(color: string | undefined, paintOpacity: string | undefined, opacity: string | undefined): boolean {
+  const normalized = color?.trim().toLowerCase();
+  if (!normalized || normalized === 'none') return false;
+  return parseOpacity(opacity) > 0 && parseOpacity(paintOpacity) > 0;
+}
+
+function parseOpacity(value: string | undefined): number {
+  if (value == null || value.trim() === '') return 1;
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : 1;
+}
+
+function readAttribute(input: string, name: string): string | null {
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return input.match(new RegExp(`(?:^|\\s)${escapedName}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, 'i'))?.[2] ?? null;
+}
+
+function readEmbroideryStitchRole(attrs: string): SvgPathData['stitchRole'] {
+  const role = readAttribute(attrs, EMBROIDERY_SVG_ATTR.stitchRole)?.replace(/_/g, '-');
+  if (!role) return undefined;
+  return Object.values(EMBROIDERY_STITCH_ROLE).find(value => value === role);
+}
+
+function readEmbroiderySourceRegionRole(attrs: string): SvgPathData['sourceRegionRole'] {
+  const role = readAttribute(attrs, EMBROIDERY_SVG_ATTR.sourceRegionRole)?.replace(/_/g, '-');
+  if (!role) return undefined;
+  return Object.values(EMBROIDERY_SOURCE_REGION_ROLE).find(value => value === role);
+}
+
+function readEmbroideryTraceMode(attrs: string): SvgPathData['traceMode'] {
+  const traceMode = readAttribute(attrs, EMBROIDERY_SVG_ATTR.traceMode)?.replace(/_/g, '-');
+  if (!traceMode) return undefined;
+  return Object.values(EMBROIDERY_TRACE_MODE).find(value => value === traceMode);
+}
+
+function readStyleProperty(style: string, name: string): string | null {
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return style.match(new RegExp(`(?:^|;)\\s*${escapedName}\\s*:\\s*([^;]+)`, 'i'))?.[1]?.trim() ?? null;
+}
+
+function isLikelyBackgroundPath(path: SvgPathData, geometry: SvgGeometry): boolean {
+  if (path.lineArtSourceInk) return false;
+  return isLikelyEdgeBackgroundPath(path, geometry) || isLikelyMutedBackdropPath(path, geometry);
+}
+
+function isLikelyOuterStrokeArtifact(path: SvgPathData, geometry: SvgGeometry): boolean {
+  if (path.lineArtSourceInk) return false;
+  if (path.paintType !== 'stroke' && path.paintType !== 'fill') return false;
+  if (!/[zZ]\s*$/.test(path.d.trim())) return false;
+  if (!isNearBlackColor(path.color)) return false;
+
+  const bounds = estimatePathBounds(path.d);
+  if (!bounds) return false;
+
+  const areaRatio = (bounds.width * bounds.height) / Math.max(1, geometry.viewBoxWidth * geometry.viewBoxHeight);
+  const spansDesign = bounds.width >= geometry.viewBoxWidth * 0.55 && bounds.height >= geometry.viewBoxHeight * 0.55;
+  const coordinateCount = path.d.match(/-?\d+(?:\.\d+)?/g)?.length ?? 0;
+  const isComplexFillWrapper = path.paintType === 'fill' && coordinateCount >= 400;
+  return spansDesign && areaRatio >= 0.35 && (path.paintType === 'stroke' || isComplexFillWrapper);
+}
+
+function dedupeEquivalentPaths(paths: SvgPathData[]): SvgPathData[] {
+  const seen = new Set<string>();
+  return paths.filter((path) => {
+    const key = `${path.color}|${path.paintType ?? ''}|${path.d.replace(/\s+/g, ' ').trim()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function clusterSimilarPathColors(paths: SvgPathData[]): SvgPathData[] {
+  const clusters: string[] = [];
+  return paths.map((path) => {
+    const normalized = normalizeColor(path.color).trim().toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(normalized)) return path;
+
+    const clusteredColor = clusters.find((color) => colorDistance(normalized, color) <= SIMILAR_THREAD_COLOR_DISTANCE);
+    if (clusteredColor) return { ...path, color: clusteredColor };
+
+    clusters.push(normalized);
+    return { ...path, color: normalized };
+  });
+}
+
+function colorDistance(a: string, b: string): number {
+  const ar = Number.parseInt(a.slice(1, 3), 16);
+  const ag = Number.parseInt(a.slice(3, 5), 16);
+  const ab = Number.parseInt(a.slice(5, 7), 16);
+  const br = Number.parseInt(b.slice(1, 3), 16);
+  const bg = Number.parseInt(b.slice(3, 5), 16);
+  const bb = Number.parseInt(b.slice(5, 7), 16);
+  return Math.hypot(ar - br, ag - bg, ab - bb);
+}
+
+function isLikelyEdgeBackgroundPath(path: SvgPathData, geometry: SvgGeometry): boolean {
+  if (path.paintType !== 'fill') return false;
+  if (!/[zZ]\s*$/.test(path.d.trim())) return false;
+  if (!isNeutralBackgroundColor(path.color)) return false;
+
+  const bounds = estimatePathBounds(path.d);
+  if (!bounds) return false;
+
+  const tolerance = Math.max(geometry.viewBoxWidth, geometry.viewBoxHeight) * 0.01 + 0.5;
+  const left = bounds.minX <= geometry.offsetX + tolerance;
+  const top = bounds.minY <= geometry.offsetY + tolerance;
+  const right = bounds.maxX >= geometry.offsetX + geometry.viewBoxWidth - tolerance;
+  const bottom = bounds.maxY >= geometry.offsetY + geometry.viewBoxHeight - tolerance;
+  const touchedEdges = [left, top, right, bottom].filter(Boolean).length;
+  if (touchedEdges < 2) return false;
+
+  const areaRatio = (bounds.width * bounds.height) / Math.max(1, geometry.viewBoxWidth * geometry.viewBoxHeight);
+  const isEdgeStrip = bounds.width <= geometry.viewBoxWidth * 0.08 || bounds.height <= geometry.viewBoxHeight * 0.08;
+  return areaRatio >= (isEdgeStrip ? 0.015 : 0.12);
+}
+
+function isLikelyMutedBackdropPath(path: SvgPathData, geometry: SvgGeometry): boolean {
+  if (path.paintType !== 'fill') return false;
+  if (!/[zZ]\s*$/.test(path.d.trim())) return false;
+  if (!isMutedBackdropColor(path.color)) return false;
+
+  const bounds = estimatePathBounds(path.d);
+  if (!bounds) return false;
+
+  const tolerance = Math.max(geometry.viewBoxWidth, geometry.viewBoxHeight) * 0.03 + 0.5;
+  const left = bounds.minX <= geometry.offsetX + tolerance;
+  const top = bounds.minY <= geometry.offsetY + tolerance;
+  const right = bounds.maxX >= geometry.offsetX + geometry.viewBoxWidth - tolerance;
+  const bottom = bounds.maxY >= geometry.offsetY + geometry.viewBoxHeight - tolerance;
+  const touchesCanvasEdge = left || top || right || bottom;
+  if (!touchesCanvasEdge) return false;
+
+  const areaRatio = (bounds.width * bounds.height) / Math.max(1, geometry.viewBoxWidth * geometry.viewBoxHeight);
+  return areaRatio >= 0.07;
+}
+
+function isNeutralBackgroundColor(color: string): boolean {
+  const normalized = normalizeColor(color).trim().toLowerCase();
+  const hex = /^#([0-9a-f]{6})$/i.exec(normalized)?.[1];
+  if (!hex) return normalized === 'black' || normalized === 'white';
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return max - min <= 10 && (max <= 30 || min >= 235);
+}
+
+function isMutedBackdropColor(color: string): boolean {
+  const normalized = normalizeColor(color).trim().toLowerCase();
+  const hex = /^#([0-9a-f]{6})$/i.exec(normalized)?.[1];
+  if (!hex) return false;
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return max - min <= 24 && max >= 45 && min <= 210;
+}
+
+function estimatePathBounds(pathData: string): { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number } | null {
+  const nums = pathData.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  if (nums.length < 2) return null;
+
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (let index = 0; index < nums.length - 1; index += 2) {
+    const x = nums[index];
+    const y = nums[index + 1];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY)) {
+    return null;
+  }
+
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: Math.max(0, maxX - minX),
+    height: Math.max(0, maxY - minY),
+  };
 }

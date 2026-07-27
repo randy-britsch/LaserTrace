@@ -12,6 +12,50 @@ function assertIncludes(text, expected, context) {
   }
 }
 
+function listFiles(directory, excludedDirectoryNames = new Set()) {
+  const absoluteDirectory = path.resolve(directory);
+  const entries = fs.readdirSync(absoluteDirectory, { withFileTypes: true });
+  const files = [];
+
+  for (const entry of entries) {
+    const absolutePath = path.join(absoluteDirectory, entry.name);
+    const relativePath = path.relative(process.cwd(), absolutePath).replace(/\\/g, '/');
+    if (entry.isDirectory()) {
+      if (!excludedDirectoryNames.has(entry.name)) {
+        files.push(...listFiles(relativePath, excludedDirectoryNames));
+      }
+      continue;
+    }
+    if (entry.isFile()) files.push(relativePath);
+  }
+
+  return files;
+}
+
+function assertNoRawEmbroiderySvgContractAttributesOutsideContract() {
+  const allowedPath = 'src/lib/embroidery-svg-contract.ts';
+  const attributePattern = /data-(?:trace-mode|fill-mode|detail-mode|stitch-role|thread-color|solid-fill|sparse-fill|line-art-fill-overlay|line-art-source-ink)/g;
+  const offenders = [];
+
+  for (const relativePath of listFiles('src', new Set(['__tests__']))) {
+    if (relativePath === allowedPath) continue;
+    if (!/\.(?:ts|tsx|js|jsx|mts|mjs|cjs)$/.test(relativePath)) continue;
+
+    const text = readText(relativePath);
+    const matches = [...new Set(text.match(attributePattern) ?? [])];
+    if (matches.length > 0) {
+      offenders.push(`${relativePath}: ${matches.join(', ')}`);
+    }
+  }
+
+  if (offenders.length > 0) {
+    throw new Error([
+      'Embroidery SVG contract attributes must be referenced through src/lib/embroidery-svg-contract.ts outside tests.',
+      ...offenders,
+    ].join('\n'));
+  }
+}
+
 function main() {
   const packageJson = readText('package.json');
   const workflow = readText('.github/workflows/embroidery-contracts.yml');
@@ -39,6 +83,7 @@ function main() {
   assertIncludes(packageJson, 'src/__tests__/lib/embroidery/manual-qa-family-readiness-decision-matrix.test.ts', 'package.json');
   assertIncludes(packageJson, 'src/__tests__/lib/embroidery/manual-qa-family-beta-workflow.test.ts', 'package.json');
   assertIncludes(packageJson, 'src/__tests__/lib/embroidery/beta-harness-gate.test.ts', 'package.json');
+  assertIncludes(packageJson, 'src/__tests__/lib/embroidery-svg-contract-audit.test.ts', 'package.json');
   assertIncludes(packageJson, 'src/__tests__/fixtures/embroidery-fixture-policy.test.ts', 'package.json');
   assertIncludes(packageJson, 'src/__tests__/fixtures/embroidery-fixture-policy-runtime.test.ts', 'package.json');
   assertIncludes(packageJson, 'src/__tests__/fixtures/embroidery-beta-readiness-policy.test.ts', 'package.json');
@@ -211,6 +256,8 @@ function main() {
 
   assertIncludes(fixtureManifest, 'export const embroideryFamilyCoverageFloors', 'fixture manifest');
   assertIncludes(betaReadinessPolicy, 'export const embroideryFamilyBetaReadinessPolicy', 'beta readiness policy');
+
+  assertNoRawEmbroiderySvgContractAttributesOutsideContract();
 
   assertIncludes(pullRequestTemplate, '## Embroidery Guardrails (if touching modern embroidery)', 'pull request template');
   assertIncludes(pullRequestTemplate, 'npm run test:embroidery-guards', 'pull request template');

@@ -98,7 +98,7 @@ function drawBlock(
   const isFillBlock = runBreaks > 20;
   const rowGap = estimateRowGap(sts, layout);
   const threadW = isFillBlock && rowGap
-    ? Math.max(0.75, Math.min(2.4, rowGap * 0.82))
+    ? Math.max(0.95, Math.min(3.6, rowGap * 1.12))
     : lineWidth;
 
   const shadowShade = softenWhitePreview ? -22 : lowContrast ? -70 : -45;

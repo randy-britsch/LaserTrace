@@ -9,6 +9,7 @@
  * - Ensures compatibility with Inkscape, LightBurn, LaserGRBL, etc.
  */
 
+import { EMBROIDERY_SVG_ATTR } from '../embroidery-svg-contract';
 import type { ConversionSettings } from '../types';
 
 export function optimizeSvg(
@@ -113,7 +114,7 @@ function cleanPath(pathElement: string, settings: ConversionSettings): string | 
 
   // Build clean path element based on mode
   if (settings.lineArtStrictOutline) {
-    return `    <path d="${d}" fill="#000000" stroke="none" fill-rule="evenodd" data-line-art-source-ink="true"/>`;
+    return `    <path d="${d}" fill="#000000" stroke="none" fill-rule="evenodd" ${EMBROIDERY_SVG_ATTR.lineArtSourceInk}="true"/>`;
   }
   if (settings.mode === 'fill') {
     return `    <path d="${d}" fill="#000000" stroke="none"/>`;

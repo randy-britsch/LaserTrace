@@ -19,7 +19,7 @@ describe('ImageUpload', () => {
     render(<ImageUpload onImageSelected={jest.fn()} />);
 
     expect(screen.getByText(/drop an image here/i)).toBeInTheDocument();
-    expect(screen.getByText(/PNG, JPG, BMP, or WebP/i)).toBeInTheDocument();
+    expect(screen.getByText(/PNG, JPEG, WebP, BMP, or SVG/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/paste a public image url/i)).toBeInTheDocument();
   });
 
@@ -29,7 +29,7 @@ describe('ImageUpload', () => {
     const input = container.querySelector('input[type="file"]');
     expect(input).toBeInTheDocument();
     expect(input).toHaveClass('hidden');
-    expect(input).toHaveAttribute('accept', 'image/png,image/jpeg,image/bmp,image/webp');
+    expect(input).toHaveAttribute('accept', 'image/png,image/jpeg,image/webp,image/bmp,image/svg+xml,.svg');
   });
 
   it('should handle drag over state', () => {
@@ -61,7 +61,7 @@ describe('ImageUpload', () => {
     const file = new File(['test'], 'test.txt', { type: 'text/plain' });
     fireEvent.change(input, { target: { files: [file] } });
 
-    expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('PNG, JPG, BMP'));
+    expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('PNG, JPEG, WebP, BMP, or SVG'));
     expect(onSelected).not.toHaveBeenCalled();
 
     alertMock.mockRestore();
@@ -110,6 +110,54 @@ describe('ImageUpload', () => {
     }
 
     expect(onSelected).toHaveBeenCalledWith('data:image/png;base64,abc123', file);
+  });
+
+  it('should call onImageSelected with SVG text for valid SVG file', async () => {
+    const onSelected = jest.fn();
+    const { container } = render(<ImageUpload onImageSelected={onSelected} />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+
+    const file = new File(['<svg viewBox="0 0 10 10"></svg>'], 'test.svg', { type: 'image/svg+xml' });
+
+    const mockReader = {
+      readAsText: jest.fn(),
+      result: '<svg viewBox="0 0 10 10"></svg>',
+      onload: null as ((e: { target: { result: string } }) => void) | null,
+    };
+    jest.spyOn(window, 'FileReader').mockImplementation(() => mockReader as unknown as FileReader);
+
+    fireEvent.change(input, { target: { files: [file] } });
+
+    expect(mockReader.readAsText).toHaveBeenCalledWith(file);
+    if (mockReader.onload) {
+      mockReader.onload({ target: { result: '<svg viewBox="0 0 10 10"></svg>' } });
+    }
+
+    expect(onSelected).toHaveBeenCalledWith('<svg viewBox="0 0 10 10"></svg>', file);
+  });
+
+  it('should accept SVG files even when the browser omits the MIME type', async () => {
+    const onSelected = jest.fn();
+    const { container } = render(<ImageUpload onImageSelected={onSelected} />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+
+    const file = new File(['<svg viewBox="0 0 10 10"></svg>'], 'test.svg', { type: '' });
+
+    const mockReader = {
+      readAsText: jest.fn(),
+      result: '<svg viewBox="0 0 10 10"></svg>',
+      onload: null as ((e: { target: { result: string } }) => void) | null,
+    };
+    jest.spyOn(window, 'FileReader').mockImplementation(() => mockReader as unknown as FileReader);
+
+    fireEvent.change(input, { target: { files: [file] } });
+
+    expect(mockReader.readAsText).toHaveBeenCalledWith(file);
+    if (mockReader.onload) {
+      mockReader.onload({ target: { result: '<svg viewBox="0 0 10 10"></svg>' } });
+    }
+
+    expect(onSelected).toHaveBeenCalledWith('<svg viewBox="0 0 10 10"></svg>', file);
   });
 
   it('should handle file drop', () => {
@@ -189,7 +237,7 @@ describe('ImageUpload', () => {
       ok: false,
       json: async () => ({
         success: false,
-        error: 'URL must point to a PNG, JPG, BMP, or WebP image.',
+        error: 'URL must point to a PNG, JPEG, WebP, BMP, or SVG image.',
       }),
     } as Response);
     global.fetch = fetchMock;

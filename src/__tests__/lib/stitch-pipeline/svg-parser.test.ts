@@ -2,6 +2,7 @@ import {
   parseSvgGeometry,
   extractPathsWithColors,
 } from '@/lib/processing/stitch-pipeline/svg-parser';
+import { EMBROIDERY_TRACE_MODE } from '@/lib/embroidery-svg-contract';
 
 describe('svg-parser', () => {
   describe('parseSvgGeometry', () => {
@@ -73,6 +74,20 @@ describe('svg-parser', () => {
       expect(geo.physicalHeight).toBe(30);
     });
 
+    it('uses viewBox dimensions for percentage width or height attributes', () => {
+      const svg = '<svg viewBox="0 0 2400 2400" width="100%"></svg>';
+      const geo = parseSvgGeometry(svg);
+      expect(geo.physicalWidth).toBe(2400);
+      expect(geo.physicalHeight).toBe(2400);
+    });
+
+    it('does not treat percentage dimensions as physical stitch units', () => {
+      const svg = '<svg viewBox="0 0 320 180" width="100%" height="100%"></svg>';
+      const geo = parseSvgGeometry(svg);
+      expect(geo.physicalWidth).toBe(320);
+      expect(geo.physicalHeight).toBe(180);
+    });
+
     it('handles comma-separated viewBox values', () => {
       const svg = '<svg viewBox="0,0,200,150"></svg>';
       const geo = parseSvgGeometry(svg);
@@ -97,6 +112,85 @@ describe('svg-parser', () => {
       expect(paths).toHaveLength(1);
       expect(paths[0].color).toBe('#00ff00');
       expect(paths[0].paintType).toBe('stroke');
+    });
+
+    it('inherits visible group stroke styles for paths', () => {
+      const svg = `<svg><g fill="None" fill-opacity="0.0" stroke="#866E7B" stroke-opacity="0.22" stroke-width="0.3">
+        <path d="M 20 20 L 30 30"/>
+      </g></svg>`;
+
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths).toHaveLength(1);
+      expect(paths[0].color).toBe('#e4dfe2');
+      expect(paths[0].paintType).toBe('stroke');
+    });
+
+    it('treats closed inherited stroke paths as fillable regions', () => {
+      const svg = `<svg><g fill="None" fill-opacity="0.0" stroke="#000000" stroke-opacity="1" stroke-width="0.3">
+        <path d="M 20 20 L 40 20 L 40 40 L 20 40 Z"/>
+      </g></svg>`;
+
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths).toHaveLength(1);
+      expect(paths[0].paintType).toBe('fill');
+      expect(paths[0].color).toBe('#000000');
+    });
+
+    it('keeps large near-black inherited stroke paths as linework', () => {
+      const svg = `<svg viewBox="0 0 1200 1200"><g fill="None" fill-opacity="0.0" stroke="#060302" stroke-opacity="1" stroke-width="0.3">
+        <path d="M 100 100 L 1100 100 L 1100 1100 L 100 1100 Z"/>
+      </g></svg>`;
+
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths).toHaveLength(1);
+      expect(paths[0].paintType).toBe('stroke');
+      expect(paths[0].color).toBe('#060302');
+    });
+
+    it('keeps large near-black closed stroke wrappers as linework when other artwork exists', () => {
+      const svg = `<svg viewBox="0 0 1200 1200">
+        <g fill="None" fill-opacity="0.0" stroke="#060302" stroke-opacity="1" stroke-width="0.3">
+          <path d="M 100 100 L 1100 100 L 1100 1100 L 100 1100 Z"/>
+        </g>
+        <path d="M 400 400 L 800 400 L 800 800 L 400 800 Z" fill="#e61114"/>
+        <g fill="None" fill-opacity="0.0" stroke="#060302" stroke-opacity="1" stroke-width="0.3">
+          <path d="M 530 530 L 560 530 L 560 560 L 530 560 Z"/>
+        </g>
+      </svg>`;
+
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths).toHaveLength(3);
+      expect(paths.map((path) => path.color)).toEqual(['#060302', '#e61114', '#060302']);
+      expect(paths.map((path) => path.paintType)).toEqual(['stroke', 'fill', 'fill']);
+      expect(paths[0].detailMode).toBe('line');
+    });
+
+    it('keeps complex near-black wrappers as deduped linework and removes duplicate fills', () => {
+      const wrapper = Array.from({ length: 260 }, (_, index) => `L ${100 + (index % 20) * 50} ${100 + Math.floor(index / 20) * 70}`).join(' ');
+      const svg = `<svg viewBox="0 0 1200 1200">
+        <path d="M 100 100 ${wrapper} L 1100 1100 L 100 1100 Z" fill="#080000"/>
+        <path d="M 400 400 L 800 400 L 800 800 L 400 800 Z" fill="#e61114"/>
+        <path d="M 400 400 L 800 400 L 800 800 L 400 800 Z" fill="#e61114"/>
+      </svg>`;
+
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths).toHaveLength(2);
+      expect(paths.map((path) => path.color)).toEqual(['#080000', '#e61114']);
+      expect(paths[0].paintType).toBe('stroke');
+      expect(paths[0].detailMode).toBe('line');
+    });
+
+    it('skips paths whose inherited paint is fully transparent', () => {
+      const svg = `<svg><g fill="None" fill-opacity="0.0" stroke="#000000" stroke-opacity="0.00" stroke-width="0.3">
+        <path d="M 0 0 L 10 10"/>
+      </g></svg>`;
+
+      expect(extractPathsWithColors(svg)).toEqual([]);
     });
 
     it('parses fill from inline style', () => {
@@ -132,6 +226,64 @@ describe('svg-parser', () => {
       expect(paths[0].color).toBe('#ff0000');
       expect(paths[1].d).toBe('M 20 20 L 30 30');
       expect(paths[1].color).toBe('#0000ff');
+    });
+
+    it('skips neutral edge-cover background paths when foreground paths exist', () => {
+      const svg = `<svg viewBox="0 0 100 100">
+        <path d="M 0 0 L 100 0 L 100 45 L 0 45 Z" fill="#000000"/>
+        <path d="M 25 25 L 75 25 L 75 75 L 25 75 Z" fill="#013ea5"/>
+        <path d="M 35 35 L 65 35 L 65 65 L 35 65 Z" fill="#fdfdfe"/>
+      </svg>`;
+
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths).toHaveLength(2);
+      expect(paths.map((path) => path.color)).toEqual(['#013ea5', '#fdfdfe']);
+    });
+
+    it('keeps a single neutral edge path when it is the only artwork path', () => {
+      const svg = '<svg viewBox="0 0 100 100"><path d="M 0 0 L 100 0 L 100 100 L 0 100 Z" fill="#000000"/></svg>';
+
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths).toHaveLength(1);
+      expect(paths[0].color).toBe('#000000');
+    });
+
+    it('skips large muted backdrop paths when saturated foreground artwork exists', () => {
+      const svg = `<svg viewBox="0 0 500 900">
+        <path d="M 10 0 L 185 0 L 185 330 L 10 330 Z" fill="#86797e"/>
+        <path d="M 185 0 L 500 0 L 500 240 L 185 240 Z" fill="#8b7a81"/>
+        <path d="M 0 0 L 12 0 L 12 900 L 0 900 Z" fill="#ffffff"/>
+        <path d="M 70 35 C 120 10 280 20 360 470 Z" fill="#bc3d71"/>
+        <path d="M 160 610 L 300 610 L 300 790 L 160 790 Z" fill="#274d65"/>
+      </svg>`;
+
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths.map((path) => path.color)).toEqual(['#bc3d71', '#274d65']);
+    });
+
+    it('clusters near-duplicate SVG fill colors for embroidery thread output', () => {
+      const svg = `<svg viewBox="0 0 100 100">
+        <path d="M 0 0 L 10 0 L 10 10 Z" fill="#c3aa7c"/>
+        <path d="M 20 0 L 30 0 L 30 10 Z" fill="#c6ac7e"/>
+        <path d="M 40 0 L 50 0 L 50 10 Z" fill="#333a72"/>
+        <path d="M 60 0 L 70 0 L 70 10 Z" fill="#42497d"/>
+        <path d="M 80 0 L 90 0 L 90 10 Z" fill="#ffffff"/>
+        <path d="M 90 0 L 100 0 L 100 10 Z" fill="#ededf2"/>
+      </svg>`;
+
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths.map((path) => path.color)).toEqual([
+        '#c3aa7c',
+        '#c3aa7c',
+        '#333a72',
+        '#333a72',
+        '#ffffff',
+        '#ffffff',
+      ]);
     });
 
     it('returns empty array for SVG with no paths', () => {
@@ -238,7 +390,7 @@ describe('svg-parser', () => {
     it('detects generated cartoon render paths', () => {
       const svg = '<svg><path d="M 0 0 L 10 10" fill="#32455c" data-trace-mode="cartoon-render"/></svg>';
       const paths = extractPathsWithColors(svg);
-      expect(paths[0].traceMode).toBe('cartoon_render');
+      expect(paths[0].traceMode).toBe(EMBROIDERY_TRACE_MODE.cartoonRender);
     });
   });
 });

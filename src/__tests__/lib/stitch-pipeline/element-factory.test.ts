@@ -8,6 +8,7 @@ import type { SvgPathData } from '@/lib/processing/stitch-pipeline/types';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { Point } from '@/lib/processing/svg-path';
+import { EMBROIDERY_STITCH_ROLE } from '@/lib/embroidery-svg-contract';
 
 // ---------------------------------------------------------------------------
 // hexLuminance
@@ -139,6 +140,30 @@ describe('createElements', () => {
     expect(elements.map(element => element.color)).toEqual(['#00aa00', '#c2c4bf']);
   });
 
+  it('splits tiny direct dark details from broad black linework', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      artworkStyle: 'logo',
+    };
+    const broadBlackContour: Point[] = [
+      { x: 0, y: 0 }, { x: 60, y: 0 }, { x: 60, y: 30 }, { x: 0, y: 30 }, { x: 0, y: 0 },
+    ];
+    const tinyBlackDetail: Point[] = [
+      { x: 70, y: 0 }, { x: 72, y: 0 }, { x: 72, y: 2 }, { x: 70, y: 2 }, { x: 70, y: 0 },
+    ];
+    const elements = createElements(
+      [{ d: 'M0 0 L60 0 L60 30 L0 30 Z M70 0 L72 0 L72 2 L70 2 Z', color: '#050505', paintType: 'fill' }],
+      [[broadBlackContour, tinyBlackDetail]],
+      settings,
+      ['#050505'],
+    );
+
+    expect(elements.map(element => element.type)).toEqual(['fill-stitch', 'detail-line']);
+    expect(elements[0].polylines).toEqual([tinyBlackDetail]);
+    expect(elements[1].polylines).toEqual([broadBlackContour]);
+  });
+
   it('keeps only dark achromatic colors in outlineOnly mode', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,
@@ -179,6 +204,74 @@ describe('createElements', () => {
     expect(elements).toHaveLength(1);
     // Should use the palette entry (#FF0000), not the path color (#ff0000)
     expect(elements[0].color).toBe('#FF0000');
+  });
+
+  it('densifies compact direct SVG dark fills so eye details survive auto-fill', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      directSvgSparseFill: true,
+    };
+    const compactDetail: Point[][] = [[
+      { x: 0, y: 0 }, { x: 8, y: 0 }, { x: 8, y: 4 }, { x: 0, y: 4 }, { x: 0, y: 0 },
+    ]];
+    const broadOutline: Point[][] = [[
+      { x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 20 }, { x: 0, y: 20 }, { x: 0, y: 0 },
+    ]];
+    const darkPaths: SvgPathData[] = [
+      { d: 'M0 0 L8 0 L8 4 L0 4 Z', color: '#080000', paintType: 'fill' },
+      { d: 'M0 0 L40 0 L40 20 L0 20 Z', color: '#080000', paintType: 'fill' },
+    ];
+
+    const elements = createElements(darkPaths, [compactDetail, broadOutline], settings, ['#080000']);
+    const compactStitches = elements[0].digitize(settings);
+    const broadStitches = elements[1].digitize(settings);
+
+    expect(compactStitches.length).toBeGreaterThan(20);
+    expect(broadStitches.length).toBeLessThan(compactStitches.length * 2);
+  });
+
+  it('routes direct SVG filled dark shapes as solid fill under sparse SVG defaults', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      rowSpacing: 0.55,
+      fillStitchLength: 4,
+      directSvgSparseFill: true,
+    };
+    const darkFill: SvgPathData = {
+      d: 'M0 0 L40 0 L40 20 L0 20 Z',
+      color: '#080000',
+      paintType: 'fill',
+    };
+
+    const elements = createElements([darkFill], [squarePolyline], settings, ['#080000']);
+    const stitches = elements[0].digitize(settings);
+
+    expect(stitches.filter(stitch => stitch.cmd === STITCH).length).toBeGreaterThan(500);
+  });
+
+  it('keeps broad direct SVG dark linework sparse for outer tracing', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+    };
+    const complexLine = Array.from({ length: 260 }, (_, index) => ({
+      x: 100 + (index % 20) * 50,
+      y: 100 + Math.floor(index / 20) * 70,
+    }));
+    const linePath: SvgPathData = {
+      d: 'M 100 100 L 1100 100 L 1100 1100 L 100 1100 Z',
+      color: '#060302',
+      paintType: 'stroke',
+      detailMode: 'line',
+    };
+
+    const elements = createElements([linePath], [[complexLine]], settings, ['#060302']);
+    const stitches = elements[0].digitize(settings);
+
+    expect(stitches.length).toBeLessThan(2500);
+    expect(stitches.length).toBeGreaterThan(100);
   });
 
   it('creates FillStitchElement when stitchType is auto_fill', () => {
@@ -297,6 +390,73 @@ describe('createElements', () => {
     expect(elements[0].type).toBe('detail-line');
     const stitches = elements[0].digitize(settings);
     expect(stitches.length).toBeGreaterThan(10);
+  });
+
+  it('preserves explicit near-black generated cartoon detail lines', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      artworkStyle: 'cartoon_render',
+    };
+    const detailPaths: SvgPathData[] = [
+      { d: 'M0 0 L28 0 L28 3 L0 3 Z', color: '#060302', paintType: 'stroke', detailMode: 'line', traceMode: 'cartoon_render' },
+    ];
+    const detailPolylines: Point[][][] = [
+      [[{ x: 0, y: 0 }, { x: 28, y: 0 }, { x: 28, y: 3 }, { x: 0, y: 3 }, { x: 0, y: 0 }]],
+    ];
+
+    const elements = createElements(detailPaths, detailPolylines, settings, ['#060302']);
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe('detail-line');
+    expect(elements[0].color).toBe('#060302');
+  });
+
+  it('sews near-black generated cartoon detail lines after light fills', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      artworkStyle: 'cartoon_render',
+    };
+    const paths: SvgPathData[] = [
+      { d: 'M0 0 L30 0 L30 30 L0 30 Z', color: '#ffffff', fillMode: 'solid', traceMode: 'cartoon_render' },
+      { d: 'M0 0 L28 0 L28 3 L0 3 Z', color: '#060302', paintType: 'stroke', detailMode: 'line', traceMode: 'cartoon_render' },
+    ];
+    const polylines: Point[][][] = [
+      [[{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 30 }, { x: 0, y: 30 }, { x: 0, y: 0 }]],
+      [[{ x: 0, y: 0 }, { x: 28, y: 0 }, { x: 28, y: 3 }, { x: 0, y: 3 }, { x: 0, y: 0 }]],
+    ];
+
+    const elements = createElements(paths, polylines, settings, ['#ffffff', '#060302']);
+
+    expect(elements).toHaveLength(3);
+    expect(elements[0].color).toBe('#ffffff');
+    expect(elements[1].color).toBe('#060302');
+    expect(elements[1].type).toBe('detail-line');
+    expect(elements[2].color).toBe('#060302');
+    expect(elements[2].type).toBe('detail-line');
+  });
+
+  it('adds final dark outlines for meaningful cartoon fill region boundaries', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      artworkStyle: 'cartoon_render',
+    };
+    const paths: SvgPathData[] = [
+      { d: 'M0 0 L40 0 L40 30 L0 30 Z', color: '#e61114', fillMode: 'solid', traceMode: 'cartoon_render' },
+      { d: 'M8 8 L16 8 L16 12 L8 12 Z', color: '#060302', fillMode: 'solid', traceMode: 'cartoon_render' },
+    ];
+    const polylines: Point[][][] = [
+      [[{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 30 }, { x: 0, y: 30 }, { x: 0, y: 0 }]],
+      [[{ x: 8, y: 8 }, { x: 16, y: 8 }, { x: 16, y: 12 }, { x: 8, y: 12 }, { x: 8, y: 8 }]],
+    ];
+
+    const elements = createElements(paths, polylines, settings, ['#e61114', '#060302']);
+
+    expect(elements.map(element => `${element.color}:${element.type}`)).toContain('#060302:detail-line');
+    expect(elements.at(-1)?.color).toBe('#060302');
+    expect(elements.at(-1)?.type).toBe('detail-line');
   });
 
   it('preserves small light-neutral generated cartoon detail lines for low-resolution badge text', () => {
@@ -459,7 +619,7 @@ describe('createElements', () => {
       expect(stitchCount).toBeLessThan(800);
     });
 
-    it('does not add synthetic fill-contour outlines for generated cartoon patch fills', () => {
+    it('adds final dark contour outlines for generated cartoon patch fills', () => {
       const cartoonPath: SvgPathData[] = [
         { d: 'M0 0 L30 0 L30 30 L0 30 Z', color: '#ff0000', traceMode: 'cartoon_render' },
       ];
@@ -474,8 +634,10 @@ describe('createElements', () => {
         ['#ff0000', '#050605'],
       );
 
-      expect(elements).toHaveLength(1);
+      expect(elements).toHaveLength(2);
       expect(elements[0].type).toBe('fill-stitch');
+      expect(elements[1].type).toBe('detail-line');
+      expect(elements[1].color).toBe('#050605');
     });
 
     it('preserves small generated cartoon fill holes such as leg gaps', () => {
@@ -775,6 +937,24 @@ describe('createElements', () => {
       expect(elements[0].type).toBe('detail-line');
     });
 
+    it('keeps character-scale cartoon_render black outlines without turning them into fills', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'auto_fill',
+      };
+      const cartoonBlackPaths: SvgPathData[] = [
+        { d: 'M0 0 L90 0 L90 70 L0 70 Z', color: '#000000', traceMode: 'cartoon_render' },
+      ];
+      const characterOutline: Point[][][] = [[[
+        { x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 70 }, { x: 0, y: 70 }, { x: 0, y: 0 },
+      ]]];
+      const elements = createElements(cartoonBlackPaths, characterOutline, settings, ['#000000']);
+
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('detail-line');
+      expect(elements[0].polylines).toHaveLength(1);
+    });
+
     it('drops cartoon_render black paths with solidFill as splotches', () => {
       const settings: EmbroiderySettings = {
         ...DEFAULT_EMBROIDERY_SETTINGS,
@@ -789,6 +969,54 @@ describe('createElements', () => {
       const elements = createElements(cartoonBlackPaths, broadPolyline, settings, ['#000000']);
 
       expect(elements).toHaveLength(0);
+    });
+
+    it('preserves explicit cartoon fill-region solid dark garments as fills', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'auto_fill',
+      };
+      const cartoonBlackPaths: SvgPathData[] = [
+        {
+          d: 'M0 0 L36 0 L36 24 L0 24 Z',
+          color: '#050605',
+          fillMode: 'solid',
+          stitchRole: 'fill-region',
+          traceMode: 'cartoon_render',
+        },
+      ];
+      const garmentPolyline: Point[][][] = [[[
+        { x: 0, y: 0 }, { x: 36, y: 0 }, { x: 36, y: 24 }, { x: 0, y: 24 }, { x: 0, y: 0 },
+      ]]];
+      const elements = createElements(cartoonBlackPaths, garmentPolyline, settings, ['#050605']);
+
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('fill-stitch');
+      expect(elements[0].polylines).toEqual(garmentPolyline[0]);
+    });
+
+    it('treats explicit cartoon underlay-fill paths as fill-equivalent geometry', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'auto_fill',
+      };
+      const cartoonUnderlayPaths: SvgPathData[] = [
+        {
+          d: 'M0 0 L36 0 L36 24 L0 24 Z',
+          color: '#050605',
+          fillMode: 'solid',
+          stitchRole: EMBROIDERY_STITCH_ROLE.underlayFill,
+          traceMode: 'cartoon_render',
+        },
+      ];
+      const underlayPolyline: Point[][][] = [[[
+        { x: 0, y: 0 }, { x: 36, y: 0 }, { x: 36, y: 24 }, { x: 0, y: 24 }, { x: 0, y: 0 },
+      ]]];
+      const elements = createElements(cartoonUnderlayPaths, underlayPolyline, settings, ['#050605']);
+
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('fill-stitch');
+      expect(elements[0].polylines).toEqual(underlayPolyline[0]);
     });
 
     it('uses dense row spacing for dark solidFill cartoon paths (not sparse cartoon density)', () => {
@@ -866,6 +1094,112 @@ describe('createElements', () => {
       );
 
       expect(elements).toHaveLength(0);
+    });
+
+    it('restores compact near-black cartoon fill details from suppressed broad blobs', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'auto_fill',
+      };
+      const broadOutline: Point[] = [
+        { x: 0, y: 0 }, { x: 28, y: 0 }, { x: 28, y: 28 }, { x: 0, y: 28 }, { x: 0, y: 0 },
+      ];
+      const pupil: Point[] = [
+        { x: 34, y: 4 }, { x: 40, y: 4 }, { x: 40, y: 10 }, { x: 34, y: 10 }, { x: 34, y: 4 },
+      ];
+      const cartoonDarkPaths: SvgPathData[] = [
+        { d: 'M0 0 L28 0 L28 28 L0 28 Z M34 4 L40 4 L40 10 L34 10 Z', color: '#000000', fillMode: 'solid', traceMode: 'cartoon_render' },
+      ];
+      const elements = createElements(
+        cartoonDarkPaths,
+        [[broadOutline, pupil]],
+        settings,
+        ['#000000'],
+      );
+
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('fill-stitch');
+      expect(elements[0].color).toBe('#000000');
+      expect(elements[0].polylines).toEqual([pupil]);
+    });
+
+    it('preserves explicit cartoon source-detail marks as fill stitches', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'auto_fill',
+        rowSpacing: 0.7,
+        fillStitchLength: 4,
+        runningStitchLength: 2.5,
+      };
+      const pupil: Point[] = [
+        { x: 0, y: 0 }, { x: 2.2, y: 0 }, { x: 2.2, y: 4.0 }, { x: 0, y: 4.0 }, { x: 0, y: 0 },
+      ];
+      const sourceDetailPaths: SvgPathData[] = [
+        {
+          d: 'M0 0 L2.2 0 L2.2 4 L0 4 Z',
+          color: '#000000',
+          fillMode: 'solid',
+          stitchRole: 'source-detail',
+          traceMode: 'cartoon_render',
+        },
+      ];
+      const elements = createElements(
+        sourceDetailPaths,
+        [[pupil]],
+        settings,
+        ['#000000'],
+      );
+      const stitches = elements[0].digitize(settings).filter(stitch => stitch.cmd === STITCH);
+      const stitchSegments = stitches.slice(1).map((stitch, index) => {
+        const previous = stitches[index];
+        return Math.hypot(stitch.x - previous.x, stitch.y - previous.y);
+      });
+      const microStitchRatio = stitchSegments.filter(length => length > 0 && length < 0.3).length / stitchSegments.length;
+
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('fill-stitch');
+      expect(stitches.length).toBeGreaterThan(0);
+      expect(microStitchRatio).toBeLessThan(0.2);
+    });
+
+    it('keeps protected cartoon retina marks but rejects broad protected eye wedges', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'auto_fill',
+        stitchScaleCompensation: 11.7,
+      };
+      const retina: Point[] = [
+        { x: 0, y: 0 }, { x: 42, y: 0 }, { x: 42, y: 70 }, { x: 0, y: 70 }, { x: 0, y: 0 },
+      ];
+      const broadEyeWedge: Point[] = [
+        { x: 80, y: 0 }, { x: 178, y: 0 }, { x: 178, y: 98 }, { x: 80, y: 98 }, { x: 80, y: 0 },
+      ];
+      const protectedPaths: SvgPathData[] = [
+        {
+          d: 'M0 0 L42 0 L42 70 L0 70 Z',
+          color: '#000000',
+          fillMode: 'solid',
+          stitchRole: 'tiny-detail',
+          traceMode: 'cartoon_render',
+        },
+        {
+          d: 'M80 0 L178 0 L178 98 L80 98 Z',
+          color: '#000000',
+          fillMode: 'solid',
+          stitchRole: 'tiny-detail',
+          traceMode: 'cartoon_render',
+        },
+      ];
+      const elements = createElements(
+        protectedPaths,
+        [[retina], [broadEyeWedge]],
+        settings,
+        ['#000000'],
+      );
+
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('fill-stitch');
+      expect(elements[0].polylines).toEqual([retina]);
     });
 
     it('still produces running stitches for non-cartoon dark paths without solidFill (line art outlines)', () => {

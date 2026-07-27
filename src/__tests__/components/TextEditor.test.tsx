@@ -146,6 +146,28 @@ describe('TextEditor', () => {
     expect(screen.getByText('+ Add Below')).toBeInTheDocument();
   });
 
+  it('marks manually added below-image text with below placement', async () => {
+    const onRegionsChange = jest.fn();
+    const onEnabledChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[]}
+        enabled={false}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={onEnabledChange}
+        imageDims={{ w: 200, h: 100 }}
+      />,
+    );
+
+    await userEvent.click(screen.getByText('+ Add Below'));
+
+    expect(onEnabledChange).toHaveBeenCalledWith(true);
+    const lastCall = onRegionsChange.mock.calls.at(-1)?.[0];
+    expect(lastCall).toHaveLength(1);
+    expect(lastCall[0]).toMatchObject({ placement: 'below' });
+    expect(lastCall[0].bbox.y).toBeGreaterThanOrEqual(100);
+  });
+
   it('renders font and size dropdowns for each region', () => {
     render(
       <TextEditor
@@ -196,11 +218,11 @@ describe('TextEditor', () => {
     expect(lastCall[0].baseline.y0).toBe(106);
   });
 
-  it('maps normal overlay dropdown sizes to exportable millimeter height', () => {
+  it('keeps normal overlay dropdown sizes relative instead of text-only millimeter sizing', () => {
     const onRegionsChange = jest.fn();
     render(
       <TextEditor
-        regions={[{ ...mockRegions[0], sizeMode: 'medium' }]}
+        regions={[{ ...mockRegions[0], sizeMode: 'medium', fontSizeMm: 18 }]}
         enabled={true}
         onRegionsChange={onRegionsChange}
         onEnabledChange={() => {}}
@@ -211,8 +233,9 @@ describe('TextEditor', () => {
     fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'xlarge' } });
 
     const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
-    expect(lastCall[0]).toMatchObject({ sizeMode: 'xlarge', fontSizeMm: 36 });
-    expect(lastCall[0].bbox.height).toBe(42);
+    expect(lastCall[0]).toMatchObject({ sizeMode: 'xlarge' });
+    expect(lastCall[0].fontSizeMm).toBeUndefined();
+    expect(lastCall[0].bbox.height).toBe(mockRegions[0].bbox.height);
   });
 
   it('shows a real-font preview for each editable region', () => {

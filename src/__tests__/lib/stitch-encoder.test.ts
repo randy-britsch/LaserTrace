@@ -12,6 +12,17 @@ function makePlan(blocks: { stitches: { x: number; y: number; cmd: number }[]; c
   };
 }
 
+function positiveDistances(stitches: { x: number; y: number }[]): number[] {
+  const distances: number[] = [];
+  for (let i = 1; i < stitches.length; i++) {
+    const dx = stitches[i].x - stitches[i - 1].x;
+    const dy = stitches[i].y - stitches[i - 1].y;
+    const distance = Math.hypot(dx, dy);
+    if (distance > 0) distances.push(distance);
+  }
+  return distances;
+}
+
 describe('encode', () => {
   it('produces END command at the end', () => {
     const plan = makePlan([{
@@ -149,5 +160,31 @@ describe('encode', () => {
     const encoded = encode(plan, { tieOn: false, tieOff: false });
     const stitches = encoded.stitches.filter((s) => s.cmd === STITCH);
     expect(stitches.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('keeps default encoded stitch and jump moves below common analyzer long-stitch thresholds', () => {
+    const plan = makePlan([
+      { stitches: [{ x: 0, y: 0, cmd: STITCH }, { x: 30, y: 0, cmd: STITCH }], color: '#ff0000' },
+      { stitches: [{ x: 60, y: 0, cmd: STITCH }, { x: 90, y: 0, cmd: STITCH }], color: '#00ff00' },
+    ]);
+
+    const encoded = encode(plan, { tieOn: false, tieOff: false });
+    const maxMove = Math.max(...positiveDistances(encoded.stitches.filter((s) => s.cmd === STITCH || s.cmd === JUMP)));
+    expect(maxMove).toBeLessThan(7.5);
+  });
+
+  it('uses lock stitches large enough to avoid micro-stitch classification', () => {
+    const plan = makePlan([{
+      stitches: [
+        { x: 0, y: 0, cmd: STITCH },
+        { x: 10, y: 0, cmd: STITCH },
+        { x: 20, y: 0, cmd: STITCH },
+      ],
+      color: '#ff0000',
+    }]);
+
+    const encoded = encode(plan, { tieOn: true, tieOff: true, maxStitchLength: 20 });
+    const distances = positiveDistances(encoded.stitches.filter((s) => s.cmd === STITCH));
+    expect(Math.min(...distances)).toBeGreaterThanOrEqual(0.5);
   });
 });

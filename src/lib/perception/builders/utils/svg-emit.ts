@@ -13,6 +13,7 @@
 
 import type { Category } from '../../types/category';
 import type { LayerMetadata, LayeredSVG } from '../types';
+import { EMBROIDERY_SVG_ATTR } from '../../../embroidery-svg-contract';
 
 export interface PathDraft {
   /** SVG path "d" attribute value. */
@@ -61,7 +62,7 @@ function emitGroup(layer: LayerDraft): string {
     layer.paths[0]?.strokeOnly
       ? `stroke="${layer.threadColor}" fill="none"`
       : `fill="${layer.threadColor}"`,
-    `data-thread-color="${layer.threadColor}"`,
+    `${EMBROIDERY_SVG_ATTR.threadColor}="${layer.threadColor}"`,
     `data-stitch-order="${layer.stitchOrder}"`,
   ];
   const pathsXml = layer.paths.map((p) => emitPath(p, layer.threadColor)).join('\n  ');

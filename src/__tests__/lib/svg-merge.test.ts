@@ -50,7 +50,18 @@ describe('svg-merge', () => {
     const textPaths = '<path d="M60 120 L100 120" stroke="black" fill="none"/>';
     const result = mergeSvgWithTextPaths(tracedSvg, textPaths, 50);
     expect(result).toContain('viewBox="0 0 200 150"');
+    expect(result).toContain('height="150"');
     expect(result).toContain('M60 120 L100 120');
+  });
+
+  it('scales physical mm height when adding below-image text', () => {
+    const mmSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="80mm" height="40mm">
+      <path d="M10 10 L50 50" stroke="black" fill="none"/>
+    </svg>`;
+    const result = mergeSvgWithTextPaths(mmSvg, '<path d="M60 120 L100 120"/>', 50);
+    expect(result).toContain('viewBox="0 0 200 150"');
+    expect(result).toContain('height="60mm"');
+    expect(result).not.toContain('height="100%"');
   });
 
   it('does not expand viewBox when expandHeight is 0', () => {

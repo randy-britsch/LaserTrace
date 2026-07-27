@@ -85,7 +85,7 @@ export const embroideryFamilyFixtures: EmbroideryFamilyFixture[] = [
     family: 'line-art',
     evidenceTier: 'baseline',
     policy: {
-      expectedPipeline: 'manual-review',
+      expectedPipeline: 'line-running',
       expectedManualReviewBlock: false,
       allowedQualityBands: ['blocked', 'poor', 'mixed', 'promising'],
     },
@@ -101,7 +101,7 @@ export const embroideryFamilyFixtures: EmbroideryFamilyFixture[] = [
     family: 'line-art',
     evidenceTier: 'stress-edge',
     policy: {
-      expectedPipeline: 'manual-review',
+      expectedPipeline: 'line-running',
       expectedManualReviewBlock: false,
       allowedQualityBands: ['blocked', 'poor', 'mixed', 'promising'],
     },
@@ -177,7 +177,7 @@ export const embroideryFamilyFixtures: EmbroideryFamilyFixture[] = [
     family: 'patch-illustration',
     evidenceTier: 'baseline',
     policy: {
-      expectedPipeline: 'manual-review',
+      expectedPipeline: 'patch-simplified',
       expectedManualReviewBlock: false,
       allowedQualityBands: ['poor', 'mixed', 'promising'],
     },
@@ -192,10 +192,28 @@ export const embroideryFamilyFixtures: EmbroideryFamilyFixture[] = [
   },
   {
     id: 'westlake-mascot-photo-like',
-    label: 'Westlake mascot photo-like',
+    label: 'Westlake mascot logo',
     fixture: 'images.jpg',
-    family: 'photo-like-manual-review',
+    family: 'logo-flat',
     evidenceTier: 'baseline',
+    policy: {
+      expectedPipeline: 'logo-fill',
+      expectedManualReviewBlock: false,
+      allowedQualityBands: ['blocked', 'mixed', 'promising'],
+    },
+    expectations: {
+      logoPrep: true,
+      modernPreviewMayProduceCommands: true,
+      mustNotHavePatchPipelineDebug: true,
+      safetyMustHold: true,
+    },
+  },
+  {
+    id: 'saratoga-temple-photo-like',
+    label: 'Saratoga temple photo-like',
+    fixture: 'saratoga_springs_utah_temple_exteriors.jpg',
+    family: 'photo-like-manual-review',
+    evidenceTier: 'stress-edge',
     policy: {
       expectedPipeline: 'manual-review',
       expectedManualReviewBlock: true,
@@ -211,11 +229,11 @@ export const embroideryFamilyFixtures: EmbroideryFamilyFixture[] = [
     },
   },
   {
-    id: 'saratoga-temple-photo-like',
-    label: 'Saratoga temple photo-like',
-    fixture: 'saratoga_springs_utah_temple_exteriors.jpg',
+    id: 'timp-temple-photo-like',
+    label: 'Timpanogos temple photo-like',
+    fixture: 'timp-temple.jpg',
     family: 'photo-like-manual-review',
-    evidenceTier: 'stress-edge',
+    evidenceTier: 'baseline',
     policy: {
       expectedPipeline: 'manual-review',
       expectedManualReviewBlock: true,

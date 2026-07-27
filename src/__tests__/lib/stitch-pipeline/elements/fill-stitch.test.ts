@@ -118,6 +118,34 @@ describe('FillStitchElement', () => {
     expect(jumps.length).toBeLessThanOrEqual(2);
   });
 
+  it('jumps between separated spans on the same row instead of stitching across open gaps', () => {
+    const splitGarment: Point[] = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 10 },
+      { x: 6, y: 10 },
+      { x: 6, y: 4 },
+      { x: 4, y: 4 },
+      { x: 4, y: 10 },
+      { x: 0, y: 10 },
+    ];
+    const stitches = new FillStitchElement([splitGarment], '#000').digitize({
+      ...settings,
+      rowSpacing: 1,
+      fillStitchLength: 2,
+      pullCompensation: 0,
+    });
+
+    const jumpsInOpenGapRows = stitches.filter(stitch =>
+      stitch.cmd === JUMP
+      && stitch.y > 4
+      && stitch.y < 10
+      && (Math.abs(stitch.x - 6) < 0.01 || Math.abs(stitch.x - 4) < 0.01),
+    );
+
+    expect(jumpsInOpenGapRows.length).toBeGreaterThan(0);
+  });
+
   it('small polygon (< 3 points) falls back to running stitch outline', () => {
     const shortLine: Point[] = [
       { x: 0, y: 0 },

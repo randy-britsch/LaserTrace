@@ -491,6 +491,7 @@ export interface EmbroiderySettings {
   outlineOnly?: boolean;       // Skip fill, satin outlines only (tone-on-tone embroidery)
   satinBorder?: boolean;       // Legacy/no-op; outline-only handles its own edge border
   stitchScaleCompensation?: number; // Internal: stitch params are pre-expanded before hoop fitting
+  directSvgSparseFill?: boolean; // Internal: direct SVG filled artwork may use route-level sparse fill spacing
   /**
    * Optional embroidery engine selector. Defaults to v1 (the current
    * `digitize` pipeline). Setting `'v2'` routes through the new

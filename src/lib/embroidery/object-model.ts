@@ -1,3 +1,4 @@
+import type { EmbroiderySvgSourceRegionRole } from '../embroidery-svg-contract';
 import type { EmbroideryAnalysis } from './types';
 
 export type EmbroideryObjectRole =
@@ -13,6 +14,9 @@ export interface EmbroideryObject {
   source: {
     kind: 'color-region' | 'svg-path' | 'centerline' | 'manual';
     sourceId?: string;
+    sourceRegionId?: string;
+    sourceRegionIds?: string[];
+    sourceRegionRole?: EmbroiderySvgSourceRegionRole;
   };
   role: EmbroideryObjectRole;
   color: {

@@ -76,6 +76,88 @@ describe('PreviewPanel', () => {
     expect(img).toHaveAttribute('src', 'data:image/png;base64,abc');
   });
 
+  it('should display SVG content as the original image when no raster source is provided', () => {
+    render(
+      <PreviewPanel
+        originalImage={null}
+        svgContent='<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" /></svg>'
+        isProcessing={false}
+        stats={null}
+      />,
+    );
+
+    const preview = screen.getByTestId('original-svg-preview');
+    expect(preview).toHaveAttribute('src', expect.stringContaining('data:image/svg+xml'));
+    expect(screen.queryByText('No image loaded')).not.toBeInTheDocument();
+  });
+
+  it('should display SVG content as the original image in embroidery mode', () => {
+    render(
+      <PreviewPanel
+        originalImage={null}
+        svgContent='<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" /></svg>'
+        isProcessing={false}
+        stats={null}
+        isEmbroideryMode
+        embroideryStitchPlan={{
+          blocks: [{ color: '#013ea5', stitches: [{ x: 0, y: 0, cmd: 0 }] }],
+          width: 10,
+          height: 10,
+          stitchCount: 1,
+          colorChanges: 0,
+        }}
+      />,
+    );
+
+    const preview = screen.getByTestId('original-svg-preview');
+    expect(preview).toHaveAttribute('src', expect.stringContaining('data:image/svg+xml'));
+    expect(screen.queryByText('Imported embroidery file')).not.toBeInTheDocument();
+    expect(screen.queryByText('No source image')).not.toBeInTheDocument();
+  });
+
+  it('should preserve neutral edge-cover paths in the displayed SVG source preview', () => {
+    render(
+      <PreviewPanel
+        originalImage={null}
+        svgContent={`<svg viewBox="0 0 100 100">
+          <path d="M 0 0 L 100 0 L 100 45 L 0 45 Z" fill="#000000"/>
+          <path d="M 25 25 L 75 25 L 75 75 L 25 75 Z" fill="#013EA5"/>
+          <path d="M 35 35 L 65 35 L 65 65 L 35 65 Z" fill="#FDFDFE"/>
+        </svg>`}
+        isProcessing={false}
+        stats={null}
+      />,
+    );
+
+    const src = screen.getByTestId('original-svg-preview').getAttribute('src') ?? '';
+    const decoded = decodeURIComponent(src.replace(/^data:image\/svg\+xml;charset=utf-8,/, ''));
+
+    expect(decoded).toContain('#000000');
+    expect(decoded).toContain('#013EA5');
+    expect(decoded).toContain('#FDFDFE');
+  });
+
+  it('should preserve the original SVG viewBox in the displayed SVG source preview', () => {
+    render(
+      <PreviewPanel
+        originalImage={null}
+        svgContent={`<svg viewBox="0 0 300 300">
+          <path d="M 0 0 L 300 0 L 300 120 L 0 120 Z" fill="#000000"/>
+          <path d="M 100 100 L 140 100 L 140 160 L 100 160 Z" fill="#013EA5"/>
+        </svg>`}
+        isProcessing={false}
+        stats={null}
+      />,
+    );
+
+    const src = screen.getByTestId('original-svg-preview').getAttribute('src') ?? '';
+    const decoded = decodeURIComponent(src.replace(/^data:image\/svg\+xml;charset=utf-8,/, ''));
+
+    expect(decoded).toContain('viewBox="0 0 300 300"');
+    expect(decoded).toContain('fill="#000000"');
+    expect(decoded).toContain('fill="#013EA5"');
+  });
+
   it('should show loading spinner when processing', () => {
     render(
       <PreviewPanel

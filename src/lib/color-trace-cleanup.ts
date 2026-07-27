@@ -101,6 +101,7 @@ export function fillSmallMaskHoles(
   width: number,
   height: number,
   maxHolePixels: number,
+  options: { preserveElongatedHoles?: boolean; minElongatedHoleAspect?: number } = {},
 ): void {
   const visited = new Uint8Array(mask.length);
   const neighbors = [
@@ -116,6 +117,10 @@ export function fillSmallMaskHoles(
     const component: number[] = [];
     const stack = [i];
     let touchesEdge = false;
+    let minX = width;
+    let minY = height;
+    let maxX = 0;
+    let maxY = 0;
     visited[i] = 1;
 
     while (stack.length > 0) {
@@ -123,6 +128,10 @@ export function fillSmallMaskHoles(
       component.push(current);
       const x = current % width;
       const y = (current - x) / width;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
       if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
         touchesEdge = true;
       }
@@ -139,6 +148,12 @@ export function fillSmallMaskHoles(
     }
 
     if (touchesEdge || component.length > maxHolePixels) continue;
+    if (options.preserveElongatedHoles) {
+      const holeWidth = maxX - minX + 1;
+      const holeHeight = maxY - minY + 1;
+      const aspect = Math.max(holeWidth, holeHeight) / Math.max(1, Math.min(holeWidth, holeHeight));
+      if (aspect >= (options.minElongatedHoleAspect ?? 1.6)) continue;
+    }
 
     for (const index of component) {
       mask[index] = 0;

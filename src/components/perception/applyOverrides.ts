@@ -11,6 +11,7 @@
  */
 
 import type { LayeredSVG, LayerMetadata } from '@/lib/perception';
+import { EMBROIDERY_SVG_ATTR } from '@/lib/embroidery-svg-contract';
 
 export interface LayerOverride {
   /** New hex thread color, e.g. "#ff0000". Undefined = keep original. */
@@ -57,11 +58,12 @@ function findGroups(svgXml: string): GroupBlock[] {
 }
 
 function recolorGroup(groupText: string, color: string): string {
+  const threadColorAttrPattern = new RegExp(`(\\b${EMBROIDERY_SVG_ATTR.threadColor}=)"[^"]+"`, 'g');
   // Group-level fill/stroke
   let out = groupText
     .replace(/(<g[^>]*?\bfill=)"[^"]+"/g, `$1"${color}"`)
     .replace(/(<g[^>]*?\bstroke=)"[^"]+"/g, `$1"${color}"`)
-    .replace(/(\bdata-thread-color=)"[^"]+"/g, `$1"${color}"`);
+    .replace(threadColorAttrPattern, `$1"${color}"`);
   // Per-path fill/stroke (duplicated by svg-emit)
   out = out
     .replace(/(<path[^>]*\bfill=)"#[0-9a-fA-F]{3,8}"/g, `$1"${color}"`)
