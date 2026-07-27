@@ -3476,7 +3476,7 @@ export async function POST(request: NextRequest) {
           ? minLogoAccentComponentPixels
           : minLogoComponentPixels;
         removeSmallMaskComponents(mask, w, h, minComponentPixels);
-        if (!(useFlatGraphicTrace && isBlackIdx[c])) {
+        if (!useFlatGraphicTrace) {
           fillSmallMaskHoles(mask, w, h, minComponentPixels * 2);
         }
       }

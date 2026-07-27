@@ -5,6 +5,7 @@ import {
 import {
   boundsOfPoints,
   normalizeRings,
+  signedArea,
   type Point,
 } from './polygon';
 import {
@@ -35,6 +36,8 @@ export interface FillClipOptions extends FlattenPathOptions {
    * logo-flat wordmark fill so letter apertures stay open.
    */
   fillRule?: CompoundFillRule;
+  /** Expand odd-depth counters before clipping so thread does not close small apertures. */
+  counterClearanceMm?: number;
 }
 
 export function clipPathDataToScanlineSegments(
@@ -47,7 +50,10 @@ export function clipPathDataToScanlineSegments(
     ? fitRingsToBounds(normalized.rings, options.targetBounds)
     : normalized.rings;
   const fillRule: CompoundFillRule = options.fillRule ?? 'independent';
-  const segments = generateClippedScanlineSegments(rings, {
+  const clippedRings = fillRule === 'even-odd' && (options.counterClearanceMm ?? 0) > 0
+    ? applyEvenOddCounterClearance(rings, options.counterClearanceMm ?? 0)
+    : rings;
+  const segments = generateClippedScanlineSegments(clippedRings, {
     spacingMm: options.spacingMm,
     marginMm: options.marginMm,
     fillRule,
@@ -62,10 +68,17 @@ export function clipPathDataToScanlineSegments(
     : normalized.warnings;
 
   return {
-    rings,
+    rings: clippedRings,
     segments,
     warnings: dedupeWarnings([...flatten.warnings, ...normalizedWarnings]),
   };
+}
+
+export function applyEvenOddCounterClearance(rings: Point[][], clearanceMm: number): Point[][] {
+  if (clearanceMm <= 0 || rings.length < 2) return rings;
+  return rings.map((ring) => isOddDepthCounterRing(ring, rings)
+    ? offsetRingRadially(ring, ringContainmentProbe(ring), clearanceMm)
+    : ring);
 }
 
 export function fitRingsToBounds(
@@ -95,4 +108,76 @@ export function fitRingsToBounds(
 
 function dedupeWarnings(warnings: string[]): string[] {
   return [...new Set(warnings.map((warning) => warning.trim()).filter(Boolean))];
+}
+
+export function isOddDepthCounterRing(ring: Point[], rings: Point[][]): boolean {
+  const probe = ringContainmentProbe(ring);
+  const ringArea = Math.abs(signedArea(ring));
+  let containingLargerRingCount = 0;
+
+  for (const candidate of rings) {
+    if (candidate === ring) continue;
+    if (Math.abs(signedArea(candidate)) <= ringArea) continue;
+    if (pointInRing(probe, candidate)) containingLargerRingCount++;
+  }
+
+  return containingLargerRingCount % 2 === 1;
+}
+
+export function ringOwnsOddDepthCounter(ring: Point[], rings: Point[][]): boolean {
+  const ringArea = Math.abs(signedArea(ring));
+  return rings.some((candidate) => (
+    candidate !== ring
+    && Math.abs(signedArea(candidate)) < ringArea
+    && isOddDepthCounterRing(candidate, rings)
+    && pointInRing(ringContainmentProbe(candidate), ring)
+  ));
+}
+
+function ringContainmentProbe(ring: Point[]): Point {
+  const area = signedArea(ring);
+  if (Math.abs(area) < 1e-9) return boundsCenter(ring);
+
+  let x = 0;
+  let y = 0;
+  for (let index = 0; index < ring.length - 1; index++) {
+    const a = ring[index];
+    const b = ring[index + 1];
+    const cross = a.x * b.y - b.x * a.y;
+    x += (a.x + b.x) * cross;
+    y += (a.y + b.y) * cross;
+  }
+  const factor = 1 / (6 * area);
+  const centroid = { x: x * factor, y: y * factor };
+  return Number.isFinite(centroid.x) && Number.isFinite(centroid.y) ? centroid : boundsCenter(ring);
+}
+
+function pointInRing(point: Point, ring: Point[]): boolean {
+  let inside = false;
+  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index++) {
+    const a = ring[index];
+    const b = ring[previous];
+    if ((a.y > point.y) === (b.y > point.y)) continue;
+    const xAtY = ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x;
+    if (point.x < xAtY) inside = !inside;
+  }
+  return inside;
+}
+
+function boundsCenter(ring: Point[]): Point {
+  const bounds = boundsOfPoints(ring);
+  return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+}
+
+function offsetRingRadially(ring: Point[], center: Point, offsetMm: number): Point[] {
+  return ring.map((point) => {
+    const dx = point.x - center.x;
+    const dy = point.y - center.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 0.001) return point;
+    return {
+      x: point.x + (dx / length) * offsetMm,
+      y: point.y + (dy / length) * offsetMm,
+    };
+  });
 }

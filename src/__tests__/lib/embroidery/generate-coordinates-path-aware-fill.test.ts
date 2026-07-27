@@ -148,6 +148,30 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(stitchesInCutout).toHaveLength(0);
   });
 
+  it('does not independently micro-fill small letterforms that own even-odd counters', () => {
+    const coords = generateStitchCoordinates(
+      planWithFill(
+        { x: 0, y: 0, width: 20, height: 20 },
+        'M 0 0 L 10 0 L 10 20 L 0 20 Z M 16 6 L 20 6 L 20 10 L 16 10 Z M 17 7 L 19 7 L 19 9 L 17 9 Z',
+      ),
+      {
+        pathAwareFill: true,
+        logoFlatFill: true,
+        defaultFillSpacingMm: 1,
+        defaultFillAngleDeg: 0,
+        maxFillStitchLengthMm: 1,
+        fillEdgeMarginMm: 0,
+      },
+    );
+
+    const stitches = coords.commands.filter((command) => command.type === 'stitch');
+    const stitchesInCounter = stitches.filter((stitch) => stitch.x >= 17 && stitch.x <= 19 && stitch.y >= 7 && stitch.y <= 9);
+    const stitchesInParent = stitches.filter((stitch) => stitch.x >= 16 && stitch.x <= 20 && stitch.y >= 6 && stitch.y <= 10);
+
+    expect(stitchesInParent.length).toBeGreaterThan(0);
+    expect(stitchesInCounter).toHaveLength(0);
+  });
+
   it('fits logo-flat source path coordinates into millimeter operation bounds', () => {
     const coords = generateStitchCoordinates(
       planWithFill(

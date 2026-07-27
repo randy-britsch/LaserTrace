@@ -286,6 +286,7 @@ async function createGreenLogoWithNeutralFringeImageDataUrl(): Promise<string> {
   fillRect(30, 16, 150, 24, [35, 93, 57, 255]);
   fillRect(42, 38, 138, 72, [35, 93, 57, 255]);
   fillRect(30, 94, 150, 102, [35, 93, 57, 255]);
+  fillRect(76, 50, 80, 56, [255, 255, 255, 255]);
   fillRect(44, 40, 136, 45, [195, 199, 201, 255]);
   fillRect(44, 65, 136, 70, [200, 215, 205, 255]);
 
@@ -490,6 +491,7 @@ describe('POST /api/color-trace', () => {
     expect(data.detectedColors).toEqual(['#235d39']);
     expect(data.svg).not.toContain('data-thread-color="#c3c7c9"');
     expect(data.svg).not.toContain('data-thread-color="#ffffff"');
+    expect(data.svg.match(/\bM\s*/g)?.length ?? 0).toBeGreaterThan(1);
   });
 
   it('keeps tiny off-white cartoon eye details as white thread', async () => {

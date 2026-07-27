@@ -1,4 +1,11 @@
-import { clipPathDataToScanlineSegments, fitRingsToBounds, type FillClipOptions } from './geometry/fill-clip';
+import {
+  applyEvenOddCounterClearance,
+  clipPathDataToScanlineSegments,
+  fitRingsToBounds,
+  isOddDepthCounterRing,
+  ringOwnsOddDepthCounter,
+  type FillClipOptions,
+} from './geometry/fill-clip';
 import { flattenSvgPathData } from './geometry/path-flatten';
 import { boundsOfPoints, normalizeRings, signedArea, type Point } from './geometry/polygon';
 import { generateClippedScanlineSegments, type CompoundFillRule } from './geometry/scanline';
@@ -79,6 +86,7 @@ export function generateFillCommands(
 
   if (options.pathAwareFill && operation.geometry.pathData) {
     const fillRule: CompoundFillRule = options.compoundFillRule ?? 'independent';
+    const counterClearanceMm = fillRule === 'even-odd' ? 0.35 : 0;
     const targetBounds = options.fitPathDataToBounds ? bounds : undefined;
     const clipped = isZeroDegreeFill(angleDeg)
       ? clipPathDataToScanlineSegments(operation.geometry.pathData, {
@@ -86,6 +94,7 @@ export function generateFillCommands(
           marginMm: options.fillEdgeMarginMm,
           targetBounds,
           fillRule,
+          counterClearanceMm,
         } satisfies FillClipOptions)
       : clipPathDataToRotatedScanlineSegments(operation.geometry.pathData, {
           spacingMm,
@@ -93,6 +102,7 @@ export function generateFillCommands(
           angleDeg,
           targetBounds,
           fillRule,
+          counterClearanceMm,
           center: {
             x: bounds.x + bounds.width / 2,
             y: bounds.y + bounds.height / 2,
@@ -122,6 +132,7 @@ export function generateFillCommands(
       ? logoOutlinePoints(operation.geometry.pathData, {
           targetBounds,
           maxStitchLengthMm: Math.min(0.55, options.maxFillStitchLengthMm),
+          skipCounterRings: fillRule === 'even-odd',
         })
       : [];
     if (options.outlineOnly) {
@@ -148,6 +159,7 @@ export function generateFillCommands(
       ? smallDetailFillPoints(operation.geometry.pathData, {
           targetBounds,
           maxStitchLengthMm: Math.min(0.45, options.maxFillStitchLengthMm),
+          skipCounterRings: fillRule === 'even-odd',
         })
       : [];
     const detailPoints = options.preserveSmallDetails
@@ -155,6 +167,7 @@ export function generateFillCommands(
       ? smallDetailOutlinePoints(operation.geometry.pathData, {
           targetBounds,
           maxStitchLengthMm: Math.min(0.6, options.maxFillStitchLengthMm),
+          skipCounterRings: fillRule === 'even-odd',
         })
       : [];
     const largeStrokePoints = options.preserveLargeThinStrokes
@@ -162,6 +175,7 @@ export function generateFillCommands(
       ? largeThinLogoStrokeContourPoints(operation.geometry.pathData, {
           targetBounds,
           maxStitchLengthMm: Math.min(0.42, options.maxFillStitchLengthMm),
+          skipCounterParentRings: fillRule === 'even-odd',
         })
       : [];
     const points = [...fillPoints, ...outlinePoints, ...filledDetailPoints, ...detailPoints, ...largeStrokePoints];
@@ -394,6 +408,7 @@ function clipPathDataToRotatedScanlineSegments(
     angleDeg: number;
     center: Point2D;
     fillRule?: CompoundFillRule;
+    counterClearanceMm?: number;
     targetBounds?: {
       x: number;
       y: number;
@@ -410,8 +425,11 @@ function clipPathDataToRotatedScanlineSegments(
   const sourceRings = options.targetBounds
     ? fitRingsToBounds(normalized.rings, options.targetBounds)
     : normalized.rings;
-  const rotatedRings = rotateRings(sourceRings, options.center, -options.angleDeg);
   const fillRule: CompoundFillRule = options.fillRule ?? 'independent';
+  const clippedRings = fillRule === 'even-odd' && (options.counterClearanceMm ?? 0) > 0
+    ? applyEvenOddCounterClearance(sourceRings, options.counterClearanceMm ?? 0)
+    : sourceRings;
+  const rotatedRings = rotateRings(clippedRings, options.center, -options.angleDeg);
   const segments = generateClippedScanlineSegments(rotatedRings, {
     spacingMm: options.spacingMm,
     marginMm: options.marginMm,
@@ -445,6 +463,7 @@ function smallDetailOutlinePoints(
   options: {
     targetBounds?: { x: number; y: number; width: number; height: number };
     maxStitchLengthMm: number;
+    skipCounterRings?: boolean;
   },
 ): Point2D[] {
   const flatten = flattenSvgPathData(pathData);
@@ -453,7 +472,7 @@ function smallDetailOutlinePoints(
     ? fitRingsToBounds(normalized.rings, options.targetBounds)
     : normalized.rings;
   const detailRings = rings
-    .filter(isSmallDetailRing)
+    .filter((ring) => isSmallDetailRing(ring) && !(options.skipCounterRings && isOddDepthCounterRing(ring, rings)))
     .sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)))
     .slice(0, 24);
   return detailRings.flatMap((ring) => sampleRingOutline(ring, options.maxStitchLengthMm));
@@ -464,6 +483,7 @@ function smallDetailFillPoints(
   options: {
     targetBounds?: { x: number; y: number; width: number; height: number };
     maxStitchLengthMm: number;
+    skipCounterRings?: boolean;
   },
 ): Point2D[] {
   const flatten = flattenSvgPathData(pathData);
@@ -472,7 +492,8 @@ function smallDetailFillPoints(
     ? fitRingsToBounds(normalized.rings, options.targetBounds)
     : normalized.rings;
   const detailRings = rings
-    .filter(isSmallDetailRing)
+    .filter((ring) => isSmallDetailRing(ring)
+      && !(options.skipCounterRings && (isOddDepthCounterRing(ring, rings) || ringOwnsOddDepthCounter(ring, rings))))
     .sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)))
     .slice(0, 24);
 
@@ -495,6 +516,7 @@ export function logoOutlinePoints(
   options: {
     targetBounds?: { x: number; y: number; width: number; height: number };
     maxStitchLengthMm: number;
+    skipCounterRings?: boolean;
   },
 ): Point2D[] {
   const flatten = flattenSvgPathData(pathData);
@@ -503,7 +525,8 @@ export function logoOutlinePoints(
     ? fitRingsToBounds(normalized.rings, options.targetBounds)
     : normalized.rings;
   const outlineRings = rings
-    .filter((ring) => Math.abs(signedArea(ring)) >= 0.12)
+    .filter((ring) => Math.abs(signedArea(ring)) >= 0.12
+      && !(options.skipCounterRings && isOddDepthCounterRing(ring, rings)))
     .sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)))
     .slice(0, 48);
   return outlineRings.flatMap((ring) => sampleRingOutline(ring, options.maxStitchLengthMm));
@@ -514,6 +537,7 @@ function largeThinLogoStrokeContourPoints(
   options: {
     targetBounds?: { x: number; y: number; width: number; height: number };
     maxStitchLengthMm: number;
+    skipCounterParentRings?: boolean;
   },
 ): Point2D[] {
   const flatten = flattenSvgPathData(pathData);
@@ -523,7 +547,8 @@ function largeThinLogoStrokeContourPoints(
     : normalized.rings;
 
   return rings
-    .filter(isLargeThinLogoStrokeRing)
+    .filter((ring) => isLargeThinLogoStrokeRing(ring)
+      && !(options.skipCounterParentRings && ringOwnsOddDepthCounter(ring, rings)))
     .sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)))
     .slice(0, 8)
     .flatMap((ring) => sampleStrokeContourPasses(ring, options.maxStitchLengthMm));
