@@ -474,7 +474,7 @@ describe('POST /api/color-trace', () => {
     expect(threadColors).toHaveLength(2);
   });
 
-  it('collapses neutral flat-logo antialias fringe into the dominant foreground thread', async () => {
+  it('treats opaque flat-logo neutral fringe and white counters as foreground/fabric', async () => {
     const imageData = await createGreenLogoWithNeutralFringeImageDataUrl();
     const response = await POST(buildRequest({
       imageData,
@@ -484,14 +484,12 @@ describe('POST /api/color-trace', () => {
     }));
     const data = await response.json();
 
-    const nonWhiteColors = data.detectedColors.filter((color: string) => color !== '#ffffff');
-
     expect(response.status).toBe(200);
     expect(data.success).toBe(true);
     expect(data.traceMode).toBe('flat_graphic');
-    expect(nonWhiteColors).toHaveLength(1);
-    expect(nonWhiteColors[0]).toBe('#235d39');
+    expect(data.detectedColors).toEqual(['#235d39']);
     expect(data.svg).not.toContain('data-thread-color="#c3c7c9"');
+    expect(data.svg).not.toContain('data-thread-color="#ffffff"');
   });
 
   it('keeps tiny off-white cartoon eye details as white thread', async () => {

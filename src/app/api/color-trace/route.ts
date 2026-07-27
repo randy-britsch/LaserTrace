@@ -1003,6 +1003,35 @@ function collapseFlatLogoNeutralFringeIntoChromaticForeground(
   }
 }
 
+function dropOpaqueFlatLogoWhiteFabricPixels(
+  assignment: Uint8Array,
+  paletteStats: readonly ColorStats[],
+  isWhiteIdx: readonly boolean[],
+): void {
+  const counts = new Array(paletteStats.length).fill(0);
+  let total = 0;
+  for (const color of assignment) {
+    if (color === 255) continue;
+    counts[color]++;
+    total++;
+  }
+  if (total === 0) return;
+
+  const hasChromaticForeground = paletteStats.some((stats, index) => (
+    counts[index] / total >= 0.08
+    && !isWhiteIdx[index]
+    && stats.hue !== null
+    && stats.saturation >= 0.25
+    && stats.chroma >= 32
+  ));
+  if (!hasChromaticForeground) return;
+
+  for (let i = 0; i < assignment.length; i++) {
+    const color = assignment[i];
+    if (color !== 255 && isWhiteIdx[color]) assignment[i] = 255;
+  }
+}
+
 function collapseMonochromeLogoAliasColors(
   assignment: Uint8Array,
   paletteStats: readonly ColorStats[],
@@ -2446,6 +2475,9 @@ export async function POST(request: NextRequest) {
     captureAssignmentStage('after-dark-island-absorption', assignment);
 
     const preserveFlatColorDetails = useFlatGraphicTrace;
+    if (useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors && !hasNativeTransparency) {
+      dropOpaqueFlatLogoWhiteFabricPixels(assignment, paletteStats, isWhiteIdx);
+    }
     // Palette merge protection: controls which colors survive createCartoonRenderPaletteMap
     const preserveCartoonDetails = getCartoonRenderProtectedColors(palette, assignedPixelCounts, totalOpaque);
     // Smoothing protection: wider — also protects dark chromatic shadow boundaries
