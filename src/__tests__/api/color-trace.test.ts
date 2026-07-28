@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import sharp from 'sharp';
-import { filterRecoveredDetailsInsideCounters, POST } from '@/app/api/color-trace/route';
+import { POST, reconcileRecoveredDetailsWithCounters } from '@/app/api/color-trace/route';
 
 jest.mock('potrace', () => ({
   trace: jest.fn((_input, _options, callback) => {
@@ -941,7 +941,7 @@ describe('POST /api/color-trace', () => {
     expect(sourceOutlinePaths.join('\n')).not.toContain('M34 18L54 18L54 42L34 42Z');
   });
 
-  it('filters recovered details inside letter counters without dropping nearby linework', () => {
+  it('reconciles recovered letter weight with counters without dropping nearby linework', () => {
     const primaryPaths = [
       '<path d="M0 0L20 0L20 20L0 20Z M6 6L14 6L14 14L6 14Z"/>',
     ];
@@ -950,8 +950,53 @@ describe('POST /api/color-trace', () => {
     const exteriorDetail = '<path d="M1 1L4 1L4 4L1 4Z"/>';
     const nearbyDetail = '<path d="M22 6L28 6L28 12L22 12Z"/>';
 
-    expect(filterRecoveredDetailsInsideCounters(primaryPaths, [counterDetail, counterParentDetail, exteriorDetail, nearbyDetail]))
-      .toEqual([exteriorDetail, nearbyDetail]);
+    expect(reconcileRecoveredDetailsWithCounters(primaryPaths, [counterDetail, counterParentDetail, exteriorDetail, nearbyDetail]))
+      .toEqual([
+        '<path fill-rule="evenodd" d="M1 1L19 1L19 19L1 19Z M6 6L14 6L14 14L6 14Z"/>',
+        exteriorDetail,
+        nearbyDetail,
+      ]);
+  });
+
+  it.each([
+    {
+      label: 'curved single-counter contour',
+      primary: '<path d="M0 10C0 3 4 0 10 0C16 0 20 3 20 10C20 17 16 20 10 20C4 20 0 17 0 10Z M6 10C6 6 8 5 10 5C12 5 14 6 14 10C14 14 12 15 10 15C8 15 6 14 6 10Z"/>',
+      parent: '<path d="M1 10C1 4 4 1 10 1C16 1 19 4 19 10C19 16 16 19 10 19C4 19 1 16 1 10Z"/>',
+      recoveredCounters: ['<path d="M7 10C7 7 8 6 10 6C12 6 13 7 13 10C13 13 12 14 10 14C8 14 7 13 7 10Z"/>'],
+      expectedSubpaths: 2,
+    },
+    {
+      label: 'angular single-counter contour',
+      primary: '<path d="M0 20L8 0L16 20L12 20L10 15L6 15L4 20Z M7 12L9 12L8 8Z"/>',
+      parent: '<path d="M1 20L8 1L15 20L12 20L10 14L6 14L4 20Z"/>',
+      recoveredCounters: ['<path d="M7.2 11.8L8.8 11.8L8 8.5Z"/>'],
+      expectedSubpaths: 2,
+    },
+    {
+      label: 'two-counter contour',
+      primary: '<path d="M0 0L12 0L16 3L16 17L12 20L0 20Z M4 3L10 3L12 5L10 8L4 8Z M4 12L10 12L12 15L10 17L4 17Z"/>',
+      parent: '<path d="M1 1L11 1L15 4L15 16L11 19L1 19Z"/>',
+      recoveredCounters: [
+        '<path d="M5 4L10 4L11 5L10 7L5 7Z"/>',
+        '<path d="M5 13L10 13L11 15L10 16L5 16Z"/>',
+      ],
+      expectedSubpaths: 3,
+    },
+    {
+      label: 'tailed curved contour',
+      primary: '<path d="M0 10C0 3 4 0 10 0C16 0 20 3 20 10C20 17 16 20 10 20C4 20 0 17 0 10Z M6 10C6 6 8 5 10 5C12 5 14 6 14 10C14 14 12 15 10 15C8 15 6 14 6 10Z M13 15L22 22L18 23L11 17Z"/>',
+      parent: '<path d="M1 10C1 4 4 1 10 1C16 1 19 4 19 10C19 16 16 19 10 19C4 19 1 16 1 10Z"/>',
+      recoveredCounters: ['<path d="M7 10C7 7 8 6 10 6C12 6 13 7 13 10C13 13 12 14 10 14C8 14 7 13 7 10Z"/>'],
+      expectedSubpaths: 2,
+    },
+  ])('preserves $label independent of font geometry', ({ primary, parent, recoveredCounters, expectedSubpaths }) => {
+    const reconciled = reconcileRecoveredDetailsWithCounters([primary], [parent, ...recoveredCounters]);
+
+    expect(reconciled).toHaveLength(1);
+    expect(reconciled[0]).toContain('fill-rule="evenodd"');
+    const pathData = reconciled[0].match(/\bd="([^"]*)"/)?.[1] ?? '';
+    expect(pathData.match(/\bM\s*/g)).toHaveLength(expectedSubpaths);
   });
 
   it('absorbs cool and white islands inside dark cartoon clothing', async () => {

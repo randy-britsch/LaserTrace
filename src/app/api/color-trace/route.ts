@@ -1484,13 +1484,18 @@ function summarizeSubpath(d: string): SubpathSummary | null {
   };
 }
 
-function collectOddDepthCounterBounds(pathElements: readonly string[]): Bounds[] {
+interface CounterRegion {
+  bounds: Bounds;
+  pathData: string;
+}
+
+function collectOddDepthCounterRegions(pathElements: readonly string[]): CounterRegion[] {
   const rings = pathElements.flatMap(pathElement => {
     const d = extractPathD(pathElement);
     return d ? splitSvgSubpaths(d) : [];
-  }).flatMap(d => flattenPath(d, 0.75))
+  }).flatMap(pathData => flattenPath(pathData, 0.75)
     .filter(points => points.length >= 4)
-    .map(points => ({ points, area: Math.abs(polygonArea(points)) }));
+    .map(points => ({ points, pathData, area: Math.abs(polygonArea(points)) })));
 
   return rings.flatMap((ring) => {
     const probe = polygonCentroid(ring.points);
@@ -1501,7 +1506,7 @@ function collectOddDepthCounterBounds(pathElements: readonly string[]): Bounds[]
     )).length;
     if (depth % 2 === 0) return [];
     const summary = summarizeSubpath(pointsToClosedPathData(ring.points));
-    return summary ? [summary.bounds] : [];
+    return summary ? [{ bounds: summary.bounds, pathData: ring.pathData }] : [];
   });
 }
 
@@ -1544,21 +1549,32 @@ function pointsToClosedPathData(points: readonly Point[]): string {
     : `M ${points.map(point => `${point.x} ${point.y}`).join(' L ')} Z`;
 }
 
-function isRecoveredDetailInsideCounter(pathElement: string, counterBounds: readonly Bounds[]): boolean {
-  const d = extractPathD(pathElement);
-  const summary = d ? summarizeSubpath(d) : null;
-  return !!summary && counterBounds.some(bounds => (
-    paddedBoundsContainMostOfBounds(summary.bounds, bounds, 1, 0.9)
-    || paddedBoundsContainMostOfBounds(bounds, summary.bounds, 1, 0.9)
-  ));
-}
-
-export function filterRecoveredDetailsInsideCounters(
+export function reconcileRecoveredDetailsWithCounters(
   primaryPathElements: readonly string[],
   recoveredPathElements: readonly string[],
 ): string[] {
-  const counterBounds = collectOddDepthCounterBounds(primaryPathElements);
-  return recoveredPathElements.filter(path => !isRecoveredDetailInsideCounter(path, counterBounds));
+  const counterRegions = collectOddDepthCounterRegions(primaryPathElements);
+  const reconciledPaths = recoveredPathElements.flatMap(pathElement => {
+    const d = extractPathD(pathElement);
+    const summary = d ? summarizeSubpath(d) : null;
+    if (!summary) return [pathElement];
+
+    if (counterRegions.some(counter => (
+      paddedBoundsContainMostOfBounds(summary.bounds, counter.bounds, 1, 0.9)
+    ))) return [];
+
+    const ownedCounters = counterRegions.filter(counter => (
+      paddedBoundsContainMostOfBounds(counter.bounds, summary.bounds, 1, 0.9)
+    ));
+    if (ownedCounters.length === 0) return [pathElement];
+
+    const compoundPath = appendPathDataToFirstPath(
+      pathElement,
+      ownedCounters.map(counter => counter.pathData).join(' '),
+    );
+    return [addPathAttribute(compoundPath, 'fill-rule', 'evenodd')];
+  });
+  return reconciledPaths;
 }
 
 function collectInternalFeatureBounds(
@@ -3686,7 +3702,7 @@ export async function POST(request: NextRequest) {
           return useCartoonRenderTrace ? markCartoonRenderPath(rolePath) : markContractSourceDetailPath(rolePath);
         };
         const sourceDarkInkPaths = useSourceDetailTrace && isBlackIdx[c]
-          ? filterRecoveredDetailsInsideCounters(
+          ? reconcileRecoveredDetailsWithCounters(
             paths,
             (await traceSourceDarkInkPaths(c)).flatMap(splitPathElementSubpaths),
           ).flatMap(path => {
