@@ -32,7 +32,7 @@ export function parseSvgPath(d: string): PathCommand[] {
 
   for (const token of tokens) {
     const type = token[0];
-    const nums = (token.slice(1).match(/-?\d+\.?\d*(?:e[+-]?\d+)?/gi) || []).map(Number);
+    const nums = (token.slice(1).match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/gi) || []).map(Number);
 
     switch (type) {
       case 'M':

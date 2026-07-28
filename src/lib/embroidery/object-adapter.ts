@@ -365,22 +365,26 @@ function readAttribute(input: string, name: string): string | null {
 }
 
 function estimatePathBounds(pathData: string, transform?: SvgMatrix): { x: number; y: number; width: number; height: number } {
-  const points = flattenPath(pathData, 0.25).flat().map((point) => transform
-    ? {
-        x: transform.a * point.x + transform.c * point.y + transform.e,
-        y: transform.b * point.x + transform.d * point.y + transform.f,
-      }
-    : point);
-  if (points.length === 0) {
-    return { x: 0, y: 0, width: 0, height: 0 };
-  }
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
 
-  const xs = points.map((point) => point.x).filter(Number.isFinite);
-  const ys = points.map((point) => point.y).filter(Number.isFinite);
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
+  for (const ring of flattenPath(pathData, 0.25)) {
+    for (const point of ring) {
+      const x = transform
+        ? transform.a * point.x + transform.c * point.y + transform.e
+        : point.x;
+      const y = transform
+        ? transform.b * point.x + transform.d * point.y + transform.f
+        : point.y;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+  }
 
   if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
     return { x: 0, y: 0, width: 0, height: 0 };

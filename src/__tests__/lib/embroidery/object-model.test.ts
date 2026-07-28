@@ -102,6 +102,28 @@ describe('embroidery object adapter + classifier', () => {
     expect(objects[0].geometry.bounds.height).toBeCloseTo(80, 0);
   });
 
+  it('computes bounds for compound paths larger than the function argument limit', () => {
+    const pathData = Array.from(
+      { length: 30_000 },
+      () => 'M 10 20 L 90 20 L 90 80 L 10 80 Z',
+    ).join(' ');
+    const svg = `<svg viewBox="0 0 100 100"><path d="${pathData}" fill="#0f2439"/></svg>`;
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'logo-fill',
+    });
+
+    expect(objects).toHaveLength(1);
+    expect(objects[0].geometry.bounds).toMatchObject({
+      x: 10,
+      y: 20,
+      width: 80,
+      height: 60,
+    });
+  });
+
   it('applies a single global group matrix when sizing SVG path objects', () => {
     const svg = '<svg viewBox="0 0 100 100"><g transform="matrix(.5 0 0 .5 0 0)"><path d="M 0 0 L 200 0 L 200 200 L 0 200 Z" fill="#0f2439"/></g></svg>';
     const objects = adaptSvgToEmbroideryObjects({

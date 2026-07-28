@@ -464,6 +464,18 @@ describe('parseSvgPath - complex paths', () => {
     expect(cmds[1].points[0]).toEqual({ x: 3, y: 0.4 });
   });
 
+  it('handles compact leading-decimal coordinates', () => {
+    const pathData = 'M108.287 49.104c.721 1.08.793 2.88.361 2.88';
+    const cmds = parseSvgPath(pathData);
+
+    expect(cmds[1].points[0]).toMatchObject({ x: expect.closeTo(109.008), y: expect.closeTo(50.184) });
+    expect(cmds[1].points[1]).toMatchObject({ x: expect.closeTo(109.08), y: expect.closeTo(51.984) });
+    expect(cmds[1].points[2]).toMatchObject({ x: expect.closeTo(108.648), y: expect.closeTo(51.984) });
+
+    const points = flattenPath(pathData).flat();
+    expect(points.every((point) => point.x < 110 && point.y < 53)).toBe(true);
+  });
+
   it('handles negative numbers in path data', () => {
     const cmds = parseSvgPath('M -10 -20 L -30 -40');
     expect(cmds[0].points[0]).toEqual({ x: -10, y: -20 });
