@@ -42,6 +42,30 @@ describe('logo object prep background review', () => {
     expect(result.objects[0].warnings.some((warning) => warning.includes('possible background'))).toBe(true);
   });
 
+  it('keeps a full-frame dark chromatic badge base when it contains contrasting artwork', () => {
+    const result = prepareLogoObjects([
+      makeObject({
+        id: 'navy-base',
+        color: { hex: '#062539' },
+      }),
+      makeObject({
+        id: 'white-mark',
+        color: { hex: '#ffffff' },
+        geometry: {
+          pathData: 'M 18 27 L 82 27 L 82 76 L 18 76 Z',
+          bounds: { x: 18, y: 27, width: 64, height: 49 },
+          areaMm2: 1800,
+          minWidthMm: 12,
+          maxWidthMm: 64,
+        },
+      }),
+    ]);
+
+    expect(result.objects.find((object) => object.id === 'navy-base')?.role).toBe('fill');
+    expect(result.objects.find((object) => object.id === 'navy-base')?.warnings)
+      .not.toEqual(expect.arrayContaining([expect.stringContaining('possible background')]));
+  });
+
   it('keeps normal logo regions as fill objects', () => {
     const result = prepareLogoObjects([
       makeObject({

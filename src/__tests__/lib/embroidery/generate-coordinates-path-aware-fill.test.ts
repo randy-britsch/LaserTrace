@@ -63,6 +63,27 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(omitted.warnings).toEqual(explicitFalse.warnings);
   });
 
+  it('fills a full-frame dark logo base after logo object preparation approves it', () => {
+    const plan = planWithFill(
+      { x: 0, y: 0, width: 100, height: 100 },
+      'M 0 0 L 100 0 L 100 100 L 0 100 Z',
+    );
+    plan.widthMm = 100;
+    plan.heightMm = 100;
+    plan.operations[0].colorHex = '#062539';
+    plan.threadPalette[0].colorHex = '#062539';
+
+    const coords = generateStitchCoordinates(plan, {
+      logoFlatFill: true,
+      pathAwareFill: true,
+      maxEstimatedFillStitchesPerObject: 25000,
+      maxEstimatedFillStitchesTotal: 50000,
+    });
+
+    expect(coords.commands.some((command) => command.type === 'stitch')).toBe(true);
+    expect(coords.warnings.some((warning) => warning.includes('fill generation skipped by safety review'))).toBe(false);
+  });
+
   it('uses clipped path-aware fill when enabled for rectangle path data', () => {
     const coords = generateStitchCoordinates(planWithFill(), {
       pathAwareFill: true,

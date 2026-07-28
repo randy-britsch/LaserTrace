@@ -399,7 +399,7 @@ function generateFillPoints(
     minFillSpacingMm: compactDenseLogoFill
       ? Math.min(options.minFillSpacingMm, compactDenseLogoFillKind === 'accent' ? 0.22 : compactDenseLogoFillKind === 'large-dark-wordmark' || compactDenseLogoFillKind === 'large-saturated-wordmark' ? 0.3 : compactDenseLogoFillKind === 'dark-wordmark' ? 0.38 : 0.32)
       : options.minFillSpacingMm,
-    backgroundLikeAreaRatio: options.logoFlatFill ? 0.98 : undefined,
+    backgroundLikeAreaRatio: options.logoFlatFill ? 1.01 : undefined,
     reviewLightBackgroundFills: !options.logoFlatFill,
   });
 

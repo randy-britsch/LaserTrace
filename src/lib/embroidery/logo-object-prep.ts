@@ -162,6 +162,21 @@ function isCompactLightLogoForeground(object: EmbroideryObject, metrics: ReturnT
     && stats.saturation <= 0.08;
 }
 
+function isDarkChromaticLogoBase(object: EmbroideryObject, objects: readonly EmbroideryObject[]): boolean {
+  const stats = getLogoColorStats(object.color.hex);
+  if (!stats || stats.saturation < 0.25 || stats.luminance > 110) return false;
+
+  const objectBoundsArea = Math.max(1, boundsArea(object));
+  return objects.some((candidate) => {
+    if (candidate.id === object.id || candidate.role === 'ignore') return false;
+    const candidateStats = getLogoColorStats(candidate.color.hex);
+    if (!candidateStats || Math.abs(candidateStats.luminance - stats.luminance) < 80) return false;
+    const candidateBoundsArea = Math.max(1, boundsArea(candidate));
+    return candidateBoundsArea / objectBoundsArea >= 0.03
+      && boundsOverlapArea(object.geometry.bounds, candidate.geometry.bounds) / candidateBoundsArea >= 0.9;
+  });
+}
+
 export function prepareLogoObjects(
   objects: EmbroideryObject[],
   options: LogoObjectPrepOptions = {},
@@ -291,7 +306,7 @@ export function prepareLogoObjects(
         backgroundLikeAreaRatio: 0.98,
         reviewLightBackgroundFills: false,
       });
-      if (fillSafety.shouldReview) {
+      if (fillSafety.shouldReview && !isDarkChromaticLogoBase(object, objects)) {
         role = 'review';
         warnings.push(`Large logo region covers ${Math.round((metrics.areaMm2 / Math.max(1, designAreaMm2)) * 100)}% of design area and was left for review as possible background.`);
       }
