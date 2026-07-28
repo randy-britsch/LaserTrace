@@ -20,6 +20,7 @@ import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText, type TextSizeMode } from '@/lib/text-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
 import { extractPathsWithColors } from '@/lib/processing/stitch-pipeline/svg-parser';
+import { flattenPath } from '@/lib/processing/svg-path';
 import type {
   EmbroideryAnalysis,
   EmbroideryPipelineRecommendation,
@@ -156,22 +157,19 @@ function hasNestedSvgPathBounds(bounds: Array<NonNullable<ReturnType<typeof esti
 }
 
 function estimateSvgPathBounds(pathData: string): { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number } | null {
-  const values = pathData.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
-  if (values.length < 2) return null;
-
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
 
-  for (let index = 0; index < values.length - 1; index += 2) {
-    const x = values[index];
-    const y = values[index + 1];
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x);
-    maxY = Math.max(maxY, y);
+  for (const ring of flattenPath(pathData, 0.25)) {
+    for (const point of ring) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+      minX = Math.min(minX, point.x);
+      minY = Math.min(minY, point.y);
+      maxX = Math.max(maxX, point.x);
+      maxY = Math.max(maxY, point.y);
+    }
   }
 
   if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
@@ -2106,9 +2104,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
         if (cancelled) return;
         const colorChangeCount = data.modern.metrics.colorChangeCount;
-        const colorCount = typeof colorChangeCount === 'number'
-          ? Math.max(1, colorChangeCount + 1)
-          : Math.max(1, data.modern.metrics.threadChanges ?? 1);
+        const previewColorCount = new Set(
+          extractPathsWithColors(previewInputSvg).map((path) => path.color.toLowerCase()),
+        ).size;
+        const colorCount = previewColorCount > 0
+          ? previewColorCount
+          : typeof colorChangeCount === 'number'
+            ? Math.max(1, colorChangeCount + 1)
+            : Math.max(1, data.modern.metrics.threadChanges ?? 1);
         setAutoModernPreview({
           svg: data.modern.previewSvg.replace(/^<\?xml[^>]*\?>\s*/, ''),
           stitchCount: data.modern.metrics.stitchCount ?? 0,

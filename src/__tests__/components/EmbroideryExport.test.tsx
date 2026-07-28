@@ -212,6 +212,18 @@ describe('EmbroideryExport', () => {
     expect(screen.getByLabelText('Artwork style')).toHaveValue('logo');
   });
 
+  it('uses logo auto-fill for compact-decimal artwork inside an unpainted group', async () => {
+    const compactNestedLogoSvg = `<svg viewBox="0 0 100 100"><g fill-rule="evenodd" clip-rule="evenodd">
+      <path d="M 10 10 c.5 0 79.5 0 80 0 L 90 90 L 10 90 Z"/>
+      <path d="M 30 30 L 70 30 L 70 70 L 30 70 Z" fill="#fff"/>
+    </g></svg>`;
+
+    render(<EmbroideryExport svgContent={compactNestedLogoSvg} defaultOpen />);
+
+    await waitFor(() => expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill'));
+    expect(screen.getByLabelText('Artwork style')).toHaveValue('logo');
+  });
+
   it('uses sparse fill settings for direct SVG auto-fill previews', async () => {
     const filledArtworkSvg = `<svg viewBox="0 0 100 100">
       <path d="M 10 10 L 40 10 L 40 40 L 10 40 Z" fill="#bc3d71"/>

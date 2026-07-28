@@ -106,6 +106,19 @@ describe('svg-parser', () => {
       expect(paths[0].paintType).toBe('fill');
     });
 
+    it('uses default black fill inside unpainted groups without leaking sibling colors', () => {
+      const svg = `<svg viewBox="0 0 100 100"><g fill-rule="evenodd" clip-rule="evenodd">
+        <path d="M 10 10 L 35 10 L 35 35 L 10 35 Z" fill="#fff"/>
+        <path d="M 55 55 L 90 55 L 90 90 L 55 90 Z"/>
+      </g></svg>`;
+
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths).toHaveLength(2);
+      expect(paths.map((path) => path.color)).toEqual(['#ffffff', '#000000']);
+      expect(paths.map((path) => path.paintType)).toEqual(['fill', 'fill']);
+    });
+
     it('falls back to stroke when fill is none', () => {
       const svg = '<svg><path d="M 0 0 L 10 10" fill="none" stroke="#00ff00"/></svg>';
       const paths = extractPathsWithColors(svg);
@@ -207,12 +220,12 @@ describe('svg-parser', () => {
       expect(paths[0].color).toBe('#123456');
     });
 
-    it('defaults to #000000 when no color is found', () => {
+    it('uses the SVG default black fill when no paint is specified', () => {
       const svg = '<svg><path d="M 0 0 L 10 10"/></svg>';
       const paths = extractPathsWithColors(svg);
       expect(paths).toHaveLength(1);
       expect(paths[0].color).toBe('#000000');
-      expect(paths[0].paintType).toBe('unknown');
+      expect(paths[0].paintType).toBe('fill');
     });
 
     it('extracts multiple paths', () => {

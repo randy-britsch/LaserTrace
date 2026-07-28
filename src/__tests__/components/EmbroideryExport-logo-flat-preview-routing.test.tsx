@@ -35,6 +35,10 @@ class ResizeObserverMock {
 (global as unknown as { TextEncoder: typeof TextEncoder }).TextEncoder = TextEncoder;
 
 const SVG_CONTENT = '<svg viewBox="0 0 100 100"><path d="M0 0 L20 20"/></svg>';
+const COMPACT_DIRECT_LOGO_SVG = `<svg viewBox="0 0 100 100"><g fill-rule="evenodd" clip-rule="evenodd">
+  <path d="M 10 10 c.5 0 79.5 0 80 0 L 90 90 L 10 90 Z"/>
+  <path d="M 30 30 L 70 30 L 70 70 L 30 70 Z" fill="#fff"/>
+</g></svg>`;
 const PATCH_FILLED_SVG = '<svg viewBox="0 0 100 100"><path d="M10 10 L90 10 L90 90 L10 90 Z" fill="#111111" data-trace-mode="cartoon_render" data-fill-mode="solid"/></svg>';
 const MODERN_COMPARE_PREVIEW_SVG = '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g id="coordinate-preview"><path d="M0 0 L20 20"/></g></svg>';
 
@@ -342,6 +346,28 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     await waitFor(() => {
       const lastPlan = onStitchPlanChange.mock.calls.at(-1)?.[0];
       expect(lastPlan).not.toBeNull();
+    });
+  });
+
+  it('routes compact direct SVG logos to the modern preview without image analysis', async () => {
+    const fetchMock = installFetchMock('logo-fill');
+    const onModernPreviewChange = jest.fn();
+
+    render(
+      <EmbroideryExport
+        svgContent={COMPACT_DIRECT_LOGO_SVG}
+        defaultOpen
+        logoFlatBetaVerdict="unknown"
+        onModernPreviewChange={onModernPreviewChange}
+      />,
+    );
+
+    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(true);
+    expect(onModernPreviewChange.mock.calls.at(-1)?.[0]).toMatchObject({
+      stitchCount: 25011,
+      colorCount: 2,
+      svg: expect.stringContaining('coordinate-preview'),
     });
   });
 

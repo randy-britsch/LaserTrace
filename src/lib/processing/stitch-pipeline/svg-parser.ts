@@ -1,4 +1,5 @@
 import type { SvgGeometry, SvgPathData } from './types';
+import { flattenPath } from '../svg-path';
 import {
   EMBROIDERY_DETAIL_MODE,
   EMBROIDERY_FILL_MODE,
@@ -23,7 +24,11 @@ const CSS_NAMED_COLORS: Record<string, string> = {
 const SIMILAR_THREAD_COLOR_DISTANCE = 32;
 
 function normalizeColor(raw: string): string {
-  return CSS_NAMED_COLORS[raw.toLowerCase()] ?? raw;
+  const normalized = CSS_NAMED_COLORS[raw.toLowerCase()] ?? raw;
+  const shortHex = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(normalized);
+  return shortHex
+    ? `#${shortHex[1]}${shortHex[1]}${shortHex[2]}${shortHex[2]}${shortHex[3]}${shortHex[3]}`.toLowerCase()
+    : normalized;
 }
 
 export function parseSvgGeometry(svgContent: string): SvgGeometry {
@@ -182,8 +187,8 @@ function resolvePathPaint(parent: SvgPaintContext | undefined, attrs: string, pa
     const color = compositePaintOverWhite(stroke ?? '#000000', parseOpacity(context.strokeOpacity) * parseOpacity(context.opacity));
     return { color, paintType: shouldFillClosedStrokePath(pathData, color) ? 'fill' : 'stroke' };
   }
-  if (!parent && !pathContext.fill && !pathContext.stroke) {
-    return { color: '#000000', paintType: 'unknown' };
+  if (context.fill === undefined && context.stroke === undefined && isPaintVisible('#000000', context.fillOpacity, context.opacity)) {
+    return { color: '#000000', paintType: 'fill' };
   }
 
   return null;
@@ -384,22 +389,19 @@ function isMutedBackdropColor(color: string): boolean {
 }
 
 function estimatePathBounds(pathData: string): { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number } | null {
-  const nums = pathData.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
-  if (nums.length < 2) return null;
-
   let minX = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
 
-  for (let index = 0; index < nums.length - 1; index += 2) {
-    const x = nums[index];
-    const y = nums[index + 1];
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    minX = Math.min(minX, x);
-    maxX = Math.max(maxX, x);
-    minY = Math.min(minY, y);
-    maxY = Math.max(maxY, y);
+  for (const ring of flattenPath(pathData, 0.25)) {
+    for (const point of ring) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+      minX = Math.min(minX, point.x);
+      maxX = Math.max(maxX, point.x);
+      minY = Math.min(minY, point.y);
+      maxY = Math.max(maxY, point.y);
+    }
   }
 
   if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY)) {
