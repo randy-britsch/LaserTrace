@@ -1484,12 +1484,13 @@ function summarizeSubpath(d: string): SubpathSummary | null {
   };
 }
 
-interface CounterRegion {
+interface PrimaryPathRegion {
   bounds: Bounds;
+  depth: number;
   pathData: string;
 }
 
-function collectOddDepthCounterRegions(pathElements: readonly string[]): CounterRegion[] {
+function collectPrimaryPathRegions(pathElements: readonly string[]): PrimaryPathRegion[] {
   const rings = pathElements.flatMap(pathElement => {
     const d = extractPathD(pathElement);
     return d ? splitSvgSubpaths(d) : [];
@@ -1504,9 +1505,8 @@ function collectOddDepthCounterRegions(pathElements: readonly string[]): Counter
       && candidate.area > ring.area
       && pointInPolygon(probe, candidate.points)
     )).length;
-    if (depth % 2 === 0) return [];
     const summary = summarizeSubpath(pointsToClosedPathData(ring.points));
-    return summary ? [{ bounds: summary.bounds, pathData: ring.pathData }] : [];
+    return summary ? [{ bounds: summary.bounds, depth, pathData: ring.pathData }] : [];
   });
 }
 
@@ -1553,8 +1553,10 @@ export function reconcileRecoveredDetailsWithCounters(
   primaryPathElements: readonly string[],
   recoveredPathElements: readonly string[],
 ): string[] {
-  const counterRegions = collectOddDepthCounterRegions(primaryPathElements);
-  const reconciledPaths = recoveredPathElements.flatMap(pathElement => {
+  const primaryRegions = collectPrimaryPathRegions(primaryPathElements);
+  const counterRegions = primaryRegions.filter(region => region.depth % 2 === 1);
+  const primaryGlyphRegions = primaryRegions.filter(region => region.depth % 2 === 0);
+  return recoveredPathElements.flatMap(pathElement => {
     const d = extractPathD(pathElement);
     const summary = d ? summarizeSubpath(d) : null;
     if (!summary) return [pathElement];
@@ -1563,19 +1565,15 @@ export function reconcileRecoveredDetailsWithCounters(
       paddedBoundsContainMostOfBounds(summary.bounds, counter.bounds, 1, 0.9)
     ))) return [];
 
-    const ownedCounters = counterRegions.filter(counter => (
-      paddedBoundsContainMostOfBounds(counter.bounds, summary.bounds, 1, 0.9)
-    ));
-    if (ownedCounters.length === 0) return [pathElement];
-
-    const compoundPath = appendPathDataToFirstPath(
-      pathElement,
-      ownedCounters.map(counter => counter.pathData).join(' '),
-    );
-    const evenOddPath = addPathAttribute(compoundPath, 'fill-rule', 'evenodd');
-    return [addPathAttribute(evenOddPath, EMBROIDERY_SVG_ATTR.fillMode, EMBROIDERY_FILL_MODE.solid)];
+    const duplicatesPrimaryGlyph = primaryGlyphRegions.some(region => {
+      const width = region.bounds.maxX - region.bounds.minX;
+      const height = region.bounds.maxY - region.bounds.minY;
+      return width <= height * 3
+        && paddedBoundsContainMostOfBounds(summary.bounds, region.bounds, 2, 0.8)
+        && paddedBoundsContainMostOfBounds(region.bounds, summary.bounds, 2, 0.8);
+    });
+    return duplicatesPrimaryGlyph ? [] : [pathElement];
   });
-  return reconciledPaths;
 }
 
 function collectInternalFeatureBounds(
@@ -3709,11 +3707,7 @@ export async function POST(request: NextRequest) {
           ).flatMap(path => {
             if (isBroadLowerCartoonGarmentPath(path, w, h)) return [];
             const protectedSolidMark = isProtectedFeatureSolidDarkMark(path, protectedWhiteFeatureBounds, w, h);
-            const isCounterBearingRecoveredFill = new RegExp(
-              `\\b${EMBROIDERY_SVG_ATTR.fillMode}\\s*=\\s*["']${EMBROIDERY_FILL_MODE.solid}["']`,
-              'i',
-            ).test(path);
-            const shouldUseLineMode = !protectedSolidMark && !isCounterBearingRecoveredFill && (
+            const shouldUseLineMode = !protectedSolidMark && (
               isThinCartoonBlackOutlinePath(path, w, h)
               || isBroadSourceDarkInkLinePath(path, w, h)
             );

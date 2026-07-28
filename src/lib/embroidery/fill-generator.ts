@@ -86,7 +86,9 @@ export function generateFillCommands(
 
   if (options.pathAwareFill && operation.geometry.pathData) {
     const fillRule: CompoundFillRule = options.compoundFillRule ?? 'independent';
-    const counterClearanceMm = fillRule === 'even-odd' ? 0.35 : 0;
+    const counterClearanceMm = fillRule === 'even-odd'
+      ? Math.min(0.15, spacingMm * 0.5)
+      : 0;
     const targetBounds = options.fitPathDataToBounds ? bounds : undefined;
     const clipped = isZeroDegreeFill(angleDeg)
       ? clipPathDataToScanlineSegments(operation.geometry.pathData, {
