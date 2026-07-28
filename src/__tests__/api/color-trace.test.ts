@@ -952,7 +952,7 @@ describe('POST /api/color-trace', () => {
 
     expect(reconcileRecoveredDetailsWithCounters(primaryPaths, [counterDetail, counterParentDetail, exteriorDetail, nearbyDetail]))
       .toEqual([
-        '<path fill-rule="evenodd" d="M1 1L19 1L19 19L1 19Z M6 6L14 6L14 14L6 14Z"/>',
+        '<path data-fill-mode="solid" fill-rule="evenodd" d="M1 1L19 1L19 19L1 19Z M6 6L14 6L14 14L6 14Z"/>',
         exteriorDetail,
         nearbyDetail,
       ]);
@@ -995,6 +995,7 @@ describe('POST /api/color-trace', () => {
 
     expect(reconciled).toHaveLength(1);
     expect(reconciled[0]).toContain('fill-rule="evenodd"');
+    expect(reconciled[0]).toContain('data-fill-mode="solid"');
     const pathData = reconciled[0].match(/\bd="([^"]*)"/)?.[1] ?? '';
     expect(pathData.match(/\bM\s*/g)).toHaveLength(expectedSubpaths);
   });

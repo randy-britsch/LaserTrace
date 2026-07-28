@@ -1572,7 +1572,8 @@ export function reconcileRecoveredDetailsWithCounters(
       pathElement,
       ownedCounters.map(counter => counter.pathData).join(' '),
     );
-    return [addPathAttribute(compoundPath, 'fill-rule', 'evenodd')];
+    const evenOddPath = addPathAttribute(compoundPath, 'fill-rule', 'evenodd');
+    return [addPathAttribute(evenOddPath, EMBROIDERY_SVG_ATTR.fillMode, EMBROIDERY_FILL_MODE.solid)];
   });
   return reconciledPaths;
 }
@@ -3708,7 +3709,11 @@ export async function POST(request: NextRequest) {
           ).flatMap(path => {
             if (isBroadLowerCartoonGarmentPath(path, w, h)) return [];
             const protectedSolidMark = isProtectedFeatureSolidDarkMark(path, protectedWhiteFeatureBounds, w, h);
-            const shouldUseLineMode = !protectedSolidMark && (
+            const isCounterBearingRecoveredFill = new RegExp(
+              `\\b${EMBROIDERY_SVG_ATTR.fillMode}\\s*=\\s*["']${EMBROIDERY_FILL_MODE.solid}["']`,
+              'i',
+            ).test(path);
+            const shouldUseLineMode = !protectedSolidMark && !isCounterBearingRecoveredFill && (
               isThinCartoonBlackOutlinePath(path, w, h)
               || isBroadSourceDarkInkLinePath(path, w, h)
             );
