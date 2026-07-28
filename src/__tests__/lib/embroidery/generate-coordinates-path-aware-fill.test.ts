@@ -248,14 +248,14 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
 
   it('falls back with warning when path data is unsupported', () => {
     const coords = generateStitchCoordinates(
-      planWithFill({ x: 0, y: 0, width: 20, height: 10 }, 'M 0 0 A 10 10 0 0 1 20 0 Z'),
+      planWithFill({ x: 0, y: 0, width: 20, height: 10 }, 'M 0 0 R 10 10 20 0 Z'),
       {
         pathAwareFill: true,
         fillEdgeMarginMm: 0,
       },
     );
 
-    expect(coords.warnings.some((warning) => warning.includes('Unsupported path command'))).toBe(true);
+    expect(coords.warnings.some((warning) => warning.includes('Unknown path command'))).toBe(true);
     expect(coords.warnings.some((warning) => warning.includes('used bounds-based fill fallback'))).toBe(true);
     expect(coords.warnings.some((warning) => warning.includes('fill generated from bounds approximation'))).toBe(true);
   });

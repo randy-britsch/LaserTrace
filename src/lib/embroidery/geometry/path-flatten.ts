@@ -1,4 +1,5 @@
 import { closeRing, type Point } from './polygon';
+import { flattenPath } from '@/lib/processing/svg-path';
 
 export interface FlattenedPath {
   rings: Point[][];
@@ -22,6 +23,14 @@ export function flattenSvgPathData(
 
   if (!pathData.trim()) {
     return { rings, warnings };
+  }
+
+  if (/[ASTast]/.test(pathData)) {
+    const tolerance = Math.max(0.01, options.curveToleranceMm ?? DEFAULT_CURVE_TOLERANCE_MM);
+    const standardRings = flattenPath(pathData, tolerance)
+      .map((points) => closeRing(points))
+      .filter((ring) => ring.length >= 4);
+    return { rings: standardRings, warnings };
   }
 
   const tolerance = Math.max(0.01, options.curveToleranceMm ?? DEFAULT_CURVE_TOLERANCE_MM);

@@ -57,6 +57,19 @@ describe('embroidery object adapter + classifier', () => {
     expect(objects[1].source.sourceRegionId).toBeUndefined();
   });
 
+  it('expands three-digit SVG hex colors instead of replacing them with fallback thread', () => {
+    const svg = '<svg viewBox="0 0 100 100"><path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#fff"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'logo-fill',
+    });
+
+    expect(objects).toHaveLength(1);
+    expect(objects[0].color.hex).toBe('#ffffff');
+  });
+
   it('preserves source aspect ratio when fitting a wide logo into a square hoop', () => {
     const svg = '<svg viewBox="0 0 200 100"><path id="wordmark" d="M 20 30 L 180 30 L 180 70 L 20 70 Z" fill="#000000"/></svg>';
     const objects = adaptSvgToEmbroideryObjects({
@@ -72,6 +85,38 @@ describe('embroidery object adapter + classifier', () => {
       y: 40,
       width: 80,
       height: 20,
+    });
+  });
+
+  it('preserves circular arc geometry instead of treating arc flags as coordinates', () => {
+    const svg = '<svg viewBox="0 0 100 100"><path d="M 10 50 A 40 40 0 1 1 90 50 A 40 40 0 1 1 10 50 Z" fill="#0f2439"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'logo-fill',
+    });
+
+    expect(objects).toHaveLength(1);
+    expect(objects[0].geometry.bounds.width).toBeCloseTo(80, 0);
+    expect(objects[0].geometry.bounds.height).toBeCloseTo(80, 0);
+  });
+
+  it('applies a single global group matrix when sizing SVG path objects', () => {
+    const svg = '<svg viewBox="0 0 100 100"><g transform="matrix(.5 0 0 .5 0 0)"><path d="M 0 0 L 200 0 L 200 200 L 0 200 Z" fill="#0f2439"/></g></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'logo-fill',
+    });
+
+    expect(objects).toHaveLength(1);
+    expect(objects[0].geometry.bounds).toMatchObject({
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
     });
   });
 

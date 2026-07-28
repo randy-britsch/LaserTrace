@@ -396,7 +396,7 @@ export async function runModernPipelineSafely(
       widthMm,
       heightMm,
       trimDistanceMm: 8,
-      groupByColor: true,
+      groupByColor: request.options?.classificationMode !== 'logo-fill',
       classificationMode: request.options?.classificationMode,
     });
     stitchPlanSummary = {

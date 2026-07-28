@@ -11,12 +11,13 @@ describe('geometry/fill-clip', () => {
     expect(result.warnings.length).toBe(0);
   });
 
-  it('warns cleanly for unsupported path commands', () => {
+  it('clips standard arc commands', () => {
     const result = clipPathDataToScanlineSegments('M 0 0 A 5 5 0 0 1 10 0 Z', {
       spacingMm: 1,
     });
 
-    expect(result.warnings.some((warning) => warning.includes('Unsupported path command'))).toBe(true);
+    expect(result.warnings).toHaveLength(0);
+    expect(result.segments.length).toBeGreaterThan(0);
   });
 
   it('warns for compound paths treated independently', () => {

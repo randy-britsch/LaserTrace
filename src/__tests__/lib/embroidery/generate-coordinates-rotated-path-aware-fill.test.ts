@@ -52,14 +52,14 @@ describe('generate-stitch-coordinates rotated path-aware fill', () => {
   });
 
   it('still falls back for unsupported path command with warning', () => {
-    const coords = generateStitchCoordinates(planWithRotatedFill('M 0 0 A 10 10 0 0 1 20 0 Z'), {
+    const coords = generateStitchCoordinates(planWithRotatedFill('M 0 0 R 10 10 20 0 Z'), {
       pathAwareFill: true,
       defaultFillSpacingMm: 2,
       maxFillStitchLengthMm: 2,
       fillEdgeMarginMm: 0,
     });
 
-    expect(coords.warnings.some((warning) => warning.includes('Unsupported path command'))).toBe(true);
+    expect(coords.warnings.some((warning) => warning.includes('Unknown path command'))).toBe(true);
     expect(coords.warnings.some((warning) => warning.includes('used bounds-based fill fallback'))).toBe(true);
   });
 });

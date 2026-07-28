@@ -31,10 +31,21 @@ interface PathSource {
   points?: Point[];
 }
 
+interface SvgMatrix {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+}
+
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const SHORT_HEX_COLOR_RE = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i;
 
 export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObject[] {
   const geometry = readSvgGeometry(input.svgContent);
+  const globalPathTransform = readGlobalPathTransform(input.svgContent);
   const scale = Math.min(input.hoopWidthMm / geometry.width, input.hoopHeightMm / geometry.height);
   const scaledWidth = geometry.width * scale;
   const scaledHeight = geometry.height * scale;
@@ -48,10 +59,11 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
   const paths = filterLikelyEdgeBackgroundSources(
     extractPathSources(input.svgContent),
     geometry,
+    globalPathTransform,
   ).flatMap(expandTextPathSource);
 
   const baseObjects = paths.map((path, index) => {
-    const boundsPx = estimatePathBounds(path.d);
+    const boundsPx = estimatePathBounds(path.d, globalPathTransform);
     const bounds = {
       x: roundTo(offsetX + boundsPx.x * scale, 3),
       y: roundTo(offsetY + boundsPx.y * scale, 3),
@@ -204,18 +216,19 @@ function extractPathSources(svg: string): PathSource[] {
 function filterLikelyEdgeBackgroundSources(
   sources: PathSource[],
   geometry: { width: number; height: number },
+  transform?: SvgMatrix,
 ): PathSource[] {
-  const hasForegroundPath = sources.some((source) => !isLikelyEdgeBackgroundSource(source, geometry));
+  const hasForegroundPath = sources.some((source) => !isLikelyEdgeBackgroundSource(source, geometry, transform));
   if (!hasForegroundPath) return sources;
-  return sources.filter((source) => !isLikelyEdgeBackgroundSource(source, geometry));
+  return sources.filter((source) => !isLikelyEdgeBackgroundSource(source, geometry, transform));
 }
 
-function isLikelyEdgeBackgroundSource(source: PathSource, geometry: { width: number; height: number }): boolean {
+function isLikelyEdgeBackgroundSource(source: PathSource, geometry: { width: number; height: number }, transform?: SvgMatrix): boolean {
   if (source.sourceKind !== 'svg-path') return false;
   if (!isClosedPathData(source.d)) return false;
   if (!isNeutralBackgroundColor(source.color)) return false;
 
-  const bounds = estimatePathBounds(source.d);
+  const bounds = estimatePathBounds(source.d, transform);
   const tolerance = Math.max(geometry.width, geometry.height) * 0.01 + 0.5;
   const left = bounds.x <= tolerance;
   const top = bounds.y <= tolerance;
@@ -328,6 +341,17 @@ function readSvgGeometry(svg: string): { width: number; height: number } {
   return { width, height };
 }
 
+function readGlobalPathTransform(svg: string): SvgMatrix | undefined {
+  const transforms = [...svg.matchAll(/\btransform\s*=\s*(["'])([\s\S]*?)\1/gi)];
+  if (transforms.length !== 1) return undefined;
+  const match = transforms[0][2].trim().match(/^matrix\(\s*([^)]*)\)$/i);
+  if (!match) return undefined;
+  const values = match[1].trim().split(/[\s,]+/).map(Number);
+  if (values.length !== 6 || values.some((value) => !Number.isFinite(value))) return undefined;
+  const [a, b, c, d, e, f] = values;
+  return { a, b, c, d, e, f };
+}
+
 function parseDimension(value: string | null): number | null {
   if (!value) return null;
   const number = Number.parseFloat(value);
@@ -340,26 +364,23 @@ function readAttribute(input: string, name: string): string | null {
   return match?.[2] ?? null;
 }
 
-function estimatePathBounds(pathData: string): { x: number; y: number; width: number; height: number } {
-  const nums = pathData.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
-  if (nums.length < 2) {
+function estimatePathBounds(pathData: string, transform?: SvgMatrix): { x: number; y: number; width: number; height: number } {
+  const points = flattenPath(pathData, 0.25).flat().map((point) => transform
+    ? {
+        x: transform.a * point.x + transform.c * point.y + transform.e,
+        y: transform.b * point.x + transform.d * point.y + transform.f,
+      }
+    : point);
+  if (points.length === 0) {
     return { x: 0, y: 0, width: 0, height: 0 };
   }
 
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-
-  for (let i = 0; i < nums.length - 1; i += 2) {
-    const x = nums[i];
-    const y = nums[i + 1];
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
+  const xs = points.map((point) => point.x).filter(Number.isFinite);
+  const ys = points.map((point) => point.y).filter(Number.isFinite);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
 
   if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
     return { x: 0, y: 0, width: 0, height: 0 };
@@ -381,6 +402,10 @@ function isCenterlinePath(fill: string | null, stroke: string | null): boolean {
 
 function normalizeColor(color: string): string {
   const value = color.trim().toLowerCase();
+  const shortHex = value.match(SHORT_HEX_COLOR_RE);
+  if (shortHex) {
+    return `#${shortHex[1]}${shortHex[1]}${shortHex[2]}${shortHex[2]}${shortHex[3]}${shortHex[3]}`;
+  }
   return HEX_COLOR_RE.test(value) ? value : '#111827';
 }
 

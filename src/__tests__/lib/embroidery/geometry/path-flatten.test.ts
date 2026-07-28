@@ -39,8 +39,10 @@ describe('geometry/path-flatten', () => {
     expect(result.rings[0].length).toBeGreaterThan(5);
   });
 
-  it('warns cleanly on unsupported commands', () => {
+  it('flattens standard arc commands', () => {
     const result = flattenSvgPathData('M 0 0 A 5 5 0 0 1 10 0 Z');
-    expect(result.warnings.some((warning) => warning.includes('Unsupported path command'))).toBe(true);
+    expect(result.warnings).toHaveLength(0);
+    expect(result.rings).toHaveLength(1);
+    expect(result.rings[0].length).toBeGreaterThan(5);
   });
 });

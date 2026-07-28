@@ -97,7 +97,7 @@ describe('fill-generator path-aware routing', () => {
     ]));
   });
 
-  it('falls back when path data has unsupported commands', () => {
+  it('uses path-aware fill for standard arc commands', () => {
     const result = generateFillCommands(makeFillOperation({
       geometry: {
         pathData: 'M 0 0 A 6 6 0 0 1 12 0 Z',
@@ -111,9 +111,9 @@ describe('fill-generator path-aware routing', () => {
       pathAwareFill: true,
     });
 
-    expect(result.strategy).toBe('bounds');
-    expect(result.warnings.some((warning) => warning.includes('Unsupported path command'))).toBe(true);
-    expect(result.warnings.some((warning) => warning.includes('used bounds-based fill fallback'))).toBe(true);
+    expect(result.strategy).toBe('path-aware');
+    expect(result.points.length).toBeGreaterThan(0);
+    expect(result.warnings).toHaveLength(0);
   });
 
   it('supports non-zero angle in path-aware mode without angle fallback warning', () => {
