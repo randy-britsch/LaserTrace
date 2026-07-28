@@ -494,6 +494,45 @@ describe('POST /api/color-trace', () => {
     expect(data.svg.match(/\bM\s*/g)?.length ?? 0).toBeGreaterThan(1);
   });
 
+  it('preserves substantial enclosed white artwork in opaque chromatic logos', async () => {
+    const width = 100;
+    const height = 80;
+    const pixels = Buffer.alloc(width * height * 4, 255);
+    for (let y = 10; y < 70; y++) {
+      for (let x = 15; x < 85; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = 35;
+        pixels[i + 1] = 93;
+        pixels[i + 2] = 57;
+      }
+    }
+    for (let y = 24; y < 56; y++) {
+      for (let x = 28; x < 72; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = 255;
+        pixels[i + 1] = 255;
+        pixels[i + 2] = 255;
+      }
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+      .jpeg()
+      .toBuffer();
+    const imageData = `data:image/jpeg;base64,${buffer.toString('base64')}`;
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.traceMode).toBe('flat_graphic');
+    expect(data.detectedColors).toContain('#ffffff');
+    expect(getThreadGroup(data.svg, '#ffffff')).toContain('<path');
+  });
+
   it('keeps tiny off-white cartoon eye details as white thread', async () => {
     const imageData = await createRenderedCharacterImageDataUrl();
     const response = await POST(buildRequest({

@@ -1026,6 +1026,12 @@ function dropOpaqueFlatLogoWhiteFabricPixels(
   ));
   if (!hasChromaticForeground) return;
 
+  const whitePixels = counts.reduce((sum, count, index) => (
+    sum + (isWhiteIdx[index] ? count : 0)
+  ), 0);
+  const hasSubstantialWhiteArtwork = whitePixels / total >= 0.12;
+  if (hasSubstantialWhiteArtwork) return;
+
   for (let i = 0; i < assignment.length; i++) {
     const color = assignment[i];
     if (color !== 255 && isWhiteIdx[color]) assignment[i] = 255;
