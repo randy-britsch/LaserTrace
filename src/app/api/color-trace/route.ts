@@ -158,6 +158,14 @@ interface ColorTraceRequest {
   textMasks?: TextMask[];    // regions to white out before tracing (text replacement)
 }
 
+export function shouldDiscardBroadSourceInkComponent(
+  isBroadComponent: boolean,
+  hasProtectedFeatureInk: boolean,
+  isFlatOutlinedIllustration: boolean,
+): boolean {
+  return isBroadComponent && !hasProtectedFeatureInk && !isFlatOutlinedIllustration;
+}
+
 interface AssignmentDebugStage {
   stage: string;
   counts: Array<{ index: number; color: string; pixels: number }>;
@@ -2777,13 +2785,13 @@ export async function POST(request: NextRequest) {
         const heightPx = maxY - minY + 1;
         if (touchesEdge || component.length < minPixels) continue;
         const isBroadComponent = component.length > maxPixels || Math.max(widthPx, heightPx) > maxDim;
-        if (isBroadComponent && !hasProtectedFeatureInk) continue;
+        if (shouldDiscardBroadSourceInkComponent(isBroadComponent, hasProtectedFeatureInk, isFlatOutlinedIllustration)) continue;
         if (!hasStrictSourceInk) {
           const componentBounds = { minX, minY, maxX, maxY };
           if (!protectedWhiteFeatureBounds.some(bounds => boundsAreNear(componentBounds, bounds, protectedFeaturePadding))) continue;
         }
         for (const index of component) {
-          if (isBroadComponent && !isNearProtectedFeature(index)) continue;
+          if (isBroadComponent && !isFlatOutlinedIllustration && !isNearProtectedFeature(index)) continue;
           mask[index] = 0;
         }
       }

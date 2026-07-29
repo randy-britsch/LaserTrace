@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import sharp from 'sharp';
-import { POST, reconcileRecoveredDetailsWithCounters } from '@/app/api/color-trace/route';
+import { POST, reconcileRecoveredDetailsWithCounters, shouldDiscardBroadSourceInkComponent } from '@/app/api/color-trace/route';
 
 jest.mock('potrace', () => ({
   trace: jest.fn((_input, _options, callback) => {
@@ -24,6 +24,14 @@ function buildRequest(body: Record<string, unknown>): NextRequest {
     },
   });
 }
+
+describe('broad source ink ownership', () => {
+  it('retains connected outline networks only for flat outlined illustrations', () => {
+    expect(shouldDiscardBroadSourceInkComponent(true, false, false)).toBe(true);
+    expect(shouldDiscardBroadSourceInkComponent(true, false, true)).toBe(false);
+    expect(shouldDiscardBroadSourceInkComponent(true, true, false)).toBe(false);
+  });
+});
 
 function getThreadGroup(svg: string, color: string): string {
   const escaped = color.replace('#', '\\#');
