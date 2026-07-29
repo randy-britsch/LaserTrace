@@ -340,9 +340,10 @@ function canContinueWithLogoPath(analysis: EmbroideryAnalysis | null): boolean {
   return analysis.classificationReason === 'over-detailed-transparent-render';
 }
 
-function isFlatCharacterAnalysis(analysis: EmbroideryAnalysis | null): boolean {
+function isFlatPatchAnalysis(analysis: EmbroideryAnalysis | null): boolean {
   return analysis?.classificationReason === 'flat-transparent-character'
-    || analysis?.classificationReason === 'flat-opaque-character';
+    || analysis?.classificationReason === 'flat-opaque-character'
+    || analysis?.classificationReason === 'flat-opaque-illustration';
 }
 
 function isLogoAutoFillSettings(settings: EmbroiderySettings): boolean {
@@ -2019,7 +2020,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const autoModernPreviewInput = colorSvg ?? svgContent;
   const useModernLogoPathPreview = (canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings))
-    && !isFlatCharacterAnalysis(analysis);
+    && !isFlatPatchAnalysis(analysis);
   const autoModernPreviewFormat = machineExportFormat(settings.targetFormat);
   const imageDataFingerprint = imageData ? `${imageData.length}:${imageData.slice(0, 96)}` : null;
   const autoModernPreviewFingerprintInput = useMemo(() => JSON.stringify({
@@ -2208,7 +2209,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const modernPatchPreview = useMemo<EmbroideryModernPreview | null>(() => {
     if (analysis?.recommendedPipeline !== 'patch-simplified') return null;
-    if (isFlatCharacterAnalysis(analysis)) return null;
+    if (isFlatPatchAnalysis(analysis)) return null;
     if (canContinueWithLogoPath(analysis)) return null;
     if (!colorSvg) return null;
     const uniqueColors = new Set(stitchPlan?.blocks.map((block) => block.color.toLowerCase()) ?? []);
@@ -2588,8 +2589,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       && Boolean(imageData)
       && (analysisChoice === 'override' || exportAnalysis?.recommendedPipeline !== 'manual-review')
       && !isAntialiasedMonochromeLineArtAnalysis(exportAnalysis)
-      && !isFlatCharacterAnalysis(exportAnalysis);
-    const shouldUseModernLogoExport = !isFlatCharacterAnalysis(exportAnalysis) && (
+      && !isFlatPatchAnalysis(exportAnalysis);
+    const shouldUseModernLogoExport = !isFlatPatchAnalysis(exportAnalysis) && (
       previewSource === 'modern-logo-flat'
       || previewDiagnosis.detectedFamily === 'logo-flat'
       || previewDiagnostics.detectedFamily === 'logo-flat'

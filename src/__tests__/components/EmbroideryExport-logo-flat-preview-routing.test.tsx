@@ -42,26 +42,27 @@ const COMPACT_DIRECT_LOGO_SVG = `<svg viewBox="0 0 100 100"><g fill-rule="evenod
 const PATCH_FILLED_SVG = '<svg viewBox="0 0 100 100"><path d="M10 10 L90 10 L90 90 L10 90 Z" fill="#111111" data-trace-mode="cartoon_render" data-fill-mode="solid"/></svg>';
 const MODERN_COMPARE_PREVIEW_SVG = '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g id="coordinate-preview"><path d="M0 0 L20 20"/></g></svg>';
 
-type TestPipeline = 'logo-fill' | 'line-running' | 'patch-simplified' | 'manual-review' | 'flat-opaque-character';
+type TestPipeline = 'logo-fill' | 'line-running' | 'patch-simplified' | 'manual-review' | 'flat-opaque-character' | 'flat-opaque-illustration';
 
 function makeAnalyzeResponse(recommendedPipeline: TestPipeline) {
   const manualReviewWarning = 'This rendered transparent character has too much hair/shadow texture for automatic PES export. Use a simplified embroidery-ready image or manual digitizing.';
+  const flatPatchReason = recommendedPipeline === 'flat-opaque-character' || recommendedPipeline === 'flat-opaque-illustration';
   return {
     success: true,
     analysis: {
       detectedType: recommendedPipeline === 'logo-fill'
         ? 'logo'
-        : recommendedPipeline === 'patch-simplified' || recommendedPipeline === 'flat-opaque-character'
+        : recommendedPipeline === 'patch-simplified' || flatPatchReason
           ? 'illustration'
           : recommendedPipeline === 'manual-review'
             ? 'illustration'
             : 'line-art',
-      recommendedPipeline: recommendedPipeline === 'flat-opaque-character' ? 'patch-simplified' : recommendedPipeline,
+      recommendedPipeline: flatPatchReason ? 'patch-simplified' : recommendedPipeline,
       confidence: 0.9,
       image: { width: 100, height: 100, hasAlpha: false, hasTransparentBackground: false },
       color: { estimatedColorCount: 2, dominantColors: ['#111111'], hasGradients: false, isMostlyMonochrome: true },
       geometry: { edgeDensity: 0.4, tinyDetailScore: 0.2 },
-      classificationReason: recommendedPipeline === 'flat-opaque-character' ? 'flat-opaque-character' : undefined,
+      classificationReason: flatPatchReason ? recommendedPipeline : undefined,
       stitchability: {
         score: recommendedPipeline === 'manual-review' ? 3 : 85,
         recommendedMinWidthMm: recommendedPipeline === 'manual-review' ? 205 : 1.4,
@@ -498,32 +499,35 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(String.fromCharCode(...exportedBytes)).toBe('modern-pes-bytes');
   });
 
-  it('keeps flat character PNGs on the detailed legacy preview and export route', async () => {
-    const fetchMock = installFetchMock('flat-opaque-character');
-    const onColorSvgChange = jest.fn();
-    const onStitchPlanChange = jest.fn();
-    const onModernPreviewChange = jest.fn();
-    const onPreviewDiagnosticsChange = jest.fn();
+  it.each(['flat-opaque-character', 'flat-opaque-illustration'] as const)(
+    'keeps %s PNGs on the detailed legacy preview and export route',
+    async (classificationReason) => {
+      const fetchMock = installFetchMock(classificationReason);
+      const onColorSvgChange = jest.fn();
+      const onStitchPlanChange = jest.fn();
+      const onModernPreviewChange = jest.fn();
+      const onPreviewDiagnosticsChange = jest.fn();
 
-    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
+      renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
 
-    await waitFor(() => {
-      const traceCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
-      expect(traceCall).toBeTruthy();
-      const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
-      expect(body.artworkStyle).toBe('cartoon_render');
-      expect(body.perceptionCategoryHint).toBe('auto');
-    });
-    await waitFor(() => expect(previewSource()).toBe('legacy'));
-    expect(onModernPreviewChange.mock.calls.at(-1)?.[0]).toBeNull();
-    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
+      await waitFor(() => {
+        const traceCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
+        expect(traceCall).toBeTruthy();
+        const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
+        expect(body.artworkStyle).toBe('cartoon_render');
+        expect(body.perceptionCategoryHint).toBe('auto');
+      });
+      await waitFor(() => expect(previewSource()).toBe('legacy'));
+      expect(onModernPreviewChange.mock.calls.at(-1)?.[0]).toBeNull();
+      expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
 
-    fetchMock.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
+      fetchMock.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
 
-    await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
-    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
-  });
+      await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
+      expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
+    },
+  );
 
   it('disables direct machine export for manual-review sources', async () => {
     const fetchMock = installFetchMock('manual-review');

@@ -102,6 +102,7 @@ export function classifyEmbroideryMetrics(
   const transparentRenderedCharacter = isTransparentRenderedCharacter(metrics, logoSignals);
   const flatTransparentCharacter = isFlatTransparentCharacterArt(metrics, logoSignals);
   const flatOpaqueCharacter = isFlatOpaqueWhiteBackgroundCharacterArt(metrics, logoSignals);
+  const flatOpaqueIllustration = isFlatOpaqueWhiteBackgroundIllustration(metrics, logoSignals);
   const gradientWordmark = !photoLike && isGradientWordmarkLogo(metrics, logoSignals);
   const severeLowResolutionLogoSource = isSevereLowResolutionLogoSource(metrics)
     && (logoDetection.isLogoLike || detailedTransparentEmblem || opaqueWhiteBackgroundLogo);
@@ -177,6 +178,15 @@ export function classifyEmbroideryMetrics(
       recommendedPipeline: 'patch-simplified',
       confidence: 0.78,
       classificationReason: 'flat-opaque-character',
+    };
+  }
+
+  if (flatOpaqueIllustration) {
+    return {
+      detectedType: 'illustration',
+      recommendedPipeline: 'patch-simplified',
+      confidence: 0.76,
+      classificationReason: 'flat-opaque-illustration',
     };
   }
 
@@ -355,6 +365,34 @@ function isFlatOpaqueWhiteBackgroundCharacterArt(
   );
 }
 
+function isFlatOpaqueWhiteBackgroundIllustration(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  const format = metrics.format?.toLowerCase();
+  const aspectRatio = aspectRatioForMetrics(metrics);
+  return (
+    !metrics.hasTransparentBackground
+    && format !== 'jpeg'
+    && format !== 'jpg'
+    && (metrics.nearWhiteRatio ?? 0) >= 0.3
+    && metrics.estimatedColorCount >= 64
+    && metrics.hasGradients
+    && metrics.dominantColors.some(isDarkDominantColor)
+    && signals.dominantColorCount <= 20
+    && signals.largeFlatRegionRatio >= 0.32
+    && signals.gradientScore <= 0.78
+    && metrics.tinyDetailScore >= 0.55
+    && metrics.edgeDensity >= 0.08
+    && metrics.edgeDensity <= 0.38
+    && metrics.connectedComponentCount >= 24
+    && metrics.connectedComponentCount <= 220
+    && aspectRatio >= 0.45
+    && aspectRatio <= 1.6
+    && Math.max(metrics.width, metrics.height) >= 600
+  );
+}
+
 function isAntialiasedMonochromeLineArt(metrics: EmbroideryImageMetrics): boolean {
   const transparentMonochromeLineArt = metrics.hasTransparentBackground
     && metrics.connectedComponentCount >= 12
@@ -406,6 +444,16 @@ function isNearBlackWhiteOrGrey(hex: string): boolean {
   const min = Math.min(r, g, b);
   const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
   return max - min <= 18 && (luminance <= 45 || luminance >= 210 || (luminance >= 90 && luminance <= 190));
+}
+
+function isDarkDominantColor(hex: string): boolean {
+  const match = hex.match(/^#?([0-9a-f]{6})$/i);
+  if (!match) return false;
+  const value = match[1];
+  const red = Number.parseInt(value.slice(0, 2), 16);
+  const green = Number.parseInt(value.slice(2, 4), 16);
+  const blue = Number.parseInt(value.slice(4, 6), 16);
+  return 0.299 * red + 0.587 * green + 0.114 * blue <= 55;
 }
 
 function isSevereLowResolutionLogoSource(metrics: EmbroideryImageMetrics): boolean {

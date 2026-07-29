@@ -364,6 +364,33 @@ describe('embroidery analyzer classifier', () => {
     expect(result.classificationReason).toBe('flat-opaque-character');
   });
 
+  it('routes detailed flat outlined botanical artwork to patch-simplified', () => {
+    const result = classifyEmbroideryMetrics(makeMetrics({
+      width: 1024,
+      height: 1024,
+      format: 'png',
+      hasAlpha: false,
+      hasTransparentBackground: false,
+      estimatedColorCount: 220,
+      dominantColors: ['#ffffff', '#171717', '#f3a4b8', '#78a94b', '#f6d652', '#8b72be'],
+      hasGradients: true,
+      isMostlyMonochrome: false,
+      edgeDensity: 0.29,
+      tinyDetailScore: 0.96,
+      connectedComponentCount: 140,
+      dominantColorCount: 16,
+      largeFlatRegionRatio: 0.39,
+      gradientScore: 0.58,
+      textOrMarkLikeShapeCount: 0,
+      aspectRatio: 1,
+      nearWhiteRatio: 0.48,
+    }));
+
+    expect(result.detectedType).toBe('illustration');
+    expect(result.recommendedPipeline).toBe('patch-simplified');
+    expect(result.classificationReason).toBe('flat-opaque-illustration');
+  });
+
   it('flags very high complexity as manual-review', () => {
     const result = classifyEmbroideryMetrics(makeMetrics({
       estimatedColorCount: 72,
