@@ -371,6 +371,12 @@ function isFlatOpaqueWhiteBackgroundIllustration(
 ): boolean {
   const format = metrics.format?.toLowerCase();
   const aspectRatio = aspectRatioForMetrics(metrics);
+  const hasOutlinedPalette = metrics.dominantColors.some(isDarkDominantColor)
+    || (
+      metrics.edgeDensity >= 0.16
+      && metrics.dominantColors.length >= 4
+      && metrics.dominantColors.every(isNearWhiteDominantColor)
+    );
   return (
     !metrics.hasTransparentBackground
     && format !== 'jpeg'
@@ -378,7 +384,7 @@ function isFlatOpaqueWhiteBackgroundIllustration(
     && (metrics.nearWhiteRatio ?? 0) >= 0.3
     && metrics.estimatedColorCount >= 64
     && metrics.hasGradients
-    && metrics.dominantColors.some(isDarkDominantColor)
+    && hasOutlinedPalette
     && signals.dominantColorCount <= 20
     && signals.largeFlatRegionRatio >= 0.32
     && signals.gradientScore <= 0.78
@@ -386,7 +392,7 @@ function isFlatOpaqueWhiteBackgroundIllustration(
     && metrics.edgeDensity >= 0.08
     && metrics.edgeDensity <= 0.38
     && metrics.connectedComponentCount >= 24
-    && metrics.connectedComponentCount <= 220
+    && metrics.connectedComponentCount <= 450
     && aspectRatio >= 0.45
     && aspectRatio <= 1.6
     && Math.max(metrics.width, metrics.height) >= 600
@@ -454,6 +460,16 @@ function isDarkDominantColor(hex: string): boolean {
   const green = Number.parseInt(value.slice(2, 4), 16);
   const blue = Number.parseInt(value.slice(4, 6), 16);
   return 0.299 * red + 0.587 * green + 0.114 * blue <= 55;
+}
+
+function isNearWhiteDominantColor(hex: string): boolean {
+  const match = hex.match(/^#?([0-9a-f]{6})$/i);
+  if (!match) return false;
+  const value = match[1];
+  const red = Number.parseInt(value.slice(0, 2), 16);
+  const green = Number.parseInt(value.slice(2, 4), 16);
+  const blue = Number.parseInt(value.slice(4, 6), 16);
+  return Math.min(red, green, blue) >= 240;
 }
 
 function isSevereLowResolutionLogoSource(metrics: EmbroideryImageMetrics): boolean {
