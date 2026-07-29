@@ -43,6 +43,7 @@ import {
   EMBROIDERY_SOURCE_REGION_ROLE,
   EMBROIDERY_STITCH_ROLE,
   EMBROIDERY_SVG_ATTR,
+  EMBROIDERY_TRACE_PROFILE,
   EMBROIDERY_TRACE_MODE,
   markSourceRegionPath,
   markSourceRegionGroupPath,
@@ -144,6 +145,7 @@ interface ColorTraceRequest {
   hoopWidth: number;
   hoopHeight: number;
   artworkStyle?: 'auto' | 'line_art' | 'logo' | 'cartoon_render' | 'shaded';
+  traceProfile?: 'flat-outlined-illustration';
   debugAssignmentStages?: boolean;
   /**
    * Optional perception-category hint supplied by the user (“I know
@@ -1912,6 +1914,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json() as ColorTraceRequest;
+    const isFlatOutlinedIllustration = body.traceProfile === 'flat-outlined-illustration';
     const { imageData } = body;
     const requestedStyle = body.artworkStyle ?? 'auto';
 
@@ -2122,7 +2125,7 @@ export async function POST(request: NextRequest) {
           : useCartoonPalette
           ? CARTOON_RENDER_COLOR_MERGE_THRESHOLD
           : PHOTO_COLOR_MERGE_THRESHOLD,
-        preserveCharacterDetails: useCartoonPalette || preserveLogoDetailColors,
+        preserveCharacterDetails: (useCartoonPalette && !isFlatOutlinedIllustration) || preserveLogoDetailColors,
         preserveLogoAccents: preserveLogoDetailColors,
         preferBrightBaseColors: useCartoonPalette || preserveLogoDetailColors,
         whiteMinRatio: useCartoonPalette || preserveLogoDetailColors ? CARTOON_RENDER_WHITE_MIN_RATIO : PHOTO_WHITE_MIN_RATIO,
@@ -2635,7 +2638,7 @@ export async function POST(request: NextRequest) {
         }
       }
     }
-    const protectedWhiteFeatureBounds = useCartoonRenderTrace
+    const protectedWhiteFeatureBounds = useCartoonRenderTrace && !isFlatOutlinedIllustration
       ? collectInternalFeatureBounds(
         traceAssignment,
         w,
@@ -2644,7 +2647,7 @@ export async function POST(request: NextRequest) {
         CARTOON_RENDER_MIN_WHITE_COMPONENT_PIXELS,
       )
       : [];
-    const sourceWhiteDarkRecoveryBounds = useCartoonRenderTrace
+    const sourceWhiteDarkRecoveryBounds = useCartoonRenderTrace && !isFlatOutlinedIllustration
       ? collectInternalFeatureBounds(
         sourceWhiteFeatureAssignment,
         w,
@@ -3579,8 +3582,10 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      if (useCartoonRenderTrace && !isWhiteIdx[c]) {
-        const minCartoonComponentPixels = Math.max(24, Math.round(w * h * CARTOON_RENDER_BASE_MIN_COMPONENT_RATIO));
+      if (useCartoonRenderTrace && (!isWhiteIdx[c] || isFlatOutlinedIllustration)) {
+        const minCartoonComponentPixels = isFlatOutlinedIllustration && isWhiteIdx[c]
+          ? Math.max(24, Math.round(w * h * 0.000025))
+          : Math.max(24, Math.round(w * h * CARTOON_RENDER_BASE_MIN_COMPONENT_RATIO));
         removeSmallMaskComponents(mask, w, h, minCartoonComponentPixels);
       }
 
@@ -3680,7 +3685,11 @@ export async function POST(request: NextRequest) {
       const paths = await traceMaskPaths(mask, threadColors[c], { turdSize, alphaMax, optTolerance });
       if (paths.length > 0) {
         activeColorIndices.push(c);
-        const fillMode = traceMode === 'flat_graphic' || (useCartoonRenderTrace && (isWhiteIdx[c] || isBlackIdx[c]))
+        const fillMode = traceMode === 'flat_graphic' || (
+          useCartoonRenderTrace
+          && (isWhiteIdx[c] || isBlackIdx[c])
+          && !isFlatOutlinedIllustration
+        )
           ? undefined
           : useCartoonRenderTrace && (isMutedDarkCartoonIdx[c] || isBodyShadow)
             ? EMBROIDERY_FILL_MODE.solid
@@ -3690,7 +3699,7 @@ export async function POST(request: NextRequest) {
             .filter(path => !isIsolatedCartoonBlackSpeck(path, w, h, protectedWhiteFeatureBounds))
           : paths;
         const isCartoonUnderlayFillGroup = useCartoonRenderTrace && (isBlackIdx[c] || isMutedDarkCartoonIdx[c]);
-        const coloredPaths = pathParts
+        const coloredPaths = (isFlatOutlinedIllustration && isBlackIdx[c] ? [] : pathParts)
           .map(path => {
             const pathFillMode = useCartoonRenderTrace && isBlackIdx[c]
               ? isThinCartoonBlackOutlinePath(path, w, h) ? undefined : EMBROIDERY_FILL_MODE.solid
@@ -3786,7 +3795,15 @@ export async function POST(request: NextRequest) {
             ...buildCartoonDetailOverlayPaths(paths, threadColors[c], palette[c], w, h, cartoonRenderDarkLineThread),
           ].slice(0, CARTOON_RENDER_DETAIL_OVERLAY_MAX_PER_COLOR)
           : [];
-        const groupPaths = [...coloredPaths, ...sourceDarkInkPaths, ...protectedFeatureCompactDarkFillPaths, ...sourceWhiteEyeRetinaPaths, ...sourceBlueDetailPaths, ...sourceMagentaLinePaths, ...detailOverlayPaths];
+        const groupPaths = [
+          ...coloredPaths,
+          ...sourceDarkInkPaths,
+          ...protectedFeatureCompactDarkFillPaths,
+          ...sourceWhiteEyeRetinaPaths,
+          ...sourceBlueDetailPaths,
+          ...sourceMagentaLinePaths,
+          ...(isFlatOutlinedIllustration ? [] : detailOverlayPaths),
+        ];
         const hasUnderlayFill = groupPaths.some(path => hasStitchRole(path, EMBROIDERY_STITCH_ROLE.underlayFill));
         pathGroups.push({
           colorIndex: c,
@@ -3835,7 +3852,8 @@ export async function POST(request: NextRequest) {
           return centerInside || overlapRatio >= 0.42;
         });
       };
-      const shouldRecoverNeutralHardware = useCartoonRenderTrace || hasOnlyBlackAndWhiteLogoThreads;
+      const shouldRecoverNeutralHardware = (useCartoonRenderTrace && !isFlatOutlinedIllustration)
+        || hasOnlyBlackAndWhiteLogoThreads;
       const hardwarePathEntries = (shouldRecoverNeutralHardware ? await traceSourceNeutralHardwarePaths() : [])
         .flatMap(splitPathElementSubpaths)
         .map(path => {
@@ -3907,7 +3925,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (useCartoonRenderTrace) {
+    if (useCartoonRenderTrace && !isFlatOutlinedIllustration) {
       const blackIndex = isBlackIdx.findIndex(Boolean);
       if (blackIndex >= 0) {
         const lowerDarkGarmentPaths = (await traceSourceLowerDarkGarmentPaths(blackIndex))
@@ -3972,8 +3990,11 @@ export async function POST(request: NextRequest) {
     });
 
     // Build combined multi-color SVG (no fixed width/height so it scales to container)
+    const traceProfileAttribute = isFlatOutlinedIllustration
+      ? ` ${EMBROIDERY_SVG_ATTR.traceProfile}="${EMBROIDERY_TRACE_PROFILE.flatOutlinedIllustration}"`
+      : '';
     const svg = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg"
+<svg xmlns="http://www.w3.org/2000/svg"${traceProfileAttribute}
      viewBox="0 0 ${w} ${h}">
 ${orderedPathGroups.map(group => group.markup).join('\n')}
 </svg>`;

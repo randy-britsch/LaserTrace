@@ -232,6 +232,37 @@ describe('assemblePlan', () => {
     expect(jumps[0].x).toBeCloseTo(2, 1);
   });
 
+  it('preserves flat outlined travel thresholds after hoop scaling', () => {
+    const firstGroup: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const shortGapGroup: Stitch[] = [
+      { x: 1.8, y: 0, cmd: STITCH },
+      { x: 2.8, y: 0, cmd: STITCH },
+    ];
+    const travelGroup: Stitch[] = [
+      { x: 10.8, y: 0, cmd: STITCH },
+      { x: 11.8, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [
+        mockElement(firstGroup, '#ff0000'),
+        mockElement(shortGapGroup, '#ff0000'),
+        mockElement(travelGroup, '#ff0000'),
+      ],
+      {
+        ...settings,
+        flatOutlinedIllustration: true,
+        stitchScaleCompensation: 2,
+      },
+    );
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
+  });
+
   it('adds TRIM between color blocks', () => {
     const red: Stitch[] = [{ x: 0, y: 0, cmd: STITCH }];
     const blue: Stitch[] = [{ x: 5, y: 5, cmd: STITCH }];

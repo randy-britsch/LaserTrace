@@ -364,26 +364,67 @@ describe('embroidery analyzer classifier', () => {
     expect(result.classificationReason).toBe('flat-opaque-character');
   });
 
-  it('routes detailed flat outlined botanical artwork to patch-simplified', () => {
+  it.each([
+    {
+      label: 'near-white-dominated botanical artwork',
+      overrides: {
+        width: 1024,
+        height: 1024,
+        estimatedColorCount: 521,
+        dominantColors: ['#fdfdfd', '#fdfdfc', '#fcfcfc', '#ffffff', '#fdfcfc', '#fefefe', '#fefefd', '#fefdfd'],
+        edgeDensity: 0.2106,
+        tinyDetailScore: 0.9893,
+        connectedComponentCount: 378,
+        dominantColorCount: 16,
+        largeFlatRegionRatio: 0.39,
+        gradientScore: 0.58,
+        aspectRatio: 1,
+        nearWhiteRatio: 0.48,
+      },
+    },
+    {
+      label: 'landscape outlined craft illustration',
+      overrides: {
+        width: 1600,
+        height: 1100,
+        estimatedColorCount: 186,
+        dominantColors: ['#f9f9f7', '#1d1d1b', '#e65368', '#4f9b55', '#f2c94c', '#6b77b9'],
+        edgeDensity: 0.142,
+        tinyDetailScore: 0.72,
+        connectedComponentCount: 96,
+        dominantColorCount: 10,
+        largeFlatRegionRatio: 0.47,
+        gradientScore: 0.36,
+        aspectRatio: 1600 / 1100,
+        nearWhiteRatio: 0.34,
+      },
+    },
+    {
+      label: 'portrait outlined decorative illustration',
+      overrides: {
+        width: 900,
+        height: 1400,
+        estimatedColorCount: 112,
+        dominantColors: ['#ffffff', '#242424', '#db7968', '#50865b', '#9b72bc'],
+        edgeDensity: 0.11,
+        tinyDetailScore: 0.64,
+        connectedComponentCount: 58,
+        dominantColorCount: 8,
+        largeFlatRegionRatio: 0.53,
+        gradientScore: 0.29,
+        aspectRatio: 900 / 1400,
+        nearWhiteRatio: 0.41,
+      },
+    },
+  ])('routes $label to patch-simplified', ({ overrides }) => {
     const result = classifyEmbroideryMetrics(makeMetrics({
-      width: 1024,
-      height: 1024,
       format: 'png',
       hasAlpha: false,
       hasTransparentBackground: false,
-      estimatedColorCount: 521,
-      dominantColors: ['#fdfdfd', '#fdfdfc', '#fcfcfc', '#ffffff', '#fdfcfc', '#fefefe', '#fefefd', '#fefdfd'],
       hasGradients: true,
       isMostlyMonochrome: false,
-      edgeDensity: 0.2106,
-      tinyDetailScore: 0.9893,
-      connectedComponentCount: 378,
-      dominantColorCount: 16,
-      largeFlatRegionRatio: 0.39,
-      gradientScore: 0.58,
       textOrMarkLikeShapeCount: 0,
-      aspectRatio: 1,
-      nearWhiteRatio: 0.48,
+      ...overrides,
     }));
 
     expect(result.detectedType).toBe('illustration');

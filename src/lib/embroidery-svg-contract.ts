@@ -1,5 +1,6 @@
 export const EMBROIDERY_SVG_ATTR = {
   traceMode: 'data-trace-mode',
+  traceProfile: 'data-trace-profile',
   fillMode: 'data-fill-mode',
   detailMode: 'data-detail-mode',
   stitchRole: 'data-stitch-role',
@@ -11,6 +12,10 @@ export const EMBROIDERY_SVG_ATTR = {
   sourceRegionId: 'data-source-region-id',
   sourceRegionIds: 'data-source-region-ids',
   sourceRegionRole: 'data-source-region-role',
+} as const;
+
+export const EMBROIDERY_TRACE_PROFILE = {
+  flatOutlinedIllustration: 'flat-outlined-illustration',
 } as const;
 
 export const EMBROIDERY_TRACE_MODE = {

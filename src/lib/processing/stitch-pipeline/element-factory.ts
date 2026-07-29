@@ -24,6 +24,8 @@ const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const NEAR_WHITE_LUMINANCE = 245;
 const CARTOON_RENDER_SOLID_ROW_SPACING_MAX = 0.55;
 const CARTOON_RENDER_SOLID_STITCH_LENGTH_MAX = 2.4;
+const FLAT_OUTLINED_ILLUSTRATION_ROW_SPACING_MIN = 1.05;
+const FLAT_OUTLINED_ILLUSTRATION_STITCH_LENGTH_MIN = 3.2;
 const CARTOON_RENDER_SOLID_MIN_POLYGON_AREA = 8;
 const CARTOON_RENDER_SOLID_MIN_HOLE_AREA = 6;
 const CARTOON_RENDER_SPARSE_MIN_POLYGON_AREA = 8;
@@ -916,10 +918,12 @@ function createFillElement(
   fillOptions: FillStitchOptions,
   isGeneratedCartoon: boolean,
   preserveAutoFillRowSpacing: boolean = false,
+  isFlatOutlinedIllustration: boolean = false,
 ): StitchElement {
   const element = createElementForStitchType(stitchType, polylines, color, fillOptions);
   const isDarkSolidFill = fillOptions.solidFill && hexLuminance(color) < 50;
   if (!isSolidFillPlan(stitchType)) return element;
+  if (isFlatOutlinedIllustration) return new FlatOutlinedIllustrationFillDensityElement(element);
   if (isDarkSolidFill && preserveAutoFillRowSpacing) return new DirectSvgDarkSolidFillElement(element);
   if (isDarkSolidFill) return new DarkSolidCartoonFillElement(element);
   if (isGeneratedCartoon) return new CartoonRenderFillDensityElement(element);
@@ -1003,7 +1007,7 @@ export function createElements(
       // contour as an independent island.
       respectHoles: isCartoonSolidFillPath || path.lineArtSourceInk === true,
       evenOddFill: path.lineArtSourceInk === true,
-      trimBetweenGroups: shouldTrimCartoonTravel,
+      trimBetweenGroups: shouldTrimCartoonTravel && !settings.flatOutlinedIllustration,
       trimJumpDistance: undefined,
     };
 
@@ -1094,7 +1098,7 @@ export function createElements(
     }
 
     if (path.lineArtFillOverlay && isSolidFillMode) {
-      elements.push(createFillElement('auto_fill', polylines, color, fillOptions, isGeneratedCartoon));
+      elements.push(createFillElement('auto_fill', polylines, color, fillOptions, isGeneratedCartoon, false, settings.flatOutlinedIllustration === true));
       continue;
     }
 
@@ -1161,12 +1165,15 @@ export function createElements(
         : [polylines];
       const renderAsTopSourceDetail = isGeneratedCartoon && isCartoonTopSourceDetailRole(path.stitchRole);
       for (const regionPolylines of regionGroups) {
-        const element = createFillElement(settings.stitchType, regionPolylines, color, fillOptions, isGeneratedCartoon, settings.directSvgSparseFill === true);
+        const element = createFillElement(settings.stitchType, regionPolylines, color, fillOptions, isGeneratedCartoon, settings.directSvgSparseFill === true, settings.flatOutlinedIllustration === true);
         elements.push(renderAsTopSourceDetail
           ? new LayeredElement(element, CARTOON_TOP_SOURCE_DETAIL_RENDER_LAYER)
           : element);
       }
-      if (isGeneratedCartoon && isSolidFillPlan(settings.stitchType) && (fillOptions.solidFill || fillOptions.sparseFill)) {
+      if (isGeneratedCartoon
+        && !settings.flatOutlinedIllustration
+        && isSolidFillPlan(settings.stitchType)
+        && (fillOptions.solidFill || fillOptions.sparseFill)) {
         addCartoonFinalOutline(topLayerBlackOutlines, polylines, color, cartoonFinalOutlineColor, settings.stitchScaleCompensation ?? 1);
       }
     }
@@ -1287,6 +1294,27 @@ class CartoonRenderFillDensityElement implements StitchElement {
       ...settings,
       rowSpacing: Math.min(settings.rowSpacing, CARTOON_RENDER_SOLID_ROW_SPACING_MAX * scale),
       fillStitchLength: Math.min(settings.fillStitchLength, CARTOON_RENDER_SOLID_STITCH_LENGTH_MAX * scale),
+    });
+  }
+}
+
+class FlatOutlinedIllustrationFillDensityElement implements StitchElement {
+  type: string;
+  polylines: Point[][];
+  color: string;
+
+  constructor(private inner: StitchElement) {
+    this.type = inner.type;
+    this.polylines = inner.polylines;
+    this.color = inner.color;
+  }
+
+  digitize(settings: EmbroiderySettings) {
+    const scale = settings.stitchScaleCompensation ?? 1;
+    return this.inner.digitize({
+      ...settings,
+      rowSpacing: Math.max(settings.rowSpacing, FLAT_OUTLINED_ILLUSTRATION_ROW_SPACING_MIN * scale),
+      fillStitchLength: Math.max(settings.fillStitchLength, FLAT_OUTLINED_ILLUSTRATION_STITCH_LENGTH_MIN * scale),
     });
   }
 }

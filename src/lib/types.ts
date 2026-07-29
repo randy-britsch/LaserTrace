@@ -492,6 +492,7 @@ export interface EmbroiderySettings {
   satinBorder?: boolean;       // Legacy/no-op; outline-only handles its own edge border
   stitchScaleCompensation?: number; // Internal: stitch params are pre-expanded before hoop fitting
   directSvgSparseFill?: boolean; // Internal: direct SVG filled artwork may use route-level sparse fill spacing
+  flatOutlinedIllustration?: boolean; // Internal: detailed outlined clipart uses sparse fills and consolidated travel
   /**
    * Optional embroidery engine selector. Defaults to v1 (the current
    * `digitize` pipeline). Setting `'v2'` routes through the new

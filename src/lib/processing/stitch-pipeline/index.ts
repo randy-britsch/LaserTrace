@@ -12,6 +12,7 @@ import { SatinColumnElement } from './elements/satin-column';
 import { BeanStitchElement } from './elements/bean-stitch';
 import { RunningStitchElement } from './elements/running-stitch';
 import { distance, flattenPath, pointsEqual, type Point } from '../svg-path';
+import { EMBROIDERY_SVG_ATTR, EMBROIDERY_TRACE_PROFILE } from '../../embroidery-svg-contract';
 
 const EDGE_BORDER_REFERENCE_COLOR = '__lasertrace_edge_border_reference__';
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -50,14 +51,18 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
   const designW = geometry.physicalWidth;
   const designH = geometry.physicalHeight;
   const hoopScale = Math.min(settings.hoopWidth / designW, settings.hoopHeight / designH, 1);
+  const flatOutlinedProfileAttribute = `${EMBROIDERY_SVG_ATTR.traceProfile}="${EMBROIDERY_TRACE_PROFILE.flatOutlinedIllustration}"`;
+  const profileSettings: EmbroiderySettings = svgContent.includes(flatOutlinedProfileAttribute)
+    ? { ...settings, flatOutlinedIllustration: true }
+    : settings;
   const eff: EmbroiderySettings = hoopScale < 1 ? {
-    ...settings,
-    rowSpacing: settings.rowSpacing / hoopScale,
-    fillStitchLength: settings.fillStitchLength / hoopScale,
-    runningStitchLength: settings.runningStitchLength / hoopScale,
-    pullCompensation: settings.pullCompensation / hoopScale,
+    ...profileSettings,
+    rowSpacing: profileSettings.rowSpacing / hoopScale,
+    fillStitchLength: profileSettings.fillStitchLength / hoopScale,
+    runningStitchLength: profileSettings.runningStitchLength / hoopScale,
+    pullCompensation: profileSettings.pullCompensation / hoopScale,
     stitchScaleCompensation: 1 / hoopScale,
-  } : settings;
+  } : profileSettings;
 
   const polylinesByPath: Point[][][] = paths.map(path => {
     const polylines = flattenPath(path.d);

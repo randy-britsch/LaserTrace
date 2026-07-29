@@ -1673,6 +1673,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           artworkStyle: traceArtworkStyle,
           perceptionCategoryHint: useLogoPathFallback ? 'logo' : (settings.perceptionCategoryHint ?? 'auto'),
         };
+        if (analysis?.classificationReason === 'flat-opaque-illustration') {
+          body.traceProfile = 'flat-outlined-illustration';
+        }
         if (userEditedColorsRef.current && hasMultipleThreadColors(settings.threadColors)) {
           body.threadColors = settings.threadColors;
         }

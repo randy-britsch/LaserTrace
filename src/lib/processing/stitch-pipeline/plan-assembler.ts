@@ -11,6 +11,7 @@ const TOPSTITCH_LIGHT_NEUTRAL_SATURATION_MAX = 0.35;
 const DARK_DETAIL_LUMINANCE = 35;
 const SATURATED_DETAIL_LUMINANCE_MAX = 115;
 const SATURATED_DETAIL_SATURATION_MIN = 0.45;
+const FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX = 0.5;
 
 function isCoolDetailColor(hex: string): boolean {
   if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
@@ -152,8 +153,13 @@ export function assemblePlan(
   for (const { colorKey, renderLayer, stitches: groups } of elementGroups.values()) {
     const ordered = reorderNearestNeighbor(groups);
     const merged: Stitch[] = [];
-    const directBridgeGap = settings.artworkStyle === 'cartoon_render' ? 0.15 : 0.5;
-    const trimGap = settings.artworkStyle === 'cartoon_render' ? 0.75 : 3;
+    const stitchScale = Math.max(1, settings.stitchScaleCompensation ?? 1);
+    const directBridgeGap = settings.flatOutlinedIllustration
+      ? FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX * stitchScale
+      : settings.artworkStyle === 'cartoon_render' ? 0.15 : 0.5;
+    const trimGap = settings.flatOutlinedIllustration
+      ? 6 * stitchScale
+      : settings.artworkStyle === 'cartoon_render' ? 0.75 : 3;
 
     for (let gi = 0; gi < ordered.length; gi++) {
       const group = ordered[gi];
@@ -185,7 +191,21 @@ export function assemblePlan(
       e => e.color.toLowerCase() === colorKey,
     )?.color ?? colorKey;
 
-    blocks.push({ stitches: merged, color: originalColor, renderLayer });
+    const blockStitches = settings.flatOutlinedIllustration
+      ? merged.map((stitch, index) => {
+        const previous = merged[index - 1];
+        const connectorMax = FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX * stitchScale;
+        if (
+          stitch.cmd === JUMP
+          && previous?.cmd === STITCH
+          && Math.hypot(stitch.x - previous.x, stitch.y - previous.y) <= connectorMax
+        ) {
+          return { ...stitch, cmd: STITCH };
+        }
+        return stitch;
+      })
+      : merged;
+    blocks.push({ stitches: blockStitches, color: originalColor, renderLayer });
   }
 
   // Sort regular fills light-to-dark, then top-stitch tiny light details

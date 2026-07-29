@@ -969,6 +969,15 @@ describe('POST /api/color-trace', () => {
       threadColors: ['#000000', '#e61e18', '#ffffff'],
     }));
     const data = await response.json();
+    const profiledResponse = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'cartoon_render',
+      threadColors: ['#000000', '#e61e18', '#ffffff'],
+      traceProfile: 'flat-outlined-illustration',
+    }));
+    const profiledData = await profiledResponse.json();
     potrace.trace.mockImplementation(defaultTrace);
 
     expect(response.status).toBe(200);
@@ -978,6 +987,8 @@ describe('POST /api/color-trace', () => {
       .map(match => match[0]);
     expect(sourceOutlinePaths.join('\n')).toContain('M18 44L70 44L70 54L18 54Z');
     expect(sourceOutlinePaths.join('\n')).not.toContain('M34 18L54 18L54 42L34 42Z');
+    expect(profiledResponse.status).toBe(200);
+    expect(getThreadGroup(profiledData.svg, '#000000')).toContain('data-stitch-role="source-outline"');
   });
 
   it('removes recovered duplicate glyphs without dropping nearby linework', () => {
@@ -1126,7 +1137,8 @@ describe('POST /api/color-trace', () => {
 
   it('adds line overlays for thin cartoon shadow details', async () => {
     const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
-    potrace.trace.mockImplementationOnce((_input, _options, callback) => {
+    const defaultTrace = potrace.trace.getMockImplementation();
+    potrace.trace.mockImplementation((_input, _options, callback) => {
       callback(null, '<svg><path d="M0 0L16 0L16 3L0 3Z"/></svg>');
     });
 
@@ -1151,6 +1163,16 @@ describe('POST /api/color-trace', () => {
       threadColors: ['#32455c'],
     }));
     const data = await response.json();
+    const profiledResponse = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'cartoon_render',
+      threadColors: ['#32455c'],
+      traceProfile: 'flat-outlined-illustration',
+    }));
+    const profiledData = await profiledResponse.json();
+    potrace.trace.mockImplementation(defaultTrace);
 
     expect(response.status).toBe(200);
     expect(data.success).toBe(true);
@@ -1161,6 +1183,9 @@ describe('POST /api/color-trace', () => {
     const detailLinePath = getThreadGroup(data.svg, '#32455c').match(/<path[^>]*data-stitch-role="detail-line"[^>]*>/)?.[0] ?? '';
     expect(detailLinePath).toContain('data-source-region-id=');
     expect(detailLinePath).toContain('data-source-region-role=');
+    expect(profiledResponse.status).toBe(200);
+    expect(profiledData.svg).toContain('data-trace-profile="flat-outlined-illustration"');
+    expect(profiledData.svg).not.toContain('data-stitch-role="detail-line"');
   });
 
   it('uses the black thread for dark cartoon detail overlay lines when available', async () => {

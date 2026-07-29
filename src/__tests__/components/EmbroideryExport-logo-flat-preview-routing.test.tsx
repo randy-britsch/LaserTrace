@@ -516,6 +516,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
         const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
         expect(body.artworkStyle).toBe('cartoon_render');
         expect(body.perceptionCategoryHint).toBe('auto');
+        expect(body.traceProfile).toBe(classificationReason === 'flat-opaque-illustration' ? 'flat-outlined-illustration' : undefined);
       });
       await waitFor(() => expect(previewSource()).toBe('legacy'));
       expect(onModernPreviewChange.mock.calls.at(-1)?.[0]).toBeNull();

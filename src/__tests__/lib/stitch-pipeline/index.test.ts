@@ -52,6 +52,18 @@ const CARTOON_PATCH_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="50mm" 
   <path data-trace-mode="cartoon_render" data-fill-mode="solid" d="M 15 15 L 85 15 L 85 85 L 15 85 Z" fill="#76a5bd" stroke="none"/>
 </svg>`;
 
+const FLAT_OUTLINED_PATCH_SVG = CARTOON_PATCH_SVG.replace(
+  '<svg ',
+  '<svg data-trace-profile="flat-outlined-illustration" ',
+).replace(
+  '</svg>',
+  '  <path data-trace-mode="cartoon_render" data-detail-mode="line" data-stitch-role="source-outline" d="M 15 15 L 85 15 L 85 85 L 15 85 Z" fill="none" stroke="#050605"/>\n</svg>',
+);
+
+const FLAT_OUTLINED_NARROW_GAP_SVG = `<svg xmlns="http://www.w3.org/2000/svg" data-trace-profile="flat-outlined-illustration" width="50mm" height="50mm" viewBox="0 0 100 100">
+  <path data-trace-mode="cartoon_render" data-fill-mode="solid" data-stitch-role="fill-region" d="M 15 15 L 85 15 L 85 85 L 15 85 Z M 49.6 30 L 50.4 30 L 50.4 70 L 49.6 70 Z" fill="#76a5bd" fill-rule="evenodd"/>
+</svg>`;
+
 const settings: EmbroiderySettings = {
   ...DEFAULT_EMBROIDERY_SETTINGS,
   stitchType: 'running_stitch',
@@ -103,7 +115,7 @@ describe('digitize (integration)', () => {
     expect(jumps.length).toBeLessThanOrEqual(2);
   });
 
-  it('does not add a synthetic silhouette border for generated cartoon auto-fill patches', () => {
+  it('adds a lean late outline for generated cartoon auto-fill patches', () => {
     const plan = digitize(CARTOON_PATCH_SVG, {
       ...DEFAULT_EMBROIDERY_SETTINGS,
       artworkStyle: 'cartoon_render',
@@ -113,8 +125,49 @@ describe('digitize (integration)', () => {
       rowSpacing: 0.7,
     });
     const darkBlock = plan.blocks.find(block => block.color.toLowerCase() === '#050605');
+    const fillBlock = plan.blocks.find(block => block.color.toLowerCase() === '#76a5bd');
 
-    expect(darkBlock).toBeUndefined();
+    expect(darkBlock).toBeDefined();
+    expect(fillBlock).toBeDefined();
+    expect(darkBlock!.stitches.length).toBeLessThan(fillBlock!.stitches.length);
+  });
+
+  it('uses sparser fills for detailed flat outlined illustrations', () => {
+    const patchSettings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      artworkStyle: 'cartoon_render',
+      stitchType: 'auto_fill',
+      threadColors: ['#76a5bd', '#050605'],
+      rowSpacing: 0.7,
+      fillStitchLength: 2.4,
+    };
+
+    const regular = digitize(CARTOON_PATCH_SVG, patchSettings);
+    const outlined = digitize(FLAT_OUTLINED_PATCH_SVG, patchSettings);
+    const darkOutline = outlined.blocks.find(block => block.color.toLowerCase() === '#050605');
+
+    expect(outlined.stitchCount).toBeLessThan(regular.stitchCount * 0.7);
+    expect(darkOutline).toBeDefined();
+    expect(darkOutline!.stitches.length).toBeLessThan(100);
+  });
+
+  it('stitches across sub-millimeter fill gaps for flat outlined illustrations', () => {
+    const plan = digitize(FLAT_OUTLINED_NARROW_GAP_SVG, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      artworkStyle: 'cartoon_render',
+      stitchType: 'auto_fill',
+      threadColors: ['#76a5bd'],
+    });
+    const shortJumps = plan.blocks
+      .flatMap(block => block.stitches)
+      .filter((stitch, index, stitches) => {
+        const previous = stitches[index - 1];
+        return stitch.cmd === JUMP
+          && previous?.cmd === STITCH
+          && Math.hypot(stitch.x - previous.x, stitch.y - previous.y) <= 0.5;
+      });
+
+    expect(shortJumps).toHaveLength(0);
   });
 
   it('uses running stitch length for whitework stroke linework (bean stitch)', () => {
