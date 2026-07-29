@@ -225,6 +225,7 @@ function filterLikelyEdgeBackgroundSources(
 
 function isLikelyEdgeBackgroundSource(source: PathSource, geometry: { width: number; height: number }, transform?: SvgMatrix): boolean {
   if (source.sourceKind !== 'svg-path') return false;
+  if (source.sourceRegionRole !== undefined) return false;
   if (!isClosedPathData(source.d)) return false;
   if (!isNeutralBackgroundColor(source.color)) return false;
 

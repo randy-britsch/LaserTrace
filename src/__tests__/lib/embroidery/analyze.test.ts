@@ -230,6 +230,32 @@ describe('embroidery analyzer classifier', () => {
     expect(result.recommendedPipeline).toBe('patch-simplified');
   });
 
+  it('routes wide low-component gradient wordmarks to logo-fill', () => {
+    const result = classifyEmbroideryMetrics(makeMetrics({
+      width: 4177,
+      height: 1053,
+      format: 'png',
+      hasAlpha: true,
+      hasTransparentBackground: true,
+      estimatedColorCount: 42,
+      hasGradients: true,
+      isMostlyMonochrome: false,
+      edgeDensity: 0.101,
+      tinyDetailScore: 0.7333,
+      connectedComponentCount: 15,
+      dominantColorCount: 6,
+      largeFlatRegionRatio: 0.5268,
+      gradientScore: 0.6435,
+      textOrMarkLikeShapeCount: 15,
+      aspectRatio: 4177 / 1053,
+      nearWhiteRatio: 0.27,
+    }));
+
+    expect(result.detectedType).toBe('logo');
+    expect(result.recommendedPipeline).toBe('logo-fill');
+    expect(result.classificationReason).toBe('gradient-wordmark-logo');
+  });
+
   it('routes cleaner transparent rendered character art to patch-simplified', () => {
     const result = classifyEmbroideryMetrics(makeMetrics({
       width: 944,

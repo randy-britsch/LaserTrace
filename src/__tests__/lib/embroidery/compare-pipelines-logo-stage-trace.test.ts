@@ -79,6 +79,7 @@ describe('compare pipelines logo-flat stage trace', () => {
     expect(trace?.stages).toHaveProperty('coordinates');
     expect(trace?.stages).toHaveProperty('preview');
     expect(trace?.stages.preview.hasPreviewSvg).toBe(true);
+    expect(response.previewSvg).toContain('id="coordinate-preview"');
     expect(['prepare', 'stitch-plan', 'coordinates', 'preview', 'none']).toContain(
       trace?.fidelityLossStage,
     );

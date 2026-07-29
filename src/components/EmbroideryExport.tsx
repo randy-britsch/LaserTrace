@@ -237,6 +237,20 @@ interface ComparisonPipelineResult {
   previewSvg?: string;
 }
 
+interface ModernPreviewExportArtifact {
+  fingerprint: string;
+  format: DebugExportFormat;
+  fileBase64: string;
+  mimeType: string;
+  warnings: string[];
+}
+
+function machineExportFormat(targetFormat: string): DebugExportFormat {
+  return ['pes', 'dst', 'jef', 'vp3', 'exp'].includes(targetFormat)
+    ? targetFormat as DebugExportFormat
+    : 'pes';
+}
+
 interface ComparisonResponse {
   format: DebugExportFormat;
   legacy: ComparisonPipelineResult;
@@ -650,6 +664,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [comparisonResult, setComparisonResult] = useState<ComparisonResponse | null>(null);
   const [latestComparisonFingerprint, setLatestComparisonFingerprint] = useState<string | null>(null);
   const [autoModernPreview, setAutoModernPreview] = useState<EmbroideryModernPreview | null>(null);
+  const [autoModernPreviewExport, setAutoModernPreviewExport] = useState<ModernPreviewExportArtifact | null>(null);
   const [autoModernPreviewFingerprint, setAutoModernPreviewFingerprint] = useState<string | null>(null);
   const [autoModernPreviewError, setAutoModernPreviewError] = useState<string | null>(null);
   const [isGeneratingAutoModernPreview, setIsGeneratingAutoModernPreview] = useState(false);
@@ -901,6 +916,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         ...current,
         artworkStyle: 'line_art',
         stitchType: 'running_stitch',
+        perceptionCategoryHint: 'auto',
       }));
       return;
     }
@@ -910,6 +926,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         ...current,
         artworkStyle: 'logo',
         stitchType: 'auto_fill',
+        perceptionCategoryHint: 'logo',
       }));
       return;
     }
@@ -919,6 +936,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         ...current,
         artworkStyle: 'cartoon_render',
         stitchType: 'auto_fill',
+        perceptionCategoryHint: 'auto',
       }));
       return;
     }
@@ -926,6 +944,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setSettings((current) => ({
       ...current,
       artworkStyle: 'shaded',
+      perceptionCategoryHint: 'other',
     }));
   };
 
@@ -1011,6 +1030,15 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     } finally {
       setIsAnalyzing(false);
     }
+  };
+
+  const applyAutomaticArtworkClassification = () => {
+    setLastResult(null);
+    if (!analysis) {
+      void handleAnalyzeForEmbroidery();
+      return;
+    }
+    applyPipelineRecommendation(analysis.recommendedPipeline);
   };
 
   useEffect(() => {
@@ -1821,6 +1849,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setComparisonResult(null);
     setLatestComparisonFingerprint(null);
     setAutoModernPreview(null);
+    setAutoModernPreviewExport(null);
     setAutoModernPreviewFingerprint(null);
     setAutoModernPreviewError(null);
     setIsGeneratingAutoModernPreview(false);
@@ -1991,6 +2020,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const autoModernPreviewInput = colorSvg ?? svgContent;
   const useModernLogoPathPreview = (canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings))
     && !isFlatCharacterAnalysis(analysis);
+  const autoModernPreviewFormat = machineExportFormat(settings.targetFormat);
   const imageDataFingerprint = imageData ? `${imageData.length}:${imageData.slice(0, 96)}` : null;
   const autoModernPreviewFingerprintInput = useMemo(() => JSON.stringify({
     svg: autoModernPreviewInput,
@@ -2001,6 +2031,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     widthMm: settings.hoopWidth,
     heightMm: settings.hoopHeight,
     fillAngleDeg: parsedModernFillAngle ?? 45,
+    format: autoModernPreviewFormat,
   }), [
     autoModernPreviewInput,
     imageDataFingerprint,
@@ -2010,6 +2041,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     settings.hoopWidth,
     settings.hoopHeight,
     parsedModernFillAngle,
+    autoModernPreviewFormat,
   ]);
 
   useEffect(() => {
@@ -2031,6 +2063,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       || !allowAutomaticLogoFlatPreview
     ) {
       setAutoModernPreview(null);
+      setAutoModernPreviewExport(null);
       setAutoModernPreviewFingerprint(null);
       setAutoModernPreviewError(null);
       setIsGeneratingAutoModernPreview(false);
@@ -2081,7 +2114,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             svg: previewInputSvg,
-            format: debugExportFormat,
+            format: autoModernPreviewFormat,
             options: {
               widthMm: settings.hoopWidth,
               heightMm: settings.hoopHeight,
@@ -2103,25 +2136,35 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         }
 
         if (cancelled) return;
+        const threadChanges = data.modern.metrics.threadChanges;
         const colorChangeCount = data.modern.metrics.colorChangeCount;
-        const previewColorCount = new Set(
-          extractPathsWithColors(previewInputSvg).map((path) => path.color.toLowerCase()),
-        ).size;
-        const colorCount = previewColorCount > 0
-          ? previewColorCount
+        const colorCount = typeof threadChanges === 'number'
+          ? Math.max(1, threadChanges + 1)
           : typeof colorChangeCount === 'number'
             ? Math.max(1, colorChangeCount + 1)
-            : Math.max(1, data.modern.metrics.threadChanges ?? 1);
+            : 1;
         setAutoModernPreview({
           svg: data.modern.previewSvg.replace(/^<\?xml[^>]*\?>\s*/, ''),
           stitchCount: data.modern.metrics.stitchCount ?? 0,
           colorCount,
         });
+        setAutoModernPreviewExport(
+          data.modern.fileBase64 && data.modern.mimeType
+            ? {
+                fingerprint: autoModernPreviewFingerprintInput,
+                format: autoModernPreviewFormat,
+                fileBase64: data.modern.fileBase64,
+                mimeType: data.modern.mimeType,
+                warnings: data.modern.warnings ?? [],
+              }
+            : null,
+        );
         setAutoModernPreviewFingerprint(autoModernPreviewFingerprintInput);
         setAutoModernPreviewError(null);
       } catch (error) {
         if (!cancelled) {
           setAutoModernPreview(null);
+          setAutoModernPreviewExport(null);
           setAutoModernPreviewFingerprint(null);
           setAutoModernPreviewError(error instanceof Error ? error.message : 'Could not generate automatic logo-flat preview.');
         }
@@ -2140,7 +2183,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     autoModernPreviewFingerprint,
     autoModernPreviewFingerprintInput,
     autoModernPreviewInput,
-    debugExportFormat,
+    autoModernPreviewFormat,
     imageData,
     isOpen,
     logoFlatBetaVerdict,
@@ -2464,6 +2507,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       if (imported) {
         setImportedPlan(imported);
         setAutoModernPreview(null);
+        setAutoModernPreviewExport(null);
         setAutoModernPreviewFingerprint(null);
         setAutoModernPreviewError(null);
         setLineArtExportPlan(null);
@@ -2508,9 +2552,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setDebugExportWarnings([]);
     setDebugExportFilename(null);
 
-    const directFormat = ['pes', 'dst', 'jef', 'vp3', 'exp'].includes(settings.targetFormat)
-      ? settings.targetFormat as DebugExportFormat
-      : 'pes';
+    const directFormat = machineExportFormat(settings.targetFormat);
 
     let exportAnalysis = analysis;
     if (!exportAnalysis && imageData) {
@@ -2579,6 +2621,22 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     };
 
     const exportModernLogoFile = async (): Promise<boolean> => {
+      const previewArtifactIsCurrent = coordinateModernLogoFlatPreview === null
+        && autoModernPreviewExport?.fingerprint === autoModernPreviewFingerprintInput
+        && autoModernPreviewExport.format === directFormat;
+      if (previewArtifactIsCurrent) {
+        const bytes = Uint8Array.from(
+          atob(autoModernPreviewExport.fileBase64),
+          (char) => char.charCodeAt(0),
+        );
+        const exportFilename = uniqueMachineFilename(directFormat);
+        downloadBytes(bytes, autoModernPreviewExport.mimeType, exportFilename);
+        setDebugExportError(null);
+        setDebugExportWarnings(autoModernPreviewExport.warnings);
+        setDebugExportFilename(exportFilename);
+        return true;
+      }
+
       let exportSvg = await resolveTextAwareExportSvg();
 
       if ((!exportSvg || (!showTextOverlay && exportSvg === svgContent && imageData)) && imageData) {
@@ -2829,14 +2887,37 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
             {imageData && (
               <div className="mt-3 rounded-lg border border-border-subtle bg-surface/60 p-2">
-                <p className="text-[11px] font-semibold text-foreground">Classify source manually</p>
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-1">
+                  <p className="text-[11px] font-semibold text-foreground">Embroidery treatment</p>
+                  <p className="text-[10px] text-text-muted">
+                    {isAnalyzing
+                      ? 'Detecting automatically...'
+                      : analysis?.recommendedPipeline === 'manual-review'
+                        ? 'Choose a treatment to continue'
+                        : analysis
+                          ? `Automatic: ${analysis.detectedType} (${Math.round(analysis.confidence * 100)}% confidence)`
+                          : 'Automatic detection'}
+                  </p>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  <button
+                    type="button"
+                    onClick={applyAutomaticArtworkClassification}
+                    aria-pressed={analysisChoice === 'recommended'}
+                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
+                      analysisChoice === 'recommended'
+                        ? 'border-indigo-400 bg-indigo-600 text-white'
+                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
+                    }`}
+                  >
+                    Automatic
+                  </button>
                   <button
                     type="button"
                     onClick={() => applyManualArtworkClassification('logo')}
-                    aria-pressed={settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'}
+                    aria-pressed={analysisChoice === 'override' && settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'}
                     className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'
+                      analysisChoice === 'override' && settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'
                         ? 'border-indigo-400 bg-indigo-600 text-white'
                         : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
                     }`}
@@ -2846,9 +2927,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   <button
                     type="button"
                     onClick={() => applyManualArtworkClassification('cartoon')}
-                    aria-pressed={settings.artworkStyle === 'cartoon_render' && settings.perceptionCategoryHint === 'cartoon'}
+                    aria-pressed={analysisChoice === 'override' && settings.artworkStyle === 'cartoon_render' && settings.perceptionCategoryHint === 'cartoon'}
                     className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      settings.artworkStyle === 'cartoon_render' && settings.perceptionCategoryHint === 'cartoon'
+                      analysisChoice === 'override' && settings.artworkStyle === 'cartoon_render' && settings.perceptionCategoryHint === 'cartoon'
                         ? 'border-indigo-400 bg-indigo-600 text-white'
                         : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
                     }`}
@@ -2858,9 +2939,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   <button
                     type="button"
                     onClick={() => applyManualArtworkClassification('line_art')}
-                    aria-pressed={settings.artworkStyle === 'line_art'}
+                    aria-pressed={analysisChoice === 'override' && settings.artworkStyle === 'line_art'}
                     className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      settings.artworkStyle === 'line_art'
+                      analysisChoice === 'override' && settings.artworkStyle === 'line_art'
                         ? 'border-indigo-400 bg-indigo-600 text-white'
                         : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
                     }`}
@@ -2870,9 +2951,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                   <button
                     type="button"
                     onClick={() => applyManualArtworkClassification('photo')}
-                    aria-pressed={settings.artworkStyle === 'shaded' && settings.perceptionCategoryHint === 'other'}
+                    aria-pressed={analysisChoice === 'override' && settings.artworkStyle === 'shaded' && settings.perceptionCategoryHint === 'other'}
                     className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      settings.artworkStyle === 'shaded' && settings.perceptionCategoryHint === 'other'
+                      analysisChoice === 'override' && settings.artworkStyle === 'shaded' && settings.perceptionCategoryHint === 'other'
                         ? 'border-indigo-400 bg-indigo-600 text-white'
                         : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
                     }`}

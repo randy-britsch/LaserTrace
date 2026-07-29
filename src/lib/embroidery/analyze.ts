@@ -102,6 +102,7 @@ export function classifyEmbroideryMetrics(
   const transparentRenderedCharacter = isTransparentRenderedCharacter(metrics, logoSignals);
   const flatTransparentCharacter = isFlatTransparentCharacterArt(metrics, logoSignals);
   const flatOpaqueCharacter = isFlatOpaqueWhiteBackgroundCharacterArt(metrics, logoSignals);
+  const gradientWordmark = !photoLike && isGradientWordmarkLogo(metrics, logoSignals);
   const severeLowResolutionLogoSource = isSevereLowResolutionLogoSource(metrics)
     && (logoDetection.isLogoLike || detailedTransparentEmblem || opaqueWhiteBackgroundLogo);
   // Flat, high-contrast wordmarks (e.g. brand wordmarks) are filled letterforms with
@@ -122,6 +123,15 @@ export function classifyEmbroideryMetrics(
       recommendedPipeline: 'logo-fill',
       confidence: 0.68,
       classificationReason: 'low-resolution-jpeg-logo',
+    };
+  }
+
+  if (gradientWordmark) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: 0.8,
+      classificationReason: 'gradient-wordmark-logo',
     };
   }
 
@@ -484,6 +494,31 @@ function isFlatWordmarkLogo(
     && shapeCount >= 1
     && shapeCount <= 24
     && metrics.estimatedColorCount <= 96
+  );
+}
+
+function isGradientWordmarkLogo(
+  metrics: EmbroideryImageMetrics,
+  signals: LogoDetectionSignals,
+): boolean {
+  const shapeCount = signals.textOrMarkLikeShapeCount ?? metrics.connectedComponentCount;
+  const aspectRatio = aspectRatioForMetrics(metrics);
+  return (
+    metrics.hasTransparentBackground
+    && metrics.hasGradients
+    && metrics.estimatedColorCount <= 64
+    && signals.dominantColorCount <= 6
+    && signals.largeFlatRegionRatio >= 0.48
+    && signals.gradientScore <= 0.7
+    && metrics.tinyDetailScore <= 0.8
+    && metrics.edgeDensity >= 0.05
+    && metrics.edgeDensity <= 0.2
+    && metrics.connectedComponentCount >= 2
+    && metrics.connectedComponentCount <= 24
+    && shapeCount >= 2
+    && shapeCount <= 24
+    && aspectRatio >= 2.5
+    && aspectRatio <= 6
   );
 }
 

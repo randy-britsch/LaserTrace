@@ -474,6 +474,11 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     const onStitchPlanChange = jest.fn();
     const onModernPreviewChange = jest.fn();
     const onPreviewDiagnosticsChange = jest.fn();
+    let exportedBlob: Blob | null = null;
+    jest.mocked(URL.createObjectURL).mockImplementation((blob: Blob | MediaSource) => {
+      exportedBlob = blob instanceof Blob ? blob : null;
+      return 'blob:modern-logo-preview-export';
+    });
 
     renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
 
@@ -486,15 +491,11 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     fetchMock.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
 
-    await waitFor(() => {
-      const compareCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'));
-      expect(compareCall).toBeTruthy();
-      const body = JSON.parse((compareCall?.[1] as RequestInit).body as string);
-      expect(body.format).toBe('pes');
-      expect(body.options.classificationMode).toBe('logo-fill');
-      expect(body.options.includePreviewSvg).toBe(false);
-    });
-    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled();
+    await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(exportedBlob).not.toBeNull();
+    const exportedBytes = await blobToBytes(exportedBlob!);
+    expect(String.fromCharCode(...exportedBytes)).toBe('modern-pes-bytes');
   });
 
   it('keeps flat character PNGs on the detailed legacy preview and export route', async () => {
@@ -588,6 +589,35 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     });
     expect(screen.getByText(/Using your manual classification/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download PES file' })).toBeEnabled();
+  });
+
+  it('lets the user override automatic treatment and then restore it', async () => {
+    const fetchMock = installFetchMock('logo-fill');
+    const onColorSvgChange = jest.fn();
+    const onStitchPlanChange = jest.fn();
+
+    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange);
+
+    const automaticButton = await screen.findByRole('button', { name: 'Automatic' });
+    await waitFor(() => expect(automaticButton).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.getByText(/Automatic: logo/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cartoon' }));
+    expect(screen.getByRole('button', { name: 'Cartoon' })).toHaveAttribute('aria-pressed', 'true');
+    expect(automaticButton).toHaveAttribute('aria-pressed', 'false');
+
+    fetchMock.mockClear();
+    fireEvent.click(automaticButton);
+
+    await waitFor(() => expect(automaticButton).toHaveAttribute('aria-pressed', 'true'));
+    await waitFor(() => {
+      const traceCalls = fetchMock.mock.calls.filter(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
+      const traceCall = traceCalls.at(-1);
+      expect(traceCall).toBeTruthy();
+      const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
+      expect(body.artworkStyle).toBe('logo');
+      expect(body.perceptionCategoryHint).toBe('logo');
+    });
   });
 
   it('still auto-analyzes and routes the modern preview under React Strict Mode', async () => {

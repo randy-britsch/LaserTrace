@@ -176,6 +176,23 @@ describe('embroidery object adapter + classifier', () => {
     expect(objects.map((object) => object.color.hex)).toEqual(['#013ea5', '#fdfdfe']);
   });
 
+  it('keeps explicitly owned neutral fill artwork that touches two edges', () => {
+    const svg = `<svg viewBox="0 0 1400 353">
+      <path data-source-region-role="outline" data-source-region-ids="src-outline-black-cx" d="M 1 0 L 520 0 L 520 353 L 1 353 Z" fill="#000000"/>
+      <path data-source-region-role="fill" data-source-region-ids="src-fill-blue-badge" d="M 560 8 L 1399 8 L 1399 345 L 560 345 Z" fill="#3593fc"/>
+      <path data-source-region-role="fill" data-source-region-ids="src-fill-white-word" d="M 700 80 L 1300 80 L 1300 280 L 700 280 Z" fill="#ffffff"/>
+    </svg>`;
+
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'logo-fill',
+    });
+
+    expect(objects.map((object) => object.color.hex)).toEqual(['#000000', '#3593fc', '#ffffff']);
+  });
+
   it('fills closed data-text glyph paths densely in logo-fill exports', () => {
     const svg = '<svg viewBox="0 0 100 140"><path data-text="true" d="M 20 110 L 80 110 L 80 125 L 20 125 Z" fill="#ffffff"/></svg>';
     const objects = adaptSvgToEmbroideryObjects({

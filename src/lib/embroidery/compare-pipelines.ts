@@ -532,9 +532,7 @@ export async function runModernPipelineSafely(
       : undefined;
 
     const previewSvg = request.options?.includePreviewSvg
-      ? isLogoFlat
-        ? renderLogoFillPreviewSvg(request.svg)
-        : renderCoordinatePreviewSvg(coordinatePlan)
+      ? renderCoordinatePreviewSvg(coordinatePlan)
       : undefined;
 
     return {
@@ -617,19 +615,4 @@ export async function runModernPipelineSafely(
         : undefined,
     };
   }
-}
-
-function renderLogoFillPreviewSvg(svg: string): string {
-  const viewBoxMatch = svg.match(/<svg\b[^>]*viewBox="([^"]+)"[^>]*>/i);
-  const svgOpen = svg.match(/<svg\b[^>]*>/i)?.[0];
-  if (!viewBoxMatch || !svgOpen) return svg;
-
-  const [x, y, width, height] = viewBoxMatch[1]
-    .trim()
-    .split(/\s+/)
-    .map(Number);
-  if (![x, y, width, height].every(Number.isFinite)) return svg;
-
-  const background = `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="#ffffff" data-preview-background="logo-fill"/>`;
-  return svg.replace(svgOpen, `${svgOpen}\n  ${background}`);
 }
