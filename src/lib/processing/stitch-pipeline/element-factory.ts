@@ -167,7 +167,7 @@ class SourceInkLineArtElement implements StitchElement {
     ) {
       return new RunningStitchElement(this.polylines, this.color).digitize({
         ...settings,
-        runningStitchLength: Math.min(settings.runningStitchLength, 0.85),
+        runningStitchLength: Math.min(settings.runningStitchLength, 0.95),
       });
     }
 

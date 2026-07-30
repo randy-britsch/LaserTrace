@@ -3,6 +3,9 @@ import { distance } from '../../svg-path';
 import { STITCH, JUMP, TRIM } from '../types';
 import type { Stitch, StitchElement, EmbroiderySettings } from '../types';
 
+const MIN_SAFE_STITCH_LENGTH_MM = 0.5;
+const MIN_SAFE_CHORD_LENGTH_MM = 0.45;
+
 function isFinitePoint(p: Point): boolean {
   return Number.isFinite(p.x) && Number.isFinite(p.y);
 }
@@ -14,7 +17,7 @@ export class RunningStitchElement implements StitchElement {
 
   digitize(settings: EmbroiderySettings): Stitch[] {
     const stitches: Stitch[] = [];
-    const len = Math.max(0.5, settings.runningStitchLength);
+    const len = Math.max(MIN_SAFE_STITCH_LENGTH_MM, settings.runningStitchLength);
 
     for (let pi = 0; pi < this.polylines.length; pi++) {
       const pl = this.polylines[pi];
@@ -44,7 +47,9 @@ export class RunningStitchElement implements StitchElement {
       if (totalLen < 0.001) continue;
 
       // Ink/Stitch even distribution: divide total by ceil(total/stitchLength)
-      const numStitches = Math.ceil(totalLen / len);
+      const desiredStitches = Math.ceil(totalLen / len);
+      const maxSafeStitches = Math.max(1, Math.floor(totalLen / MIN_SAFE_STITCH_LENGTH_MM));
+      const numStitches = Math.min(desiredStitches, maxSafeStitches);
       const evenLen = totalLen / numStitches;
 
       let accumulated = 0;
@@ -83,12 +88,19 @@ export class RunningStitchElement implements StitchElement {
       const last = pl[pl.length - 1];
       if (isFinitePoint(last)) {
         const prevStitch = stitches[stitches.length - 1];
-        if (!prevStitch || distance(prevStitch, last) > 0.1) {
+        if (!prevStitch || distance(prevStitch, last) >= MIN_SAFE_STITCH_LENGTH_MM) {
           stitches.push({ x: last.x, y: last.y, cmd: STITCH });
         }
       }
     }
 
-    return stitches.filter(s => Number.isFinite(s.x) && Number.isFinite(s.y));
+    return stitches
+      .filter(s => Number.isFinite(s.x) && Number.isFinite(s.y))
+      .filter((stitch, index, allStitches) => {
+        if (stitch.cmd !== STITCH || index === 0) return true;
+        const previous = allStitches[index - 1];
+        if (previous.cmd !== STITCH) return true;
+        return distance(previous, stitch) >= MIN_SAFE_CHORD_LENGTH_MM;
+      });
   }
 }

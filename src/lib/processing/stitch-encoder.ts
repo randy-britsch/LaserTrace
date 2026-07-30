@@ -199,7 +199,7 @@ function generateTieOn(x: number, y: number, nextX: number, nextY: number): Enco
   const len = Math.sqrt(dx * dx + dy * dy);
   if (len < 0.1) return [{ x, y, cmd: STITCH }];
 
-  const scale = Math.min(DEFAULT_LOCK_STITCH_MM, len / 3) / len;
+  const scale = DEFAULT_LOCK_STITCH_MM / len;
   const sx = dx * scale;
   const sy = dy * scale;
 
@@ -221,7 +221,7 @@ function generateTieOff(x: number, y: number, prevX: number, prevY: number): Enc
   const len = Math.sqrt(dx * dx + dy * dy);
   if (len < 0.1) return [];
 
-  const scale = Math.min(DEFAULT_LOCK_STITCH_MM, len / 3) / len;
+  const scale = DEFAULT_LOCK_STITCH_MM / len;
   const sx = dx * scale;
   const sy = dy * scale;
 

@@ -187,4 +187,19 @@ describe('encode', () => {
     const distances = positiveDistances(encoded.stitches.filter((s) => s.cmd === STITCH));
     expect(Math.min(...distances)).toBeGreaterThanOrEqual(0.5);
   });
+
+  it('keeps lock stitches recognizable when the adjacent source stitch is short', () => {
+    const plan = makePlan([{
+      stitches: [
+        { x: 0, y: 0, cmd: STITCH },
+        { x: 0.6, y: 0, cmd: STITCH },
+        { x: 2, y: 0, cmd: STITCH },
+      ],
+      color: '#ff0000',
+    }]);
+
+    const encoded = encode(plan, { tieOn: true, tieOff: true, maxStitchLength: 20 });
+    const distances = positiveDistances(encoded.stitches.filter((s) => s.cmd === STITCH));
+    expect(Math.min(...distances)).toBeGreaterThanOrEqual(0.5);
+  });
 });

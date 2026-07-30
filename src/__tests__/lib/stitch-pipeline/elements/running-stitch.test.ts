@@ -139,4 +139,39 @@ describe('RunningStitchElement', () => {
     expect(stitchOnly.length).toBeLessThanOrEqual(25);
     expect(stitchOnly.length).toBeGreaterThan(0);
   });
+
+  it('does not subdivide short running-stitch segments into micro-stitches', () => {
+    const line: Point[] = [
+      { x: 0, y: 0 },
+      { x: 0.76, y: 0 },
+      { x: 1.1, y: 0 },
+    ];
+    const el = new RunningStitchElement([line], '#000');
+    const stitches = el.digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, runningStitchLength: 0.5 });
+    const stitchOnly = stitches.filter(s => s.cmd === STITCH);
+    const distances = stitchOnly.slice(1).map((stitch, index) => {
+      const previous = stitchOnly[index];
+      return Math.hypot(stitch.x - previous.x, stitch.y - previous.y);
+    });
+
+    expect(Math.min(...distances)).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it('coalesces arc-length samples that form micro-stitches at sharp corners', () => {
+    const line: Point[] = [
+      { x: 0, y: 0 },
+      { x: 0.55, y: 0 },
+      { x: 0.1, y: 0.1 },
+      { x: 1, y: 0.1 },
+    ];
+    const el = new RunningStitchElement([line], '#000');
+    const stitches = el.digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, runningStitchLength: 0.5 });
+    const stitchOnly = stitches.filter(s => s.cmd === STITCH);
+    const distances = stitchOnly.slice(1).map((stitch, index) => {
+      const previous = stitchOnly[index];
+      return Math.hypot(stitch.x - previous.x, stitch.y - previous.y);
+    });
+
+    expect(Math.min(...distances)).toBeGreaterThanOrEqual(0.45);
+  });
 });
