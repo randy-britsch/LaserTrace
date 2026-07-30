@@ -855,15 +855,15 @@ describe('createElements', () => {
       const stitches = elements[0].digitize(settings);
       expect(stitches.length).toBeGreaterThan(0);
 
-      // With the overrides (rowSpacing ≤ 0.25, fillStitchLength ≤ 1.0) the
-      // 10×10 square produces ~40 rows of fill. Sparse user settings alone
+      // With the overrides (rowSpacing ≤ 0.4, fillStitchLength ≤ 1.0) the
+      // 10×10 square produces ~25 rows of fill. Sparse user settings alone
       // would have produced ~5. Use the row count as a cheap stand-in.
       const minY = Math.min(...stitches.map(s => s.y));
       const maxY = Math.max(...stitches.map(s => s.y));
       const uniqueYs = new Set(stitches.map(s => Math.round(s.y * 10) / 10));
       expect(maxY - minY).toBeGreaterThan(5);
-      // ≥ 30 distinct rows means rowSpacing was clamped near 0.25mm, not the 2.0mm setting.
-      expect(uniqueYs.size).toBeGreaterThanOrEqual(30);
+      // ≥ 20 distinct rows means rowSpacing was clamped near 0.4mm, not the 2.0mm setting.
+      expect(uniqueYs.size).toBeGreaterThanOrEqual(20);
     });
 
     it('keeps complex text overlays densely filled', () => {
@@ -888,8 +888,16 @@ describe('createElements', () => {
       const uniqueYs = new Set(stitches.map(stitch => Math.round(stitch.y * 10) / 10));
 
       expect(elements[0].type).toBe('fill-stitch');
-      expect(stitches.length).toBeGreaterThan(1200);
-      expect(uniqueYs.size).toBeGreaterThanOrEqual(30);
+      expect(stitches.length).toBeGreaterThan(700);
+      expect(uniqueYs.size).toBeGreaterThanOrEqual(20);
+
+      const shortStitches = stitches.filter((stitch, index) => {
+        const previous = stitches[index - 1];
+        return stitch.cmd === STITCH
+          && previous?.cmd === STITCH
+          && Math.hypot(stitch.x - previous.x, stitch.y - previous.y) < 0.45;
+      });
+      expect(shortStitches).toHaveLength(0);
     });
 
     it('keeps letter counters open while filling the surrounding glyph', () => {

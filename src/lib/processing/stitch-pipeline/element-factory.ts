@@ -93,11 +93,12 @@ class StrokeLineworkElement implements StitchElement {
 
 // Denser-than-default row+stitch lengths so small letterforms read as solid
 // glyphs instead of striped/jagged shapes. Capped at the user's settings so a
-// user explicitly choosing larger spacing isn't overridden upward. 0.25mm row
-// spacing puts ~20 fill rows in a 5mm-tall letter, giving full thread coverage
-// rather than visible stripes.
-const TEXT_FILL_ROW_SPACING_MAX = 0.25;
+// user explicitly choosing larger spacing isn't overridden upward.
+// Standard tatami spacing fully covers lettering without stacking excessive
+// thread in narrow script joins.
+const TEXT_FILL_ROW_SPACING_MAX = 0.4;
 const TEXT_FILL_STITCH_LENGTH_MAX = 1.0;
+const TEXT_FILL_MIN_STITCH_LENGTH = 0.45;
 const LINE_ART_SOURCE_INK_ROW_SPACING_MAX = 0.28;
 const LINE_ART_SOURCE_INK_FILL_STITCH_LENGTH_MAX = 0.85;
 const LINE_ART_COMPLEX_SOURCE_INK_POLYLINE_COUNT = 8;
@@ -133,7 +134,7 @@ class TextFillElement implements StitchElement {
   constructor(public polylines: Point[][], public color: string) {}
 
   digitize(settings: EmbroiderySettings) {
-    return new FillStitchElement(this.polylines, this.color, {
+    const stitches = new FillStitchElement(this.polylines, this.color, {
       solidFill: true,
       respectHoles: true,
       evenOddFill: true,
@@ -142,6 +143,25 @@ class TextFillElement implements StitchElement {
       rowSpacing: Math.min(settings.rowSpacing, TEXT_FILL_ROW_SPACING_MAX),
       fillStitchLength: Math.min(settings.fillStitchLength, TEXT_FILL_STITCH_LENGTH_MAX),
     });
+
+    const filtered = [];
+    let previousStitch: { x: number; y: number } | null = null;
+    for (const stitch of stitches) {
+      if (stitch.cmd !== STITCH) {
+        filtered.push(stitch);
+        previousStitch = null;
+        continue;
+      }
+      if (
+        previousStitch
+        && Math.hypot(stitch.x - previousStitch.x, stitch.y - previousStitch.y) < TEXT_FILL_MIN_STITCH_LENGTH
+      ) {
+        continue;
+      }
+      filtered.push(stitch);
+      previousStitch = stitch;
+    }
+    return filtered;
   }
 }
 
