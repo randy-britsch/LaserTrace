@@ -327,6 +327,14 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Download Ink/Stitch SVG')).toBeDisabled();
   });
 
+  it('opens text-only embroidery with a generic text region ready to edit', async () => {
+    render(<EmbroideryExport svgContent={null} defaultOpen startWithText />);
+
+    expect(await screen.findByDisplayValue('Text')).toBeInTheDocument();
+    expect(screen.getByText('Embroidery Text')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Use in embroidery' })).toBeChecked();
+  });
+
   it('updates target machine format hints', () => {
     render(<EmbroideryExport svgContent={SVG_CONTENT} />);
 

@@ -60,6 +60,7 @@ interface EmbroideryExportProps {
   imageData?: string | null;
   fileName?: string;
   defaultOpen?: boolean;
+  startWithText?: boolean;
   initialPlan?: StitchPlan | null;
   onColorSvgChange?: (svg: string | null) => void;
   onStitchPlanChange?: (plan: import('@/lib/processing/stitch').StitchPlan | null) => void;
@@ -606,7 +607,7 @@ function detectMonochromeLineArt(base64: string): Promise<boolean> {
   });
 }
 
-export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
@@ -2818,6 +2819,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       defaultTextColor={settings.threadColors[0] ?? '#000000'}
       textOnlyMode={textOnlyEditorMode}
       panelId={textOnlyEditorMode ? 'text-only-embroidery-editor' : undefined}
+      autoAdd={startWithText && textOnlyEditorMode}
     />
   );
 

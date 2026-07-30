@@ -70,7 +70,7 @@ export default function Home() {
 
   const embroideryExportPanel = workflowMode === 'embroidery' ? (
     <div className="mt-4">
-      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={setEmbroideryModernPreview} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} />
+      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen startWithText={textOnlyEmbroidery} initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={setEmbroideryModernPreview} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} />
     </div>
   ) : null;
   const showTextOnlyEditorFirst = workflowMode === 'embroidery' && textOnlyEmbroidery;
@@ -249,7 +249,7 @@ export default function Home() {
   const handleStartTextOnlyEmbroidery = () => {
     setTextOnlyEmbroidery(true);
     setWorkflowMode('embroidery');
-    setFileName('towel-name');
+    setFileName('text-embroidery');
     setOriginalImage(null);
     setSvgContent(null);
     setStats(null);

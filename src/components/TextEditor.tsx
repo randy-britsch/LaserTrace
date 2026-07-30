@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useEffectEvent, useRef } from 'react';
 import { FONT_OPTIONS, TEXT_SIZE_OPTIONS, getTextSizeOption, type TextSizeMode } from '@/lib/text-renderer';
 import type { TextRegion } from '@/lib/text-detection';
 import TextRegionOverlay from './TextRegionOverlay';
@@ -22,6 +23,7 @@ interface TextEditorProps {
   defaultTextColor?: string;
   textOnlyMode?: boolean;
   panelId?: string;
+  autoAdd?: boolean;
 }
 
 let manualIdCounter = 0;
@@ -47,7 +49,9 @@ export default function TextEditor({
   defaultTextColor = '#000000',
   textOnlyMode = false,
   panelId,
+  autoAdd = false,
 }: TextEditorProps) {
+  const hasAutoAdded = useRef(false);
   function handleTextChange(regionId: string, newText: string) {
     onRegionsChange(
       regions.map(r => (r.id === regionId ? { ...r, text: newText } : r)),
@@ -126,7 +130,7 @@ export default function TextEditor({
 
     const newRegion: EditableTextRegion = {
       id: `manual-text-${++manualIdCounter}`,
-      text: isTextOnly ? 'Name' : 'Your text here',
+      text: isTextOnly ? 'Text' : 'Your text here',
       confidence: 100,
       bbox: { x, y, width: regionW, height: regionH },
       baseline: { x0: x, y0: y + Math.round(regionH * 0.85), x1: x + regionW, y1: y + Math.round(regionH * 0.85) },
@@ -156,6 +160,16 @@ export default function TextEditor({
     addRegionAt(belowOffset, 'below');
   }
 
+  const addInitialText = useEffectEvent(() => {
+    handleAddOnImage();
+  });
+
+  useEffect(() => {
+    if (!autoAdd || hasAutoAdded.current || regions.length > 0) return;
+    hasAutoAdded.current = true;
+    addInitialText();
+  }, [autoAdd, regions.length]);
+
   return (
     <div id={panelId} className="border border-purple-500/40 rounded-lg overflow-hidden my-3">
       <style data-testid="text-editor-font-faces">{fontFaceCss}</style>
@@ -163,7 +177,7 @@ export default function TextEditor({
       <div className="bg-purple-900/20 px-3 py-2 flex items-center justify-between border-b border-purple-500/20">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold text-purple-300">
-            Text Overlay
+            {textOnlyMode ? 'Embroidery Text' : 'Text Overlay'}
           </span>
           {regions.length > 0 && (
             <span className="bg-purple-600 text-white text-xs px-2 py-0.5 rounded-full">
@@ -220,7 +234,7 @@ export default function TextEditor({
       {regions.length === 0 && !imageData && (
         <div className="px-3 py-3 text-center">
           <p className="text-xs text-gray-500">
-            {textOnlyMode ? 'Add a name or lettering for a text-only embroidery design.' : 'Add text to overlay on your embroidery design.'}
+            {textOnlyMode ? 'Add lettering for a text-only embroidery design.' : 'Add text to overlay on your embroidery design.'}
           </p>
         </div>
       )}

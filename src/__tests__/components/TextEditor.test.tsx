@@ -146,6 +146,29 @@ describe('TextEditor', () => {
     expect(screen.getByText('+ Add Below')).toBeInTheDocument();
   });
 
+  it('automatically adds generic text when text-only embroidery starts', () => {
+    const onRegionsChange = jest.fn();
+    const onEnabledChange = jest.fn();
+
+    render(
+      <TextEditor
+        regions={[]}
+        enabled={false}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={onEnabledChange}
+        imageDims={{ w: 100, h: 100 }}
+        textOnlyMode
+        autoAdd
+      />,
+    );
+
+    expect(onRegionsChange).toHaveBeenCalledWith([
+      expect.objectContaining({ text: 'Text', placement: 'image' }),
+    ]);
+    expect(onEnabledChange).toHaveBeenCalledWith(true);
+    expect(screen.getByText('Embroidery Text')).toBeInTheDocument();
+  });
+
   it('marks manually added below-image text with below placement', async () => {
     const onRegionsChange = jest.fn();
     const onEnabledChange = jest.fn();
