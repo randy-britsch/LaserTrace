@@ -866,7 +866,7 @@ describe('createElements', () => {
       expect(uniqueYs.size).toBeGreaterThanOrEqual(30);
     });
 
-    it('routes complex text overlays to contour running stitches instead of dense fill', () => {
+    it('keeps complex text overlays densely filled', () => {
       const settings: EmbroiderySettings = {
         ...DEFAULT_EMBROIDERY_SETTINGS,
         rowSpacing: 2.0,
@@ -885,10 +885,32 @@ describe('createElements', () => {
       });
       const elements = createElements(textPaths, [complexGlyphPolylines], settings, ['#000000']);
       const stitches = elements[0].digitize(settings);
+      const uniqueYs = new Set(stitches.map(stitch => Math.round(stitch.y * 10) / 10));
 
       expect(elements[0].type).toBe('fill-stitch');
-      expect(stitches.length).toBeGreaterThan(0);
-      expect(stitches.length).toBeLessThan(1200);
+      expect(stitches.length).toBeGreaterThan(1200);
+      expect(uniqueYs.size).toBeGreaterThanOrEqual(30);
+    });
+
+    it('keeps letter counters open while filling the surrounding glyph', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        rowSpacing: 2.0,
+        fillStitchLength: 4.0,
+      };
+      const outer: Point[] = [
+        { x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 },
+      ];
+      const counter: Point[] = [
+        { x: 3, y: 3 }, { x: 7, y: 3 }, { x: 7, y: 7 }, { x: 3, y: 7 }, { x: 3, y: 3 },
+      ];
+      const elements = createElements(textPaths, [[outer, counter]], settings, ['#000000']);
+      const stitches = elements[0].digitize(settings).filter(stitch => stitch.cmd === STITCH);
+      const centerStitches = stitches.filter(stitch => stitch.x > 3.2 && stitch.x < 6.8 && stitch.y > 3.2 && stitch.y < 6.8);
+      const bodyStitches = stitches.filter(stitch => stitch.x > 0.2 && stitch.x < 2.8 && stitch.y > 3.2 && stitch.y < 6.8);
+
+      expect(bodyStitches.length).toBeGreaterThan(0);
+      expect(centerStitches).toHaveLength(0);
     });
 
     it('respects user settings when they are already denser than the text-fill caps', () => {

@@ -98,8 +98,6 @@ class StrokeLineworkElement implements StitchElement {
 // rather than visible stripes.
 const TEXT_FILL_ROW_SPACING_MAX = 0.25;
 const TEXT_FILL_STITCH_LENGTH_MAX = 1.0;
-const TEXT_COMPLEX_RUNNING_POLYLINE_COUNT = 10;
-const TEXT_COMPLEX_RUNNING_POINT_COUNT = 420;
 const LINE_ART_SOURCE_INK_ROW_SPACING_MAX = 0.28;
 const LINE_ART_SOURCE_INK_FILL_STITCH_LENGTH_MAX = 0.85;
 const LINE_ART_COMPLEX_SOURCE_INK_POLYLINE_COUNT = 8;
@@ -135,18 +133,11 @@ class TextFillElement implements StitchElement {
   constructor(public polylines: Point[][], public color: string) {}
 
   digitize(settings: EmbroiderySettings) {
-    const pointCount = this.polylines.reduce((sum, polyline) => sum + polyline.length, 0);
-    if (
-      this.polylines.length >= TEXT_COMPLEX_RUNNING_POLYLINE_COUNT
-      || pointCount >= TEXT_COMPLEX_RUNNING_POINT_COUNT
-    ) {
-      return new RunningStitchElement(this.polylines, this.color).digitize({
-        ...settings,
-        runningStitchLength: Math.min(settings.runningStitchLength, 0.75),
-      });
-    }
-
-    return new FillStitchElement(this.polylines, this.color).digitize({
+    return new FillStitchElement(this.polylines, this.color, {
+      solidFill: true,
+      respectHoles: true,
+      evenOddFill: true,
+    }).digitize({
       ...settings,
       rowSpacing: Math.min(settings.rowSpacing, TEXT_FILL_ROW_SPACING_MAX),
       fillStitchLength: Math.min(settings.fillStitchLength, TEXT_FILL_STITCH_LENGTH_MAX),
