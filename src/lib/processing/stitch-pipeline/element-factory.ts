@@ -1,5 +1,5 @@
 import { type Point } from '../svg-path';
-import { JUMP, STITCH, type Stitch, type StitchElement, type SvgPathData } from './types';
+import { JUMP, STITCH, TRIM, type Stitch, type StitchElement, type SvgPathData } from './types';
 import type { EmbroiderySettings } from '../../types';
 import {
   isEmbroideryCartoonRenderTraceMode,
@@ -99,6 +99,7 @@ class StrokeLineworkElement implements StitchElement {
 const TEXT_FILL_ROW_SPACING_MAX = 0.4;
 const TEXT_FILL_STITCH_LENGTH_MAX = 1.0;
 const TEXT_FILL_MIN_STITCH_LENGTH = 0.45;
+const TEXT_OUTLINE_RUNNING_STITCH_LENGTH_MAX = 1.0;
 const LINE_ART_SOURCE_INK_ROW_SPACING_MAX = 0.28;
 const LINE_ART_SOURCE_INK_FILL_STITCH_LENGTH_MAX = 0.85;
 const LINE_ART_COMPLEX_SOURCE_INK_POLYLINE_COUNT = 8;
@@ -134,17 +135,23 @@ class TextFillElement implements StitchElement {
   constructor(public polylines: Point[][], public color: string) {}
 
   digitize(settings: EmbroiderySettings) {
+    const trimJumps = (stitchRun: Stitch[]) => stitchRun.flatMap((stitch, index) => (
+      stitch.cmd === JUMP && stitchRun[index - 1]?.cmd !== TRIM
+        ? [{ x: stitch.x, y: stitch.y, cmd: TRIM }, stitch]
+        : [stitch]
+    ));
     const stitches = new FillStitchElement(this.polylines, this.color, {
       solidFill: true,
       respectHoles: true,
-      evenOddFill: true,
+      trimBetweenGroups: true,
+      trimJumpDistance: 3,
     }).digitize({
       ...settings,
       rowSpacing: Math.min(settings.rowSpacing, TEXT_FILL_ROW_SPACING_MAX),
       fillStitchLength: Math.min(settings.fillStitchLength, TEXT_FILL_STITCH_LENGTH_MAX),
     });
 
-    const filtered = [];
+    const filtered: Stitch[] = [];
     let previousStitch: { x: number; y: number } | null = null;
     for (const stitch of stitches) {
       if (stitch.cmd !== STITCH) {
@@ -161,7 +168,22 @@ class TextFillElement implements StitchElement {
       filtered.push(stitch);
       previousStitch = stitch;
     }
-    return filtered;
+    const rawOutline = new RunningStitchElement(this.polylines, this.color).digitize({
+      ...settings,
+      runningStitchLength: Math.min(
+        settings.runningStitchLength,
+        TEXT_OUTLINE_RUNNING_STITCH_LENGTH_MAX,
+      ),
+    });
+    const outline = trimJumps(rawOutline);
+    if (filtered.length === 0) return outline;
+    if (outline.length === 0) return filtered;
+    return [
+      ...filtered,
+      { x: outline[0].x, y: outline[0].y, cmd: TRIM },
+      { x: outline[0].x, y: outline[0].y, cmd: JUMP },
+      ...outline,
+    ];
   }
 }
 

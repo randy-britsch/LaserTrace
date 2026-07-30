@@ -3,7 +3,7 @@ import {
   normalizePalette,
   createElements,
 } from '@/lib/processing/stitch-pipeline/element-factory';
-import { STITCH } from '@/lib/processing/stitch-pipeline/types';
+import { JUMP, STITCH, TRIM } from '@/lib/processing/stitch-pipeline/types';
 import type { SvgPathData } from '@/lib/processing/stitch-pipeline/types';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
@@ -890,6 +890,22 @@ describe('createElements', () => {
       expect(elements[0].type).toBe('fill-stitch');
       expect(stitches.length).toBeGreaterThan(700);
       expect(uniqueYs.size).toBeGreaterThanOrEqual(20);
+
+      const finalOutlineStart = stitches.findIndex((stitch, index) => (
+        stitch.cmd === TRIM
+        && stitches[index + 1]?.cmd === JUMP
+        && stitches[index + 2]?.cmd === STITCH
+      ));
+      expect(finalOutlineStart).toBeGreaterThan(0);
+      expect(stitches.slice(finalOutlineStart + 2).filter(stitch => stitch.cmd === STITCH).length).toBeGreaterThan(20);
+      const trims = stitches.filter(stitch => stitch.cmd === TRIM);
+      expect(trims.length).toBeGreaterThanOrEqual(complexGlyphPolylines.length);
+      expect(trims.length).toBeLessThan(100);
+      expect(stitches.every((stitch, index) => {
+        if (stitch.cmd !== JUMP || stitches[index - 1]?.cmd === TRIM) return true;
+        const previous = stitches[index - 1];
+        return Math.hypot(stitch.x - previous.x, stitch.y - previous.y) <= 3;
+      })).toBe(true);
 
       const shortStitches = stitches.filter((stitch, index) => {
         const previous = stitches[index - 1];
