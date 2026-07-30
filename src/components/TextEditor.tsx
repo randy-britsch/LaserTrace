@@ -52,6 +52,8 @@ export default function TextEditor({
   autoAdd = false,
 }: TextEditorProps) {
   const hasAutoAdded = useRef(false);
+  const pendingInitialSelection = useRef(false);
+  const firstTextInput = useRef<HTMLInputElement>(null);
   function handleTextChange(regionId: string, newText: string) {
     onRegionsChange(
       regions.map(r => (r.id === regionId ? { ...r, text: newText } : r)),
@@ -167,8 +169,16 @@ export default function TextEditor({
   useEffect(() => {
     if (!autoAdd || hasAutoAdded.current || regions.length > 0) return;
     hasAutoAdded.current = true;
+    pendingInitialSelection.current = true;
     addInitialText();
   }, [autoAdd, regions.length]);
+
+  useEffect(() => {
+    if (!pendingInitialSelection.current || regions.length === 0) return;
+    pendingInitialSelection.current = false;
+    firstTextInput.current?.focus();
+    firstTextInput.current?.select();
+  }, [regions.length]);
 
   return (
     <div id={panelId} className="border border-purple-500/40 rounded-lg overflow-hidden my-3">
@@ -259,7 +269,9 @@ export default function TextEditor({
           </div>
 
           <input
+            ref={i === 0 ? firstTextInput : undefined}
             type="text"
+            aria-label={`Region ${i + 1} text`}
             value={region.text}
             onChange={e => handleTextChange(region.id, e.target.value)}
             className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2.5 py-1.5 rounded text-sm font-serif"

@@ -330,7 +330,11 @@ describe('EmbroideryExport', () => {
   it('opens text-only embroidery with a generic text region ready to edit', async () => {
     render(<EmbroideryExport svgContent={null} defaultOpen startWithText />);
 
-    expect(await screen.findByDisplayValue('Text')).toBeInTheDocument();
+    const textInput = await screen.findByRole('textbox', { name: 'Region 1 text' });
+    expect(textInput).toHaveValue('Text');
+    expect(textInput).toHaveFocus();
+    expect(textInput).toHaveProperty('selectionStart', 0);
+    expect(textInput).toHaveProperty('selectionEnd', 4);
     expect(screen.getByText('Embroidery Text')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Use in embroidery' })).toBeChecked();
   });
