@@ -59,4 +59,5 @@ export interface EmbroideryImageMetrics {
   textOrMarkLikeShapeCount?: number;
   aspectRatio?: number;
   nearWhiteRatio?: number;
+  bakedCheckerboardScore?: number;
 }

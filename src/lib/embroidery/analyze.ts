@@ -74,6 +74,15 @@ export function classifyEmbroideryMetrics(
   const antialiasedMonochromeLineArt = isAntialiasedMonochromeLineArt(metrics);
   const opaqueMonochromeWordmarkLogo = isOpaqueMonochromeWordmarkLogo(metrics);
 
+  if (hasBakedCheckerboardBackground(metrics)) {
+    return {
+      detectedType: 'photo',
+      recommendedPipeline: 'manual-review',
+      confidence: 0.96,
+      classificationReason: 'baked-checkerboard-background',
+    };
+  }
+
   if (opaqueMonochromeWordmarkLogo) {
     return {
       detectedType: 'logo',
@@ -418,6 +427,10 @@ function isAntialiasedMonochromeLineArt(metrics: EmbroideryImageMetrics): boolea
   );
 }
 
+function hasBakedCheckerboardBackground(metrics: EmbroideryImageMetrics): boolean {
+  return !metrics.hasTransparentBackground && (metrics.bakedCheckerboardScore ?? 0) >= 0.35;
+}
+
 function isOpaqueMonochromeWordmarkLogo(metrics: EmbroideryImageMetrics): boolean {
   const aspectRatio = aspectRatioForMetrics(metrics);
   return (
@@ -679,6 +692,7 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
   const edgeDensity = computeEdgeDensity(gray, sampleWidth, sampleHeight);
   const connectedComponentCount = countConnectedComponents(darkMask, sampleWidth, sampleHeight);
   const tinyDetailScore = computeTinyDetailScore(darkMask, sampleWidth, sampleHeight);
+  const bakedCheckerboardScore = computeBakedCheckerboardScore(gray, sampleWidth, sampleHeight);
 
   const estimatedColorCount = Math.max(1, quantizedColorCounts.size);
   const dominantColors = Array.from(colorCounts.entries())
@@ -719,6 +733,7 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
     textOrMarkLikeShapeCount,
     aspectRatio: roundTo(aspectRatio, 4),
     nearWhiteRatio: roundTo(nearWhiteRatio, 4),
+    bakedCheckerboardScore: roundTo(bakedCheckerboardScore, 4),
   };
 }
 
@@ -789,6 +804,10 @@ function buildWarnings(
   const format = metrics.format?.toLowerCase();
   const isJpeg = format === 'jpeg' || format === 'jpg';
 
+  if (hasBakedCheckerboardBackground(metrics)) {
+    warnings.push('This image appears to contain a baked checkerboard or plaid background. Use a truly transparent PNG or place the artwork on a solid white background.');
+  }
+
   if (isSevereLowResolutionLogoSource(metrics)) {
     warnings.push('This looks like a low-resolution JPEG logo/mascot. Use a PNG or SVG logo at least 1000 px wide for cleaner embroidery.');
   } else if (isLowResolutionEmbroiderySource(metrics) && isDetailedLogoLikeSource(metrics)) {
@@ -823,6 +842,54 @@ function buildWarnings(
   }
 
   return warnings;
+}
+
+function computeBakedCheckerboardScore(gray: Uint8Array, width: number, height: number): number {
+  if (width < 24 || height < 24) return 0;
+
+  let strongestScore = 0;
+  const maxLag = Math.min(24, Math.floor(Math.min(width, height) / 4));
+
+  for (let lag = 4; lag <= maxLag; lag++) {
+    const horizontal = computeAlternatingRepeatRatio(gray, width, height, lag, true);
+    const vertical = computeAlternatingRepeatRatio(gray, width, height, lag, false);
+    strongestScore = Math.max(strongestScore, Math.min(horizontal, vertical));
+  }
+
+  return strongestScore;
+}
+
+function computeAlternatingRepeatRatio(
+  gray: Uint8Array,
+  width: number,
+  height: number,
+  lag: number,
+  horizontal: boolean,
+): number {
+  const maxX = horizontal ? width - lag * 2 : width;
+  const maxY = horizontal ? height : height - lag * 2;
+  let alternatingRepeats = 0;
+  let eligibleSamples = 0;
+
+  for (let y = 0; y < maxY; y++) {
+    for (let x = 0; x < maxX; x++) {
+      const firstIndex = y * width + x;
+      const secondIndex = horizontal ? firstIndex + lag : firstIndex + lag * width;
+      const thirdIndex = horizontal ? firstIndex + lag * 2 : firstIndex + lag * 2 * width;
+      const first = gray[firstIndex];
+      const second = gray[secondIndex];
+      const third = gray[thirdIndex];
+
+      if (first < 120 || second < 120 || third < 120) continue;
+
+      eligibleSamples++;
+      if (Math.abs(first - third) <= 12 && Math.abs(first - second) >= 24) {
+        alternatingRepeats++;
+      }
+    }
+  }
+
+  return eligibleSamples > 0 ? alternatingRepeats / eligibleSamples : 0;
 }
 
 function computeEdgeDensity(gray: Uint8Array, width: number, height: number): number {

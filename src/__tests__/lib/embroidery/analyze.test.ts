@@ -215,6 +215,65 @@ describe('embroidery analyzer classifier', () => {
     expect(result.classificationReason).toBe('antialiased-monochrome-line-art');
   });
 
+  it('blocks artwork over a baked neutral checkerboard with an actionable warning', () => {
+    const result = createEmbroideryAnalysis(makeMetrics({
+      width: 2048,
+      height: 2048,
+      format: 'png',
+      hasAlpha: true,
+      hasTransparentBackground: false,
+      estimatedColorCount: 105,
+      dominantColors: ['#000000', '#e1e1e1', '#a3a3a3', '#e0e0e0', '#ffffff', '#f6f6f5', '#a4a4a4', '#a2a2a2'],
+      hasGradients: false,
+      isMostlyMonochrome: true,
+      edgeDensity: 0.4599,
+      tinyDetailScore: 0.7667,
+      connectedComponentCount: 31,
+      dominantColorCount: 7,
+      largeFlatRegionRatio: 0.7018,
+      gradientScore: 0.38,
+      textOrMarkLikeShapeCount: 0,
+      aspectRatio: 1,
+      nearWhiteRatio: 0.1261,
+      bakedCheckerboardScore: 0.755,
+    }));
+
+    expect(result.detectedType).toBe('photo');
+    expect(result.recommendedPipeline).toBe('manual-review');
+    expect(result.classificationReason).toBe('baked-checkerboard-background');
+    expect(result.stitchability.warnings[0]).toBe(
+      'This image appears to contain a baked checkerboard or plaid background. Use a truly transparent PNG or place the artwork on a solid white background.',
+    );
+  });
+
+  it('allows monochrome architectural line art on a solid white background', () => {
+    const result = classifyEmbroideryMetrics(makeMetrics({
+      width: 1254,
+      height: 1254,
+      format: 'png',
+      hasAlpha: false,
+      hasTransparentBackground: false,
+      estimatedColorCount: 105,
+      dominantColors: ['#ffffff', '#000000', '#f8f8f8', '#101010'],
+      hasGradients: false,
+      isMostlyMonochrome: true,
+      edgeDensity: 0.26,
+      tinyDetailScore: 0.8,
+      connectedComponentCount: 31,
+      dominantColorCount: 4,
+      largeFlatRegionRatio: 0.82,
+      gradientScore: 0.2,
+      textOrMarkLikeShapeCount: 0,
+      aspectRatio: 1,
+      nearWhiteRatio: 0.8054,
+      bakedCheckerboardScore: 0.025,
+    }));
+
+    expect(result.detectedType).toBe('line-art');
+    expect(result.recommendedPipeline).toBe('line-running');
+    expect(result.classificationReason).toBe('antialiased-monochrome-line-art');
+  });
+
   it('classifies gradient-rich artwork as patch-simplified', () => {
     const result = classifyEmbroideryMetrics(makeMetrics({
       estimatedColorCount: 36,
