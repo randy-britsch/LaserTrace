@@ -1,4 +1,4 @@
-import { digitize, STITCH } from '@/lib/processing/stitch';
+import { digitize, JUMP, STITCH, TRIM } from '@/lib/processing/stitch';
 import { flattenPath } from '@/lib/processing/svg-path';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
@@ -166,6 +166,17 @@ describe('digitize', () => {
     expect(plan.blocks).toHaveLength(1);
     expect(plan.stitchCount).toBeGreaterThan(100);
     expect(plan.stitchCount).toBeLessThan(900);
+
+    let previous = plan.blocks[0].stitches[0];
+    const jumpDistances: number[] = [];
+    for (const stitch of plan.blocks[0].stitches.slice(1)) {
+      if (stitch.cmd === JUMP) {
+        jumpDistances.push(Math.hypot(stitch.x - previous.x, stitch.y - previous.y));
+      }
+      if (stitch.cmd === STITCH || stitch.cmd === JUMP) previous = stitch;
+    }
+    expect(Math.max(...jumpDistances)).toBeLessThan(30);
+    expect(plan.blocks[0].stitches.some((stitch) => stitch.cmd === TRIM)).toBe(true);
   });
 
   it('tracks color changes', () => {

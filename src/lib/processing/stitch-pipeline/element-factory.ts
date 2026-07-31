@@ -1,4 +1,4 @@
-import { type Point } from '../svg-path';
+import { distance, pointsEqual, type Point } from '../svg-path';
 import { JUMP, STITCH, TRIM, type Stitch, type StitchElement, type SvgPathData } from './types';
 import type { EmbroiderySettings } from '../../types';
 import {
@@ -198,7 +198,7 @@ class SourceInkLineArtElement implements StitchElement {
       this.polylines.length >= LINE_ART_COMPLEX_SOURCE_INK_POLYLINE_COUNT
       || pointCount >= LINE_ART_COMPLEX_SOURCE_INK_POINT_COUNT
     ) {
-      return new RunningStitchElement(this.polylines, this.color).digitize({
+      return new RunningStitchElement(orderSourceInkPolylines(this.polylines), this.color).digitize({
         ...settings,
         runningStitchLength: Math.min(settings.runningStitchLength, 0.95),
       });
@@ -214,6 +214,51 @@ class SourceInkLineArtElement implements StitchElement {
       fillStitchLength: Math.min(settings.fillStitchLength, LINE_ART_SOURCE_INK_FILL_STITCH_LENGTH_MAX),
     });
   }
+}
+
+function orderSourceInkPolylines(polylines: Point[][]): Point[][] {
+  if (polylines.length <= 1) return polylines;
+
+  const remaining = polylines.slice(1);
+  const ordered = [polylines[0]];
+  let current = polylines[0][polylines[0].length - 1];
+
+  while (remaining.length > 0) {
+    let bestIndex = 0;
+    let bestPointIndex = 0;
+    let bestDistance = Infinity;
+
+    for (let index = 0; index < remaining.length; index++) {
+      const polyline = remaining[index];
+      const closed = pointsEqual(polyline[0], polyline[polyline.length - 1]);
+      const candidateIndices = closed
+        ? polyline.slice(0, -1).map((_, pointIndex) => pointIndex)
+        : [0, polyline.length - 1];
+      for (const pointIndex of candidateIndices) {
+        const candidateDistance = distance(current, polyline[pointIndex]);
+        if (candidateDistance < bestDistance) {
+          bestDistance = candidateDistance;
+          bestIndex = index;
+          bestPointIndex = pointIndex;
+        }
+      }
+    }
+
+    const next = remaining.splice(bestIndex, 1)[0];
+    const closed = pointsEqual(next[0], next[next.length - 1]);
+    let routed: Point[];
+    if (closed) {
+      const ring = next.slice(0, -1);
+      routed = [...ring.slice(bestPointIndex), ...ring.slice(0, bestPointIndex)];
+      routed.push(routed[0]);
+    } else {
+      routed = bestPointIndex === next.length - 1 ? next.slice().reverse() : next;
+    }
+    ordered.push(routed);
+    current = routed[routed.length - 1];
+  }
+
+  return ordered;
 }
 
 class DirectSvgDarkDetailElement implements StitchElement {

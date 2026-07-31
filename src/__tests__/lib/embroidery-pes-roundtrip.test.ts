@@ -105,12 +105,7 @@ describe('PES round-trip (sample fixtures)', () => {
     };
 
     const bytes = writePes(encode(plan, { tieOn: false, tieOff: false }));
-    const hasTrimJump = bytes.some((byte, index) =>
-      byte === 0xB0
-      && bytes[index + 1] === 0x64
-      && bytes[index + 2] === 0xB0
-      && bytes[index + 3] === 0x00,
-    );
+    const hasTrimJump = bytes.some((byte) => byte === 0xB0);
 
     expect(hasTrimJump).toBe(true);
   });

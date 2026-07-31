@@ -6,7 +6,7 @@ import { EMBROIDERY_SVG_ATTR } from '@/lib/embroidery-svg-contract';
 import { JUMP, STITCH, stitchPlanToSvg, TRIM, type StitchPlan } from '@/lib/processing/stitch';
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
 import { encode } from '@/lib/processing/stitch-encoder';
-import { writePesV6 } from '@/lib/processing/pes-writer';
+import { writePes } from '@/lib/processing/pes-writer';
 import { writeDst } from '@/lib/processing/dst-writer';
 import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
@@ -1986,23 +1986,17 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           runningStitchLength: Math.max(settings.runningStitchLength, LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH),
           outlineOnly: true,
         });
-        const noTrimPlan: StitchPlan = {
-          ...exportPlan,
-          blocks: exportPlan.blocks.map(block => ({
-            ...block,
-            stitches: block.stitches.filter(stitch => stitch.cmd !== TRIM),
-          })),
-        };
+        const machineSafePlan = exportPlan;
         const exportDisplayPlan = userEditedColorsRef.current
-          ? remapStitchPlanThreadColors(noTrimPlan, settings.threadColors)
-          : noTrimPlan;
+          ? remapStitchPlanThreadColors(machineSafePlan, settings.threadColors)
+          : machineSafePlan;
         const uniqueColors = new Set(exportDisplayPlan.blocks.map((block) => block.color.toLowerCase()));
         const previewCoordinatePlan = legacyStitchPlanToCoordinatePlan(exportDisplayPlan);
         setLineArtExportPlan(exportDisplayPlan);
         setLineArtExportPreview({
           source: 'source-faithful-line-art',
           svg: renderCoordinatePreviewSvg(previewCoordinatePlan, { cropToStitches: false }).replace(/^<\?xml[^>]*\?>\s*/, ''),
-          stitchCount: noTrimPlan.stitchCount,
+          stitchCount: machineSafePlan.stitchCount,
           colorCount: Math.max(1, uniqueColors.size),
         });
         setLineArtExportFingerprint(lineArtExportInputFingerprint);
@@ -2747,11 +2741,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           mimeType = 'application/octet-stream';
           break;
         default: {
-          data = writePesV6(encoded, {
-            designName: fileName.replace(/\.[^.]+$/, '').slice(0, 255),
-            author: 'LaserTrace',
-            category: 'Embroidery',
-          });
+          data = writePes(encoded);
           ext = 'pes';
           mimeType = 'application/octet-stream';
           break;
@@ -2768,7 +2758,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         if (lineArtExportPlan && lineArtExportFingerprint === lineArtExportInputFingerprint) {
           const exportFilename = writeMachineFile(encode(lineArtExportPlan));
           setDebugExportError(null);
-          setDebugExportWarnings(['Exported architecture line art from the same no-trim source-ink stitch plan shown in the preview.']);
+          setDebugExportWarnings(['Exported architecture line art from the same machine-safe source-ink stitch plan shown in the preview.']);
           setDebugExportFilename(exportFilename);
           return;
         }
@@ -2781,16 +2771,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           runningStitchLength: Math.max(settings.runningStitchLength, LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH),
           outlineOnly: true,
         });
-          const noTrimPlan: StitchPlan = {
-            ...exportPlan,
-          blocks: exportPlan.blocks.map(block => ({
-            ...block,
-            stitches: block.stitches.filter(stitch => stitch.cmd !== TRIM),
-          })),
-        };
-        const exportFilename = writeMachineFile(encode(noTrimPlan));
+        const exportFilename = writeMachineFile(encode(exportPlan));
         setDebugExportError(null);
-        setDebugExportWarnings(['Exported architecture line art from a no-trim source-ink stitch plan; preview updates to the same plan when generation completes.']);
+        setDebugExportWarnings(['Exported architecture line art from a machine-safe source-ink stitch plan; preview updates to the same plan when generation completes.']);
         setDebugExportFilename(exportFilename);
         return;
       } catch (error) {

@@ -3,7 +3,7 @@ import { digitizeWithEngine } from '@/lib/embroidery-engine';
 import { stitchPlanToSvg, STITCH, JUMP, TRIM, COLOR_CHANGE } from '@/lib/processing/stitch';
 import { encode } from '@/lib/processing/stitch-encoder';
 import { writeDst } from '@/lib/processing/dst-writer';
-import { writePesV6 } from '@/lib/processing/pes-writer';
+import { writePes } from '@/lib/processing/pes-writer';
 import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
 import { writeExp } from '@/lib/processing/exp-writer';
@@ -267,11 +267,7 @@ function writeLegacyBytes(
     case 'exp':
       return writeExp(encoded);
     case 'pes':
-      return writePesV6(encoded, {
-        designName: 'LaserTrace',
-        author: 'LaserTrace',
-        category: 'Embroidery',
-      });
+      return writePes(encoded);
     default:
       throw new Error(`Unsupported legacy format: ${format}`);
   }
