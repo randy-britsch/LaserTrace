@@ -12,7 +12,7 @@ test.describe('Home page', () => {
   test('shows step instructions', async ({ page }) => {
     await page.goto('/');
 
-    await expect(page.getByText('Upload a raster image (PNG, JPG, BMP, WebP')).toBeVisible();
+    await expect(page.getByText('Upload an image (PNG, JPEG, WebP, BMP, or SVG')).toBeVisible();
     await expect(page.getByText(/Download SVG.*LightBurn/)).toBeVisible();
     await expect(page.getByText(/For embroidery: export an Ink\/Stitch SVG/)).toBeVisible();
   });
