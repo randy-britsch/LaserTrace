@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import { inspectRasterUpload } from '@/lib/svg-upload';
 
 interface ImageUploadProps {
   onImageSelected: (imageData: string, file: File) => void;
@@ -35,7 +36,13 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
       const reader = new FileReader();
       reader.onload = (e) => {
         if (e.target?.result) {
-          onImageSelected(e.target.result as string, file);
+          const result = e.target.result as string;
+          const warning = isSvgFile ? null : inspectRasterUpload(result);
+          if (warning) {
+            alert(warning);
+            return;
+          }
+          onImageSelected(result, file);
         }
       };
       if (isSvgFile) {
@@ -81,6 +88,12 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
         if (!response.ok || !data.success || !data.imageData) {
           throw new Error(data.error || 'Could not load image URL.');
         }
+
+        const isSvg = data.contentType === 'image/svg+xml'
+          || data.fileName?.toLowerCase().endsWith('.svg')
+          || data.imageData.startsWith('data:image/svg+xml');
+        const rasterWarning = isSvg ? null : inspectRasterUpload(data.imageData);
+        if (rasterWarning) throw new Error(rasterWarning);
 
         const file = new File([], data.fileName || 'remote-image.png', {
           type: data.contentType || 'image/png',

@@ -29,6 +29,8 @@ export default function Home() {
   const [stats, setStats] = useState<ConversionResult | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [uploadWarning, setUploadWarning] = useState<string | null>(null);
+  const [embroideryOutputWarning, setEmbroideryOutputWarning] = useState<string | null>(null);
   const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [workflowMode, setWorkflowMode] = useState<'laser' | 'embroidery'>('laser');
@@ -54,9 +56,23 @@ export default function Home() {
   const [textOnlyEmbroidery, setTextOnlyEmbroidery] = useState(false);
   const [laserInputs, setLaserInputs] = useState<LaserSetupInputs>(DEFAULT_LASER_SETUP);
 
+  const handleEmbroideryStitchPlanChange = useCallback((plan: StitchPlan | null) => {
+    setEmbroideryStitchPlan(plan);
+    setEmbroideryOutputWarning(plan && plan.stitchCount <= 0
+      ? 'Embroidery conversion produced no stitches. Export is blocked; simplify or flatten the source artwork and upload it again.'
+      : null);
+  }, []);
+
+  const handleEmbroideryModernPreviewChange = useCallback((preview: EmbroideryModernPreview | null) => {
+    setEmbroideryModernPreview(preview);
+    setEmbroideryOutputWarning(preview && preview.stitchCount <= 0
+      ? 'Embroidery conversion produced no stitches. Export is blocked; simplify or flatten the source artwork and upload it again.'
+      : null);
+  }, []);
+
   const embroideryExportPanel = workflowMode === 'embroidery' ? (
     <div className="mt-4">
-      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen startWithText={textOnlyEmbroidery} initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={setEmbroideryStitchPlan} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={setEmbroideryModernPreview} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} />
+      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen startWithText={textOnlyEmbroidery} initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={handleEmbroideryStitchPlanChange} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={handleEmbroideryModernPreviewChange} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} />
     </div>
   ) : null;
   const showTextOnlyEditorFirst = workflowMode === 'embroidery' && textOnlyEmbroidery;
@@ -117,7 +133,7 @@ export default function Home() {
         let plan: StitchPlan | null = null;
         if (ext === 'pes') plan = readPes(data);
         else if (ext === 'dst') plan = readDst(data);
-        if (plan) {
+        if (plan && plan.stitchCount > 0) {
           setDirectImportPlan(plan);
           setDirectImportName(file.name.replace(/\.[^.]+$/, ''));
           setEmbroideryPreview(stitchPlanToSvg(plan));
@@ -128,7 +144,7 @@ export default function Home() {
           setTextOnlyEmbroidery(false);
           setWorkflowMode('embroidery');
         } else {
-          setDirectImportStatus('Unsupported file format.');
+          setDirectImportStatus(plan ? 'Failed to import: this file contains no stitches.' : 'Unsupported file format.');
         }
       } catch {
         setDirectImportStatus('Failed to read file — it may be corrupted or in an unsupported format.');
@@ -148,11 +164,12 @@ export default function Home() {
       || imageData.trimStart().startsWith('<svg');
     const resolvedSvg = isSvg
       ? resolveSvgUpload(imageData)
-      : { svgText: null, rasterImageData: null };
+      : { svgText: null, rasterImageData: null, warning: null };
 
-    setOriginalImage(resolvedSvg.rasterImageData ?? (resolvedSvg.svgText ? null : imageData));
+    setOriginalImage(resolvedSvg.warning ? null : (resolvedSvg.rasterImageData ?? (resolvedSvg.svgText ? null : imageData)));
     setFileName(file.name.replace(/\.[^.]+$/, ''));
     setSvgContent(resolvedSvg.svgText);
+    setUploadWarning(resolvedSvg.warning);
     setStats(null);
     setError(null);
     setDirectImportPlan(null);
@@ -162,6 +179,7 @@ export default function Home() {
     setEmbroideryStitchPlan(null);
     setEmbroideryModernPreview(null);
     setEmbroideryPreviewDiagnostics(null);
+    setEmbroideryOutputWarning(null);
     setTextOnlyEmbroidery(false);
   }, []);
 
@@ -225,6 +243,7 @@ export default function Home() {
     setSvgContent(null);
     setStats(null);
     setError(null);
+    setUploadWarning(null);
     setSettings(DEFAULT_SETTINGS);
     setDirectImportPlan(null);
     setDirectImportName('');
@@ -232,6 +251,7 @@ export default function Home() {
     setEmbroideryStitchPlan(null);
     setEmbroideryModernPreview(null);
     setEmbroideryPreviewDiagnostics(null);
+    setEmbroideryOutputWarning(null);
     setTextOnlyEmbroidery(false);
     window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
   };
@@ -407,6 +427,13 @@ export default function Home() {
             <div className="animate-fade-up">
               <ImageUpload onImageSelected={handleImageSelected} />
             </div>
+
+            {uploadWarning && (
+              <div role="alert" className="mt-4 p-3 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800/60 rounded-lg">
+                <p className="text-sm font-medium text-amber-900 dark:text-amber-200">Upload needs attention</p>
+                <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">{uploadWarning}</p>
+              </div>
+            )}
 
             {/* ── Try a Sample ────────────────────────────────── */}
             <div className="mt-4 text-center animate-fade-up delay-1">
@@ -725,6 +752,13 @@ export default function Home() {
               {error && workflowMode === 'laser' && (
                 <div className="mt-4 p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/50 rounded-xl">
                   <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+                </div>
+              )}
+
+              {embroideryOutputWarning && (
+                <div role="alert" className="mt-4 p-3 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800/60 rounded-lg">
+                  <p className="text-sm font-medium text-amber-900 dark:text-amber-200">Conversion needs attention</p>
+                  <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">{embroideryOutputWarning}</p>
                 </div>
               )}
 

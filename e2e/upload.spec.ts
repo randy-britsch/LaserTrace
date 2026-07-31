@@ -4,6 +4,7 @@ import path from 'path';
 
 const FIXTURE_PATH = path.resolve(__dirname, 'fixtures/checkerboard.png');
 const FIXTURE_DATA_URL = `data:image/png;base64,${fs.readFileSync(FIXTURE_PATH).toString('base64')}`;
+const fixture = (name: string) => path.resolve(__dirname, `fixtures/${name}`);
 
 test.describe('Image upload', () => {
   test.beforeEach(async ({ page }) => {
@@ -35,6 +36,38 @@ test.describe('Image upload', () => {
     await fileInput.setInputFiles(FIXTURE_PATH);
 
     await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
+  });
+
+  test('accepts and normalizes native SVG shapes', async ({ page }) => {
+    await page.locator('#file-input').setInputFiles(fixture('native-shapes.svg'));
+
+    await expect(page.getByText('SVG Preview')).toBeVisible();
+    await expect(page.getByText('Upload needs attention')).not.toBeVisible();
+  });
+
+  test('routes a raster-only SVG wrapper through image tracing', async ({ page }) => {
+    await page.locator('#file-input').setInputFiles(fixture('raster-wrapper.svg'));
+
+    await expect(page.locator('img[alt="Original"]')).toHaveAttribute('src', /^data:image\/png;base64,/);
+    await expect(page.getByRole('button', { name: 'Trace Image' })).toBeVisible();
+  });
+
+  test('blocks mixed vector and raster SVG with actionable guidance', async ({ page }) => {
+    await page.locator('#file-input').setInputFiles(fixture('mixed-artwork.svg'));
+
+    const warning = page.getByRole('alert').filter({ hasText: 'Upload needs attention' });
+    await expect(warning).toContainText('mixes vector artwork with embedded raster images');
+    await expect(warning).toContainText('Flatten it to a PNG');
+    await expect(page.getByRole('button', { name: 'Trace Image' })).not.toBeVisible();
+  });
+
+  test('blocks live SVG text and fonts with actionable guidance', async ({ page }) => {
+    await page.locator('#file-input').setInputFiles(fixture('unsupported-text.svg'));
+
+    const warning = page.getByRole('alert').filter({ hasText: 'Upload needs attention' });
+    await expect(warning).toContainText('live SVG text or fonts');
+    await expect(warning).toContainText('Object to Path');
+    await expect(page.getByRole('button', { name: 'Trace Image' })).not.toBeVisible();
   });
 
   test('transitions to editor after pasting an image URL', async ({ page }) => {

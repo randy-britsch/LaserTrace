@@ -2552,6 +2552,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const downloadMachineFile = async () => {
     if (!stitchPlan && !imageData) return;
     if (manualReviewExportReason) return;
+    if (stitchPlan && stitchPlan.stitchCount <= 0 && !imageData) {
+      setDebugExportError('Export blocked because this design produced no stitches. Simplify or flatten the source artwork and try again.');
+      return;
+    }
 
     setDebugExportError(null);
     setDebugExportWarnings([]);
@@ -2803,6 +2807,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const planForEncoding = showTextOverlay && userEditedColors
       ? remapStitchPlanThreadColors(fallbackPlan, settings.threadColors)
       : fallbackPlan;
+    if (planForEncoding.stitchCount <= 0) {
+      setDebugExportError('Export blocked because this design produced no stitches. Simplify or flatten the source artwork and try again.');
+      return;
+    }
     const encoded = encode(planForEncoding);
     const exportFilename = writeMachineFile(encoded);
     setDebugExportFilename(exportFilename);
@@ -3790,7 +3798,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             {effectiveExportMode === 'direct' ? (
               <button
                 onClick={downloadMachineFile}
-                disabled={(!stitchPlan && !imageData) || isColorTracing || Boolean(manualReviewExportReason)}
+                disabled={(!stitchPlan && !imageData) || (Boolean(stitchPlan) && stitchPlan!.stitchCount <= 0 && !imageData) || isColorTracing || Boolean(manualReviewExportReason)}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
                 aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
               >
