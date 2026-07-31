@@ -19,21 +19,7 @@ import type { ConversionResult } from '@/lib/types';
 import { DEFAULT_SETTINGS, DEFAULT_LASER_SETUP, generateDeepReliefLayers } from '@/lib/types';
 import type { ConversionSettings, LaserSetupInputs, RefinedRecommendation } from '@/lib/types';
 import { generateLayerRecommendations, generateRecommendation } from '@/lib/laser-recommender';
-
-function decodeSvgUpload(imageData: string): string | null {
-  const trimmed = imageData.trim();
-  if (trimmed.startsWith('<svg') || trimmed.startsWith('<?xml')) return imageData;
-  const match = imageData.match(/^data:image\/svg\+xml(;charset=[^;,]+)?(;base64)?,(.*)$/i);
-  if (!match) return null;
-  const payload = match[3] ?? '';
-  try {
-    return match[2]
-      ? atob(payload)
-      : decodeURIComponent(payload);
-  } catch {
-    return null;
-  }
-}
+import { resolveSvgUpload } from '@/lib/svg-upload';
 
 export default function Home() {
   const [originalImage, setOriginalImage] = useState<string | null>(null);
@@ -156,13 +142,17 @@ export default function Home() {
   }, []);
 
   const handleImageSelected = useCallback((imageData: string, file: File) => {
-    const svgText = file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg') || imageData.startsWith('data:image/svg+xml') || imageData.trimStart().startsWith('<svg')
-      ? decodeSvgUpload(imageData)
-      : null;
+    const isSvg = file.type === 'image/svg+xml'
+      || file.name.toLowerCase().endsWith('.svg')
+      || imageData.startsWith('data:image/svg+xml')
+      || imageData.trimStart().startsWith('<svg');
+    const resolvedSvg = isSvg
+      ? resolveSvgUpload(imageData)
+      : { svgText: null, rasterImageData: null };
 
-    setOriginalImage(svgText ? null : imageData);
+    setOriginalImage(resolvedSvg.rasterImageData ?? (resolvedSvg.svgText ? null : imageData));
     setFileName(file.name.replace(/\.[^.]+$/, ''));
-    setSvgContent(svgText);
+    setSvgContent(resolvedSvg.svgText);
     setStats(null);
     setError(null);
     setDirectImportPlan(null);
