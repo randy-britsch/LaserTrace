@@ -21,18 +21,39 @@ function isCoolDetailColor(hex: string): boolean {
   return b >= r && b >= g;
 }
 
-function reorderNearestNeighbor(groups: Stitch[][]): Stitch[][] {
-  if (groups.length <= 1) return groups;
+interface RoutableStitchObject {
+  stitches: Stitch[];
+  reversible: boolean;
+}
 
-  const seedCount = Math.min(12, groups.length);
+function splitContinuousRuns(stitches: Stitch[]): Stitch[][] {
+  const runs: Stitch[][] = [];
+  let current: Stitch[] = [];
+
+  for (const stitch of stitches) {
+    if (stitch.cmd === STITCH) {
+      current.push(stitch);
+    } else if (current.length > 0) {
+      runs.push(current);
+      current = [];
+    }
+  }
+  if (current.length > 0) runs.push(current);
+  return runs;
+}
+
+function reorderNearestNeighbor(objects: RoutableStitchObject[]): Stitch[][] {
+  if (objects.length <= 1) return objects.map((object) => object.stitches);
+
+  const seedCount = Math.min(12, objects.length);
   const seedIndices = new Set<number>();
   for (let index = 0; index < seedCount; index++) {
-    seedIndices.add(Math.round(index * (groups.length - 1) / Math.max(1, seedCount - 1)));
+    seedIndices.add(Math.round(index * (objects.length - 1) / Math.max(1, seedCount - 1)));
   }
 
   let bestOrder: { groups: Stitch[][]; maxTravel: number; travel: number } | null = null;
   for (const seedIndex of seedIndices) {
-    const candidate = routeGroupsFromSeed(groups, seedIndex);
+    const candidate = routeObjectsFromSeed(objects, seedIndex);
     if (
       !bestOrder
       || candidate.maxTravel < bestOrder.maxTravel
@@ -42,44 +63,73 @@ function reorderNearestNeighbor(groups: Stitch[][]): Stitch[][] {
     }
   }
 
-  return bestOrder?.groups ?? groups;
+  return bestOrder?.groups ?? objects.map((object) => object.stitches);
 }
 
-function routeGroupsFromSeed(
-  groups: Stitch[][],
+function routeObjectsFromSeed(
+  objects: RoutableStitchObject[],
   seedIndex: number,
 ): { groups: Stitch[][]; maxTravel: number; travel: number } {
-  const ordered = [groups[seedIndex]];
+  const ordered = [objects[seedIndex].stitches];
   const used = new Set<number>([seedIndex]);
   let maxTravel = 0;
   let travel = 0;
 
-  while (ordered.length < groups.length) {
+  while (ordered.length < objects.length) {
     const lastGroup = ordered[ordered.length - 1];
     const endPt = lastGroup[lastGroup.length - 1];
 
     let bestIdx = -1;
     let bestDist = Infinity;
 
-    for (let i = 0; i < groups.length; i++) {
+    let bestStitches: Stitch[] | null = null;
+    for (let i = 0; i < objects.length; i++) {
       if (used.has(i)) continue;
-      const startPt = groups[i][0];
-      const dx = startPt.x - endPt.x;
-      const dy = startPt.y - endPt.y;
-      const dist = dx * dx + dy * dy;
+      const oriented = orientObjectFrom(objects[i], endPt);
+      const startPt = oriented[0];
+      const dist = Math.hypot(startPt.x - endPt.x, startPt.y - endPt.y);
       if (dist < bestDist) {
         bestDist = dist;
         bestIdx = i;
+        bestStitches = oriented;
       }
     }
 
-    maxTravel = Math.max(maxTravel, Math.sqrt(bestDist));
-    travel += Math.sqrt(bestDist);
-    ordered.push(groups[bestIdx]);
+    maxTravel = Math.max(maxTravel, bestDist);
+    travel += bestDist;
+    ordered.push(bestStitches ?? objects[bestIdx].stitches);
     used.add(bestIdx);
   }
 
   return { groups: ordered, maxTravel, travel };
+}
+
+function orientObjectFrom(object: RoutableStitchObject, current: Stitch): Stitch[] {
+  if (!object.reversible || object.stitches.length <= 1) return object.stitches;
+
+  const stitches = object.stitches;
+  const first = stitches[0];
+  const last = stitches[stitches.length - 1];
+  const closed = Math.hypot(first.x - last.x, first.y - last.y) < 0.001;
+  if (closed) {
+    const ring = stitches.slice(0, -1);
+    let nearestIndex = 0;
+    let nearestDistance = Infinity;
+    for (let index = 0; index < ring.length; index++) {
+      const candidate = ring[index];
+      const candidateDistance = Math.hypot(candidate.x - current.x, candidate.y - current.y);
+      if (candidateDistance < nearestDistance) {
+        nearestDistance = candidateDistance;
+        nearestIndex = index;
+      }
+    }
+    const rotated = [...ring.slice(nearestIndex), ...ring.slice(0, nearestIndex)];
+    return [...rotated, rotated[0]];
+  }
+
+  const startDistance = Math.hypot(first.x - current.x, first.y - current.y);
+  const endDistance = Math.hypot(last.x - current.x, last.y - current.y);
+  return endDistance < startDistance ? stitches.slice().reverse() : stitches;
 }
 
 function appendStitches(target: Stitch[], stitches: readonly Stitch[]): void {
@@ -158,7 +208,7 @@ export function assemblePlan(
   elements: StitchElement[],
   settings: EmbroiderySettings,
 ): StitchBlock[] {
-  const elementGroups = new Map<string, { colorKey: string; renderLayer?: number; stitches: Stitch[][] }>();
+  const elementGroups = new Map<string, { colorKey: string; renderLayer?: number; objects: RoutableStitchObject[] }>();
 
   for (const element of elements) {
     const stitches = element.digitize(settings);
@@ -169,15 +219,22 @@ export function assemblePlan(
       ? `${colorKey}@${element.renderLayer}`
       : colorKey;
     if (!elementGroups.has(groupKey)) {
-      elementGroups.set(groupKey, { colorKey, renderLayer: element.renderLayer, stitches: [] });
+      elementGroups.set(groupKey, { colorKey, renderLayer: element.renderLayer, objects: [] });
     }
-    elementGroups.get(groupKey)!.stitches.push(stitches);
+    const objects = elementGroups.get(groupKey)!.objects;
+    if (element.routeRunsIndependently) {
+      for (const run of splitContinuousRuns(stitches)) {
+        objects.push({ stitches: run, reversible: true });
+      }
+    } else {
+      objects.push({ stitches, reversible: false });
+    }
   }
 
   const blocks: StitchBlock[] = [];
 
-  for (const { colorKey, renderLayer, stitches: groups } of elementGroups.values()) {
-    const ordered = reorderNearestNeighbor(groups);
+  for (const { colorKey, renderLayer, objects } of elementGroups.values()) {
+    const ordered = reorderNearestNeighbor(objects);
     const merged: Stitch[] = [];
     const stitchScale = Math.max(1, settings.stitchScaleCompensation ?? 1);
     const directBridgeGap = settings.flatOutlinedIllustration

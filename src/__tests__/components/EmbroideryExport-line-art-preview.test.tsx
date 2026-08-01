@@ -36,7 +36,7 @@ class ResizeObserverMock {
 (global as unknown as { ResizeObserver: typeof ResizeObserverMock }).ResizeObserver = ResizeObserverMock;
 
 const SVG_CONTENT = '<svg viewBox="0 0 100 100"><path d="M0 0 L20 20"/></svg>';
-const SOURCE_INK_SVG = '<svg viewBox="0 0 100 100"><path d="M10 10 H90 V90 H10 Z M40 40 H60 V60 H40 Z" fill="#000000" stroke="none" fill-rule="evenodd" data-line-art-source-ink="true"/></svg>';
+const SOURCE_INK_SVG = '<svg viewBox="0 0 100 100"><path d="M10 40 L45 40" fill="none" stroke="#000000" stroke-width="0.5"/><path d="M55 60 L90 60" fill="none" stroke="#000000" stroke-width="0.5"/></svg>';
 
 function makeJsonResponse(data: unknown, status = 200) {
   return {
@@ -297,10 +297,10 @@ describe('EmbroideryExport line-art preview clarity', () => {
     expect(screen.queryByText('Line-art cleanup')).not.toBeInTheDocument();
   });
 
-  it('uses strict source-ink tracing for anti-aliased monochrome line art', async () => {
+  it('uses centerline tracing for anti-aliased monochrome line art', async () => {
     const onModernPreviewChange = jest.fn();
     const onColorSvgChange = jest.fn();
-    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
       const url = normalizeUrl(input);
       if (url.endsWith('/api/color-trace')) return makeJsonResponse({ success: true, svg: SVG_CONTENT, detectedColors: ['#111111'] });
       if (url.endsWith('/api/convert')) {
@@ -327,10 +327,10 @@ describe('EmbroideryExport line-art preview clarity', () => {
       const convertCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/convert'));
       expect(convertCall).toBeTruthy();
       const body = JSON.parse((convertCall?.[1] as RequestInit).body as string);
-      expect(body.settings.mode).toBe('fill');
-      expect(body.settings.centerLine).toBe(false);
+      expect(body.settings.mode).toBe('line');
+      expect(body.settings.centerLine).toBe(true);
       expect(body.settings.lineArtFillOverlays).toBe(false);
-      expect(body.settings.lineArtStrictOutline).toBe(true);
+      expect(body.settings.lineArtStrictOutline).toBe(false);
     });
 
     expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/color-trace'))).toBe(false);
@@ -341,6 +341,9 @@ describe('EmbroideryExport line-art preview clarity', () => {
       }));
       expect(onModernPreviewChange).toHaveBeenCalledWith(expect.objectContaining({
         svg: expect.stringContaining('class="emb-running"'),
+      }));
+      expect(onModernPreviewChange).toHaveBeenCalledWith(expect.objectContaining({
+        svg: expect.stringContaining('class="emb-jump'),
       }));
       expect(onModernPreviewChange).toHaveBeenCalledWith(expect.objectContaining({
         svg: expect.stringContaining('viewBox="0 0'),
@@ -379,13 +382,13 @@ describe('EmbroideryExport line-art preview clarity', () => {
     await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));
   });
 
-  it('exports source-faithful line art from the cached no-trim source-ink stitch plan', async () => {
+  it('exports source-faithful line art from the cached centerline stitch plan', async () => {
     let exportedBlob: Blob | null = null;
     jest.mocked(URL.createObjectURL).mockImplementation((blob: Blob | MediaSource) => {
       exportedBlob = blob instanceof Blob ? blob : null;
       return 'blob:mock-url';
     });
-    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
       const url = normalizeUrl(input);
       if (url.endsWith('/api/color-trace')) return makeJsonResponse({ success: true, svg: SVG_CONTENT, detectedColors: ['#111111'] });
       if (url.endsWith('/api/convert')) {

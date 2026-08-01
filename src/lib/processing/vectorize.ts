@@ -381,8 +381,9 @@ async function vectorizeCenterLine(
     .toBuffer({ resolveWithObject: true });
 
   const foreground = new Uint8Array(width * height);
+  const threshold = Math.max(0, Math.min(255, settings.threshold));
   for (let i = 0; i < foreground.length; i++) {
-    foreground[i] = data[i] < 128 ? 1 : 0;
+    foreground[i] = data[i] < threshold ? 1 : 0;
   }
 
   removeSmallComponents(foreground, width, height, Math.max(1, Math.floor(settings.minFeatureSize)));

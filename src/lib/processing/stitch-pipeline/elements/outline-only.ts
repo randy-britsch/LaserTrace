@@ -9,6 +9,7 @@ function isFinitePoint(p: Point): boolean {
 
 export class OutlineOnlyElement implements StitchElement {
   type = 'outline-only';
+  routeRunsIndependently = true;
 
   constructor(public polylines: Point[][], public color: string) {}
 

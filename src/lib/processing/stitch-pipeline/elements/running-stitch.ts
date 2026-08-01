@@ -12,6 +12,7 @@ function isFinitePoint(p: Point): boolean {
 
 export class RunningStitchElement implements StitchElement {
   type = 'running-stitch';
+  routeRunsIndependently = true;
 
   constructor(public polylines: Point[][], public color: string) {}
 

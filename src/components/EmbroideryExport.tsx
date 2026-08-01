@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { prepareEmbroiderySvg } from '@/lib/embroidery';
-import { EMBROIDERY_SVG_ATTR } from '@/lib/embroidery-svg-contract';
 import { JUMP, STITCH, stitchPlanToSvg, TRIM, type StitchPlan } from '@/lib/processing/stitch';
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
 import { encode } from '@/lib/processing/stitch-encoder';
@@ -90,7 +89,6 @@ interface EmbroideryExportProps {
 type DebugExportFormat = 'dst' | 'pes' | 'jef' | 'vp3' | 'exp';
 type ManualArtworkClassification = 'logo' | 'cartoon' | 'line_art' | 'photo';
 
-const LINE_ART_SOURCE_INK_FLAG = `${EMBROIDERY_SVG_ATTR.lineArtSourceInk}="true"`;
 
 const CUSTOM_HOOP_VALUE = 'custom';
 const MIN_HOOP_SIZE_MM = 10;
@@ -503,14 +501,14 @@ const CENTERLINE_TRACE_SETTINGS: ConversionSettings = {
 
 const MONOCHROME_LINE_ART_TRACE_SETTINGS: ConversionSettings = {
   ...CENTERLINE_TRACE_SETTINGS,
-  mode: 'fill',
-  centerLine: false,
+  mode: 'line',
+  centerLine: true,
   smoothing: 0,
-  pathSimplification: 1,
-  minFeatureSize: 1,
-  despeckle: 0,
+  pathSimplification: 3,
+  minFeatureSize: 6,
+  despeckle: 2,
   lineArtFillOverlays: false,
-  lineArtStrictOutline: true,
+  lineArtStrictOutline: false,
 };
 
 const MAX_API_DIMENSION = 1400;
@@ -550,7 +548,7 @@ function resizeImageForApi(base64: string): Promise<string> {
 const ALWAYS_CENTERLINE_TYPES = new Set(['whitework']);
 const FILL_ONLY_TYPES = new Set(['auto_fill', 'auto_fill_outline', 'contour_fill', 'circular_fill', 'meander_fill', 'zigzag']);
 const CENTERLINE_IF_MONOCHROME_TYPES = new Set(['outline_light_fill', 'running_stitch', 'bean_stitch']);
-const LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH = 2.6;
+const LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH = 2.2;
 const TEXT_MERGE_VERSION = 2;
 
 function shouldUseCenterlineTrace(settings: EmbroiderySettings): boolean {
@@ -1950,8 +1948,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     sourceSvgHead: colorSvg?.slice(0, 160) ?? svgContent?.slice(0, 160) ?? null,
     sourceSvgTail: colorSvg?.slice(-160) ?? svgContent?.slice(-160) ?? null,
     sourceSvgLength: (colorSvg ?? svgContent)?.length ?? 0,
-    strictSourceInk: Boolean(colorSvg?.includes(LINE_ART_SOURCE_INK_FLAG)),
-    isStrictLineArt: isAntialiasedMonochromeLineArtAnalysis(analysis),
+    centerlineTrace: isAntialiasedMonochromeLineArtAnalysis(analysis),
     hoopWidth: settings.hoopWidth,
     hoopHeight: settings.hoopHeight,
     rowSpacing: settings.rowSpacing,
@@ -1964,7 +1961,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   }), [analysis, colorSvg, svgContent, imageData, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors, showTextOverlay, textRegionsKey, textOnlyDesignActive]);
 
   useEffect(() => {
-    if (!isAntialiasedMonochromeLineArtAnalysis(analysis) || !imageData || !colorSvg?.includes(LINE_ART_SOURCE_INK_FLAG)) {
+    if (!isAntialiasedMonochromeLineArtAnalysis(analysis) || !imageData || !colorSvg) {
       if (lineArtExportPlan || lineArtExportPreview || lineArtExportFingerprint) {
         setLineArtExportPlan(null);
         setLineArtExportPreview(null);
@@ -1983,7 +1980,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         const exportPlan = digitizeWithEngine(sourceSvg, {
           ...settings,
           stitchType: 'outline_light_fill',
-          runningStitchLength: Math.max(settings.runningStitchLength, LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH),
+          runningStitchLength: Math.min(2.5, Math.max(settings.runningStitchLength, LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH)),
           outlineOnly: true,
         });
         const machineSafePlan = exportPlan;
@@ -1995,7 +1992,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         setLineArtExportPlan(exportDisplayPlan);
         setLineArtExportPreview({
           source: 'source-faithful-line-art',
-          svg: renderCoordinatePreviewSvg(previewCoordinatePlan, { cropToStitches: false }).replace(/^<\?xml[^>]*\?>\s*/, ''),
+          svg: renderCoordinatePreviewSvg(previewCoordinatePlan, {
+            cropToStitches: false,
+            includeMachineCommands: true,
+          }).replace(/^<\?xml[^>]*\?>\s*/, ''),
           stitchCount: machineSafePlan.stitchCount,
           colorCount: Math.max(1, uniqueColors.size),
         });
@@ -2221,7 +2221,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const sourceFaithfulLineArtPreview = useMemo<EmbroideryModernPreview | null>(() => {
     if (!isAntialiasedMonochromeLineArtAnalysis(analysis)) return null;
-    if (!colorSvg || !colorSvg.includes(LINE_ART_SOURCE_INK_FLAG)) return null;
+    if (!colorSvg) return null;
     return lineArtExportPreview;
   }, [analysis, colorSvg, lineArtExportPreview]);
 
@@ -2753,12 +2753,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       return exportFilename;
     };
 
-    if (previewSource === 'source-faithful-line-art' && colorSvg?.includes(LINE_ART_SOURCE_INK_FLAG)) {
+    if (previewSource === 'source-faithful-line-art' && colorSvg) {
       try {
         if (lineArtExportPlan && lineArtExportFingerprint === lineArtExportInputFingerprint) {
           const exportFilename = writeMachineFile(encode(lineArtExportPlan));
           setDebugExportError(null);
-          setDebugExportWarnings(['Exported architecture line art from the same machine-safe source-ink stitch plan shown in the preview.']);
+          setDebugExportWarnings(['Exported line art from the same machine-safe centerline stitch plan shown in the preview.']);
           setDebugExportFilename(exportFilename);
           return;
         }
@@ -2768,12 +2768,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         const exportPlan = digitizeWithEngine(sourceSvg, {
           ...settings,
           stitchType: 'outline_light_fill',
-          runningStitchLength: Math.max(settings.runningStitchLength, LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH),
+          runningStitchLength: Math.min(2.5, Math.max(settings.runningStitchLength, LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH)),
           outlineOnly: true,
         });
         const exportFilename = writeMachineFile(encode(exportPlan));
         setDebugExportError(null);
-        setDebugExportWarnings(['Exported architecture line art from a machine-safe source-ink stitch plan; preview updates to the same plan when generation completes.']);
+        setDebugExportWarnings(['Exported line art from a machine-safe centerline stitch plan; preview updates to the same plan when generation completes.']);
         setDebugExportFilename(exportFilename);
         return;
       } catch (error) {

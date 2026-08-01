@@ -1,4 +1,4 @@
-import { distance, pointsEqual, type Point } from '../svg-path';
+import { type Point } from '../svg-path';
 import { JUMP, STITCH, TRIM, type Stitch, type StitchElement, type SvgPathData } from './types';
 import type { EmbroiderySettings } from '../../types';
 import {
@@ -80,6 +80,7 @@ class LayeredElement implements StitchElement {
 
 class StrokeLineworkElement implements StitchElement {
   type = 'running-stitch';
+  routeRunsIndependently = true;
 
   constructor(public polylines: Point[][], public color: string) {}
 
@@ -189,6 +190,7 @@ class TextFillElement implements StitchElement {
 
 class SourceInkLineArtElement implements StitchElement {
   type = 'fill-stitch';
+  routeRunsIndependently = true;
 
   constructor(public polylines: Point[][], public color: string) {}
 
@@ -198,7 +200,7 @@ class SourceInkLineArtElement implements StitchElement {
       this.polylines.length >= LINE_ART_COMPLEX_SOURCE_INK_POLYLINE_COUNT
       || pointCount >= LINE_ART_COMPLEX_SOURCE_INK_POINT_COUNT
     ) {
-      return new RunningStitchElement(orderSourceInkPolylines(this.polylines), this.color).digitize({
+      return new RunningStitchElement(this.polylines, this.color).digitize({
         ...settings,
         runningStitchLength: Math.min(settings.runningStitchLength, 0.95),
       });
@@ -214,86 +216,6 @@ class SourceInkLineArtElement implements StitchElement {
       fillStitchLength: Math.min(settings.fillStitchLength, LINE_ART_SOURCE_INK_FILL_STITCH_LENGTH_MAX),
     });
   }
-}
-
-function orderSourceInkPolylines(polylines: Point[][]): Point[][] {
-  if (polylines.length <= 1) return polylines;
-
-  const seedCount = Math.min(12, polylines.length);
-  const seedIndices = new Set<number>();
-  for (let index = 0; index < seedCount; index++) {
-    seedIndices.add(Math.round(index * (polylines.length - 1) / Math.max(1, seedCount - 1)));
-  }
-
-  let bestRoute: { polylines: Point[][]; maxJump: number; longJumps: number; travel: number } | null = null;
-  for (const seedIndex of seedIndices) {
-    const candidate = routeSourceInkPolylines(polylines, seedIndex);
-    if (
-      !bestRoute
-      || candidate.maxJump < bestRoute.maxJump
-      || (candidate.maxJump === bestRoute.maxJump && candidate.longJumps < bestRoute.longJumps)
-      || (candidate.maxJump === bestRoute.maxJump
-        && candidate.longJumps === bestRoute.longJumps
-        && candidate.travel < bestRoute.travel)
-    ) {
-      bestRoute = candidate;
-    }
-  }
-
-  return bestRoute?.polylines ?? polylines;
-}
-
-function routeSourceInkPolylines(
-  polylines: Point[][],
-  seedIndex: number,
-): { polylines: Point[][]; maxJump: number; longJumps: number; travel: number } {
-  const seed = polylines[seedIndex];
-  const remaining = polylines.filter((_, index) => index !== seedIndex);
-  const ordered = [seed];
-  let current = seed[seed.length - 1];
-  let maxJump = 0;
-  let longJumps = 0;
-  let travel = 0;
-
-  while (remaining.length > 0) {
-    let bestIndex = 0;
-    let bestPointIndex = 0;
-    let bestDistance = Infinity;
-
-    for (let index = 0; index < remaining.length; index++) {
-      const polyline = remaining[index];
-      const closed = pointsEqual(polyline[0], polyline[polyline.length - 1]);
-      const candidateIndices = closed
-        ? polyline.slice(0, -1).map((_, pointIndex) => pointIndex)
-        : [0, polyline.length - 1];
-      for (const pointIndex of candidateIndices) {
-        const candidateDistance = distance(current, polyline[pointIndex]);
-        if (candidateDistance < bestDistance) {
-          bestDistance = candidateDistance;
-          bestIndex = index;
-          bestPointIndex = pointIndex;
-        }
-      }
-    }
-
-    const next = remaining.splice(bestIndex, 1)[0];
-    const closed = pointsEqual(next[0], next[next.length - 1]);
-    let routed: Point[];
-    if (closed) {
-      const ring = next.slice(0, -1);
-      routed = [...ring.slice(bestPointIndex), ...ring.slice(0, bestPointIndex)];
-      routed.push(routed[0]);
-    } else {
-      routed = bestPointIndex === next.length - 1 ? next.slice().reverse() : next;
-    }
-    ordered.push(routed);
-    current = routed[routed.length - 1];
-    maxJump = Math.max(maxJump, bestDistance);
-    if (bestDistance > 7) longJumps++;
-    travel += bestDistance;
-  }
-
-  return { polylines: ordered, maxJump, longJumps, travel };
 }
 
 class DirectSvgDarkDetailElement implements StitchElement {
@@ -360,6 +282,7 @@ class CartoonSourceDarkDetailElement implements StitchElement {
 
 class DetailLineElement implements StitchElement {
   type = 'detail-line';
+  routeRunsIndependently = true;
 
   constructor(public polylines: Point[][], public color: string) {}
 
@@ -381,6 +304,7 @@ class DetailLineElement implements StitchElement {
 
 class CartoonSourceOutlineElement implements StitchElement {
   type = 'detail-line';
+  routeRunsIndependently = true;
 
   constructor(public polylines: Point[][], public color: string) {}
 
@@ -406,6 +330,7 @@ class CartoonSourceOutlineElement implements StitchElement {
 
 class DirectSvgOuterLineworkElement implements StitchElement {
   type = 'detail-line';
+  routeRunsIndependently = true;
 
   constructor(public polylines: Point[][], public color: string) {}
 
@@ -419,6 +344,7 @@ class DirectSvgOuterLineworkElement implements StitchElement {
 
 class CartoonFinalOutlineElement implements StitchElement {
   type = 'detail-line';
+  routeRunsIndependently = true;
 
   constructor(public polylines: Point[][], public color: string) {}
 
@@ -1217,6 +1143,11 @@ export function createElements(
 
     if (path.lineArtSourceInk && isSolidFillMode) {
       elements.push(new SourceInkLineArtElement(polylines, color));
+      continue;
+    }
+
+    if (settings.outlineOnly && path.paintType === 'stroke') {
+      elements.push(new RunningStitchElement(polylines, color));
       continue;
     }
 

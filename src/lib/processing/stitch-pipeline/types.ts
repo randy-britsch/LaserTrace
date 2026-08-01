@@ -65,6 +65,7 @@ export interface StitchElement {
   polylines: Point[][];
   color: string;
   renderLayer?: number;
+  routeRunsIndependently?: boolean;
   digitize(settings: EmbroiderySettings): Stitch[];
 }
 

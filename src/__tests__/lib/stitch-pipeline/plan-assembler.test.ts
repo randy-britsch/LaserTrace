@@ -7,11 +7,12 @@ import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 // ---------------------------------------------------------------------------
 // Helper: create a mock StitchElement
 // ---------------------------------------------------------------------------
-function mockElement(stitches: Stitch[], color: string): StitchElement {
+function mockElement(stitches: Stitch[], color: string, routeRunsIndependently = false): StitchElement {
   return {
     type: 'test',
     polylines: [],
     color,
+    routeRunsIndependently,
     digitize: () => stitches,
   };
 }
@@ -80,6 +81,27 @@ describe('assemblePlan', () => {
     }
 
     expect(Math.max(...jumpDistances)).toBeLessThan(2);
+  });
+
+  it('reverses an open disconnected run when its end is nearer', () => {
+    const first: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 5, y: 0, cmd: STITCH },
+    ];
+    const second: Stitch[] = [
+      { x: 20, y: 0, cmd: STITCH },
+      { x: 6, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [
+        mockElement(first, '#ff0000', true),
+        mockElement(second, '#ff0000', true),
+      ],
+      settings,
+    );
+
+    const stitches = blocks[0].stitches.filter(stitch => stitch.cmd === STITCH);
+    expect(stitches.map(stitch => stitch.x)).toEqual([0, 5, 6, 20]);
   });
 
   it('produces multiple blocks for different colors, sorted lightest-first', () => {

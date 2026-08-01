@@ -408,9 +408,32 @@ describe('vectorize', () => {
       expect(typeof result.svg).toBe('string');
       expect(result.svg).toContain('fill="none"');
       expect(result.svg).not.toContain(' Z');
-      expect(result.pathCount).toBeGreaterThan(0);
+      expect(result.pathCount).toBe(1);
       expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(40);
       expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(6);
+    }, 30000);
+
+    it('honors the configured threshold for anti-aliased gray ink', async () => {
+      const pixels = Buffer.alloc(60 * 30 * 3, 255);
+      for (let y = 12; y <= 18; y++) {
+        for (let x = 8; x < 52; x++) {
+          const offset = (y * 60 + x) * 3;
+          pixels[offset] = 170;
+          pixels[offset + 1] = 170;
+          pixels[offset + 2] = 170;
+        }
+      }
+      const img = await sharp(pixels, { raw: { width: 60, height: 30, channels: 3 } }).png().toBuffer();
+      const result = await vectorize(img, 60, 30, {
+        ...baseSettings,
+        mode: 'line',
+        centerLine: true,
+        threshold: 210,
+        minFeatureSize: 1,
+      });
+
+      expect(result.pathCount).toBe(1);
+      expect(result.svg).toContain('fill="none"');
     }, 30000);
 
     it('handles RGBA input without misinterpreting alpha as gray', async () => {
