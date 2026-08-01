@@ -481,6 +481,24 @@ describe('vectorize', () => {
       expect(result.pathCount).toBe(1);
       expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(40);
     }, 30000);
+
+    it('preserves short branches attached to a retained line-art component', async () => {
+      const width = 40;
+      const height = 40;
+      const pixels = Buffer.alloc(width * height, 255);
+      for (let x = 8; x <= 32; x++) pixels[20 * width + x] = 0;
+      for (let y = 18; y <= 20; y++) pixels[y * width + 20] = 0;
+      const img = await sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
+      const result = await vectorize(img, width, height, {
+        ...baseSettings,
+        mode: 'line',
+        centerLine: true,
+        minFeatureSize: 6,
+      });
+      const points = pathCoordinates(result.svg);
+
+      expect(points.some(point => point.y <= 18.5)).toBe(true);
+    }, 30000);
   });
 
   describe('strict source-ink line art tracing', () => {

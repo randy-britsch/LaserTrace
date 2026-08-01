@@ -389,11 +389,10 @@ async function vectorizeCenterLine(
   removeSmallComponents(foreground, width, height, Math.max(1, Math.floor(settings.minFeatureSize)));
 
   const skeleton = thinBinaryMask(foreground, width, height);
-  const minLength = Math.max(2, settings.minFeatureSize * 0.5);
   const tolerance = Math.max(0.35, settings.pathSimplification * 0.18);
   const paths = mergeNearbyCenterlinePaths(traceSkeletonPaths(skeleton, width, height)
     .map(path => simplifyCenterlinePath(path, tolerance))
-    .filter(path => path.length >= 2 && centerlinePathLength(path) >= minLength));
+    .filter(path => path.length >= 2));
 
   return {
     svg: buildCenterlineSvg(paths, width, height),
@@ -649,14 +648,6 @@ function perpendicularCenterlineDistance(
   const projectionX = start.x + t * dx;
   const projectionY = start.y + t * dy;
   return Math.hypot(point.x - projectionX, point.y - projectionY);
-}
-
-function centerlinePathLength(points: CenterlinePoint[]): number {
-  let length = 0;
-  for (let i = 1; i < points.length; i++) {
-    length += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
-  }
-  return length;
 }
 
 function mergeNearbyCenterlinePaths(paths: CenterlinePoint[][]): CenterlinePoint[][] {
