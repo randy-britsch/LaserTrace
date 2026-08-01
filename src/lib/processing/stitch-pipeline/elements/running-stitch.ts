@@ -6,6 +6,7 @@ import { autorouteRunningStitchPolylines } from '../running-stitch-autoroute';
 
 const MIN_SAFE_STITCH_LENGTH_MM = 0.5;
 const MIN_SAFE_CHORD_LENGTH_MM = 0.45;
+const MAX_STRAIGHT_VERTEX_COSINE = Math.cos(15 * Math.PI / 180);
 
 function isFinitePoint(p: Point): boolean {
   return Number.isFinite(p.x) && Number.isFinite(p.y);
@@ -86,6 +87,21 @@ export class RunningStitchElement implements StitchElement {
         }
 
         accumulated += segLen;
+
+        const next = pl[i + 1];
+        const incomingLength = distance(prev, curr);
+        const outgoingLength = next && isFinitePoint(next) ? distance(curr, next) : 0;
+        const directionCosine = outgoingLength > 0
+          ? ((curr.x - prev.x) * (next.x - curr.x) + (curr.y - prev.y) * (next.y - curr.y))
+            / (incomingLength * outgoingLength)
+          : 1;
+        const isMeaningfulCorner = outgoingLength > 0 && directionCosine < MAX_STRAIGHT_VERTEX_COSINE;
+        if (isMeaningfulCorner) {
+          const previousStitch = stitches[stitches.length - 1];
+          if (!previousStitch || distance(previousStitch, curr) >= MIN_SAFE_CHORD_LENGTH_MM) {
+            stitches.push({ x: curr.x, y: curr.y, cmd: STITCH });
+          }
+        }
       }
 
       // Always stitch the endpoint

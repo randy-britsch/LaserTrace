@@ -1994,7 +1994,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           source: 'source-faithful-line-art',
           svg: renderCoordinatePreviewSvg(previewCoordinatePlan, {
             cropToStitches: false,
-            includeMachineCommands: true,
+            includeJumpCommands: true,
           }).replace(/^<\?xml[^>]*\?>\s*/, ''),
           stitchCount: machineSafePlan.stitchCount,
           colorCount: Math.max(1, uniqueColors.size),

@@ -250,6 +250,8 @@ export function generateStitchCoordinates(
 
 interface CoordinatePreviewRenderOptions {
   includeMachineCommands?: boolean;
+  includeJumpCommands?: boolean;
+  includeTrimMarkers?: boolean;
   cropToStitches?: boolean;
 }
 
@@ -261,8 +263,10 @@ export function renderCoordinatePreviewSvg(
     ? fullPlanViewport(coordinatePlan)
     : stitchedContentViewport(coordinatePlan) ?? fullPlanViewport(coordinatePlan);
   const runningSegments = buildRunningSegments(coordinatePlan.commands);
-  const jumpSegments = options.includeMachineCommands ? buildJumpSegments(coordinatePlan.commands) : [];
-  const trimMarkers = options.includeMachineCommands
+  const jumpSegments = options.includeMachineCommands || options.includeJumpCommands
+    ? buildJumpSegments(coordinatePlan.commands)
+    : [];
+  const trimMarkers = options.includeMachineCommands || options.includeTrimMarkers
     ? coordinatePlan.commands
       .filter((c) => c.type === 'trim')
       .map((c, i) => `<circle cx="${c.x}" cy="${c.y}" r="0.8" class="emb-trim" fill="#dc2626" data-marker="trim-${i}"/>`)

@@ -94,6 +94,35 @@ describe('RunningStitchElement', () => {
     expect(stitches.every(stitch => stitch.x === 5 || stitch.y === 5)).toBe(true);
   });
 
+  it('preserves short branch tips between regular stitch intervals', () => {
+    const trunk: Point[] = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+    ];
+    const shortBranch: Point[] = [
+      { x: 5, y: 0 },
+      { x: 5, y: 0.8 },
+    ];
+    const stitches = new RunningStitchElement([trunk, shortBranch], '#000').digitize(settings);
+
+    expect(stitches.some(stitch => stitch.x === 5 && stitch.y === 0.8)).toBe(true);
+  });
+
+  it('preserves corners of compact closed line-art details', () => {
+    const detail: Point[] = [
+      { x: 0, y: 0 },
+      { x: 0.8, y: 0 },
+      { x: 0.8, y: 0.8 },
+      { x: 0, y: 0.8 },
+      { x: 0, y: 0 },
+    ];
+    const stitches = new RunningStitchElement([detail], '#000').digitize(settings);
+
+    for (const corner of detail.slice(0, -1)) {
+      expect(stitches.some(stitch => stitch.x === corner.x && stitch.y === corner.y)).toBe(true);
+    }
+  });
+
   it('single point polyline is skipped (< 2 points)', () => {
     const singlePt: Point[] = [{ x: 5, y: 5 }];
     const el = new RunningStitchElement([singlePt], '#000');

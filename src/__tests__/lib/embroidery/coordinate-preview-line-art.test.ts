@@ -79,6 +79,14 @@ describe('coordinate preview line art semantics', () => {
     expect(svg).toContain('class="emb-color-change"');
   });
 
+  it('can render jumps without trim or color-change markers', () => {
+    const svg = renderCoordinatePreviewSvg(makeCoordinatePlan(), { includeJumpCommands: true });
+
+    expect(svg).toContain('class="emb-jump emb-jump-line-art"');
+    expect(svg).not.toContain('class="emb-trim"');
+    expect(svg).not.toContain('class="emb-color-change"');
+  });
+
   it('renders jumps separately from running stitch paths', () => {
     const svg = renderCoordinatePreviewSvg(makeCoordinatePlan(), { includeMachineCommands: true });
 
