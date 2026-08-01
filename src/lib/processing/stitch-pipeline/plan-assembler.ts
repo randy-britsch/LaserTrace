@@ -24,11 +24,35 @@ function isCoolDetailColor(hex: string): boolean {
 function reorderNearestNeighbor(groups: Stitch[][]): Stitch[][] {
   if (groups.length <= 1) return groups;
 
-  const ordered: Stitch[][] = [];
-  const used = new Set<number>();
+  const seedCount = Math.min(12, groups.length);
+  const seedIndices = new Set<number>();
+  for (let index = 0; index < seedCount; index++) {
+    seedIndices.add(Math.round(index * (groups.length - 1) / Math.max(1, seedCount - 1)));
+  }
 
-  ordered.push(groups[0]);
-  used.add(0);
+  let bestOrder: { groups: Stitch[][]; maxTravel: number; travel: number } | null = null;
+  for (const seedIndex of seedIndices) {
+    const candidate = routeGroupsFromSeed(groups, seedIndex);
+    if (
+      !bestOrder
+      || candidate.maxTravel < bestOrder.maxTravel
+      || (candidate.maxTravel === bestOrder.maxTravel && candidate.travel < bestOrder.travel)
+    ) {
+      bestOrder = candidate;
+    }
+  }
+
+  return bestOrder?.groups ?? groups;
+}
+
+function routeGroupsFromSeed(
+  groups: Stitch[][],
+  seedIndex: number,
+): { groups: Stitch[][]; maxTravel: number; travel: number } {
+  const ordered = [groups[seedIndex]];
+  const used = new Set<number>([seedIndex]);
+  let maxTravel = 0;
+  let travel = 0;
 
   while (ordered.length < groups.length) {
     const lastGroup = ordered[ordered.length - 1];
@@ -49,11 +73,13 @@ function reorderNearestNeighbor(groups: Stitch[][]): Stitch[][] {
       }
     }
 
+    maxTravel = Math.max(maxTravel, Math.sqrt(bestDist));
+    travel += Math.sqrt(bestDist);
     ordered.push(groups[bestIdx]);
     used.add(bestIdx);
   }
 
-  return ordered;
+  return { groups: ordered, maxTravel, travel };
 }
 
 function appendStitches(target: Stitch[], stitches: readonly Stitch[]): void {

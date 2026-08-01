@@ -219,9 +219,41 @@ class SourceInkLineArtElement implements StitchElement {
 function orderSourceInkPolylines(polylines: Point[][]): Point[][] {
   if (polylines.length <= 1) return polylines;
 
-  const remaining = polylines.slice(1);
-  const ordered = [polylines[0]];
-  let current = polylines[0][polylines[0].length - 1];
+  const seedCount = Math.min(12, polylines.length);
+  const seedIndices = new Set<number>();
+  for (let index = 0; index < seedCount; index++) {
+    seedIndices.add(Math.round(index * (polylines.length - 1) / Math.max(1, seedCount - 1)));
+  }
+
+  let bestRoute: { polylines: Point[][]; maxJump: number; longJumps: number; travel: number } | null = null;
+  for (const seedIndex of seedIndices) {
+    const candidate = routeSourceInkPolylines(polylines, seedIndex);
+    if (
+      !bestRoute
+      || candidate.maxJump < bestRoute.maxJump
+      || (candidate.maxJump === bestRoute.maxJump && candidate.longJumps < bestRoute.longJumps)
+      || (candidate.maxJump === bestRoute.maxJump
+        && candidate.longJumps === bestRoute.longJumps
+        && candidate.travel < bestRoute.travel)
+    ) {
+      bestRoute = candidate;
+    }
+  }
+
+  return bestRoute?.polylines ?? polylines;
+}
+
+function routeSourceInkPolylines(
+  polylines: Point[][],
+  seedIndex: number,
+): { polylines: Point[][]; maxJump: number; longJumps: number; travel: number } {
+  const seed = polylines[seedIndex];
+  const remaining = polylines.filter((_, index) => index !== seedIndex);
+  const ordered = [seed];
+  let current = seed[seed.length - 1];
+  let maxJump = 0;
+  let longJumps = 0;
+  let travel = 0;
 
   while (remaining.length > 0) {
     let bestIndex = 0;
@@ -256,9 +288,12 @@ function orderSourceInkPolylines(polylines: Point[][]): Point[][] {
     }
     ordered.push(routed);
     current = routed[routed.length - 1];
+    maxJump = Math.max(maxJump, bestDistance);
+    if (bestDistance > 7) longJumps++;
+    travel += bestDistance;
   }
 
-  return ordered;
+  return { polylines: ordered, maxJump, longJumps, travel };
 }
 
 class DirectSvgDarkDetailElement implements StitchElement {

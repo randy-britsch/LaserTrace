@@ -58,6 +58,30 @@ describe('assemblePlan', () => {
     expect(stitchCmds).toHaveLength(4);
   });
 
+  it('does not let a long first element strand same-color routing', () => {
+    const groups: Stitch[][] = [
+      [{ x: 6, y: 0, cmd: STITCH }, { x: 100, y: 0, cmd: STITCH }],
+      [{ x: 0, y: 0, cmd: STITCH }, { x: 1, y: 0, cmd: STITCH }],
+      [{ x: 2, y: 0, cmd: STITCH }, { x: 3, y: 0, cmd: STITCH }],
+      [{ x: 4, y: 0, cmd: STITCH }, { x: 5, y: 0, cmd: STITCH }],
+    ];
+    const blocks = assemblePlan(
+      groups.map(group => mockElement(group, '#ff0000')),
+      settings,
+    );
+
+    let previous = blocks[0].stitches[0];
+    const jumpDistances: number[] = [];
+    for (const stitch of blocks[0].stitches.slice(1)) {
+      if (stitch.cmd === JUMP) {
+        jumpDistances.push(Math.hypot(stitch.x - previous.x, stitch.y - previous.y));
+      }
+      if (stitch.cmd === STITCH || stitch.cmd === JUMP) previous = stitch;
+    }
+
+    expect(Math.max(...jumpDistances)).toBeLessThan(2);
+  });
+
   it('produces multiple blocks for different colors, sorted lightest-first', () => {
     const dark: Stitch[] = [{ x: 0, y: 0, cmd: STITCH }, { x: 1, y: 0, cmd: STITCH }];
     const light: Stitch[] = [{ x: 5, y: 5, cmd: STITCH }, { x: 6, y: 5, cmd: STITCH }];
