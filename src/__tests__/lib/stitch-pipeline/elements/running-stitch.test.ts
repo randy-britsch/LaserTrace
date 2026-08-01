@@ -59,6 +59,41 @@ describe('RunningStitchElement', () => {
     expect(jumpCount).toBeGreaterThanOrEqual(1);
   });
 
+  it('autoroutes connected source branches without jump stitches', () => {
+    const left: Point[] = [
+      { x: 0, y: 5 },
+      { x: 5, y: 5 },
+    ];
+    const right: Point[] = [
+      { x: 5, y: 5 },
+      { x: 10, y: 5 },
+    ];
+    const top: Point[] = [
+      { x: 5, y: 0 },
+      { x: 5, y: 5 },
+    ];
+    const stitches = new RunningStitchElement([left, right, top], '#000').digitize(settings);
+
+    expect(stitches.some(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM)).toBe(false);
+    expect(stitches.every(stitch => stitch.x === 5 || stitch.y === 5)).toBe(true);
+  });
+
+  it('adds a routing node at source-polyline intersections without changing geometry', () => {
+    const horizontal: Point[] = [
+      { x: 0, y: 5 },
+      { x: 10, y: 5 },
+    ];
+    const vertical: Point[] = [
+      { x: 5, y: 0 },
+      { x: 5, y: 10 },
+    ];
+    const stitches = new RunningStitchElement([horizontal, vertical], '#000').digitize(settings);
+
+    expect(stitches.some(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM)).toBe(false);
+    expect(stitches.some(stitch => stitch.x === 5 && stitch.y === 5)).toBe(true);
+    expect(stitches.every(stitch => stitch.x === 5 || stitch.y === 5)).toBe(true);
+  });
+
   it('single point polyline is skipped (< 2 points)', () => {
     const singlePt: Point[] = [{ x: 5, y: 5 }];
     const el = new RunningStitchElement([singlePt], '#000');

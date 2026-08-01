@@ -3,6 +3,7 @@ import type { StitchElement, Stitch, StitchBlock } from '@/lib/processing/stitch
 import { STITCH, JUMP, TRIM } from '@/lib/processing/stitch-pipeline/types';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
+import { RunningStitchElement } from '@/lib/processing/stitch-pipeline/elements/running-stitch';
 
 // ---------------------------------------------------------------------------
 // Helper: create a mock StitchElement
@@ -102,6 +103,32 @@ describe('assemblePlan', () => {
 
     const stitches = blocks[0].stitches.filter(stitch => stitch.cmd === STITCH);
     expect(stitches.map(stitch => stitch.x)).toEqual([0, 5, 6, 20]);
+  });
+
+  it('autoroutes separate same-color running-stitch elements as one source graph', () => {
+    const blocks = assemblePlan(
+      [
+        new RunningStitchElement([[{ x: 0, y: 5 }, { x: 5, y: 5 }]], '#ff0000'),
+        new RunningStitchElement([[{ x: 5, y: 5 }, { x: 10, y: 5 }]], '#ff0000'),
+        new RunningStitchElement([[{ x: 5, y: 0 }, { x: 5, y: 5 }]], '#ff0000'),
+      ],
+      settings,
+    );
+
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM)).toBe(false);
+    expect(blocks[0].stitches.every(stitch => stitch.x === 5 || stitch.y === 5)).toBe(true);
+  });
+
+  it('keeps a jump between disconnected direct running-stitch elements', () => {
+    const blocks = assemblePlan(
+      [
+        new RunningStitchElement([[{ x: 0, y: 0 }, { x: 5, y: 0 }]], '#ff0000'),
+        new RunningStitchElement([[{ x: 20, y: 10 }, { x: 25, y: 10 }]], '#ff0000'),
+      ],
+      settings,
+    );
+
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
   });
 
   it('produces multiple blocks for different colors, sorted lightest-first', () => {

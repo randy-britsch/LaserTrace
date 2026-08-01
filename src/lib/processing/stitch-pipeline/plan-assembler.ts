@@ -2,6 +2,7 @@ import type { StitchElement, StitchBlock, Stitch } from './types';
 import { STITCH, JUMP, TRIM } from './types';
 import type { EmbroiderySettings } from '../../types';
 import { hexLuminance, hexSaturation } from './element-factory';
+import { RunningStitchElement } from './elements/running-stitch';
 
 const SMALL_LIGHT_DETAIL_LUMINANCE = 232;
 const SMALL_LIGHT_DETAIL_MAX_DIM = 10;
@@ -208,20 +209,37 @@ export function assemblePlan(
   elements: StitchElement[],
   settings: EmbroiderySettings,
 ): StitchBlock[] {
-  const elementGroups = new Map<string, { colorKey: string; renderLayer?: number; objects: RoutableStitchObject[] }>();
+  const elementGroups = new Map<string, {
+    colorKey: string;
+    color: string;
+    renderLayer?: number;
+    objects: RoutableStitchObject[];
+    runningPolylines: StitchElement['polylines'];
+  }>();
 
   for (const element of elements) {
-    const stitches = element.digitize(settings);
-    if (stitches.length === 0) continue;
-
     const colorKey = element.color.toLowerCase();
     const groupKey = typeof element.renderLayer === 'number'
       ? `${colorKey}@${element.renderLayer}`
       : colorKey;
     if (!elementGroups.has(groupKey)) {
-      elementGroups.set(groupKey, { colorKey, renderLayer: element.renderLayer, objects: [] });
+      elementGroups.set(groupKey, {
+        colorKey,
+        color: element.color,
+        renderLayer: element.renderLayer,
+        objects: [],
+        runningPolylines: [],
+      });
     }
-    const objects = elementGroups.get(groupKey)!.objects;
+    const group = elementGroups.get(groupKey)!;
+    if (element.autorouteRunningStitch) {
+      group.runningPolylines.push(...element.polylines);
+      continue;
+    }
+
+    const stitches = element.digitize(settings);
+    if (stitches.length === 0) continue;
+    const objects = group.objects;
     if (element.routeRunsIndependently) {
       for (const run of splitContinuousRuns(stitches)) {
         objects.push({ stitches: run, reversible: true });
@@ -233,7 +251,13 @@ export function assemblePlan(
 
   const blocks: StitchBlock[] = [];
 
-  for (const { colorKey, renderLayer, objects } of elementGroups.values()) {
+  for (const { colorKey, color, renderLayer, objects, runningPolylines } of elementGroups.values()) {
+    if (runningPolylines.length > 0) {
+      const stitches = new RunningStitchElement(runningPolylines, color).digitize(settings);
+      for (const run of splitContinuousRuns(stitches)) {
+        objects.push({ stitches: run, reversible: true });
+      }
+    }
     const ordered = reorderNearestNeighbor(objects);
     const merged: Stitch[] = [];
     const stitchScale = Math.max(1, settings.stitchScaleCompensation ?? 1);

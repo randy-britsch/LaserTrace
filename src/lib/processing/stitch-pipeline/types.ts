@@ -66,6 +66,7 @@ export interface StitchElement {
   color: string;
   renderLayer?: number;
   routeRunsIndependently?: boolean;
+  autorouteRunningStitch?: boolean;
   digitize(settings: EmbroiderySettings): Stitch[];
 }
 

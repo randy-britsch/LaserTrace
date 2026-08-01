@@ -2,6 +2,7 @@ import type { Point } from '../../svg-path';
 import { distance } from '../../svg-path';
 import { STITCH, JUMP, TRIM } from '../types';
 import type { Stitch, StitchElement, EmbroiderySettings } from '../types';
+import { autorouteRunningStitchPolylines } from '../running-stitch-autoroute';
 
 const MIN_SAFE_STITCH_LENGTH_MM = 0.5;
 const MIN_SAFE_CHORD_LENGTH_MM = 0.45;
@@ -13,15 +14,17 @@ function isFinitePoint(p: Point): boolean {
 export class RunningStitchElement implements StitchElement {
   type = 'running-stitch';
   routeRunsIndependently = true;
+  autorouteRunningStitch = true;
 
   constructor(public polylines: Point[][], public color: string) {}
 
   digitize(settings: EmbroiderySettings): Stitch[] {
     const stitches: Stitch[] = [];
     const len = Math.max(MIN_SAFE_STITCH_LENGTH_MM, settings.runningStitchLength);
+    const routedPolylines = autorouteRunningStitchPolylines(this.polylines);
 
-    for (let pi = 0; pi < this.polylines.length; pi++) {
-      const pl = this.polylines[pi];
+    for (let pi = 0; pi < routedPolylines.length; pi++) {
+      const pl = routedPolylines[pi];
       if (pl.length < 2) continue;
 
       const start = pl[0];
