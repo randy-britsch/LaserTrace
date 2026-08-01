@@ -130,6 +130,24 @@ describe('hoop-fitter', () => {
       expect(stitches[1].y).toBeCloseTo(75, 6);
     });
 
+    it('keeps a requested safety margin inside the hoop', () => {
+      const blocks = [
+        makeBlock('#000000', [
+          { x: 0, y: 0 },
+          { x: 100, y: 100 },
+        ]),
+      ];
+      const result = fitToHoop(blocks, 100, 100, 3);
+      const stitches = result.blocks[0].stitches;
+
+      expect(result.width).toBeCloseTo(94, 6);
+      expect(result.height).toBeCloseTo(94, 6);
+      expect(stitches[0].x).toBeCloseTo(3, 6);
+      expect(stitches[0].y).toBeCloseTo(3, 6);
+      expect(stitches[1].x).toBeCloseTo(97, 6);
+      expect(stitches[1].y).toBeCloseTo(97, 6);
+    });
+
     it('filters out blocks with NaN coordinates and warns', () => {
       const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
 

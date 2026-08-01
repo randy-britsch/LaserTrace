@@ -11,7 +11,7 @@ import {
   isEmbroiderySparseFillMode,
   EMBROIDERY_STITCH_ROLE,
 } from '../../embroidery-svg-contract';
-import { RunningStitchElement } from './elements/running-stitch';
+import { RunningStitchElement, TrimmedRunningStitchElement } from './elements/running-stitch';
 import { FillStitchElement, type FillStitchOptions } from './elements/fill-stitch';
 import { FillWithSatinOutlineElement } from './elements/fill-with-satin-outline';
 import { FillWithRunningOutlineElement } from './elements/fill-with-running-outline';
@@ -101,6 +101,9 @@ const TEXT_FILL_ROW_SPACING_MAX = 0.4;
 const TEXT_FILL_STITCH_LENGTH_MAX = 1.0;
 const TEXT_FILL_MIN_STITCH_LENGTH = 0.45;
 const TEXT_OUTLINE_RUNNING_STITCH_LENGTH_MAX = 1.0;
+const COMPLEX_TEXT_MIN_CONTOURS = 20;
+const COMPLEX_TEXT_MIN_ASPECT_RATIO = 4;
+const TEXT_CONTOUR_TRIM_DISTANCE_MM = 3;
 const LINE_ART_SOURCE_INK_ROW_SPACING_MAX = 0.28;
 const LINE_ART_SOURCE_INK_FILL_STITCH_LENGTH_MAX = 0.85;
 const LINE_ART_COMPLEX_SOURCE_INK_POLYLINE_COUNT = 8;
@@ -1050,12 +1053,16 @@ export function createElements(
       trimJumpDistance: undefined,
     };
 
-    // Text overlays are always rendered as solid filled glyphs, regardless of
-    // outlineOnly/stitchType. Treating text as "Highlights only" traces the
-    // letter outlines (illegible for script fonts), and routing through any
-    // fill mode that strips text paths makes the overlay disappear entirely.
+    // Long cursive captions become dense and trim-heavy when every contour is
+    // filled and outlined. Route those as a single readable contour pass.
     if (path.isText) {
-      elements.push(new TextFillElement(polylines, color));
+      const bounds = polylineBounds(polylines.flat());
+      const aspectRatio = bounds && bounds.height > 0 ? bounds.width / bounds.height : 0;
+      elements.push(
+        polylines.length >= COMPLEX_TEXT_MIN_CONTOURS && aspectRatio >= COMPLEX_TEXT_MIN_ASPECT_RATIO
+          ? new TrimmedRunningStitchElement(polylines, color, TEXT_CONTOUR_TRIM_DISTANCE_MM)
+          : new TextFillElement(polylines, color),
+      );
       continue;
     }
 

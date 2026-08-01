@@ -895,6 +895,11 @@ describe('EmbroideryExport', () => {
       expect.stringContaining('data-text="below"'),
       expect.any(Number),
     ));
+    expect(renderTextToSvgPathsMock).toHaveBeenCalledWith(expect.objectContaining({
+      fontSize: expect.any(Number),
+    }));
+    const belowTextRequest = renderTextToSvgPathsMock.mock.calls.at(-1)?.[0];
+    expect(belowTextRequest?.fontSize).toBeGreaterThanOrEqual(12);
 
     const downloadButton = screen.getByLabelText('Download PES file');
     await waitFor(() => expect(downloadButton).not.toBeDisabled());

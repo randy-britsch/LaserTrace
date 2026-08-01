@@ -24,6 +24,7 @@ export function fitToHoop(
   blocks: StitchBlock[],
   hoopWidth: number,
   hoopHeight: number,
+  margin = 0,
 ): { blocks: StitchBlock[]; width: number; height: number } {
   if (blocks.length === 0) return { blocks: [], width: 0, height: 0 };
 
@@ -48,8 +49,11 @@ export function fitToHoop(
   const designH = bbox.maxY - bbox.minY || 1;
   const safeHoopW = Math.max(10, Math.min(400, hoopWidth));
   const safeHoopH = Math.max(10, Math.min(400, hoopHeight));
+  const safeMargin = Math.max(0, Math.min(margin, (Math.min(safeHoopW, safeHoopH) - 10) / 2));
+  const availableW = safeHoopW - safeMargin * 2;
+  const availableH = safeHoopH - safeMargin * 2;
 
-  const scale = Math.min(safeHoopW / designW, safeHoopH / designH, 1);
+  const scale = Math.min(availableW / designW, availableH / designH, 1);
   const finalW = designW * scale;
   const finalH = designH * scale;
 

@@ -18,6 +18,7 @@ const EDGE_BORDER_REFERENCE_COLOR = '__lasertrace_edge_border_reference__';
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const MIN_EDGE_PERIMETER = 3;
 const MIN_EDGE_AREA = 0.5;
+const TEXT_HOOP_MARGIN_MM = 3;
 
 interface EdgeContour {
   points: Point[];
@@ -39,6 +40,7 @@ interface GridSegment {
 export function digitize(svgContent: string, settings: EmbroiderySettings): StitchPlan {
   const geometry = parseSvgGeometry(svgContent);
   const paths = extractPathsWithColors(svgContent);
+  const hoopMargin = paths.some(path => path.isText) ? TEXT_HOOP_MARGIN_MM : 0;
   const palette = normalizePalette(settings.threadColors);
   if (palette.length === 0) palette.push('#111827');
 
@@ -50,7 +52,11 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
   // Pre-adjust stitch params so density is correct after fitToHoop shrinks
   const designW = geometry.physicalWidth;
   const designH = geometry.physicalHeight;
-  const hoopScale = Math.min(settings.hoopWidth / designW, settings.hoopHeight / designH, 1);
+  const hoopScale = Math.min(
+    (settings.hoopWidth - hoopMargin * 2) / designW,
+    (settings.hoopHeight - hoopMargin * 2) / designH,
+    1,
+  );
   const flatOutlinedProfileAttribute = `${EMBROIDERY_SVG_ATTR.traceProfile}="${EMBROIDERY_TRACE_PROFILE.flatOutlinedIllustration}"`;
   const profileSettings: EmbroiderySettings = svgContent.includes(flatOutlinedProfileAttribute)
     ? { ...settings, flatOutlinedIllustration: true }
@@ -109,6 +115,7 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     edgeBorderBlock ? [...blocks, { ...edgeBorderBlock, color: EDGE_BORDER_REFERENCE_COLOR }] : blocks,
     settings.hoopWidth,
     settings.hoopHeight,
+    hoopMargin,
   );
 
   let fittedBlocks = fitted.blocks.filter(block => block.color !== EDGE_BORDER_REFERENCE_COLOR);

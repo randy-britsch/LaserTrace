@@ -916,6 +916,37 @@ describe('createElements', () => {
       expect(shortStitches).toHaveLength(0);
     });
 
+    it('routes long wide captions as trimmed running contours', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        runningStitchLength: 1,
+      };
+      const captionPolylines: Point[][] = Array.from({ length: 24 }, (_, index) => {
+        const x = index * 8;
+        return [
+          { x, y: 0 },
+          { x: x + 3, y: 0 },
+          { x: x + 3, y: 4 },
+          { x, y: 4 },
+          { x, y: 0 },
+        ];
+      });
+      const elements = createElements(textPaths, [captionPolylines], settings, ['#000000']);
+      const stitches = elements[0].digitize(settings);
+
+      expect(elements[0].type).toBe('running-stitch');
+      expect(stitches.some(stitch => stitch.cmd === JUMP)).toBe(true);
+      expect(stitches.every((stitch, index) => {
+        if (stitch.cmd !== JUMP) return true;
+        const previous = stitches[index - 1];
+        const beforePrevious = stitches[index - 2];
+        const jumpDistance = previous
+          ? Math.hypot(stitch.x - previous.x, stitch.y - previous.y)
+          : 0;
+        return jumpDistance <= 3 || beforePrevious?.cmd === TRIM || previous?.cmd === TRIM;
+      })).toBe(true);
+    });
+
     it('keeps letter counters open while filling the surrounding glyph', () => {
       const settings: EmbroiderySettings = {
         ...DEFAULT_EMBROIDERY_SETTINGS,

@@ -124,3 +124,21 @@ export class RunningStitchElement implements StitchElement {
       });
   }
 }
+
+export class TrimmedRunningStitchElement extends RunningStitchElement {
+  constructor(polylines: Point[][], color: string, private trimJumpDistance: number) {
+    super(polylines, color);
+  }
+
+  digitize(settings: EmbroiderySettings): Stitch[] {
+    const stitches = super.digitize(settings);
+    return stitches.flatMap((stitch, index) => {
+      if (stitch.cmd !== JUMP || stitches[index - 1]?.cmd === TRIM) return [stitch];
+      const previous = stitches[index - 1];
+      const jumpDistance = previous ? distance(previous, stitch) : 0;
+      return jumpDistance > this.trimJumpDistance
+        ? [{ x: stitch.x, y: stitch.y, cmd: TRIM }, stitch]
+        : [stitch];
+    });
+  }
+}

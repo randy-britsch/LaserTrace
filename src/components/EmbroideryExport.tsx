@@ -549,7 +549,8 @@ const ALWAYS_CENTERLINE_TYPES = new Set(['whitework']);
 const FILL_ONLY_TYPES = new Set(['auto_fill', 'auto_fill_outline', 'contour_fill', 'circular_fill', 'meander_fill', 'zigzag']);
 const CENTERLINE_IF_MONOCHROME_TYPES = new Set(['outline_light_fill', 'running_stitch', 'bean_stitch']);
 const LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH = 2.2;
-const TEXT_MERGE_VERSION = 2;
+const TEXT_MERGE_VERSION = 3;
+const BELOW_CAPTION_MIN_FONT_SIZE_MM = 12;
 
 function shouldUseCenterlineTrace(settings: EmbroiderySettings): boolean {
   if (settings.artworkStyle === 'line_art') {
@@ -1536,8 +1537,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
     const textPathPromises = textRegions.map(r => {
       const isBelowImage = isBelowImageTextRegion(r);
-      const fontSize = isBelowImage && typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
-        ? r.fontSizeMm * fontUnitsPerMm
+      const fontSize = isBelowImage
+        ? Math.max(BELOW_CAPTION_MIN_FONT_SIZE_MM, r.fontSizeMm ?? 0) * fontUnitsPerMm
         : undefined;
       const bboxHeight = fontSize ? Math.max(r.bbox.height * scaleY, fontSize / 0.85) : r.bbox.height * scaleY;
       const baselineY = fontSize ? r.bbox.y * scaleY + fontSize : r.baseline.y0 * scaleY;
@@ -1568,8 +1569,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const maxBottom = Math.max(
       ...textRegions.map(r => {
         const isBelowImage = isBelowImageTextRegion(r);
-        const fontSize = isBelowImage && typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
-          ? r.fontSizeMm * fontUnitsPerMm
+        const fontSize = isBelowImage
+          ? Math.max(BELOW_CAPTION_MIN_FONT_SIZE_MM, r.fontSizeMm ?? 0) * fontUnitsPerMm
           : undefined;
         const bboxHeight = fontSize ? Math.max(r.bbox.height * scaleY, fontSize / 0.85) : r.bbox.height * scaleY;
         return r.bbox.y * scaleY + bboxHeight;
