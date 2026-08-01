@@ -916,7 +916,7 @@ describe('createElements', () => {
       expect(shortStitches).toHaveLength(0);
     });
 
-    it('routes long wide captions as trimmed running contours', () => {
+    it('fills long wide captions without adding a duplicate outline pass', () => {
       const settings: EmbroiderySettings = {
         ...DEFAULT_EMBROIDERY_SETTINGS,
         runningStitchLength: 1,
@@ -934,7 +934,8 @@ describe('createElements', () => {
       const elements = createElements(textPaths, [captionPolylines], settings, ['#000000']);
       const stitches = elements[0].digitize(settings);
 
-      expect(elements[0].type).toBe('running-stitch');
+      expect(elements[0].type).toBe('fill-stitch');
+      expect(stitches.filter(stitch => stitch.cmd === STITCH).length).toBeGreaterThan(300);
       expect(stitches.some(stitch => stitch.cmd === JUMP)).toBe(true);
       expect(stitches.every((stitch, index) => {
         if (stitch.cmd !== JUMP) return true;

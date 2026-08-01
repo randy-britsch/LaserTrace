@@ -11,7 +11,7 @@ import {
   isEmbroiderySparseFillMode,
   EMBROIDERY_STITCH_ROLE,
 } from '../../embroidery-svg-contract';
-import { RunningStitchElement, TrimmedRunningStitchElement } from './elements/running-stitch';
+import { RunningStitchElement } from './elements/running-stitch';
 import { FillStitchElement, type FillStitchOptions } from './elements/fill-stitch';
 import { FillWithSatinOutlineElement } from './elements/fill-with-satin-outline';
 import { FillWithRunningOutlineElement } from './elements/fill-with-running-outline';
@@ -103,7 +103,6 @@ const TEXT_FILL_MIN_STITCH_LENGTH = 0.45;
 const TEXT_OUTLINE_RUNNING_STITCH_LENGTH_MAX = 1.0;
 const COMPLEX_TEXT_MIN_CONTOURS = 20;
 const COMPLEX_TEXT_MIN_ASPECT_RATIO = 4;
-const TEXT_CONTOUR_TRIM_DISTANCE_MM = 3;
 const LINE_ART_SOURCE_INK_ROW_SPACING_MAX = 0.28;
 const LINE_ART_SOURCE_INK_FILL_STITCH_LENGTH_MAX = 0.85;
 const LINE_ART_COMPLEX_SOURCE_INK_POLYLINE_COUNT = 8;
@@ -136,7 +135,11 @@ const CARTOON_DETAIL_MIN_POINT_SPACING = 0.3;
 class TextFillElement implements StitchElement {
   type = 'fill-stitch';
 
-  constructor(public polylines: Point[][], public color: string) {}
+  constructor(
+    public polylines: Point[][],
+    public color: string,
+    private includeOutline = true,
+  ) {}
 
   digitize(settings: EmbroiderySettings) {
     const trimJumps = (stitchRun: Stitch[]) => stitchRun.flatMap((stitch, index) => (
@@ -172,6 +175,8 @@ class TextFillElement implements StitchElement {
       filtered.push(stitch);
       previousStitch = stitch;
     }
+    if (!this.includeOutline) return filtered;
+
     const rawOutline = new RunningStitchElement(this.polylines, this.color).digitize({
       ...settings,
       runningStitchLength: Math.min(
@@ -1053,16 +1058,14 @@ export function createElements(
       trimJumpDistance: undefined,
     };
 
-    // Long cursive captions become dense and trim-heavy when every contour is
-    // filled and outlined. Route those as a single readable contour pass.
+    // Long cursive captions need solid fill, but a duplicate outline pass adds
+    // excessive travel without improving their already dense edge coverage.
     if (path.isText) {
       const bounds = polylineBounds(polylines.flat());
       const aspectRatio = bounds && bounds.height > 0 ? bounds.width / bounds.height : 0;
-      elements.push(
-        polylines.length >= COMPLEX_TEXT_MIN_CONTOURS && aspectRatio >= COMPLEX_TEXT_MIN_ASPECT_RATIO
-          ? new TrimmedRunningStitchElement(polylines, color, TEXT_CONTOUR_TRIM_DISTANCE_MM)
-          : new TextFillElement(polylines, color),
-      );
+      const isLongCaption = polylines.length >= COMPLEX_TEXT_MIN_CONTOURS
+        && aspectRatio >= COMPLEX_TEXT_MIN_ASPECT_RATIO;
+      elements.push(new TextFillElement(polylines, color, !isLongCaption));
       continue;
     }
 
