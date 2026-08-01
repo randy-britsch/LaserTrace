@@ -104,6 +104,53 @@ describe('assemblePlan', () => {
     expect(stitches.map(stitch => stitch.x)).toEqual([0, 5, 6, 20]);
   });
 
+  it('autoroutes connected running-stitch branches without jumps', () => {
+    const left: Stitch[] = [
+      { x: 0, y: 5, cmd: STITCH },
+      { x: 5, y: 5, cmd: STITCH },
+    ];
+    const right: Stitch[] = [
+      { x: 5, y: 5, cmd: STITCH },
+      { x: 10, y: 5, cmd: STITCH },
+    ];
+    const top: Stitch[] = [
+      { x: 5, y: 0, cmd: STITCH },
+      { x: 5, y: 5, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [
+        mockElement(left, '#ff0000', true),
+        mockElement(right, '#ff0000', true),
+        mockElement(top, '#ff0000', true),
+      ],
+      settings,
+    );
+
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === JUMP)).toBe(false);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === STITCH)).toHaveLength(5);
+  });
+
+  it('adds an autoroute node where running-stitch segments cross', () => {
+    const horizontal: Stitch[] = [
+      { x: 0, y: 5, cmd: STITCH },
+      { x: 10, y: 5, cmd: STITCH },
+    ];
+    const vertical: Stitch[] = [
+      { x: 5, y: 0, cmd: STITCH },
+      { x: 5, y: 10, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [
+        mockElement(horizontal, '#ff0000', true),
+        mockElement(vertical, '#ff0000', true),
+      ],
+      settings,
+    );
+
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === JUMP)).toBe(false);
+    expect(blocks[0].stitches.filter(stitch => stitch.x === 5 && stitch.y === 5)).not.toHaveLength(0);
+  });
+
   it('produces multiple blocks for different colors, sorted lightest-first', () => {
     const dark: Stitch[] = [{ x: 0, y: 0, cmd: STITCH }, { x: 1, y: 0, cmd: STITCH }];
     const light: Stitch[] = [{ x: 5, y: 5, cmd: STITCH }, { x: 6, y: 5, cmd: STITCH }];
