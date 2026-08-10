@@ -15,14 +15,6 @@ export const maxDuration = 15;
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const FETCH_TIMEOUT_MS = 10_000;
-const VALID_IMAGE_TYPES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/bmp',
-  'image/webp',
-  'image/svg+xml',
-]);
-
 type ImageUrlRequest = {
   imageUrl?: unknown;
 };
@@ -46,17 +38,18 @@ export async function POST(request: NextRequest) {
       throw new ImageUrlError(`Could not fetch image URL (${response.status}).`, 400);
     }
 
-    const contentType = normalizeContentType(response.headers.get('content-type'));
-    if (!contentType || !VALID_IMAGE_TYPES.has(contentType)) {
-      throw new ImageUrlError('URL must point to a PNG, JPEG, WebP, BMP, or SVG image.', 415);
-    }
-
     const contentLength = Number(response.headers.get('content-length') ?? 0);
     if (contentLength > MAX_IMAGE_SIZE) {
       throw new ImageUrlError('Image must be under 10 MB.', 413);
     }
 
     const imageBuffer = await readLimitedBuffer(response);
+    const headerContentType = normalizeContentType(response.headers.get('content-type'));
+    const contentType = detectImageContentType(imageBuffer, headerContentType);
+    if (!contentType) {
+      throw new ImageUrlError('URL must point to a PNG, JPEG, WebP, BMP, or SVG image.', 415);
+    }
+
     const finalUrl = new URL(response.url || imageUrl.href);
 
     return NextResponse.json({
@@ -202,6 +195,42 @@ function isPublicIp(address: string): boolean {
 
 function normalizeContentType(contentType: string | null): string | null {
   return contentType?.split(';')[0]?.trim().toLowerCase() || null;
+}
+
+function detectImageContentType(buffer: Buffer, headerContentType: string | null): string | null {
+  const sniffedRasterType = detectRasterContentType(buffer);
+  if (sniffedRasterType) return sniffedRasterType;
+
+  if (headerContentType === 'image/svg+xml' && looksLikeSvg(buffer)) {
+    return headerContentType;
+  }
+
+  return null;
+}
+
+function detectRasterContentType(buffer: Buffer): string | null {
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return 'image/png';
+  }
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    buffer.byteLength >= 12
+    && buffer.subarray(0, 4).toString('ascii') === 'RIFF'
+    && buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buffer[0] === 0x42 && buffer[1] === 0x4d) {
+    return 'image/bmp';
+  }
+  return null;
+}
+
+function looksLikeSvg(buffer: Buffer): boolean {
+  const prefix = buffer.subarray(0, 512).toString('utf8').trimStart().toLowerCase();
+  return prefix.startsWith('<svg') || prefix.startsWith('<?xml');
 }
 
 async function readLimitedBuffer(response: Response): Promise<Buffer> {
