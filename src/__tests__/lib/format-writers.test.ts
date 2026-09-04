@@ -215,15 +215,26 @@ describe('writePes', () => {
     expect([5, 25, 28, 48, 49, 51]).toContain(indices[4]);
   });
 
+  it('keeps distinct neutral grays on different PEC slots', () => {
+    const pattern = makePattern([
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 5, y: 0, cmd: COLOR_CHANGE },
+      { x: 10, y: 0, cmd: STITCH },
+      { x: 15, y: 0, cmd: END },
+    ], ['#a8a8a8', '#9ca3af']);
+
+    const indices = readPesPecColorIndices(writePes(pattern));
+    expect(new Set(indices).size).toBe(2);
+    expect(indices[0]).not.toBe(indices[1]);
+  });
+
   it('handles empty pattern', () => {
     const pattern = makePattern([{ x: 0, y: 0, cmd: END }]);
     const data = writePes(pattern);
     expect(data.length).toBeGreaterThan(8);
   });
 
-  it('emits a trim-jump record when a TRIM precedes a JUMP', () => {
-    // Exercises the `needsTrim` branch of the PEC encoder. TRIM_CODE = 0x20
-    // in the flag byte of the long-form value.
+  it('emits a zero-distance trim followed by jump movement', () => {
     const pattern = makePattern([
       { x: 0, y: 0, cmd: STITCH },
       { x: 5, y: 0, cmd: STITCH },
@@ -234,10 +245,22 @@ describe('writePes', () => {
       { x: 0, y: 0, cmd: END },
     ]);
     const data = writePes(pattern);
-    expect(data.length).toBeGreaterThan(100);
+    const trimOffset = pecStitchStart(data) + 4;
+    const trim = readPecCommand(data, trimOffset);
+    const jump = readPecCommand(data, trimOffset + 4);
+
+    expect(trim.trim).toBe(true);
+    expect(trim.dx).toBe(0);
+    expect(trim.dy).toBe(0);
+    expect(data[trimOffset] & 0x30).toBe(0x20);
+    expect(jump.trim).toBe(false);
+    expect(jump.jump).toBe(true);
+    expect(jump.dx).toBe(150);
+    expect(jump.dy).toBe(50);
+    expect(data[trimOffset + 4] & 0x30).toBe(0x10);
   });
 
-  it('starts pre-stitch travel as a trim jump without a bounds-offset jump', () => {
+  it('starts pre-stitch travel with an ordinary jump', () => {
     const pattern = makePattern([
       { x: 22, y: 0, cmd: JUMP },
       { x: 33.6, y: 52.2, cmd: JUMP },
@@ -250,8 +273,9 @@ describe('writePes', () => {
 
     expect(first.dx).toBe(220);
     expect(first.dy).toBe(0);
-    expect(first.trim).toBe(true);
+    expect(first.trim).toBe(false);
     expect(first.jump).toBe(true);
+    expect(data[pecStitchStart(data)] & 0x30).toBe(0x10);
   });
 
   it('emits a STITCH after a JUMP without TRIM (jumping flag clears)', () => {

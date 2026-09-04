@@ -99,6 +99,49 @@ describe('plan-stitches', () => {
     expect(outline?.warnings).toContain('Added contrast outline for compact light logo detail.');
   });
 
+  it('separates large light logo foregrounds from the base fill', () => {
+    const plan = createStitchPlan([
+      obj({
+        id: 'blue-oval',
+        role: 'fill',
+        color: { hex: '#003da5' },
+        geometry: {
+          pathData: 'M 0 32 C 0 12 20 0 50 0 C 80 0 100 12 100 32 C 100 52 80 65 50 65 C 20 65 0 52 0 32 Z',
+          bounds: { x: 0, y: 0, width: 100, height: 65 },
+          areaMm2: 5100,
+          minWidthMm: 65,
+          maxWidthMm: 100,
+        },
+      }),
+      obj({
+        id: 'white-y',
+        role: 'fill',
+        color: { hex: '#ffffff' },
+        geometry: {
+          pathData: 'M 20 10 L 35 10 L 50 30 L 65 10 L 80 10 L 58 40 L 58 55 L 42 55 L 42 40 Z',
+          bounds: { x: 20, y: 10, width: 60, height: 45 },
+          areaMm2: 2100,
+          minWidthMm: 45,
+          maxWidthMm: 60,
+        },
+      }),
+    ], { classificationMode: 'logo-fill', groupByColor: true });
+
+    const blueFill = plan.operations.find((op) => op.type === 'fill' && op.objectId === 'blue-oval');
+    const whiteFill = plan.operations.find((op) => op.type === 'fill' && op.objectId === 'white-y');
+    expect(blueFill?.stitchSettings.angleDeg).toBe(45);
+    expect(whiteFill?.stitchSettings.angleDeg).toBe(135);
+
+    const outline = plan.operations.at(-1);
+    expect(outline).toMatchObject({
+      type: 'running',
+      objectId: 'white-y',
+      colorHex: '#003da5',
+    });
+    expect(outline?.geometry.points?.length).toBeGreaterThan(2);
+    expect(outline?.warnings).toContain('Added contrast outline for light logo foreground.');
+  });
+
   it('inserts trim operation for distant objects', () => {
     const plan = createStitchPlan([
       obj({ id: 'a', role: 'fill', color: { hex: '#111111' }, geometry: { pathData: 'M 0 0 L 5 0 L 5 5 L 0 5 Z', bounds: { x: 0, y: 0, width: 5, height: 5 }, areaMm2: 25, minWidthMm: 5, maxWidthMm: 5 } }),

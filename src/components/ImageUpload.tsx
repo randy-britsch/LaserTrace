@@ -37,11 +37,6 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
       reader.onload = (e) => {
         if (e.target?.result) {
           const result = e.target.result as string;
-          const warning = isSvgFile ? null : inspectRasterUpload(result);
-          if (warning) {
-            alert(warning);
-            return;
-          }
           onImageSelected(result, file);
         }
       };

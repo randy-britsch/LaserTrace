@@ -41,35 +41,62 @@ export function generateRunningStitch(
 
 /**
  * Walk two rails in lockstep, dropping zig-zag stitches at `zigzagSpacing`
- * intervals along the longer rail. Implementation mirrors Ink/Stitch's
- * `plot_points_on_rails` for the basic (no-rung) case.
+ * intervals along the longer rail. Rungs divide curved columns into sections
+ * so each section advances both rails with an equal number of stitches.
  *
  * For each anchor on the longer rail, we project onto the shorter rail by
- * arc-length proportion. A stitch is emitted that crosses from one rail to
- * the other, alternating direction so successive stitches share one
- * endpoint with the previous (the typical satin needle path).
+ * arc-length proportion. Alternating rail endpoints form the typical
+ * edge-to-edge satin needle path without walking along either rail.
  */
 export function generateSatinColumn(
   rails: RailsAndRungs,
   params: SatinParams,
 ): Vec2[] {
-  const [railA, railB] = rails.rails;
+  const railA = rails.rails[0];
+  let railB = rails.rails[1];
   if (railA.length < 2 || railB.length < 2) return [];
+
+  const sameDirectionCost = distance(railA[0], railB[0])
+    + distance(railA[railA.length - 1], railB[railB.length - 1]);
+  const oppositeDirectionCost = distance(railA[0], railB[railB.length - 1])
+    + distance(railA[railA.length - 1], railB[0]);
+  if (oppositeDirectionCost < sameDirectionCost) railB = railB.slice().reverse();
 
   const lenA = polylineLength(railA);
   const lenB = polylineLength(railB);
   const refLen = Math.max(lenA, lenB);
   if (refLen < 1e-9) return [];
 
-  const stepCount = Math.max(2, Math.round(refLen / params.zigzagSpacing));
+  const boundaries = rungBoundaries(railA, railB, rails.rungs);
+  const anchors: Array<[number, number]> = [];
+  for (let section = 1; section < boundaries.length; section++) {
+    const [startA, startB] = boundaries[section - 1];
+    const [endA, endB] = boundaries[section];
+    const sectionLength = Math.max((endA - startA) * lenA, (endB - startB) * lenB);
+    const stepCount = Math.max(2, Math.round(sectionLength / params.zigzagSpacing));
+    let previousB = startB;
+    for (let step = 0; step <= stepCount; step++) {
+      const fraction = step / stepCount;
+      const fractionA = startA + (endA - startA) * fraction;
+      const projectedB = projectFraction(railB, pointAtFraction(railA, fractionA)).fraction;
+      const fractionB = step === 0
+        ? startB
+        : step === stepCount
+          ? endB
+          : Math.max(previousB, Math.min(endB, projectedB));
+      anchors.push([
+        fractionA,
+        fractionB,
+      ]);
+      previousB = fractionB;
+    }
+  }
+
   const out: Vec2[] = [];
-  let onA = true;
-  for (let i = 0; i <= stepCount; i++) {
-    const t = i / stepCount;
-    const pA = pointAtFraction(railA, t);
-    const pB = pointAtFraction(railB, t);
-    out.push(onA ? pA : pB);
-    onA = !onA;
+  for (const [fractionA, fractionB] of anchors) {
+    const pA = pointAtFraction(railA, fractionA);
+    const pB = pointAtFraction(railB, fractionB);
+    out.push(pA, pB);
   }
   return out;
 }
@@ -82,6 +109,75 @@ function polylineLength(line: Polyline): number {
     l += Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y);
   }
   return l;
+}
+
+function distance(left: Vec2, right: Vec2): number {
+  return Math.hypot(right.x - left.x, right.y - left.y);
+}
+
+function rungBoundaries(
+  railA: Polyline,
+  railB: Polyline,
+  rungs: Polyline[],
+): Array<[number, number]> {
+  const projected = rungs
+    .filter(rung => rung.length >= 2)
+    .map(rung => {
+      const first = rung[0];
+      const last = rung[rung.length - 1];
+      const firstA = projectFraction(railA, first);
+      const firstB = projectFraction(railB, first);
+      const lastA = projectFraction(railA, last);
+      const lastB = projectFraction(railB, last);
+      return firstA.distance + lastB.distance <= lastA.distance + firstB.distance
+        ? [firstA.fraction, lastB.fraction] as [number, number]
+        : [lastA.fraction, firstB.fraction] as [number, number];
+    })
+    .sort((left, right) => left[0] + left[1] - right[0] - right[1]);
+
+  const boundaries: Array<[number, number]> = [[0, 0]];
+  for (const boundary of projected) {
+    const previous = boundaries[boundaries.length - 1];
+    if (
+      boundary[0] > previous[0] + 1e-6
+      && boundary[1] > previous[1] + 1e-6
+      && boundary[0] < 1 - 1e-6
+      && boundary[1] < 1 - 1e-6
+    ) {
+      boundaries.push(boundary);
+    }
+  }
+  boundaries.push([1, 1]);
+  return boundaries;
+}
+
+function projectFraction(line: Polyline, point: Vec2): { fraction: number; distance: number } {
+  const total = polylineLength(line);
+  let walked = 0;
+  let bestDistance = Infinity;
+  let bestWalked = 0;
+
+  for (let index = 1; index < line.length; index++) {
+    const start = line[index - 1];
+    const end = line[index];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const lengthSquared = dx * dx + dy * dy;
+    const segmentLength = Math.sqrt(lengthSquared);
+    const amount = lengthSquared === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared));
+    const projectedX = start.x + dx * amount;
+    const projectedY = start.y + dy * amount;
+    const distance = Math.hypot(point.x - projectedX, point.y - projectedY);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestWalked = walked + segmentLength * amount;
+    }
+    walked += segmentLength;
+  }
+
+  return { fraction: total < 1e-12 ? 0 : bestWalked / total, distance: bestDistance };
 }
 
 function pointAtFraction(line: Polyline, t: number): Vec2 {

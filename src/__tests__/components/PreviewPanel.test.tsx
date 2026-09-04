@@ -74,6 +74,7 @@ describe('PreviewPanel', () => {
     const img = screen.getByAltText('Original');
     expect(img).toBeInTheDocument();
     expect(img).toHaveAttribute('src', 'data:image/png;base64,abc');
+    expect(img).toHaveStyle({ width: 'auto', height: 'auto' });
   });
 
   it('should display SVG content as the original image when no raster source is provided', () => {

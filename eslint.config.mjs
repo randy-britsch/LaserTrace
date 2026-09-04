@@ -43,6 +43,7 @@ const eslintConfig = defineConfig([
     "coverage/**",
     ".claude/**",
     ".tmp-validation/**",
+    "tmp/**",
     "playwright-report/**",
     "test-results/**",
   ]),

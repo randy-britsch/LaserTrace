@@ -10,6 +10,7 @@ import type { WriterInput } from './writer-input';
 export type DebugEmbroideryFormat = 'dst' | 'pes' | 'jef' | 'vp3' | 'exp';
 
 const MAX_MACHINE_SEGMENT_MM = 12.1;
+const TRIM_TRAVEL_DISTANCE_MM = 3;
 
 export interface DebugWriterResult {
   bytes: Uint8Array;
@@ -29,6 +30,7 @@ export function writerInputToEncodedPattern(input: WriterInput): EncodedPattern 
   const stitches: EncodedStitch[] = [];
   let currentX = 0;
   let currentY = 0;
+  let previousSourceOperationId: string | undefined;
 
   input.commands.forEach((command, index) => {
     if (!Number.isFinite(command.x) || !Number.isFinite(command.y)) {
@@ -40,11 +42,26 @@ export function writerInputToEncodedPattern(input: WriterInput): EncodedPattern 
         appendSegmentedCommand(stitches, currentX, currentY, command.x, command.y, STITCH);
         currentX = command.x;
         currentY = command.y;
+        previousSourceOperationId = command.sourceOperationId;
         return;
       case 'jump':
+        const travelDistance = Math.hypot(command.x - currentX, command.y - currentY);
+        const previousCommand = stitches[stitches.length - 1];
+        const isInternalOperationJump = command.sourceOperationId !== undefined
+          && command.sourceOperationId === previousSourceOperationId;
+        if (
+          stitches.length > 0
+          && travelDistance >= TRIM_TRAVEL_DISTANCE_MM
+          && previousCommand?.cmd !== TRIM
+          && previousCommand?.cmd !== COLOR_CHANGE
+          && !isInternalOperationJump
+        ) {
+          stitches.push({ x: currentX, y: currentY, cmd: TRIM });
+        }
         appendSegmentedCommand(stitches, currentX, currentY, command.x, command.y, JUMP);
         currentX = command.x;
         currentY = command.y;
+        previousSourceOperationId = command.sourceOperationId;
         return;
       case 'trim':
         stitches.push({ x: currentX, y: currentY, cmd: TRIM });
@@ -69,7 +86,7 @@ export function writerInputToEncodedPattern(input: WriterInput): EncodedPattern 
     stitches.push({ x: tail.x, y: tail.y, cmd: END });
   }
 
-  const colors = input.threads.map((thread) => thread.hex);
+  const colors = deriveThreadSequence(input);
 
   return {
     stitches,
@@ -77,6 +94,26 @@ export function writerInputToEncodedPattern(input: WriterInput): EncodedPattern 
     width: input.widthMm,
     height: input.heightMm,
   };
+}
+
+function deriveThreadSequence(input: WriterInput): string[] {
+  const palette = input.threads.map((thread) => thread.hex);
+  const hasCommandColors = input.commands.some((command) => typeof command.colorHex === 'string' && command.colorHex.length > 0);
+  if (!hasCommandColors) return palette;
+
+  const colors: string[] = [];
+  const firstColoredCommand = input.commands.find(
+    (command) => command.type !== 'color-change' && typeof command.colorHex === 'string' && command.colorHex.length > 0,
+  );
+  colors.push(firstColoredCommand?.colorHex ?? palette[0] ?? '#000000');
+
+  for (const command of input.commands) {
+    if (command.type !== 'color-change') continue;
+    const nextColor = command.colorHex ?? palette[colors.length];
+    if (nextColor) colors.push(nextColor);
+  }
+
+  return colors;
 }
 
 function appendSegmentedCommand(

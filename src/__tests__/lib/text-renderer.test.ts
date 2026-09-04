@@ -3,6 +3,8 @@ import {
   scaleFontToFitBbox,
   renderTextToSvgPaths,
   defaultFontForText,
+  clampFontSizeMm,
+  getSupportedTextSizeOptions,
   type TextRenderRequest,
 } from '@/lib/text-renderer';
 
@@ -21,8 +23,14 @@ global.fetch = jest.fn().mockResolvedValue({
 
 describe('text-renderer', () => {
   describe('FONT_OPTIONS', () => {
-    it('has 11 font entries', () => {
-      expect(FONT_OPTIONS).toHaveLength(11);
+    it('offers only authored embroidery fonts', () => {
+      expect(FONT_OPTIONS).toHaveLength(3);
+      expect(FONT_OPTIONS.map(font => font.id)).toEqual([
+        'inkstitch-medium-satin',
+        'auberge-small-satin',
+        'venezia-satin',
+      ]);
+      expect(FONT_OPTIONS.every(font => font.embroideryAssetPath)).toBe(true);
     });
 
     it('each font has id, label, style, and path', () => {
@@ -31,7 +39,23 @@ describe('text-renderer', () => {
         expect(font.label).toBeTruthy();
         expect(font.style).toMatch(/^(cursive|script|serif|sans-serif)$/);
         expect(font.path).toMatch(/^\/fonts\/.+\.ttf$/);
+        expect(font.minSizeMm).toBeLessThan(font.maxSizeMm);
       }
+    });
+
+    it('exposes only native-supported physical sizes per font', () => {
+      expect(getSupportedTextSizeOptions('inkstitch-medium-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([12, 18]);
+      expect(getSupportedTextSizeOptions('auberge-small-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([8, 12, 18]);
+      expect(getSupportedTextSizeOptions('venezia-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([12, 18, 26]);
+    });
+
+    it('clamps manual heights to each font native range', () => {
+      expect(clampFontSizeMm('auberge-small-satin', 50)).toBe(18.7);
+      expect(clampFontSizeMm('inkstitch-medium-satin', 8)).toBe(11.43);
+      expect(clampFontSizeMm('venezia-satin', 26)).toBe(26);
     });
   });
 
@@ -57,51 +81,57 @@ describe('text-renderer', () => {
   });
 
   describe('defaultFontForText', () => {
-    it('returns playfair-display for mostly uppercase text', () => {
-      expect(defaultFontForText('EST. 1919')).toBe('playfair-display');
+    it('returns a validated satin font for mostly uppercase text', () => {
+      expect(defaultFontForText('EST. 1919')).toBe('inkstitch-medium-satin');
     });
 
-    it('returns dancing-script for mixed-case text', () => {
-      expect(defaultFontForText('Laie, Hawaii Temple')).toBe('dancing-script');
+    it('returns a regular-thread satin font for mixed-case text', () => {
+      expect(defaultFontForText('Laie, Hawaii Temple')).toBe('inkstitch-medium-satin');
     });
 
-    it('returns montserrat for empty text', () => {
-      expect(defaultFontForText('')).toBe('montserrat');
+    it('returns a validated satin font for empty text', () => {
+      expect(defaultFontForText('')).toBe('inkstitch-medium-satin');
     });
   });
 
   describe('renderTextToSvgPaths', () => {
-    it('returns valid SVG path string for a render request', async () => {
-      const request: TextRenderRequest = {
-        text: 'Test',
-        fontId: 'montserrat',
-        bbox: { x: 10, y: 10, width: 100, height: 25 },
-        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
+    it('renders embroidery fonts as ordered running and satin geometry', async () => {
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          defaultAdvance: 10,
+          spaceAdvance: 5,
+          glyphs: {
+            A: {
+              advance: 12,
+              elements: [
+                { type: 'running', paths: [[{ x: 0, y: 0 }, { x: 2, y: 2 }]] },
+                { type: 'satin', spacingMm: 0.3, paths: [
+                  [{ x: 2, y: 2 }, { x: 10, y: 2 }],
+                  [{ x: 2, y: 4 }, { x: 10, y: 4 }],
+                ] },
+              ],
+            },
+          },
+        }),
+      });
+      const svgPaths = await renderTextToSvgPaths({
+        text: 'A A',
+        fontId: 'venezia-satin',
+        color: '#123456',
+        bbox: { x: 0, y: 0, width: 60, height: 12 },
+        baseline: { x0: 0, y0: 10, x1: 60, y1: 10 },
         sizeMode: 'auto',
-        imageWidth: 200,
-        imageHeight: 100,
-      };
+        imageWidth: 60,
+        imageHeight: 12,
+      });
 
-      const svgPaths = await renderTextToSvgPaths(request);
-      expect(svgPaths).toContain('<path');
-      expect(svgPaths).toContain('d=');
-    });
-
-    it('uses requested text color for rendered paths', async () => {
-      const request: TextRenderRequest = {
-        text: 'Test',
-        fontId: 'montserrat',
-        color: '#ffffff',
-        bbox: { x: 10, y: 10, width: 100, height: 25 },
-        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
-        sizeMode: 'auto',
-        imageWidth: 200,
-        imageHeight: 100,
-      };
-
-      const svgPaths = await renderTextToSvgPaths(request);
-      expect(svgPaths).toContain('fill="#ffffff"');
-      expect(svgPaths).toContain('data-text="true"');
+      expect(svgPaths).toContain('data-embroidery-text-element="running"');
+      expect(svgPaths).toContain('data-embroidery-text-element="satin"');
+      expect(svgPaths).toContain('data-embroidery-text-order="1"');
+      expect(svgPaths).toContain('data-embroidery-text-group="venezia-satin-0-0-word-0"');
+      expect(svgPaths).toContain('data-embroidery-text-group="venezia-satin-0-0-word-1"');
+      expect(svgPaths).toContain('stroke="#123456"');
     });
 
     it('throws for unknown font id', async () => {
@@ -118,89 +148,16 @@ describe('text-renderer', () => {
       await expect(renderTextToSvgPaths(request)).rejects.toThrow('Unknown font');
     });
 
-    it('honors sizeMode="small" (uses SIZE_SCALE branch, not auto)', async () => {
-      const request: TextRenderRequest = {
-        text: 'Test',
-        fontId: 'montserrat',
-        bbox: { x: 10, y: 10, width: 100, height: 25 },
-        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
-        sizeMode: 'small',
-        imageWidth: 200,
-        imageHeight: 100,
-      };
-      const svgPaths = await renderTextToSvgPaths(request);
-      expect(svgPaths).toContain('<path');
-      expect(svgPaths).toContain('data-text="true"');
-    });
-
-    it('honors sizeMode="medium"', async () => {
-      const request: TextRenderRequest = {
-        text: 'Test',
-        fontId: 'montserrat',
-        bbox: { x: 10, y: 10, width: 100, height: 25 },
-        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
-        sizeMode: 'medium',
-        imageWidth: 200,
-        imageHeight: 100,
-      };
-      const svgPaths = await renderTextToSvgPaths(request);
-      expect(svgPaths).toContain('<path');
-    });
-
-    it('honors sizeMode="large"', async () => {
-      const request: TextRenderRequest = {
-        text: 'Test',
-        fontId: 'montserrat',
-        bbox: { x: 10, y: 10, width: 100, height: 25 },
-        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
-        sizeMode: 'large',
-        imageWidth: 200,
-        imageHeight: 100,
-      };
-      const svgPaths = await renderTextToSvgPaths(request);
-      expect(svgPaths).toContain('<path');
-    });
-
-    it('falls back to scale 1.0 for unknown sizeMode value (?? branch)', async () => {
-      const request = {
-        text: 'Test',
-        fontId: 'montserrat',
-        bbox: { x: 10, y: 10, width: 100, height: 25 },
-        baseline: { x0: 10, y0: 30, x1: 110, y1: 30 },
-        sizeMode: 'not-a-real-size',
-        imageWidth: 200,
-        imageHeight: 100,
-      } as unknown as TextRenderRequest;
-      const svgPaths = await renderTextToSvgPaths(request);
-      expect(svgPaths).toContain('<path');
-    });
-
-    it('uses bbox-derived baseline when baseline.y0 is missing (|| branch)', async () => {
-      const request = {
-        text: 'Test',
-        fontId: 'montserrat',
-        bbox: { x: 10, y: 10, width: 100, height: 25 },
-        baseline: { x0: 10, y0: 0, x1: 110, y1: 0 },
-        sizeMode: 'auto',
-        imageWidth: 200,
-        imageHeight: 100,
-      } as unknown as TextRenderRequest;
-      const svgPaths = await renderTextToSvgPaths(request);
-      expect(svgPaths).toContain('<path');
-    });
   });
 
   describe('defaultFontForText edge cases', () => {
-    it('returns dancing-script for all-whitespace text (total=0 falls through to default)', () => {
-      // After stripping whitespace, total=0 → branch returns 'montserrat'
-      expect(defaultFontForText('   ')).toBe('montserrat');
+    it('returns the validated default for all-whitespace text', () => {
+      expect(defaultFontForText('   ')).toBe('inkstitch-medium-satin');
     });
 
-    it('returns dancing-script when uppercase ratio is exactly 60% (boundary case)', () => {
-      // ABCDx — 4/5 = 0.8, > 0.6 → playfair-display
-      expect(defaultFontForText('ABCDx')).toBe('playfair-display');
-      // ABCxx — 3/5 = 0.6, NOT > 0.6 → dancing-script
-      expect(defaultFontForText('ABCxx')).toBe('dancing-script');
+    it('returns the validated default regardless of letter case', () => {
+      expect(defaultFontForText('ABCDx')).toBe('inkstitch-medium-satin');
+      expect(defaultFontForText('ABCxx')).toBe('inkstitch-medium-satin');
     });
   });
 });

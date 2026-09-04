@@ -38,13 +38,13 @@ export function parseSvgPath(d: string): PathCommand[] {
       case 'M':
         for (let i = 0; i < nums.length; i += 2) {
           currentX = nums[i]; currentY = nums[i + 1];
-          commands.push({ type: 'M', points: [{ x: currentX, y: currentY }] });
+          commands.push({ type: i === 0 ? 'M' : 'L', points: [{ x: currentX, y: currentY }] });
         }
         break;
       case 'm':
         for (let i = 0; i < nums.length; i += 2) {
           currentX += nums[i]; currentY += nums[i + 1];
-          commands.push({ type: 'M', points: [{ x: currentX, y: currentY }] });
+          commands.push({ type: i === 0 ? 'M' : 'L', points: [{ x: currentX, y: currentY }] });
         }
         break;
       case 'L':

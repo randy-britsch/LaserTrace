@@ -94,6 +94,24 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
     if (!paint) continue;
 
     const isText = /data-text\s*=\s*"true"/i.test(attrs);
+    const embroideryTextElement = readAttribute(attrs, 'data-embroidery-text-element');
+    const embroideryTextGroup = readAttribute(attrs, 'data-embroidery-text-group') ?? undefined;
+    const embroiderySatinSpacingValue = Number(readAttribute(attrs, 'data-embroidery-satin-spacing'));
+    const embroiderySatinSpacing = Number.isFinite(embroiderySatinSpacingValue) && embroiderySatinSpacingValue > 0
+      ? embroiderySatinSpacingValue
+      : undefined;
+    const embroideryRunningStitchLengthValue = Number(readAttribute(attrs, 'data-embroidery-running-stitch-length'));
+    const embroideryRunningStitchLength = Number.isFinite(embroideryRunningStitchLengthValue)
+      && embroideryRunningStitchLengthValue > 0
+      ? embroideryRunningStitchLengthValue
+      : undefined;
+    const embroideryCenterWalkUnderlayStitchLengthValue = Number(
+      readAttribute(attrs, 'data-embroidery-center-walk-underlay-stitch-length'),
+    );
+    const embroideryCenterWalkUnderlayStitchLength = Number.isFinite(embroideryCenterWalkUnderlayStitchLengthValue)
+      && embroideryCenterWalkUnderlayStitchLengthValue > 0
+      ? embroideryCenterWalkUnderlayStitchLengthValue
+      : undefined;
     const hasSolidFillMode = hasEmbroiderySvgValue(attrs, EMBROIDERY_SVG_ATTR.fillMode, EMBROIDERY_FILL_MODE.solid)
       || hasEmbroiderySvgFlag(attrs, EMBROIDERY_SVG_ATTR.solidFill);
     const hasSparseFillMode = hasEmbroiderySvgValue(attrs, EMBROIDERY_SVG_ATTR.fillMode, EMBROIDERY_FILL_MODE.sparse)
@@ -116,6 +134,13 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
       color: normalizeColor(paint.color),
       paintType: paint.paintType,
       isText: isText || undefined,
+      embroiderySatinSpacing,
+      embroideryRunningStitchLength,
+      embroideryCenterWalkUnderlayStitchLength,
+      embroideryTextElement: embroideryTextElement === 'running' || embroideryTextElement === 'satin'
+        ? embroideryTextElement
+        : undefined,
+      embroideryTextGroup,
       fillMode: hasSolidFillMode || hasLineArtSourceInk
         ? EMBROIDERY_FILL_MODE.solid
         : hasSparseFillMode

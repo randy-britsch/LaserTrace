@@ -170,6 +170,41 @@ function spansOverlap(a: FillRowSpan, b: FillRowSpan, tolerance: number): boolea
   return a.xMin <= b.xMax + tolerance && b.xMin <= a.xMax + tolerance;
 }
 
+function spanCenter(span: FillRowSpan): number {
+  return (span.xMin + span.xMax) / 2;
+}
+
+function splitSpansIntoTracks(spans: FillRowSpan[], overlapTolerance: number): FillRowSpan[][] {
+  const sorted = spans.slice().sort((a, b) => {
+    if (a.rowIndex !== b.rowIndex) return a.rowIndex - b.rowIndex;
+    return a.xMin - b.xMin;
+  });
+  const tracks: FillRowSpan[][] = [];
+
+  for (const span of sorted) {
+    let bestTrack: FillRowSpan[] | null = null;
+    let bestDistance = Infinity;
+    for (const track of tracks) {
+      const previous = track[track.length - 1];
+      if (!previous || span.rowIndex - previous.rowIndex > 1) continue;
+      if (!spansOverlap(span, previous, overlapTolerance)) continue;
+      const distance = Math.abs(spanCenter(span) - spanCenter(previous));
+      if (distance < bestDistance) {
+        bestTrack = track;
+        bestDistance = distance;
+      }
+    }
+
+    if (bestTrack) {
+      bestTrack.push(span);
+    } else {
+      tracks.push([span]);
+    }
+  }
+
+  return tracks.length > 0 ? tracks : [spans];
+}
+
 function appendFillSpan(stitches: Stitch[], span: FillRowSpan, stitchLen: number, direction: number): void {
   const xStart = direction > 0 ? span.xMin : span.xMax;
   const xEnd = direction > 0 ? span.xMax : span.xMin;
@@ -236,6 +271,57 @@ function routeFillComponent(
   }
 
   return stitches;
+}
+
+function firstStitchPoint(group: readonly Stitch[]): Stitch | null {
+  return group.find(stitch => stitch.cmd === STITCH) ?? null;
+}
+
+function lastStitchPoint(group: readonly Stitch[]): Stitch | null {
+  for (let index = group.length - 1; index >= 0; index--) {
+    if (group[index].cmd === STITCH) return group[index];
+  }
+  return null;
+}
+
+function orderStitchGroupsNearest(groups: Stitch[][]): Stitch[][] {
+  if (groups.length <= 2) return groups;
+
+  const remaining = groups
+    .map((group, index) => ({ group, index, first: firstStitchPoint(group), last: lastStitchPoint(group) }))
+    .filter((entry): entry is { group: Stitch[]; index: number; first: Stitch; last: Stitch } => (
+      entry.first !== null && entry.last !== null
+    ));
+  if (remaining.length !== groups.length) return groups;
+
+  const ordered: Stitch[][] = [];
+  let currentIndex = remaining.reduce((best, entry, index) => {
+    const bestFirst = remaining[best].first;
+    if (entry.first.y !== bestFirst.y) return entry.first.y < bestFirst.y ? index : best;
+    return entry.first.x < bestFirst.x ? index : best;
+  }, 0);
+  let currentEnd = remaining[currentIndex].last;
+  ordered.push(remaining[currentIndex].group);
+  remaining.splice(currentIndex, 1);
+
+  while (remaining.length > 0) {
+    currentIndex = 0;
+    let bestDistance = Infinity;
+    for (let index = 0; index < remaining.length; index++) {
+      const candidate = remaining[index];
+      const gap = distance(currentEnd, candidate.first);
+      if (gap < bestDistance) {
+        bestDistance = gap;
+        currentIndex = index;
+      }
+    }
+    const next = remaining[currentIndex];
+    ordered.push(next.group);
+    currentEnd = next.last;
+    remaining.splice(currentIndex, 1);
+  }
+
+  return ordered;
 }
 
 function scanlineFillPolygons(
@@ -337,22 +423,35 @@ function scanlineFillPolygons(
   });
 
   for (const component of routedComponents) {
-    appendStitchGroup(
-      stitches,
-      routeFillComponent(component, stitchLen, rowConnectorMax, trimJumpDistance),
-      Number.isFinite(trimJumpDistance),
+    const tracks = splitSpansIntoTracks(component, overlapTolerance);
+    const trackGroups = orderStitchGroupsNearest(
+      tracks.map(track => routeFillComponent(track, stitchLen, rowConnectorMax, trimJumpDistance)),
     );
+    for (const trackGroup of trackGroups) {
+      appendStitchGroup(
+        stitches,
+        trackGroup,
+        Number.isFinite(trimJumpDistance),
+        trimJumpDistance,
+      );
+    }
   }
 
   return stitches;
 }
 
-function appendStitchGroup(target: Stitch[], group: Stitch[], trimBetweenGroups: boolean = false): void {
+function appendStitchGroup(
+  target: Stitch[],
+  group: Stitch[],
+  trimBetweenGroups: boolean = false,
+  trimJumpDistance?: number,
+): void {
   if (group.length === 0) return;
   const firstNeedlePoint = group.find(stitch => stitch.cmd === STITCH) ?? group[0];
   if (target.length > 0) {
-    if (trimBetweenGroups) {
-      const previous = target[target.length - 1];
+    const previous = target[target.length - 1];
+    const gap = distance(previous, firstNeedlePoint);
+    if (trimBetweenGroups && (trimJumpDistance === undefined || gap > trimJumpDistance)) {
       target.push({ x: previous.x, y: previous.y, cmd: TRIM });
     }
     target.push({ x: firstNeedlePoint.x, y: firstNeedlePoint.y, cmd: JUMP });
@@ -420,7 +519,7 @@ export class FillStitchElement implements StitchElement {
       // holes so disjoint cartoon regions don't get scanline-paired together.
       for (const group of groupContoursWithHoles(closedPolygons, minHoleArea)) {
         const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance);
-        appendStitchGroup(stitches, groupStitches, this.options.trimBetweenGroups);
+        appendStitchGroup(stitches, groupStitches, this.options.trimBetweenGroups, this.options.trimJumpDistance);
       }
     } else if (this.options.solidFill) {
       for (const closed of removeContainedSolidFillContours(closedPolygons)) {
@@ -430,7 +529,7 @@ export class FillStitchElement implements StitchElement {
     } else if (this.options.sparseFill && this.options.respectHoles) {
       for (const group of groupContoursWithHoles(closedPolygons, minHoleArea)) {
         const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance);
-        appendStitchGroup(stitches, groupStitches, this.options.trimBetweenGroups);
+        appendStitchGroup(stitches, groupStitches, this.options.trimBetweenGroups, this.options.trimJumpDistance);
       }
     } else if (this.options.sparseFill) {
       for (const closed of removeContainedSolidFillContours(closedPolygons)) {

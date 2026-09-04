@@ -1,4 +1,4 @@
-import { digitize, stitchPlanToSvg, JUMP, STITCH } from '@/lib/processing/stitch-pipeline/index';
+import { digitize, stitchPlanToSvg, JUMP, STITCH, TRIM } from '@/lib/processing/stitch-pipeline/index';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { StitchPlan } from '@/lib/processing/stitch-pipeline/types';
@@ -389,6 +389,49 @@ describe('digitize (integration)', () => {
     // unmarked path uses OutlineOnly on the same rect, producing many fewer
     // stitches.)
     expect(planTextMarked.stitchCount).not.toBe(planNoTextMarker.stitchCount);
+  });
+
+  it('preserves authored satin text order without trimming across visible gaps', () => {
+    const satinTextSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="12mm" viewBox="0 0 40 12">
+      <path d="M 1 9 L 5 6" fill="none" stroke="#000000" data-text="true" data-embroidery-text-element="running" data-embroidery-text-group="caption" data-embroidery-text-order="0"/>
+      <path d="M 5 6 L 14 6 M 5 8 L 14 8 M 5 6 L 5 8 M 14 6 L 14 8" fill="none" stroke="#000000" data-text="true" data-embroidery-text-element="satin" data-embroidery-text-group="caption" data-embroidery-text-order="1"/>
+      <path d="M 14 7 L 18 7" fill="none" stroke="#000000" data-text="true" data-embroidery-text-element="running" data-embroidery-text-group="caption" data-embroidery-text-order="2"/>
+      <path d="M 28 6 L 37 6 M 28 8 L 37 8 M 28 6 L 28 8 M 37 6 L 37 8" fill="none" stroke="#000000" data-text="true" data-embroidery-text-element="satin" data-embroidery-text-group="caption" data-embroidery-text-order="3"/>
+    </svg>`;
+    const plan = digitize(satinTextSvg, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      threadColors: ['#000000'],
+      hoopWidth: 40,
+      hoopHeight: 20,
+      satinBorder: false,
+    });
+    const stitches = plan.blocks.flatMap(block => block.stitches);
+    const jumpIndices = stitches.flatMap((stitch, index) => stitch.cmd === JUMP ? [index] : []);
+
+    expect(jumpIndices).toHaveLength(0);
+    expect(jumpIndices.every(index => stitches[index - 1]?.cmd !== TRIM)).toBe(true);
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
+    expect(stitches.filter(stitch => stitch.cmd === STITCH).length).toBeGreaterThan(40);
+  });
+
+  it('jumps across visible gaps between authored text elements', () => {
+    const satinTextSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="8mm" viewBox="0 0 20 8">
+      <path d="M 1 2 L 5 2 M 1 4 L 5 4" fill="none" stroke="#000000" data-text="true" data-embroidery-text-element="satin" data-embroidery-text-group="caption" data-embroidery-text-order="0"/>
+      <path d="M 9 2 L 13 2 M 9 4 L 13 4" fill="none" stroke="#000000" data-text="true" data-embroidery-text-element="satin" data-embroidery-text-group="caption" data-embroidery-text-order="1"/>
+    </svg>`;
+    const plan = digitize(satinTextSvg, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      threadColors: ['#000000'],
+      hoopWidth: 20,
+      hoopHeight: 10,
+      satinBorder: false,
+    });
+    const stitches = plan.blocks.flatMap(block => block.stitches);
+    const jumpIndices = stitches.flatMap((stitch, index) => stitch.cmd === JUMP ? [index] : []);
+
+    expect(jumpIndices).toHaveLength(0);
+    expect(jumpIndices.every(index => stitches[index - 1]?.cmd !== TRIM)).toBe(true);
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
   });
 });
 

@@ -1,5 +1,5 @@
 import { readPes, readDst } from '@/lib/processing/embroidery-reader';
-import { STITCH, JUMP } from '@/lib/processing/stitch-pipeline/types';
+import { STITCH, JUMP, TRIM } from '@/lib/processing/stitch-pipeline/types';
 import type { StitchPlan } from '@/lib/processing/stitch-pipeline/types';
 
 // ---------------------------------------------------------------------------
@@ -136,7 +136,7 @@ function encode7bit(value: number): number {
 function encode12bit(value: number, isJump: boolean = false): [number, number] {
   let v = value;
   if (v < 0) v += 0x1000;
-  const b0 = 0x80 | ((v >> 8) & 0x0f) | (isJump ? 0x20 : 0);
+  const b0 = 0x80 | ((v >> 8) & 0x0f) | (isJump ? 0x10 : 0);
   const b1 = v & 0xff;
   return [b0, b1];
 }
@@ -322,8 +322,8 @@ describe('readPes', () => {
 
   // ── Jump detection ─────────────────────────────────────────────────────
 
-  it('detects jump stitches in 12-bit mode (bit 5 set)', () => {
-    const [dx0, dx1] = encode12bit(100, true); // isJump=true sets bit 5
+  it('detects jump stitches in 12-bit mode (bit 4 set)', () => {
+    const [dx0, dx1] = encode12bit(100, true);
     const [dy0, dy1] = encode12bit(100);
     const stitchBytes = [dx0, dx1, dy0, dy1, 0xff];
 
@@ -332,6 +332,19 @@ describe('readPes', () => {
 
     expect(plan.blocks).toHaveLength(1);
     expect(plan.blocks[0].stitches[0].cmd).toBe(JUMP);
+  });
+
+  it('preserves a trim before a PEC trim-jump', () => {
+    const [dx0, dx1] = encode12bit(100, true);
+    const [dy0, dy1] = encode12bit(50, true);
+    const stitchBytes = [dx0 | 0x20, dx1, dy0 | 0x20, dy1, 0xff];
+
+    const plan = readPes(buildPesFile({ stitchBytes, colorIndices: [1] }));
+
+    expect(plan.blocks[0].stitches).toEqual([
+      { x: 0, y: 0, cmd: TRIM },
+      { x: 10, y: 5, cmd: JUMP },
+    ]);
   });
 
   it('detects jump stitches when bit 4 is set on dy byte', () => {

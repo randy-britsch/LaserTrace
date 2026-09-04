@@ -127,7 +127,8 @@ export function createStitchPlan(
   }
 
   if (options.classificationMode === 'logo-fill') {
-    operationIndex = appendCompactLightContrastOutlines(ordered, operations, operationIndex, previousColor);
+    alternateLogoFillAnglesByColor(operations);
+    operationIndex = appendLightLogoContrastOutlines(ordered, operations, operationIndex, previousColor);
   }
 
   const extent = resolvePlanExtent(objects, options.widthMm, options.heightMm);
@@ -150,7 +151,34 @@ export function createStitchPlan(
   };
 }
 
-function appendCompactLightContrastOutlines(
+function alternateLogoFillAnglesByColor(operations: StitchOperation[]): void {
+  const colorAngles = new Map<string, number>();
+  let colorIndex = 0;
+
+  for (const operation of operations) {
+    if (operation.type !== 'fill') continue;
+    if (!operation.colorHex) continue;
+    const colorKey = operation.colorHex.toLowerCase();
+    const existingAngle = colorAngles.get(colorKey);
+    if (typeof existingAngle === 'number') {
+      operation.stitchSettings.angleDeg = existingAngle;
+      continue;
+    }
+
+    const baseAngle = normalizeFillAngle(operation.stitchSettings.angleDeg ?? 45);
+    const angle = colorIndex % 2 === 0 ? baseAngle : normalizeFillAngle(baseAngle + 90);
+    colorAngles.set(colorKey, angle);
+    operation.stitchSettings.angleDeg = angle;
+    colorIndex++;
+  }
+}
+
+function normalizeFillAngle(angle: number): number {
+  const normalized = angle % 180;
+  return normalized < 0 ? normalized + 180 : normalized;
+}
+
+function appendLightLogoContrastOutlines(
   ordered: EmbroideryObject[],
   operations: StitchOperation[],
   operationIndex: number,
@@ -161,10 +189,11 @@ function appendCompactLightContrastOutlines(
 
   let currentColor = previousColor;
   for (const object of ordered) {
-    if (!isCompactLightLogoDetail(object) || !object.geometry.pathData) continue;
+    const outlineReason = getLightLogoOutlineReason(object, ordered);
+    if (!outlineReason || !object.geometry.pathData) continue;
     const points = logoOutlinePoints(object.geometry.pathData, {
       targetBounds: object.geometry.bounds,
-      maxStitchLengthMm: 1.2,
+      maxStitchLengthMm: outlineReason === 'large-foreground' ? 1.8 : 1.2,
     });
     if (points.length < 2) continue;
 
@@ -191,10 +220,14 @@ function appendCompactLightContrastOutlines(
         bounds: object.geometry.bounds,
       },
       stitchSettings: {
-        stitchLengthMm: 1.2,
+        stitchLengthMm: outlineReason === 'large-foreground' ? 1.8 : 1.2,
       },
       estimatedStitches: points.length,
-      warnings: ['Added contrast outline for compact light logo detail.'],
+      warnings: [
+        outlineReason === 'large-foreground'
+          ? 'Added contrast outline for light logo foreground.'
+          : 'Added contrast outline for compact light logo detail.',
+      ],
     });
   }
 
@@ -223,6 +256,50 @@ function isCompactLightLogoDetail(object: EmbroideryObject): boolean {
     && area <= 140
     && maxDim <= 16
     && minDim <= 9;
+}
+
+function getLightLogoOutlineReason(
+  object: EmbroideryObject,
+  objects: EmbroideryObject[],
+): 'compact-detail' | 'large-foreground' | null {
+  if (isCompactLightLogoDetail(object)) return 'compact-detail';
+  if (isLargeLightLogoForeground(object, objects)) return 'large-foreground';
+  return null;
+}
+
+function isLargeLightLogoForeground(object: EmbroideryObject, objects: EmbroideryObject[]): boolean {
+  if (object.role !== 'fill') return false;
+  const stats = colorStats(object.color.hex);
+  if (!stats || stats.luminance < 245 || stats.saturation > 0.05) return false;
+  const bounds = object.geometry.bounds;
+  const area = object.geometry.areaMm2 ?? bounds.width * bounds.height;
+  if (area <= 140) return false;
+
+  const boundsArea = Math.max(0.01, bounds.width * bounds.height);
+  if (area / boundsArea > 0.85) return false;
+
+  const maxDim = Math.max(bounds.width, bounds.height);
+  if (maxDim > 85) return false;
+
+  return objects.some((candidate) => {
+    if (candidate.id === object.id) return false;
+    if (candidate.role !== 'fill' && candidate.role !== 'satin') return false;
+    const candidateStats = colorStats(candidate.color.hex);
+    if (!candidateStats || candidateStats.luminance > 95 || candidateStats.saturation < 0.2) return false;
+    const candidateBounds = candidate.geometry.bounds;
+    const candidateArea = candidate.geometry.areaMm2 ?? candidateBounds.width * candidateBounds.height;
+    return candidateArea >= area * 0.75 && boundsOverlap(bounds, candidateBounds);
+  });
+}
+
+function boundsOverlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return a.x < b.x + b.width
+    && a.x + a.width > b.x
+    && a.y < b.y + b.height
+    && a.y + a.height > b.y;
 }
 
 function colorStats(hexColor: string): { luminance: number; saturation: number } | null {

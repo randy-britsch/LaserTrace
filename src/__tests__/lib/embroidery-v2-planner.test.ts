@@ -12,7 +12,7 @@ import {
   type Region,
   type PolygonWithHoles,
 } from '@/lib/embroidery-v2';
-import { JUMP, STITCH } from '@/lib/processing/stitch-pipeline/types';
+import { JUMP, STITCH, TRIM } from '@/lib/processing/stitch-pipeline/types';
 
 const square = (x: number, y: number, s: number) => [
   { x, y },
@@ -74,12 +74,70 @@ describe('embroidery-v2 / underlay + stitch generators', () => {
       defaultSatinParams(),
     );
     expect(stitches.length).toBeGreaterThan(10);
-    // Successive stitches should alternate between y≈0 and y≈2.
-    let alternates = 0;
+    // Every stitch crosses to the opposite rail while progressing down-column.
     for (let i = 1; i < stitches.length; i++) {
-      if (Math.abs(stitches[i].y - stitches[i - 1].y) > 1) alternates++;
+      expect(Math.abs(stitches[i].y - stitches[i - 1].y)).toBeGreaterThan(1);
+      expect(stitches[i].x).toBeGreaterThanOrEqual(stitches[i - 1].x);
     }
-    expect(alternates).toBeGreaterThan(stitches.length - 3);
+  });
+
+  it('normalizes satin rails drawn in opposite directions', () => {
+    const stitches = generateSatinColumn(
+      {
+        rails: [
+          [{ x: 0, y: 0 }, { x: 10, y: 0 }],
+          [{ x: 10, y: 2 }, { x: 0, y: 2 }],
+        ],
+        rungs: [],
+      },
+      defaultSatinParams(),
+    );
+
+    expect(stitches.every((stitch, index) => {
+      const previous = stitches[index - 1];
+      return !previous || Math.abs(stitch.x - previous.x) < 1;
+    })).toBe(true);
+  });
+
+  it('pairs unequal curved rails locally without long cross-column chords', () => {
+    const stitches = generateSatinColumn(
+      {
+        rails: [
+          [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }],
+          [{ x: 2, y: 2 }, { x: 8, y: 2 }, { x: 8, y: 8 }, { x: 2, y: 8 }],
+        ],
+        rungs: [],
+      },
+      { ...defaultSatinParams(), zigzagSpacing: 1 },
+    );
+
+    for (let index = 1; index < stitches.length; index++) {
+      expect(Math.hypot(
+        stitches[index].x - stitches[index - 1].x,
+        stitches[index].y - stitches[index - 1].y,
+      )).toBeLessThan(4);
+    }
+  });
+
+  it('uses rungs to synchronize unequal rail sections', () => {
+    const stitches = generateSatinColumn(
+      {
+        rails: [
+          [{ x: 0, y: 0 }, { x: 10, y: 0 }],
+          [{ x: 0, y: 2 }, { x: 20, y: 2 }],
+        ],
+        rungs: [[{ x: 5, y: 0 }, { x: 5, y: 2 }]],
+      },
+      { ...defaultSatinParams(), zigzagSpacing: 1 },
+    );
+
+    expect(stitches.some((stitch, index) => {
+      const next = stitches[index + 1];
+      return next
+        && Math.abs(stitch.x - 5) < 1e-6
+        && Math.abs(next.x - 5) < 1e-6
+        && Math.abs(stitch.y - next.y) > 1;
+    })).toBe(true);
   });
 });
 
@@ -179,6 +237,36 @@ describe('embroidery-v2 / planStitchPlan', () => {
     const plan = planStitchPlan(ir);
     expect(plan.blocks).toHaveLength(1);
     expect(plan.colorChanges).toBe(0);
+  });
+
+  it('trims carried thread before jumps longer than 5 mm', () => {
+    const ir: DesignIR = {
+      ...makeFillIR(),
+      regions: [
+        {
+          id: 'r-a',
+          role: 'running',
+          threadId: 't0',
+          zOrder: 'detail',
+          geometry: { kind: 'polyline', polyline: [{ x: 0, y: 0 }, { x: 2, y: 0 }] },
+          params: { kind: 'running', running: defaultRunningParams() },
+        },
+        {
+          id: 'r-b',
+          role: 'running',
+          threadId: 't0',
+          zOrder: 'detail',
+          geometry: { kind: 'polyline', polyline: [{ x: 10, y: 0 }, { x: 12, y: 0 }] },
+          params: { kind: 'running', running: defaultRunningParams() },
+        },
+      ],
+    };
+
+    const stitches = planStitchPlan(ir).blocks[0].stitches;
+    const trimIndex = stitches.findIndex(stitch => stitch.cmd === TRIM);
+
+    expect(trimIndex).toBeGreaterThan(-1);
+    expect(stitches[trimIndex + 1].cmd).toBe(JUMP);
   });
 
   it('skips suppressed regions', () => {

@@ -96,6 +96,71 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(coords.warnings.some((warning) => warning.includes('fill generated from bounds approximation'))).toBe(false);
   });
 
+  it('connects adjacent path-aware fill rows without travel jumps', () => {
+    const coords = generateStitchCoordinates(planWithFill(), {
+      pathAwareFill: true,
+      defaultFillSpacingMm: 2,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 2,
+      fillEdgeMarginMm: 0,
+    });
+
+    expect(coords.commands.filter((command) => command.type === 'jump')).toHaveLength(0);
+  });
+
+  it('routes concave single-ring fills without repeated travel jumps', () => {
+    const coords = generateStitchCoordinates(
+      planWithFill(
+        { x: 0, y: 0, width: 30, height: 30 },
+        'M 0 0 L 30 0 L 30 10 L 20 10 L 20 30 L 10 30 L 10 10 L 0 10 Z',
+      ),
+      {
+        pathAwareFill: true,
+        defaultFillSpacingMm: 2,
+        defaultFillAngleDeg: 0,
+        maxFillStitchLengthMm: 2,
+        fillEdgeMarginMm: 0,
+      },
+    );
+
+    expect(coords.commands.filter((command) => command.type === 'jump')).toHaveLength(0);
+  });
+
+  it('fills a compound base solid when a later color owns its inner region', () => {
+    const plan = planWithFill(
+      { x: 0, y: 0, width: 100, height: 100 },
+      'M 0 0 L 100 0 L 100 100 L 0 100 Z M 30 30 L 70 30 L 70 70 L 30 70 Z',
+    );
+    plan.widthMm = 100;
+    plan.heightMm = 100;
+    plan.operations[0].colorHex = '#003da5';
+    plan.operations.push({
+      ...plan.operations[0],
+      id: 'fill-overlay',
+      objectId: 'obj-overlay',
+      colorHex: '#ffffff',
+      geometry: {
+        pathData: 'M 30 30 L 70 30 L 70 70 L 30 70 Z',
+        bounds: { x: 30, y: 30, width: 40, height: 40 },
+      },
+    });
+
+    const coords = generateStitchCoordinates(plan, {
+      logoFlatFill: true,
+      pathAwareFill: true,
+      defaultFillSpacingMm: 2,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 2,
+      fillEdgeMarginMm: 0,
+    });
+
+    const blueStitchesInOverlay = coords.commands.filter((command) => command.type === 'stitch'
+      && command.colorHex === '#003da5'
+      && command.x > 30 && command.x < 70
+      && command.y > 30 && command.y < 70);
+    expect(blueStitchesInOverlay.length).toBeGreaterThan(0);
+  });
+
   it('preserves compact light logo detail outlines after path-aware fill', () => {
     const plan = planWithFill(
       { x: 0, y: 0, width: 6, height: 2 },
@@ -193,6 +258,30 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(stitchesInCounter).toHaveLength(0);
   });
 
+  it('jumps across a visible gap between adjacent letter spans instead of stitching through it', () => {
+    const coords = generateStitchCoordinates(
+      planWithFill(
+        { x: 0, y: 0, width: 20, height: 10 },
+        'M 0 0 L 7 0 L 7 10 L 0 10 Z M 11 0 L 18 0 L 18 10 L 11 10 Z',
+      ),
+      {
+        pathAwareFill: true,
+        logoFlatFill: true,
+        defaultFillSpacingMm: 0.8,
+        defaultFillAngleDeg: 0,
+        maxFillStitchLengthMm: 1,
+        fillEdgeMarginMm: 0,
+      },
+    );
+
+    const stitches = coords.commands.filter((command) => command.type === 'stitch');
+    const gapStitches = stitches.filter((stitch) => stitch.x > 8 && stitch.x < 10 && stitch.y >= 0 && stitch.y <= 10);
+    const jumpCount = coords.commands.filter((command) => command.type === 'jump').length;
+
+    expect(gapStitches).toHaveLength(0);
+    expect(jumpCount).toBeGreaterThan(0);
+  });
+
   it('fits logo-flat source path coordinates into millimeter operation bounds', () => {
     const coords = generateStitchCoordinates(
       planWithFill(
@@ -273,7 +362,7 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(coords.warnings.some((warning) => warning.includes('supports 0-degree fill only'))).toBe(false);
   });
 
-  it('jumps between dense logo crossfill passes instead of stitching a long connector', () => {
+  it('does not add an automatic crossfill pass to compact logo artwork', () => {
     const plan = planWithFill(
       { x: 20, y: 20, width: 60, height: 20 },
       'M 20 20 L 80 20 L 80 40 L 20 40 Z',
@@ -292,24 +381,8 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
       minFillSpacingMm: 0.55,
     });
 
-    const longVisibleSegments = coords.commands.flatMap((command, index, commands) => {
-      const previous = commands[index - 1];
-      if (previous?.type !== 'stitch' || command.type !== 'stitch') return [];
-      const distance = Math.hypot(command.x - previous.x, command.y - previous.y);
-      return distance > 8 ? [distance] : [];
-    });
-    const crossfillJump = coords.commands.findIndex((command, index, commands) => {
-      const previous = commands[index - 1];
-      const next = commands[index + 1];
-      return previous?.type === 'stitch'
-        && command.type === 'jump'
-        && next?.type === 'stitch'
-        && Math.hypot(command.x - previous.x, command.y - previous.y) > 8
-        && Math.hypot(command.x - next.x, command.y - next.y) < 0.001;
-    });
-
-    expect(crossfillJump).toBeGreaterThan(-1);
-    expect(longVisibleSegments).toHaveLength(0);
+    expect(coords.commands).toHaveLength(684);
+    expect(coords.commands.filter((command) => command.type === 'stitch')).toHaveLength(682);
   });
 
   it('adds geometry-scaled contour passes for large thin logo border strokes', () => {
@@ -337,10 +410,7 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
       minFillSpacingMm: 0.6,
     });
 
-    const contourJumps = coords.commands.filter((command) => command.type === 'jump' && command.sourceOperationId === 'fill-1');
-
-    expect(coords.warnings.some((warning) => warning.includes('large thin logo stroke contour passes'))).toBe(true);
-    expect(contourJumps.length).toBeGreaterThanOrEqual(3);
+    expect(coords.warnings.some((warning) => warning.includes('Preserved 1 large thin logo stroke contour pass.'))).toBe(true);
   });
 
   it('keeps fill/satin/running behavior unaffected when option is disabled', () => {

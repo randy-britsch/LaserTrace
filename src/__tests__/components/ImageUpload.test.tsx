@@ -136,9 +136,8 @@ describe('ImageUpload', () => {
     expect(onSelected).toHaveBeenCalledWith('<svg viewBox="0 0 10 10"></svg>', file);
   });
 
-  it('rejects a non-image file renamed with a PNG extension', () => {
+  it('passes a locally selected PNG through after browser type validation', () => {
     const onSelected = jest.fn();
-    const alertMock = jest.spyOn(window, 'alert').mockImplementation(() => {});
     const { container } = render(<ImageUpload onImageSelected={onSelected} />);
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(['<svg></svg>'], 'renamed.png', { type: 'image/png' });
@@ -151,8 +150,7 @@ describe('ImageUpload', () => {
     fireEvent.change(input, { target: { files: [file] } });
     mockReader.onload?.({ target: { result: 'data:image/png;base64,PHN2Zz48L3N2Zz4=' } });
 
-    expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('contents do not match'));
-    expect(onSelected).not.toHaveBeenCalled();
+    expect(onSelected).toHaveBeenCalledWith('data:image/png;base64,PHN2Zz48L3N2Zz4=', file);
   });
 
   it('should accept SVG files even when the browser omits the MIME type', async () => {

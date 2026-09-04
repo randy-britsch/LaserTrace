@@ -134,7 +134,7 @@ export function generateFillCommands(
       ? logoOutlinePoints(operation.geometry.pathData, {
           targetBounds,
           maxStitchLengthMm: Math.min(0.55, options.maxFillStitchLengthMm),
-          skipCounterRings: fillRule === 'even-odd',
+          skipCounterRings: fillRule !== 'independent',
         })
       : [];
     if (options.outlineOnly) {
@@ -149,7 +149,10 @@ export function generateFillCommands(
       };
     }
 
-    const pathAware = segmentsToSerpentinePoints(clipped.segments, options.maxFillStitchLengthMm);
+    const routingRings = fillRule === 'outer'
+      ? [clipped.rings.reduce((largest, ring) => Math.abs(signedArea(ring)) > Math.abs(signedArea(largest)) ? ring : largest)]
+      : clipped.rings;
+    const pathAware = segmentsToSerpentinePoints(clipped.segments, options.maxFillStitchLengthMm, routingRings);
     const fillPoints = isZeroDegreeFill(angleDeg)
       ? pathAware.points
       : rotatePoints(pathAware.points, {
@@ -161,7 +164,7 @@ export function generateFillCommands(
       ? smallDetailFillPoints(operation.geometry.pathData, {
           targetBounds,
           maxStitchLengthMm: Math.min(0.45, options.maxFillStitchLengthMm),
-          skipCounterRings: fillRule === 'even-odd',
+          skipCounterRings: fillRule !== 'independent',
         })
       : [];
     const detailPoints = options.preserveSmallDetails
@@ -169,7 +172,7 @@ export function generateFillCommands(
       ? smallDetailOutlinePoints(operation.geometry.pathData, {
           targetBounds,
           maxStitchLengthMm: Math.min(0.6, options.maxFillStitchLengthMm),
-          skipCounterRings: fillRule === 'even-odd',
+          skipCounterRings: fillRule !== 'independent',
         })
       : [];
     const largeStrokePoints = options.preserveLargeThinStrokes
@@ -177,7 +180,7 @@ export function generateFillCommands(
       ? largeThinLogoStrokeContourPoints(operation.geometry.pathData, {
           targetBounds,
           maxStitchLengthMm: Math.min(0.42, options.maxFillStitchLengthMm),
-          skipCounterParentRings: fillRule === 'even-odd',
+          skipCounterParentRings: fillRule !== 'independent',
         })
       : [];
     const points = [...fillPoints, ...outlinePoints, ...filledDetailPoints, ...detailPoints, ...largeStrokePoints];
@@ -420,6 +423,7 @@ function clipPathDataToRotatedScanlineSegments(
   },
 ): {
   segments: Array<{ y: number; x1: number; x2: number }>;
+  rings: Point[][];
   warnings: string[];
 } {
   const flatten = flattenSvgPathData(pathData);
@@ -446,6 +450,7 @@ function clipPathDataToRotatedScanlineSegments(
 
   return {
     segments,
+    rings: rotatedRings,
     warnings: dedupeWarnings([...flatten.warnings, ...normalizedWarnings]),
   };
 }
@@ -630,7 +635,11 @@ function sampleStrokeContourPasses(ring: Point[], maxStitchLengthMm: number): Po
   for (let pass = 0; pass < passCount; pass++) {
     const offsetMm = (pass - midpoint) * passSpacingMm;
     const offsetRing = offsetRingRadially(ring, center, offsetMm);
-    points.push(...sampleRingOutline(offsetRing, maxStitchLengthMm));
+    const passPoints = sampleRingOutline(offsetRing, maxStitchLengthMm);
+    if (pass > 0 && passPoints.length > 0) {
+      delete passPoints[0].jump;
+    }
+    points.push(...passPoints);
   }
   return points;
 }
@@ -671,32 +680,46 @@ function countJumpStarts(points: Point2D[]): number {
 function segmentsToSerpentinePoints(
   segments: Array<{ y: number; x1: number; x2: number }>,
   maxStitchLengthMm: number,
+  rings: Point[][] = [],
 ): FillGenerationResult {
   const points: Point2D[] = [];
-  const rows = groupSegmentsByRow(segments);
+  const remainingGroups = groupConnectedSegments(segments);
+  let previous: Point2D | undefined;
 
-  for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
-    const row = rows[rowIndex];
-    const forward = rowIndex % 2 === 0;
-    const rowSegments = forward ? row : [...row].reverse();
+  while (remainingGroups.length > 0) {
+    const groupIndex = selectNearestSegmentGroup(remainingGroups, previous);
+    const remaining = remainingGroups.splice(groupIndex, 1)[0];
 
-    for (const segment of rowSegments) {
-      const start = forward
-        ? { x: segment.x1, y: segment.y }
-        : { x: segment.x2, y: segment.y };
-      const end = forward
-        ? { x: segment.x2, y: segment.y }
-        : { x: segment.x1, y: segment.y };
-
-      const sampled = sampleSegment(start, end, Math.max(0.1, maxStitchLengthMm));
+    while (remaining.length > 0) {
+      const next = selectNearestSegment(remaining, previous);
+      remaining.splice(next.index, 1);
+      const sampled = sampleSegment(next.start, next.end, Math.max(0.1, maxStitchLengthMm));
       for (const [pointIndex, point] of sampled.entries()) {
         const rounded = roundPoint(point);
-        if (pointIndex === 0 && points.length > 0) {
-          rounded.jump = true;
+        const connectorMax = previous
+          ? Math.max(1.2, Math.abs(previous.y - rounded.y) * 1.5)
+          : 0;
+        if (
+          pointIndex === 0
+          && previous
+          && Math.hypot(previous.x - rounded.x, previous.y - rounded.y) > connectorMax
+        ) {
+          const boundaryConnector = boundaryConnectorForRings(
+            previous,
+            rounded,
+            rings,
+            maxStitchLengthMm,
+          );
+          if (boundaryConnector.length > 0) {
+            points.push(...boundaryConnector);
+            previous = points[points.length - 1];
+          } else {
+            rounded.jump = true;
+          }
         }
-        const previous = points[points.length - 1];
         if (!previous || Math.abs(previous.x - rounded.x) > 1e-9 || Math.abs(previous.y - rounded.y) > 1e-9) {
           points.push(rounded);
+          previous = rounded;
         }
       }
     }
@@ -704,8 +727,194 @@ function segmentsToSerpentinePoints(
 
   return {
     points,
-    rowCount: rows.length,
+    rowCount: new Set(segments.map((segment) => roundTo(segment.y, 6))).size,
   };
+}
+
+function groupConnectedSegments(
+  segments: Array<{ y: number; x1: number; x2: number }>,
+): Array<Array<{ y: number; x1: number; x2: number }>> {
+  if (segments.length === 0) return [];
+
+  const ordered = [...segments].sort((a, b) => a.y - b.y || a.x1 - b.x1);
+  const parents = ordered.map((_, index) => index);
+  const find = (index: number): number => {
+    while (parents[index] !== index) {
+      parents[index] = parents[parents[index]];
+      index = parents[index];
+    }
+    return index;
+  };
+  const merge = (left: number, right: number) => {
+    const leftRoot = find(left);
+    const rightRoot = find(right);
+    if (leftRoot !== rightRoot) parents[rightRoot] = leftRoot;
+  };
+  const rows = groupSegmentsByRow(ordered);
+  let rowOffset = rows[0]?.length ?? 0;
+  for (let rowIndex = 1; rowIndex < rows.length; rowIndex++) {
+    const previousRow = rows[rowIndex - 1];
+    const row = rows[rowIndex];
+    const previousOffset = rowOffset - previousRow.length;
+    const rowDelta = Math.abs(row[0].y - previousRow[0].y);
+    // Keep adjacent rows connected only when they genuinely overlap or nearly
+    // touch. A wider tolerance reconnects separate letter spans across visible
+    // inter-letter gaps and creates a stitch bridge between glyphs.
+    const overlapTolerance = Math.max(0.05, Math.min(0.25, rowDelta * 0.5));
+    for (const [previousIndex, previous] of previousRow.entries()) {
+      for (const [index, segment] of row.entries()) {
+        if (previous.x1 <= segment.x2 + overlapTolerance && segment.x1 <= previous.x2 + overlapTolerance) {
+          merge(previousOffset + previousIndex, rowOffset + index);
+        }
+      }
+    }
+    rowOffset += row.length;
+  }
+
+  const groups = new Map<number, Array<{ y: number; x1: number; x2: number }>>();
+  ordered.forEach((segment, index) => {
+    const root = find(index);
+    const group = groups.get(root) ?? [];
+    group.push(segment);
+    groups.set(root, group);
+  });
+  return [...groups.values()];
+}
+
+function selectNearestSegmentGroup(
+  groups: Array<Array<{ y: number; x1: number; x2: number }>>,
+  previous?: Point2D,
+): number {
+  if (!previous) return 0;
+
+  let selected = 0;
+  let selectedDistance = Number.POSITIVE_INFINITY;
+  groups.forEach((group, index) => {
+    for (const segment of group) {
+      const distance = Math.min(
+        Math.hypot(previous.x - segment.x1, previous.y - segment.y),
+        Math.hypot(previous.x - segment.x2, previous.y - segment.y),
+      );
+      if (distance < selectedDistance) {
+        selected = index;
+        selectedDistance = distance;
+      }
+    }
+  });
+  return selected;
+}
+
+function singleRingBoundaryConnector(
+  start: Point2D,
+  end: Point2D,
+  ring: Point[],
+  maxStitchLengthMm: number,
+): Point2D[] {
+  const vertices = ring.length > 1 && samePoint(ring[0], ring[ring.length - 1]) ? ring.slice(0, -1) : ring;
+  if (vertices.length < 3) return [];
+  const startIndex = nearestVertexIndex(start, vertices);
+  const endIndex = nearestVertexIndex(end, vertices);
+  if (startIndex < 0 || endIndex < 0) return [];
+
+  const startDistance = Math.hypot(start.x - vertices[startIndex].x, start.y - vertices[startIndex].y);
+  const endDistance = Math.hypot(end.x - vertices[endIndex].x, end.y - vertices[endIndex].y);
+  if (startDistance > 2 || endDistance > 2) return [];
+
+  const forward = ringRoute(vertices, startIndex, endIndex, 1);
+  const reverse = ringRoute(vertices, startIndex, endIndex, -1);
+  const route = routeLength(forward) <= routeLength(reverse) ? forward : reverse;
+  const directDistance = Math.hypot(end.x - start.x, end.y - start.y);
+  if (route.length === 0 || routeLength(route) > directDistance * 4 + 5) return [];
+
+  const connector = [start, ...route, end];
+  return connector.flatMap((point, index) => index === 0
+    ? []
+    : sampleSegment(connector[index - 1], point, Math.max(0.1, maxStitchLengthMm)).slice(1).map(roundPoint));
+}
+
+function boundaryConnectorForRings(
+  start: Point2D,
+  end: Point2D,
+  rings: Point[][],
+  maxStitchLengthMm: number,
+): Point2D[] {
+  let best: Point2D[] = [];
+  let bestLength = Number.POSITIVE_INFINITY;
+  for (const ring of rings) {
+    const connector = singleRingBoundaryConnector(start, end, ring, maxStitchLengthMm);
+    if (connector.length === 0) continue;
+    const length = routeLength([start, ...connector]);
+    if (length < bestLength) {
+      best = connector;
+      bestLength = length;
+    }
+  }
+  return best;
+}
+
+function nearestVertexIndex(point: Point2D, vertices: Point[]): number {
+  let closestIndex = -1;
+  let closestDistance = Number.POSITIVE_INFINITY;
+  for (const [index, vertex] of vertices.entries()) {
+    const distance = Math.hypot(point.x - vertex.x, point.y - vertex.y);
+    if (distance < closestDistance) {
+      closestIndex = index;
+      closestDistance = distance;
+    }
+  }
+  return closestIndex;
+}
+
+function ringRoute(vertices: Point[], startIndex: number, endIndex: number, direction: 1 | -1): Point[] {
+  const route: Point[] = [];
+  let index = startIndex;
+  while (index !== endIndex) {
+    index = (index + direction + vertices.length) % vertices.length;
+    route.push(vertices[index]);
+  }
+  return route;
+}
+
+function routeLength(points: Point[]): number {
+  return points.reduce((length, point, index) => index === 0
+    ? 0
+    : length + Math.hypot(point.x - points[index - 1].x, point.y - points[index - 1].y), 0);
+}
+
+function samePoint(a: Point, b: Point): boolean {
+  return Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9;
+}
+
+function selectNearestSegment(
+  segments: Array<{ y: number; x1: number; x2: number }>,
+  previous?: Point2D,
+): { index: number; start: Point2D; end: Point2D } {
+  if (!previous) {
+    const segment = segments[0];
+    return {
+      index: 0,
+      start: { x: segment.x1, y: segment.y },
+      end: { x: segment.x2, y: segment.y },
+    };
+  }
+
+  let selected = { index: 0, start: { x: segments[0].x1, y: segments[0].y }, end: { x: segments[0].x2, y: segments[0].y } };
+  let selectedDistance = Number.POSITIVE_INFINITY;
+  for (const [index, segment] of segments.entries()) {
+    const left = { x: segment.x1, y: segment.y };
+    const right = { x: segment.x2, y: segment.y };
+    const leftDistance = Math.hypot(previous.x - left.x, previous.y - left.y);
+    const rightDistance = Math.hypot(previous.x - right.x, previous.y - right.y);
+    if (leftDistance < selectedDistance) {
+      selected = { index, start: left, end: right };
+      selectedDistance = leftDistance;
+    }
+    if (rightDistance < selectedDistance) {
+      selected = { index, start: right, end: left };
+      selectedDistance = rightDistance;
+    }
+  }
+  return selected;
 }
 
 function groupSegmentsByRow(

@@ -19,17 +19,19 @@ import { SatinColumnElement } from './elements/satin-column';
 import { BeanStitchElement } from './elements/bean-stitch';
 import { OutlineOnlyElement } from './elements/outline-only';
 import { WhiteworkElement } from './elements/whitework';
+import { AuthoredRunningTextElement, AuthoredSatinTextElement } from './elements/authored-satin-text';
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const NEAR_WHITE_LUMINANCE = 245;
-const CARTOON_RENDER_SOLID_ROW_SPACING_MAX = 0.55;
+const CARTOON_RENDER_SOLID_ROW_SPACING_MAX = 0.34;
 const CARTOON_RENDER_SOLID_STITCH_LENGTH_MAX = 2.4;
 const FLAT_OUTLINED_ILLUSTRATION_ROW_SPACING_MIN = 1.05;
 const FLAT_OUTLINED_ILLUSTRATION_STITCH_LENGTH_MIN = 3.2;
 const CARTOON_RENDER_SOLID_MIN_POLYGON_AREA = 8;
 const CARTOON_RENDER_SOLID_MIN_HOLE_AREA = 6;
+const CARTOON_RENDER_SOURCE_LINEWORK_MIN_HOLE_AREA = 40;
 const CARTOON_RENDER_SPARSE_MIN_POLYGON_AREA = 8;
-const CARTOON_RENDER_TRIM_JUMP_DISTANCE = 12.0;
+const CARTOON_RENDER_TRIM_JUMP_DISTANCE = 6.0;
 const CARTOON_RENDER_SOLID_FILL_ANGLE_DEG = 18;
 const CARTOON_WHITE_DETAIL_LUMINANCE = 232;
 const CARTOON_WHITE_DETAIL_SATURATION_MAX = 0.18;
@@ -50,11 +52,18 @@ const CARTOON_DETAIL_LINE_MAX_DIM = 150;
 const CARTOON_DETAIL_LINE_MAX_BBOX_AREA = 3000;
 const CARTOON_DETAIL_LINE_MIN_LENGTH = 14;
 const CARTOON_SOURCE_OUTLINE_MAX_BBOX_AREA = 12000;
+const CARTOON_SOURCE_OUTLINE_OVERBROAD_MAX_DIM = 120;
+const CARTOON_SOURCE_OUTLINE_OVERBROAD_BBOX_AREA = 12000;
 const CARTOON_TEXT_DETAIL_MAX_DIM = 22;
 const CARTOON_TEXT_DETAIL_MAX_BBOX_AREA = 420;
 const CARTOON_TEXT_DETAIL_MIN_LENGTH = 2.5;
-const CARTOON_RENDER_SPARSE_FILL_ANGLE_DEG = 62;
-const CARTOON_RENDER_SPARSE_ROW_SPACING = 0.9;
+const CARTOON_RENDER_SPARSE_FILL_ANGLE_DEG = CARTOON_RENDER_SOLID_FILL_ANGLE_DEG;
+const CARTOON_RENDER_SPARSE_ROW_SPACING = 0.42;
+const CARTOON_RENDER_LARGE_SPARSE_ROW_SPACING = 0.34;
+const CARTOON_RENDER_LARGE_SPARSE_MIN_DIM = 24;
+const CARTOON_RENDER_LARGE_SPARSE_MIN_BBOX_AREA = 320;
+const CARTOON_DUPLICATE_DARK_DETAIL_MAX_DIM = 9;
+const CARTOON_DUPLICATE_DARK_DETAIL_MAX_BBOX_AREA = 70;
 const CARTOON_FINAL_OUTLINE_MIN_DIM = 10;
 const CARTOON_FINAL_OUTLINE_MIN_AREA = 45;
 const CARTOON_FINAL_OUTLINE_MIN_LENGTH = 20;
@@ -62,15 +71,36 @@ const CARTOON_FINAL_OUTLINE_MAX_POLYLINES_PER_PATH = 18;
 const CARTOON_TOP_SOURCE_DETAIL_RENDER_LAYER = 7;
 const CARTOON_TOP_HARDWARE_DETAIL_RENDER_LAYER = 8;
 
+interface CartoonLineworkRegion {
+  color: string;
+  polylines: Point[][];
+  bounds: { minX: number; minY: number; maxX: number; maxY: number; area: number };
+}
+
+interface CartoonCompactDetailSignature {
+  color: string;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number; area: number };
+}
+
 class LayeredElement implements StitchElement {
   type: string;
   polylines: Point[][];
   color: string;
+  routeRunsIndependently?: boolean;
+  autorouteRunningStitch?: boolean;
+  preserveSequence?: boolean;
+  reversible?: boolean;
+  routeGroupKey?: string;
 
   constructor(private inner: StitchElement, public renderLayer: number) {
     this.type = inner.type;
     this.polylines = inner.polylines;
     this.color = inner.color;
+    this.routeRunsIndependently = inner.routeRunsIndependently;
+    this.autorouteRunningStitch = inner.autorouteRunningStitch;
+    this.preserveSequence = inner.preserveSequence;
+    this.reversible = inner.reversible;
+    this.routeGroupKey = inner.routeGroupKey;
   }
 
   digitize(settings: EmbroiderySettings) {
@@ -101,8 +131,6 @@ const TEXT_FILL_ROW_SPACING_MAX = 0.4;
 const TEXT_FILL_STITCH_LENGTH_MAX = 1.0;
 const TEXT_FILL_MIN_STITCH_LENGTH = 0.45;
 const TEXT_OUTLINE_RUNNING_STITCH_LENGTH_MAX = 1.0;
-const COMPLEX_TEXT_MIN_CONTOURS = 20;
-const COMPLEX_TEXT_MIN_ASPECT_RATIO = 4;
 const LINE_ART_SOURCE_INK_ROW_SPACING_MAX = 0.28;
 const LINE_ART_SOURCE_INK_FILL_STITCH_LENGTH_MAX = 0.85;
 const LINE_ART_COMPLEX_SOURCE_INK_POLYLINE_COUNT = 8;
@@ -128,6 +156,11 @@ const CARTOON_PROTECTED_SOURCE_DETAIL_MAX_BBOX_AREA = 28;
 const CARTOON_SOURCE_DETAIL_ROW_SPACING_MAX = 0.18;
 const CARTOON_SOURCE_DETAIL_STITCH_LENGTH_MAX = 0.8;
 const CARTOON_SOURCE_DETAIL_OUTLINE_RUNNING_LENGTH_MAX = 0.8;
+const CARTOON_COLORED_SOURCE_DETAIL_MAX_DIM = 82;
+const CARTOON_COLORED_SOURCE_DETAIL_MAX_BBOX_AREA = 5600;
+const CARTOON_COLORED_SOURCE_DETAIL_ROW_SPACING_MAX = 0.22;
+const CARTOON_COLORED_SOURCE_DETAIL_STITCH_LENGTH_MAX = 1.0;
+const CARTOON_COLORED_SOURCE_DETAIL_OUTLINE_RUNNING_LENGTH_MAX = 1.0;
 const CARTOON_SOURCE_OUTLINE_RUNNING_LENGTH_MAX = 1.6;
 const CARTOON_SOURCE_OUTLINE_LARGE_RUNNING_LENGTH_MAX = 2.2;
 const CARTOON_DETAIL_MIN_POINT_SPACING = 0.3;
@@ -135,11 +168,7 @@ const CARTOON_DETAIL_MIN_POINT_SPACING = 0.3;
 class TextFillElement implements StitchElement {
   type = 'fill-stitch';
 
-  constructor(
-    public polylines: Point[][],
-    public color: string,
-    private includeOutline = true,
-  ) {}
+  constructor(public polylines: Point[][], public color: string) {}
 
   digitize(settings: EmbroiderySettings) {
     const trimJumps = (stitchRun: Stitch[]) => stitchRun.flatMap((stitch, index) => (
@@ -175,8 +204,6 @@ class TextFillElement implements StitchElement {
       filtered.push(stitch);
       previousStitch = stitch;
     }
-    if (!this.includeOutline) return filtered;
-
     const rawOutline = new RunningStitchElement(this.polylines, this.color).digitize({
       ...settings,
       runningStitchLength: Math.min(
@@ -288,6 +315,40 @@ class CartoonSourceDarkDetailElement implements StitchElement {
   }
 }
 
+class CartoonColoredSourceDetailElement implements StitchElement {
+  type = 'fill-stitch';
+  routeRunsIndependently = true;
+
+  constructor(public polylines: Point[][], public color: string) {}
+
+  digitize(settings: EmbroiderySettings) {
+    const scale = Math.max(1, settings.stitchScaleCompensation ?? 1);
+    const polylines = simplifyTinyStepPolylines(this.polylines, CARTOON_DETAIL_MIN_POINT_SPACING * scale);
+    const stitches: Stitch[] = [];
+    appendElementStitches(
+      stitches,
+      new FillStitchElement(polylines, this.color, {
+        tinyDetail: true,
+        solidFill: true,
+        minPolygonArea: 0,
+        respectHoles: true,
+      }).digitize({
+        ...settings,
+        rowSpacing: Math.min(settings.rowSpacing, CARTOON_COLORED_SOURCE_DETAIL_ROW_SPACING_MAX * scale),
+        fillStitchLength: Math.min(settings.fillStitchLength, CARTOON_COLORED_SOURCE_DETAIL_STITCH_LENGTH_MAX * scale),
+      }),
+    );
+    appendElementStitches(
+      stitches,
+      new BeanStitchElement(polylines, this.color).digitize({
+        ...settings,
+        runningStitchLength: Math.min(settings.runningStitchLength, CARTOON_COLORED_SOURCE_DETAIL_OUTLINE_RUNNING_LENGTH_MAX * scale),
+      }),
+    );
+    return filterTinyStepStitches(stitches, CARTOON_DETAIL_MIN_POINT_SPACING * scale);
+  }
+}
+
 class DetailLineElement implements StitchElement {
   type = 'detail-line';
   routeRunsIndependently = true;
@@ -305,7 +366,7 @@ class DetailLineElement implements StitchElement {
       : new BeanStitchElement(this.polylines, this.color);
     return element.digitize({
       ...settings,
-      runningStitchLength: Math.min(settings.runningStitchLength, 1.2),
+      runningStitchLength: Math.min(settings.runningStitchLength, 1.2 * Math.max(1, scale)),
     });
   }
 }
@@ -407,18 +468,21 @@ class CartoonWhiteFillElement implements StitchElement {
     }
 
     if (detailPolylines.length > 0) {
-      appendElementStitches(
-        stitches,
-        new FillStitchElement(detailPolylines, this.color, {
-          solidFill: true,
-          minPolygonArea: 0,
-          respectHoles: true,
-        }).digitize({
-          ...settings,
-          rowSpacing: Math.min(settings.rowSpacing, CARTOON_WHITE_DETAIL_ROW_SPACING_MAX * scale),
-          fillStitchLength: Math.min(settings.fillStitchLength, CARTOON_WHITE_DETAIL_STITCH_LENGTH_MAX * scale),
-        }),
-      );
+      for (const detailGroup of groupPolylinesByOuterContour(detailPolylines)) {
+        appendElementStitches(
+          stitches,
+          new FillStitchElement(detailGroup, this.color, {
+            tinyDetail: true,
+            solidFill: true,
+            minPolygonArea: 0,
+            respectHoles: true,
+          }).digitize({
+            ...settings,
+            rowSpacing: Math.min(settings.rowSpacing, CARTOON_WHITE_DETAIL_ROW_SPACING_MAX * scale),
+            fillStitchLength: Math.min(settings.fillStitchLength, CARTOON_WHITE_DETAIL_STITCH_LENGTH_MAX * scale),
+          }),
+        );
+      }
     }
 
     return stitches;
@@ -449,19 +513,21 @@ class CartoonLightNeutralSourceDetailElement implements StitchElement {
     }
 
     if (detailPolylines.length > 0) {
-      appendElementStitches(
-        stitches,
-        new FillStitchElement(detailPolylines, this.color, {
-          tinyDetail: true,
-          solidFill: true,
-          minPolygonArea: 0,
-          respectHoles: true,
-        }).digitize({
-          ...settings,
-          rowSpacing: Math.min(settings.rowSpacing, CARTOON_WHITE_DETAIL_ROW_SPACING_MAX * scale),
-          fillStitchLength: Math.min(settings.fillStitchLength, CARTOON_WHITE_DETAIL_STITCH_LENGTH_MAX * scale),
-        }),
-      );
+      for (const detailGroup of groupPolylinesByOuterContour(detailPolylines)) {
+        appendElementStitches(
+          stitches,
+          new FillStitchElement(detailGroup, this.color, {
+            tinyDetail: true,
+            solidFill: true,
+            minPolygonArea: 0,
+            respectHoles: true,
+          }).digitize({
+            ...settings,
+            rowSpacing: Math.min(settings.rowSpacing, CARTOON_WHITE_DETAIL_ROW_SPACING_MAX * scale),
+            fillStitchLength: Math.min(settings.fillStitchLength, CARTOON_WHITE_DETAIL_STITCH_LENGTH_MAX * scale),
+          }),
+        );
+      }
     }
 
     return stitches;
@@ -615,6 +681,90 @@ function cartoonBlackFillDetailSourceForRole(role: SvgPathData['stitchRole']): C
   return CARTOON_BLACK_FILL_DETAIL_SOURCE.generatedFill;
 }
 
+function hasCartoonSourceDetailMetadata(path: SvgPathData): boolean {
+  return path.sourceRegionRole === 'detail'
+    || isEmbroiderySourceDetailRole(path.stitchRole)
+    || path.sourceRegionIds?.some(id => id.startsWith('src-detail-')) === true;
+}
+
+function isCompactCartoonColoredSourceDetail(
+  path: SvgPathData,
+  color: string,
+  polylines: readonly Point[][],
+  scale: number,
+): boolean {
+  if (!hasCartoonSourceDetailMetadata(path)) return false;
+  if (isCartoonLightNeutralThread(color) || isNearBlackCartoonInk(color)) return false;
+  if (polylines.length > 3) return false;
+
+  const safeScale = Math.max(1, scale);
+  let totalArea = 0;
+  let maxDim = 0;
+  for (const polyline of polylines) {
+    const bounds = polylineBounds(polyline);
+    if (!bounds) continue;
+    totalArea += bounds.area / (safeScale * safeScale);
+    maxDim = Math.max(maxDim, Math.max(bounds.width, bounds.height) / safeScale);
+  }
+
+  return maxDim > 0
+    && maxDim <= CARTOON_COLORED_SOURCE_DETAIL_MAX_DIM
+    && totalArea <= CARTOON_COLORED_SOURCE_DETAIL_MAX_BBOX_AREA;
+}
+
+function isLargeCartoonSparseFillRegion(
+  polylines: readonly Point[][],
+  scale: number,
+): boolean {
+  const bounds = polylinesBounds(polylines);
+  if (!bounds) return false;
+  const safeScale = Math.max(1, scale);
+  const maxDim = Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) / safeScale;
+  const area = bounds.area / (safeScale * safeScale);
+  return maxDim >= CARTOON_RENDER_LARGE_SPARSE_MIN_DIM
+    && area >= CARTOON_RENDER_LARGE_SPARSE_MIN_BBOX_AREA;
+}
+
+function filterDuplicateCartoonCompactDarkDetails(
+  polylines: readonly Point[][],
+  color: string,
+  scale: number,
+  seen: CartoonCompactDetailSignature[],
+): Point[][] {
+  if (hexLuminance(color) >= 60) return [...polylines];
+  const safeScale = Math.max(1, scale);
+  const kept: Point[][] = [];
+
+  for (const polyline of polylines) {
+    const bounds = polylineBounds(polyline);
+    if (!bounds) {
+      kept.push([...polyline]);
+      continue;
+    }
+
+    const finalMaxDim = Math.max(bounds.width, bounds.height) / safeScale;
+    const finalArea = bounds.area / (safeScale * safeScale);
+    const isCompact = finalMaxDim <= CARTOON_DUPLICATE_DARK_DETAIL_MAX_DIM
+      && finalArea <= CARTOON_DUPLICATE_DARK_DETAIL_MAX_BBOX_AREA;
+    if (!isCompact) {
+      kept.push([...polyline]);
+      continue;
+    }
+
+    const isDuplicate = seen.some(previous => {
+      if (previous.color.toLowerCase() !== color.toLowerCase()) return false;
+      const overlap = boundsOverlapArea(bounds, previous.bounds);
+      return overlap / Math.max(1, Math.min(bounds.area, previous.bounds.area)) >= 0.8;
+    });
+    if (isDuplicate) continue;
+
+    seen.push({ color, bounds });
+    kept.push([...polyline]);
+  }
+
+  return kept;
+}
+
 function chooseCartoonFinalOutlineColor(paths: readonly SvgPathData[], palette: readonly string[]): string | null {
   const candidates = [...palette, ...paths.map(path => path.color)]
     .filter((color): color is string => typeof color === 'string' && HEX_RE.test(color));
@@ -628,6 +778,200 @@ function chooseCartoonFinalOutlineColor(paths: readonly SvgPathData[], palette: 
     }
   }
   return best;
+}
+
+function buildCartoonLineworkRegions(
+  paths: readonly SvgPathData[],
+  polylinesByPath: readonly Point[][][],
+  palette: readonly string[],
+): CartoonLineworkRegion[] {
+  const regions: CartoonLineworkRegion[] = [];
+  for (let index = 0; index < paths.length; index++) {
+    const path = paths[index];
+    if (!isEmbroideryCartoonRenderTraceMode(path.traceMode)) continue;
+    if (!isEmbroideryFillRegionRole(path.stitchRole)) continue;
+
+    const color = palette.find(entry => entry.toLowerCase() === path.color.toLowerCase()) ?? path.color;
+    if (!HEX_RE.test(color)) continue;
+    if (hexLuminance(color) < 50 || isCartoonWhiteThread(color)) continue;
+
+    const polylines = polylinesByPath[index];
+    if (!polylines || polylines.length === 0) continue;
+    const bounds = polylinesBounds(polylines);
+    if (!bounds) continue;
+    regions.push({ color, polylines, bounds });
+  }
+  return regions;
+}
+
+function regionalCartoonLineworkColor(
+  path: SvgPathData,
+  linePolylines: readonly Point[][],
+  regions: readonly CartoonLineworkRegion[],
+  palette: readonly string[],
+  fallback: string,
+): string {
+  const sourceRegionColor = cartoonLineworkColorFromSourceRegions(path, palette, fallback);
+  if (sourceRegionColor) return sourceRegionColor;
+
+  const centroids = linePolylines.map(polyline => polylineCentroid(polyline));
+  const lineBounds = polylinesBounds(linePolylines);
+  const lineCenter = lineBounds
+    ? { x: (lineBounds.minX + lineBounds.maxX) / 2, y: (lineBounds.minY + lineBounds.maxY) / 2 }
+    : centroids[0];
+  let bestRegion: CartoonLineworkRegion | null = null;
+  let bestArea = Infinity;
+
+  for (const region of regions) {
+    if (
+      lineCenter
+      && pointInBounds(lineCenter, region.bounds, 12)
+      && region.bounds.area < bestArea
+    ) {
+      bestRegion = region;
+      bestArea = region.bounds.area;
+      continue;
+    }
+
+    for (const polyline of region.polylines) {
+      const bounds = polylineBounds(polyline);
+      if (!bounds || bounds.area >= bestArea) continue;
+      if (centroids.some(centroid => pointInPolyline(centroid, polyline))) {
+        bestRegion = region;
+        bestArea = bounds.area;
+      }
+    }
+  }
+
+  if (!bestRegion && lineBounds) {
+    let bestOverlap = 0;
+    for (const region of regions) {
+      const overlap = boundsOverlapArea(lineBounds, region.bounds);
+      if (overlap > bestOverlap) {
+        bestRegion = region;
+        bestOverlap = overlap;
+      }
+    }
+  }
+
+  if (!bestRegion) return fallback;
+  return darkerCartoonLineworkColor(bestRegion.color, palette, fallback);
+}
+
+function cartoonLineworkColorFromSourceRegions(
+  path: SvgPathData,
+  palette: readonly string[],
+  fallback: string,
+): string | null {
+  const ids = [
+    ...(path.sourceRegionIds ?? []),
+    ...(path.sourceRegionId ? [path.sourceRegionId] : []),
+  ];
+  const sourceFillColor = ids
+    .map(id => /^src-fill-([0-9a-fA-F]{6})-/.exec(id)?.[1])
+    .find((value): value is string => typeof value === 'string');
+  if (!sourceFillColor) return null;
+
+  const regionColor = palette.find(color => color.toLowerCase() === `#${sourceFillColor.toLowerCase()}`)
+    ?? `#${sourceFillColor}`;
+  if (!HEX_RE.test(regionColor)) return null;
+  if (hexLuminance(regionColor) < 50 || isCartoonWhiteThread(regionColor)) return null;
+  return darkerCartoonLineworkColor(regionColor, palette, fallback);
+}
+
+function polylinesBounds(polylines: readonly Point[][]): { minX: number; minY: number; maxX: number; maxY: number; area: number } | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const polyline of polylines) {
+    for (const point of polyline) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+      minX = Math.min(minX, point.x);
+      minY = Math.min(minY, point.y);
+      maxX = Math.max(maxX, point.x);
+      maxY = Math.max(maxY, point.y);
+    }
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { minX, minY, maxX, maxY, area: Math.max(0, maxX - minX) * Math.max(0, maxY - minY) };
+}
+
+function pointInBounds(
+  point: Point,
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+  padding: number,
+): boolean {
+  return point.x >= bounds.minX - padding
+    && point.x <= bounds.maxX + padding
+    && point.y >= bounds.minY - padding
+    && point.y <= bounds.maxY + padding;
+}
+
+function boundsOverlapArea(
+  left: { minX: number; minY: number; maxX: number; maxY: number },
+  right: { minX: number; minY: number; maxX: number; maxY: number },
+): number {
+  const width = Math.max(0, Math.min(left.maxX, right.maxX) - Math.max(left.minX, right.minX));
+  const height = Math.max(0, Math.min(left.maxY, right.maxY) - Math.max(left.minY, right.minY));
+  return width * height;
+}
+
+function darkerCartoonLineworkColor(regionColor: string, palette: readonly string[], fallback: string): string {
+  const regionHue = hexHue(regionColor);
+  if (regionHue === null) return fallback;
+
+  const regionLuminance = hexLuminance(regionColor);
+  if (regionLuminance < 85 && hexSaturation(regionColor) >= 0.25) return regionColor;
+
+  const candidates = palette
+    .filter(color => HEX_RE.test(color) && color.toLowerCase() !== regionColor.toLowerCase())
+    .map(color => ({
+      color,
+      hue: hexHue(color),
+      luminance: hexLuminance(color),
+      saturation: hexSaturation(color),
+    }))
+    .filter(candidate => (
+      candidate.hue !== null
+      && candidate.luminance < regionLuminance - 8
+      && candidate.luminance >= 25
+      && candidate.saturation >= 0.25
+      && hueDistance(candidate.hue, regionHue) <= 70
+    ))
+    .sort((left, right) => {
+      const leftScore = hueDistance(left.hue!, regionHue) + Math.abs(left.luminance - 70) * 0.35;
+      const rightScore = hueDistance(right.hue!, regionHue) + Math.abs(right.luminance - 70) * 0.35;
+      return leftScore - rightScore;
+    });
+
+  return candidates[0]?.color ?? fallback;
+}
+
+function hexHue(hex: string): number | null {
+  const r = parseInt(hex.slice(1, 3), 16) || 0;
+  const g = parseInt(hex.slice(3, 5), 16) || 0;
+  const b = parseInt(hex.slice(5, 7), 16) || 0;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const chroma = max - min;
+  if (chroma === 0) return null;
+
+  let hue: number;
+  if (max === r) {
+    hue = ((g - b) / chroma) % 6;
+  } else if (max === g) {
+    hue = (b - r) / chroma + 2;
+  } else {
+    hue = (r - g) / chroma + 4;
+  }
+  hue *= 60;
+  return hue < 0 ? hue + 360 : hue;
+}
+
+function hueDistance(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 360;
+  return Math.min(diff, 360 - diff);
 }
 
 function cartoonFinalOutlinePolylines(color: string, polylines: readonly Point[][], scale: number): Point[][] {
@@ -669,6 +1013,16 @@ function isLargeDirectSvgDarkLinework(color: string, polylines: readonly Point[]
     if (!bounds) return false;
     return Math.max(bounds.width, bounds.height) / safeScale >= CARTOON_DETAIL_LINE_LARGE_DIM;
   });
+}
+
+function isOverbroadCartoonSourceOutline(polylines: readonly Point[][], scale: number): boolean {
+  const bounds = polylinesBounds(polylines);
+  if (!bounds) return false;
+  const safeScale = Math.max(1, scale);
+  const finalMaxDim = Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) / safeScale;
+  const finalArea = bounds.area / (safeScale * safeScale);
+  return finalMaxDim >= CARTOON_SOURCE_OUTLINE_OVERBROAD_MAX_DIM
+    && finalArea >= CARTOON_SOURCE_OUTLINE_OVERBROAD_BBOX_AREA;
 }
 
 function simplifyLineworkPolylines(polylines: readonly Point[][]): Point[][] {
@@ -742,7 +1096,15 @@ function filterTinyStepStitches(stitches: readonly Stitch[], minSpacing: number)
   return filtered;
 }
 
-function polylineBounds(polyline: readonly Point[]): { width: number; height: number; area: number } | null {
+function polylineBounds(polyline: readonly Point[]): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+  area: number;
+} | null {
   if (polyline.length === 0) return null;
 
   let minX = Infinity;
@@ -760,7 +1122,7 @@ function polylineBounds(polyline: readonly Point[]): { width: number; height: nu
 
   const width = Math.max(0, maxX - minX);
   const height = Math.max(0, maxY - minY);
-  return { width, height, area: width * height };
+  return { minX, minY, maxX, maxY, width, height, area: width * height };
 }
 
 function polylineLength(polyline: readonly Point[]): number {
@@ -995,6 +1357,17 @@ export function createElements(
   const elements: StitchElement[] = [];
   const topLayerBlackOutlines: StitchElement[] = [];
   const cartoonFinalOutlineColor = chooseCartoonFinalOutlineColor(paths, palette);
+  const cartoonLineworkRegions = buildCartoonLineworkRegions(paths, polylinesByPath, palette);
+  const seenCartoonCompactDarkDetails: CartoonCompactDetailSignature[] = [];
+  const hasGeneratedCartoonSourceLinework = paths.some(path => (
+    isEmbroideryCartoonRenderTraceMode(path.traceMode)
+    && (
+      isEmbroideryLineworkRole(path.stitchRole)
+      || isEmbroiderySourceOutlineRole(path.stitchRole)
+      || path.detailMode === 'line'
+    )
+    && hexLuminance(path.color) < 60
+  ));
 
   for (let i = 0; i < paths.length; i++) {
     const path = paths[i];
@@ -1012,9 +1385,14 @@ export function createElements(
     const hasExplicitStitchRole = path.stitchRole !== undefined;
     const isSourceOutlineRole = isEmbroiderySourceOutlineRole(path.stitchRole);
     const isDetailLineRole = isEmbroideryLineworkRole(path.stitchRole) || path.detailMode === 'line';
+    if (isGeneratedCartoon && isDetailLineRole && isNearBlackCartoonInk(color)) {
+      color = regionalCartoonLineworkColor(path, polylines, cartoonLineworkRegions, palette, color);
+    }
     const shouldTrimCartoonTravel = isGeneratedCartoon
       && isSolidFillPlan(settings.stitchType)
       && !isDetailLineRole;
+    const cartoonTrimJumpDistance = CARTOON_RENDER_TRIM_JUMP_DISTANCE
+      * Math.max(1, settings.stitchScaleCompensation ?? 1);
     const isDarkUnmarkedCartoonPath = path.fillMode === undefined && hexLuminance(color) < 50;
     const isCartoonSolidFillPath = isGeneratedCartoon
       && !isDetailLineRole
@@ -1025,29 +1403,34 @@ export function createElements(
       && !isDetailLineRole;
     const isSolidFillMode = isEmbroiderySolidFillMode(path.fillMode);
     const isSparseFillMode = isEmbroiderySparseFillMode(path.fillMode);
+    const effectiveSparseFillMode = isSparseFillMode;
     const fillOptions: FillStitchOptions = {
       solidFill: isSolidFillMode
-        || (isFillRegionRole && !isSparseFillMode)
+        || (isFillRegionRole && !effectiveSparseFillMode)
         || (isCartoonSolidFillPath && (!hasExplicitStitchRole || isFillRegionRole))
         || isDirectSvgSolidFillPath,
-      sparseFill: isSparseFillMode,
+      sparseFill: effectiveSparseFillMode,
       minPolygonArea: isGeneratedCartoon
-        ? isSparseFillMode
+        ? effectiveSparseFillMode
           ? CARTOON_RENDER_SPARSE_MIN_POLYGON_AREA
           : CARTOON_RENDER_SOLID_MIN_POLYGON_AREA
         : undefined,
       minHoleArea: isCartoonSolidFillPath
-        ? CARTOON_RENDER_SOLID_MIN_HOLE_AREA
+        ? hasGeneratedCartoonSourceLinework
+          ? CARTOON_RENDER_SOURCE_LINEWORK_MIN_HOLE_AREA
+          : CARTOON_RENDER_SOLID_MIN_HOLE_AREA
         : undefined,
       fillAngleDeg: isGeneratedCartoon
-        ? isSparseFillMode
+        ? effectiveSparseFillMode
           ? CARTOON_RENDER_SPARSE_FILL_ANGLE_DEG
           : CARTOON_RENDER_SOLID_FILL_ANGLE_DEG
         : undefined,
-      sparseRowSpacing: isGeneratedCartoon && isSparseFillMode
-        ? CARTOON_RENDER_SPARSE_ROW_SPACING
+      sparseRowSpacing: isGeneratedCartoon && effectiveSparseFillMode
+        ? isFillRegionRole && isLargeCartoonSparseFillRegion(polylines, settings.stitchScaleCompensation ?? 1)
+          ? CARTOON_RENDER_LARGE_SPARSE_ROW_SPACING
+          : CARTOON_RENDER_SPARSE_ROW_SPACING
         : undefined,
-      suppressOutline: isGeneratedCartoon && isSparseFillMode,
+      suppressOutline: isGeneratedCartoon && effectiveSparseFillMode,
       // Cartoon_render emits inner contours that represent real holes in the
       // outer fill (e.g. the V-gap between legs inside a body-shadow shape).
       // Honor those holes during solid scanline fill instead of treating each
@@ -1055,17 +1438,33 @@ export function createElements(
       respectHoles: isCartoonSolidFillPath || path.lineArtSourceInk === true,
       evenOddFill: path.lineArtSourceInk === true,
       trimBetweenGroups: shouldTrimCartoonTravel && !settings.flatOutlinedIllustration,
-      trimJumpDistance: undefined,
+      trimJumpDistance: shouldTrimCartoonTravel && !settings.flatOutlinedIllustration
+        ? cartoonTrimJumpDistance
+        : undefined,
     };
 
-    // Long cursive captions need solid fill, but a duplicate outline pass adds
-    // excessive travel without improving their already dense edge coverage.
+    if (path.embroideryTextElement && path.embroideryTextGroup) {
+      elements.push(path.embroideryTextElement === 'satin'
+        ? new AuthoredSatinTextElement(
+          polylines,
+          color,
+          path.embroideryTextGroup,
+          path.embroiderySatinSpacing,
+          path.embroideryCenterWalkUnderlayStitchLength,
+        )
+        : new AuthoredRunningTextElement(
+          polylines,
+          color,
+          path.embroideryTextGroup,
+          path.embroideryRunningStitchLength,
+        ));
+      continue;
+    }
+
+    // Text overlays use dense, hole-aware fill plus an edge-defining running
+    // pass so small scanline spans resolve into readable letterforms.
     if (path.isText) {
-      const bounds = polylineBounds(polylines.flat());
-      const aspectRatio = bounds && bounds.height > 0 ? bounds.width / bounds.height : 0;
-      const isLongCaption = polylines.length >= COMPLEX_TEXT_MIN_CONTOURS
-        && aspectRatio >= COMPLEX_TEXT_MIN_ASPECT_RATIO;
-      elements.push(new TextFillElement(polylines, color, !isLongCaption));
+      elements.push(new TextFillElement(polylines, color));
       continue;
     }
 
@@ -1081,14 +1480,28 @@ export function createElements(
         settings.stitchScaleCompensation ?? 1,
         cartoonBlackFillDetailSourceForRole(path.stitchRole),
       );
-      if (detailPolylines.length > 0) {
-        topLayerBlackOutlines.push(new CartoonSourceDarkDetailElement(detailPolylines, color));
+      const newDetailPolylines = filterDuplicateCartoonCompactDarkDetails(
+        detailPolylines,
+        color,
+        settings.stitchScaleCompensation ?? 1,
+        seenCartoonCompactDarkDetails,
+      );
+      if (newDetailPolylines.length > 0) {
+        topLayerBlackOutlines.push(new CartoonSourceDarkDetailElement(newDetailPolylines, color));
       }
       continue;
     }
 
     if (isDetailLineRole) {
       if (isGeneratedCartoon && !isSourceOutlineRole && !isKeptCartoonDetailLine(color, polylines, settings.stitchScaleCompensation ?? 1)) {
+        continue;
+      }
+      if (
+        isGeneratedCartoon
+        && isSourceOutlineRole
+        && hexLuminance(color) < 50
+        && isOverbroadCartoonSourceOutline(polylines, settings.stitchScaleCompensation ?? 1)
+      ) {
         continue;
       }
       if (isGeneratedCartoon && hexLuminance(color) < 50) {
@@ -1107,7 +1520,7 @@ export function createElements(
 
     if (isGeneratedCartoon && isSolidFillPlan(settings.stitchType) && isDarkUnmarkedCartoonPath) {
       const outlinePolylines = keptCartoonBlackOutlinePolylines(polylines, settings.stitchScaleCompensation ?? 1, 'source-outline');
-      if (outlinePolylines.length > 0) {
+      if (outlinePolylines.length > 0 && !hasGeneratedCartoonSourceLinework) {
         topLayerBlackOutlines.push(new DetailLineElement(outlinePolylines, color));
       }
       continue;
@@ -1121,7 +1534,9 @@ export function createElements(
       elements.push(isTopLightNeutralDetail
         ? new LayeredElement(element, CARTOON_TOP_HARDWARE_DETAIL_RENDER_LAYER)
         : element);
-      addCartoonFinalOutline(topLayerBlackOutlines, polylines, color, cartoonFinalOutlineColor, settings.stitchScaleCompensation ?? 1);
+      if (!hasGeneratedCartoonSourceLinework) {
+        addCartoonFinalOutline(topLayerBlackOutlines, polylines, color, cartoonFinalOutlineColor, settings.stitchScaleCompensation ?? 1);
+      }
       continue;
     }
 
@@ -1137,11 +1552,25 @@ export function createElements(
       && shouldSuppressSolidCartoonFill(color, polylines, settings.stitchScaleCompensation ?? 1)
     ) {
       const detailPolylines = cartoonBlackFillDetailPolylines(color, polylines, settings.stitchScaleCompensation ?? 1);
-      if (detailPolylines.length > 0) {
-        topLayerBlackOutlines.push(new DirectSvgDarkDetailElement(detailPolylines, color));
+      const newDetailPolylines = filterDuplicateCartoonCompactDarkDetails(
+        detailPolylines,
+        color,
+        settings.stitchScaleCompensation ?? 1,
+        seenCartoonCompactDarkDetails,
+      );
+      if (newDetailPolylines.length > 0) {
+        topLayerBlackOutlines.push(new DirectSvgDarkDetailElement(newDetailPolylines, color));
       }
       if (shouldRestoreSuppressedSolidCartoonDetail(color, polylines, settings.stitchScaleCompensation ?? 1)) {
-        topLayerBlackOutlines.push(new DetailLineElement(polylines, color));
+        const newLinePolylines = filterDuplicateCartoonCompactDarkDetails(
+          polylines,
+          color,
+          settings.stitchScaleCompensation ?? 1,
+          seenCartoonCompactDarkDetails,
+        );
+        if (newLinePolylines.length > 0) {
+          topLayerBlackOutlines.push(new DetailLineElement(newLinePolylines, color));
+        }
       }
       continue;
     }
@@ -1219,6 +1648,17 @@ export function createElements(
         : [polylines];
       const renderAsTopSourceDetail = isGeneratedCartoon && isCartoonTopSourceDetailRole(path.stitchRole);
       for (const regionPolylines of regionGroups) {
+        if (
+          isGeneratedCartoon
+          && isCompactCartoonColoredSourceDetail(path, color, regionPolylines, settings.stitchScaleCompensation ?? 1)
+        ) {
+          elements.push(new LayeredElement(
+            new CartoonColoredSourceDetailElement(regionPolylines, color),
+            CARTOON_TOP_HARDWARE_DETAIL_RENDER_LAYER,
+          ));
+          continue;
+        }
+
         const element = createFillElement(settings.stitchType, regionPolylines, color, fillOptions, isGeneratedCartoon, settings.directSvgSparseFill === true, settings.flatOutlinedIllustration === true);
         elements.push(renderAsTopSourceDetail
           ? new LayeredElement(element, CARTOON_TOP_SOURCE_DETAIL_RENDER_LAYER)
@@ -1227,7 +1667,8 @@ export function createElements(
       if (isGeneratedCartoon
         && !settings.flatOutlinedIllustration
         && isSolidFillPlan(settings.stitchType)
-        && (fillOptions.solidFill || fillOptions.sparseFill)) {
+        && (fillOptions.solidFill || fillOptions.sparseFill)
+        && !hasGeneratedCartoonSourceLinework) {
         addCartoonFinalOutline(topLayerBlackOutlines, polylines, color, cartoonFinalOutlineColor, settings.stitchScaleCompensation ?? 1);
       }
     }
@@ -1246,8 +1687,8 @@ const DARK_SOLID_CARTOON_ROW_SPACING_MAX = 0.45;
 const DARK_SOLID_CARTOON_STITCH_LENGTH_MAX = 3.0;
 const LARGE_DARK_SOLID_CARTOON_MIN_DIM = 14;
 const LARGE_DARK_SOLID_CARTOON_MIN_BBOX_AREA = 80;
-const LARGE_DARK_SOLID_CARTOON_ROW_SPACING_MAX = 0.7;
-const LARGE_DARK_SOLID_CARTOON_STITCH_LENGTH_MAX = 4.0;
+const LARGE_DARK_SOLID_CARTOON_ROW_SPACING_MAX = 0.45;
+const LARGE_DARK_SOLID_CARTOON_STITCH_LENGTH_MAX = 3.0;
 const DIRECT_SVG_DARK_SOLID_ROW_SPACING_MAX = 0.38;
 const DIRECT_SVG_DARK_SOLID_STITCH_LENGTH_MAX = 3.0;
 

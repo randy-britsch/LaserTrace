@@ -1,6 +1,5 @@
 'use client';
 
-import Image from 'next/image';
 import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/lib/types';
 import type { StitchPlan } from '@/lib/processing/stitch';
 import { parseSvgGeometry } from '@/lib/processing/stitch-pipeline/svg-parser';
@@ -117,12 +116,13 @@ export default function PreviewPanel({
         </div>
         <div className="p-4 flex items-center justify-center min-h-[300px] bg-white">
           {originalImage ? (
-            <Image
+            // Data URLs do not benefit from Next image optimization, and its
+            // aspect-ratio warning serializes the entire upload into dev logs.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
               src={originalImage}
               alt="Original"
-              width={400}
-              height={400}
-              unoptimized
+              style={{ width: 'auto', height: 'auto' }}
               className="max-w-full max-h-[400px] object-contain w-auto h-auto animate-scale-in"
             />
           ) : svgImageUrl && !importedEmbroideryName && !isTextOnlyEmbroidery ? (

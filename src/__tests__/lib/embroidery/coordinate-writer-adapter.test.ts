@@ -43,6 +43,41 @@ describe('coordinate-writer-adapter', () => {
     expect(encoded.colors).toEqual(['#111111', '#ff0000']);
   });
 
+  it('derives repeated thread sequence from colored commands', () => {
+    const input = makeWriterInput([
+      { type: 'stitch', x: 0, y: 0, colorHex: '#003da5' },
+      { type: 'stitch', x: 5, y: 0, colorHex: '#003da5' },
+      { type: 'color-change', x: 5, y: 0, colorHex: '#ffffff' },
+      { type: 'stitch', x: 5, y: 5, colorHex: '#ffffff' },
+      { type: 'color-change', x: 5, y: 5, colorHex: '#003da5' },
+      { type: 'stitch', x: 0, y: 5, colorHex: '#003da5' },
+      { type: 'end', x: 0, y: 5, colorHex: '#003da5' },
+    ]);
+
+    const encoded = writerInputToEncodedPattern(input);
+
+    expect(encoded.colors).toEqual(['#003da5', '#ffffff', '#003da5']);
+  });
+
+  it('writes repeated PES thread colors after later color changes', () => {
+    const input = makeWriterInput([
+      { type: 'stitch', x: 0, y: 0, colorHex: '#003da5' },
+      { type: 'stitch', x: 5, y: 0, colorHex: '#003da5' },
+      { type: 'color-change', x: 5, y: 0, colorHex: '#ffffff' },
+      { type: 'stitch', x: 5, y: 5, colorHex: '#ffffff' },
+      { type: 'color-change', x: 5, y: 5, colorHex: '#003da5' },
+      { type: 'stitch', x: 0, y: 5, colorHex: '#003da5' },
+      { type: 'end', x: 0, y: 5, colorHex: '#003da5' },
+    ]);
+
+    const result = writeDebugEmbroideryFile(input, 'pes');
+    const readback = readPes(result.bytes);
+
+    expect(readback.blocks).toHaveLength(3);
+    expect(readback.blocks[0].color).not.toBe('#000000');
+    expect(readback.blocks[2].color).toBe(readback.blocks[0].color);
+  });
+
   it('appends end command if missing', () => {
     const input = makeWriterInput([
       { type: 'stitch', x: 1, y: 1 },
@@ -64,6 +99,39 @@ describe('coordinate-writer-adapter', () => {
     expect(encoded.stitches.filter((stitch) => stitch.cmd === 1)).toHaveLength(5);
     expect(encoded.stitches.filter((stitch) => stitch.cmd === 0)).toHaveLength(5);
     expect(encoded.stitches[encoded.stitches.length - 1]).toMatchObject({ x: 50, y: 50, cmd: 5 });
+  });
+
+  it('trims long travel jumps after sewing but not the initial needle move', () => {
+    const input = makeWriterInput([
+      { type: 'jump', x: 10, y: 0 },
+      { type: 'stitch', x: 11, y: 0 },
+      { type: 'jump', x: 20, y: 0 },
+      { type: 'stitch', x: 21, y: 0 },
+      { type: 'end', x: 21, y: 0 },
+    ]);
+
+    const encoded = writerInputToEncodedPattern(input);
+    const trimIndex = encoded.stitches.findIndex(stitch => stitch.cmd === 2);
+    const secondJumpIndex = encoded.stitches.findIndex(
+      stitch => stitch.cmd === 1 && stitch.x === 20 && stitch.y === 0,
+    );
+
+    expect(encoded.stitches.filter(stitch => stitch.cmd === 2)).toHaveLength(1);
+    expect(trimIndex).toBeLessThan(secondJumpIndex);
+  });
+
+  it('keeps long travel inside one fill operation as a jump without a trim', () => {
+    const input = makeWriterInput([
+      { type: 'stitch', x: 1, y: 0, sourceOperationId: 'fill-1' },
+      { type: 'jump', x: 10, y: 0, sourceOperationId: 'fill-1' },
+      { type: 'stitch', x: 11, y: 0, sourceOperationId: 'fill-1' },
+      { type: 'end', x: 11, y: 0, sourceOperationId: 'fill-1' },
+    ]);
+
+    const encoded = writerInputToEncodedPattern(input);
+
+    expect(encoded.stitches.filter(stitch => stitch.cmd === 2)).toHaveLength(0);
+    expect(encoded.stitches.some(stitch => stitch.cmd === 1 && stitch.x === 10 && stitch.y === 0)).toBe(true);
   });
 
   it('keeps non-movement commands at the current needle position', () => {

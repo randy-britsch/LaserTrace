@@ -15,11 +15,8 @@ jest.mock('@/lib/text-detection', () => ({
 }));
 
 jest.mock('@/lib/text-renderer', () => ({
-  FONT_OPTIONS: [
-    { id: 'dancing-script', label: 'Dancing Script (Cursive)', style: 'cursive', path: '/fonts/DancingScript-Regular.ttf' },
-  ],
+  ...jest.requireActual('@/lib/text-renderer'),
   renderTextToSvgPaths: jest.fn().mockResolvedValue(''),
-  defaultFontForText: jest.fn().mockReturnValue('dancing-script'),
 }));
 
 jest.mock('@/lib/svg-merge', () => ({
@@ -500,7 +497,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
   });
 
   it.each(['flat-opaque-character', 'flat-opaque-illustration'] as const)(
-    'keeps %s PNGs on the detailed legacy preview and export route',
+    'keeps %s PNGs on the detailed legacy preview and uses its expected export route',
     async (classificationReason) => {
       const fetchMock = installFetchMock(classificationReason);
       const onColorSvgChange = jest.fn();
@@ -526,7 +523,14 @@ describe('EmbroideryExport logo-flat preview routing', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
 
       await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
-      expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
+      expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(
+        classificationReason === 'flat-opaque-illustration',
+      );
+      if (classificationReason === 'flat-opaque-illustration') {
+        const exportedBlob = jest.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
+        expect(exportedBlob).toBeInstanceOf(Blob);
+        expect(String.fromCharCode(...await blobToBytes(exportedBlob as Blob))).toBe('modern-pes-bytes');
+      }
     },
   );
 

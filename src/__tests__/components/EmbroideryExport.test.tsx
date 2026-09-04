@@ -5,7 +5,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import EmbroideryExport from '@/components/EmbroideryExport';
+import EmbroideryExport, { detectMonochromeLineArt, resizeImageForApi } from '@/components/EmbroideryExport';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
@@ -22,6 +22,34 @@ const digitizeMock = digitize as jest.MockedFunction<typeof digitize>;
 const digitizeWithEngineMock = digitizeWithEngine as jest.MockedFunction<typeof digitizeWithEngine>;
 const readPesMock = readPes as jest.MockedFunction<typeof readPes>;
 const readDstMock = readDst as jest.MockedFunction<typeof readDst>;
+
+describe('embroidery image preprocessing', () => {
+  const originalImage = global.Image;
+
+  afterEach(() => {
+    global.Image = originalImage;
+    jest.restoreAllMocks();
+  });
+
+  it('settles with safe fallbacks when canvas processing throws after image load', async () => {
+    global.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      width = 2000;
+      height = 1000;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    } as unknown as typeof Image;
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+      clearRect: jest.fn(),
+      drawImage: () => { throw new Error('Canvas unavailable'); },
+    }) as unknown as CanvasRenderingContext2D);
+
+    await expect(resizeImageForApi('data:image/png;base64,test')).resolves.toBe('data:image/png;base64,test');
+    await expect(detectMonochromeLineArt('data:image/png;base64,test')).resolves.toBe(false);
+  });
+});
 
 const SVG_CONTENT = '<svg viewBox="0 0 100 100"><path d="M0 0 L20 20"/></svg>';
 const MULTI_COLOR_SVG = `
@@ -63,32 +91,14 @@ jest.mock('@/lib/text-detection', () => ({
   }),
 }));
 
-jest.mock('@/lib/text-renderer', () => ({
-  FONT_OPTIONS: [
-    { id: 'dancing-script', label: 'Dancing Script (Cursive)', style: 'cursive', path: '/fonts/DancingScript-Regular.ttf' },
-    { id: 'montserrat', label: 'Montserrat (Sans-serif)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf' },
-  ],
-  TEXT_SIZE_OPTIONS: [
-    { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 },
-    { value: 'tiny', label: 'Tiny - 8 mm', scale: 0.55, previewFontSizePx: 16, textOnlyFontSizeMm: 8 },
-    { value: 'small', label: 'Small - 12 mm', scale: 0.7, previewFontSizePx: 20, textOnlyFontSizeMm: 12 },
-    { value: 'medium', label: 'Medium - 18 mm', scale: 1.0, previewFontSizePx: 25, textOnlyFontSizeMm: 18 },
-    { value: 'large', label: 'Large - 26 mm', scale: 1.3, previewFontSizePx: 30, textOnlyFontSizeMm: 26 },
-    { value: 'xlarge', label: 'Extra large - 36 mm', scale: 1.65, previewFontSizePx: 38, textOnlyFontSizeMm: 36 },
-    { value: 'xxlarge', label: 'Jumbo - 50 mm', scale: 2.1, previewFontSizePx: 46, textOnlyFontSizeMm: 50 },
-  ],
-  getTextSizeOption: (sizeMode: string | undefined) => ([
-    { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 },
-    { value: 'tiny', label: 'Tiny - 8 mm', scale: 0.55, previewFontSizePx: 16, textOnlyFontSizeMm: 8 },
-    { value: 'small', label: 'Small - 12 mm', scale: 0.7, previewFontSizePx: 20, textOnlyFontSizeMm: 12 },
-    { value: 'medium', label: 'Medium - 18 mm', scale: 1.0, previewFontSizePx: 25, textOnlyFontSizeMm: 18 },
-    { value: 'large', label: 'Large - 26 mm', scale: 1.3, previewFontSizePx: 30, textOnlyFontSizeMm: 26 },
-    { value: 'xlarge', label: 'Extra large - 36 mm', scale: 1.65, previewFontSizePx: 38, textOnlyFontSizeMm: 36 },
-    { value: 'xxlarge', label: 'Jumbo - 50 mm', scale: 2.1, previewFontSizePx: 46, textOnlyFontSizeMm: 50 },
-  ].find(option => option.value === sizeMode) ?? { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 }),
-  renderTextToSvgPaths: jest.fn().mockResolvedValue('<path d="M10 20 L30 20" fill="none" stroke="black"/>'),
-  defaultFontForText: jest.fn().mockReturnValue('dancing-script'),
-}));
+jest.mock('@/lib/text-renderer', () => {
+  const actual = jest.requireActual('@/lib/text-renderer');
+  return {
+    ...actual,
+    renderTextToSvgPaths: jest.fn().mockResolvedValue('<path d="M10 20 L30 20" fill="none" stroke="black"/>'),
+    defaultFontForText: jest.fn(actual.defaultFontForText),
+  };
+});
 
 jest.mock('@/lib/svg-merge', () => ({
   mergeSvgWithTextPaths: jest.fn((svg: string, _paths: string) => svg),
@@ -148,7 +158,7 @@ describe('EmbroideryExport', () => {
     });
 
     renderTextToSvgPathsMock.mockResolvedValue('<path d="M10 20 L30 20" fill="none" stroke="black"/>');
-    defaultFontForTextMock.mockReturnValue('dancing-script');
+    defaultFontForTextMock.mockReturnValue('inkstitch-medium');
 
     mergeSvgWithTextPathsMock.mockImplementation((svg: string) => svg);
 
@@ -898,7 +908,9 @@ describe('EmbroideryExport', () => {
     expect(renderTextToSvgPathsMock).toHaveBeenCalledWith(expect.objectContaining({
       fontSize: expect.any(Number),
     }));
-    const belowTextRequest = renderTextToSvgPathsMock.mock.calls.at(-1)?.[0];
+    const belowTextRequest = renderTextToSvgPathsMock.mock.calls
+      .map(([request]) => request)
+      .findLast(request => typeof request.fontSize === 'number');
     expect(belowTextRequest?.fontSize).toBeGreaterThanOrEqual(12);
 
     const downloadButton = screen.getByLabelText('Download PES file');
@@ -1317,6 +1329,40 @@ describe('EmbroideryExport', () => {
     await waitFor(() => {
       expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument();
     });
+  });
+
+  it('clears enabled OCR text overlay when a different image is loaded', async () => {
+    const { rerender } = render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,first"
+        defaultOpen
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByLabelText('Replace in embroidery'));
+    expect(screen.getByLabelText('Replace in embroidery')).toBeChecked();
+
+    detectTextMock.mockResolvedValueOnce({
+      regions: [],
+      imageWidth: 200,
+      imageHeight: 100,
+    });
+    rerender(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,second"
+        defaultOpen
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByDisplayValue('Test Text')).not.toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText('Replace in embroidery')).not.toBeInTheDocument();
   });
 
   it('keeps merged text paths in colorSvg after preset click when trace returns identical SVG', async () => {

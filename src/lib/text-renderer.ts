@@ -1,10 +1,14 @@
 import opentype from 'opentype.js';
+import { renderEmbroideryFont } from './embroidery-font-renderer';
 
 export interface FontOption {
   id: string;
   label: string;
   style: 'cursive' | 'script' | 'serif' | 'sans-serif';
   path: string;
+  embroideryAssetPath?: string;
+  minSizeMm: number;
+  maxSizeMm: number;
 }
 
 export type TextSizeMode = 'auto' | 'tiny' | 'small' | 'medium' | 'large' | 'xlarge' | 'xxlarge';
@@ -18,17 +22,9 @@ export interface TextSizeOption {
 }
 
 export const FONT_OPTIONS: FontOption[] = [
-  { id: 'dancing-script', label: 'Dancing Script (Cursive)', style: 'cursive', path: '/fonts/DancingScript-Regular.ttf' },
-  { id: 'satisfy', label: 'Satisfy (Calligraphy)', style: 'script', path: '/fonts/Satisfy-Regular.ttf' },
-  { id: 'parisienne', label: 'Parisienne (Script)', style: 'script', path: '/fonts/Parisienne-Regular.ttf' },
-  { id: 'alex-brush', label: 'Alex Brush (Script)', style: 'script', path: '/fonts/AlexBrush-Regular.ttf' },
-  { id: 'allura', label: 'Allura (Script)', style: 'script', path: '/fonts/Allura-Regular.ttf' },
-  { id: 'kaushan-script', label: 'Kaushan Script (Brush)', style: 'cursive', path: '/fonts/KaushanScript-Regular.ttf' },
-  { id: 'sacramento', label: 'Sacramento (Script)', style: 'script', path: '/fonts/Sacramento-Regular.ttf' },
-  { id: 'tangerine', label: 'Tangerine Bold (Script)', style: 'script', path: '/fonts/Tangerine-Bold.ttf' },
-  { id: 'playfair-display', label: 'Playfair Display (Serif)', style: 'serif', path: '/fonts/PlayfairDisplay-Regular.ttf' },
-  { id: 'eb-garamond', label: 'EB Garamond (Serif)', style: 'serif', path: '/fonts/EBGaramond-Regular.ttf' },
-  { id: 'montserrat', label: 'Montserrat (Sans-serif)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf' },
+  { id: 'inkstitch-medium-satin', label: 'Ink/Stitch Medium (Satin)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/inkstitch-medium-satin.json', minSizeMm: 11.43, maxSizeMm: 22.86 },
+  { id: 'auberge-small-satin', label: 'Auberge Small (Thin-thread Satin)', style: 'script', path: '/fonts/Parisienne-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/auberge-small-satin.json', minSizeMm: 6.8, maxSizeMm: 18.7 },
+  { id: 'venezia-satin', label: 'Venezia (Satin)', style: 'serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/venezia-satin.json', minSizeMm: 11.9, maxSizeMm: 30.6 },
 ];
 
 export const TEXT_SIZE_OPTIONS: TextSizeOption[] = [
@@ -43,6 +39,22 @@ export const TEXT_SIZE_OPTIONS: TextSizeOption[] = [
 
 export function getTextSizeOption(sizeMode: string | undefined): TextSizeOption {
   return TEXT_SIZE_OPTIONS.find(option => option.value === sizeMode) ?? TEXT_SIZE_OPTIONS[0];
+}
+
+export function getFontOption(fontId: string | undefined): FontOption {
+  return FONT_OPTIONS.find(font => font.id === fontId) ?? FONT_OPTIONS[0];
+}
+
+export function getSupportedTextSizeOptions(fontId: string | undefined): TextSizeOption[] {
+  const font = getFontOption(fontId);
+  return TEXT_SIZE_OPTIONS.filter(option => option.textOnlyFontSizeMm !== undefined
+    && option.textOnlyFontSizeMm >= font.minSizeMm
+    && option.textOnlyFontSizeMm <= font.maxSizeMm);
+}
+
+export function clampFontSizeMm(fontId: string | undefined, sizeMm: number): number {
+  const font = getFontOption(fontId);
+  return Math.max(font.minSizeMm, Math.min(font.maxSizeMm, sizeMm));
 }
 
 export interface TextRenderRequest {
@@ -87,6 +99,11 @@ export function scaleFontToFitBbox(
 }
 
 export async function renderTextToSvgPaths(request: TextRenderRequest): Promise<string> {
+  const option = FONT_OPTIONS.find(font => font.id === request.fontId);
+  if (!option) throw new Error(`Unknown font: ${request.fontId}`);
+  if (option.embroideryAssetPath) {
+    return renderEmbroideryFont(request, option.embroideryAssetPath);
+  }
   const font = await loadFont(request.fontId);
 
   let fontSize: number;
@@ -118,9 +135,6 @@ function normalizeTextColor(color?: string): string {
 }
 
 export function defaultFontForText(text: string): string {
-  const upper = text.replace(/[^A-Z0-9]/g, '').length;
-  const total = text.replace(/\s/g, '').length;
-  if (total === 0) return 'montserrat';
-  if (upper / total > 0.6) return 'playfair-display';
-  return 'dancing-script';
+  void text;
+  return 'inkstitch-medium-satin';
 }

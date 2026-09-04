@@ -45,6 +45,20 @@ describe('flattenPath', () => {
     expect(polylines[0].length).toBeGreaterThanOrEqual(4); // 3 corners + close
   });
 
+  it('treats extra absolute moveto pairs as implicit lines', () => {
+    expect(flattenPath('M 0 0 10 5 M 20 20 30 25')).toEqual([
+      [{ x: 0, y: 0 }, { x: 10, y: 5 }],
+      [{ x: 20, y: 20 }, { x: 30, y: 25 }],
+    ]);
+  });
+
+  it('treats extra relative moveto pairs as implicit lines', () => {
+    expect(flattenPath('m 10 10 5 3 m 10 10 4 2')).toEqual([
+      [{ x: 10, y: 10 }, { x: 15, y: 13 }],
+      [{ x: 25, y: 23 }, { x: 29, y: 25 }],
+    ]);
+  });
+
   it('handles multiple subpaths', () => {
     const polylines = flattenPath('M 0 0 L 10 0 M 20 20 L 30 20');
     expect(polylines).toHaveLength(2);

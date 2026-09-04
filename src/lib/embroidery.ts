@@ -21,22 +21,29 @@ export function prepareEmbroiderySvg(
   sourceName = 'design',
 ): EmbroiderySvgResult {
   const geometry = readSvgGeometry(sourceSvg);
-  const paths = extractPathsWithColors(sourceSvg).map((path) => path.d);
+  const paths = extractPathsWithColors(sourceSvg);
   const palette = normalizeThreadColors(settings.threadColors);
   const fittedSize = fitToHoop(geometry.width, geometry.height, settings.hoopWidth, settings.hoopHeight);
   const stitchLabel = settings.stitchType === 'auto_fill'
     ? 'Ink/Stitch auto-fill shapes'
     : 'Ink/Stitch running stitch paths';
 
-  const pathElements = paths.map((d, index) => {
-    const color = palette[index % palette.length];
+  const pathElements = paths.map((path, index) => {
+    const color = path.embroideryTextElement ? path.color : palette[index % palette.length];
     const id = `embroidery-path-${index + 1}`;
 
-    if (settings.stitchType === 'auto_fill') {
-      return `    <path id="${id}" d="${escapeAttribute(ensureClosedPath(d))}" fill="${color}" stroke="none" data-inkstitch-stitch-type="auto-fill" data-inkstitch-fill-stitch-length="${formatNumber(settings.fillStitchLength)}" data-inkstitch-row-spacing="${formatNumber(settings.rowSpacing)}" data-inkstitch-pull-compensation="${formatNumber(settings.pullCompensation)}"/>`;
+    if (path.embroideryTextElement === 'satin') {
+      return `    <path id="${id}" d="${escapeAttribute(path.d)}" fill="none" stroke="${color}" stroke-width="0.35mm" stroke-linecap="round" stroke-linejoin="round" inkstitch:satin_column="True" data-embroidery-text-element="satin"/>`;
     }
 
-    return `    <path id="${id}" d="${escapeAttribute(d)}" fill="none" stroke="${color}" stroke-width="0.35mm" stroke-linecap="round" stroke-linejoin="round" data-inkstitch-stitch-type="running-stitch" data-inkstitch-running-stitch-length="${formatNumber(settings.runningStitchLength)}"/>`;
+    if (settings.stitchType === 'auto_fill') {
+      return `    <path id="${id}" d="${escapeAttribute(ensureClosedPath(path.d))}" fill="${color}" stroke="none" data-inkstitch-stitch-type="auto-fill" data-inkstitch-fill-stitch-length="${formatNumber(settings.fillStitchLength)}" data-inkstitch-row-spacing="${formatNumber(settings.rowSpacing)}" data-inkstitch-pull-compensation="${formatNumber(settings.pullCompensation)}"/>`;
+    }
+
+    const textElement = path.embroideryTextElement === 'running'
+      ? ' data-embroidery-text-element="running"'
+      : '';
+    return `    <path id="${id}" d="${escapeAttribute(path.d)}" fill="none" stroke="${color}" stroke-width="0.35mm" stroke-linecap="round" stroke-linejoin="round" data-inkstitch-stitch-type="running-stitch" data-inkstitch-running-stitch-length="${formatNumber(settings.runningStitchLength)}"${textElement}/>`;
   });
 
   const metadata = {
@@ -61,6 +68,7 @@ export function prepareEmbroiderySvg(
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
      xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+  xmlns:inkstitch="http://inkstitch.org/namespace"
      width="${formatNumber(fittedSize.width)}mm"
      height="${formatNumber(fittedSize.height)}mm"
      viewBox="${geometry.viewBox}"

@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import userEvent from '@testing-library/user-event';
 import TextEditor from '@/components/TextEditor';
@@ -12,12 +12,9 @@ import type { TextRegion } from '@/lib/text-detection';
 // Mock the text-renderer module to avoid opentype.js dependency in tests
 jest.mock('@/lib/text-renderer', () => ({
   FONT_OPTIONS: [
-    { id: 'dancing-script', label: 'Dancing Script (Cursive)', style: 'cursive', path: '/fonts/DancingScript-Regular.ttf' },
-    { id: 'great-vibes', label: 'Great Vibes (Calligraphy)', style: 'script', path: '/fonts/GreatVibes-Regular.ttf' },
-    { id: 'parisienne', label: 'Parisienne (Script)', style: 'script', path: '/fonts/Parisienne-Regular.ttf' },
-    { id: 'playfair-display', label: 'Playfair Display (Serif)', style: 'serif', path: '/fonts/PlayfairDisplay-Regular.ttf' },
-    { id: 'crimson-text', label: 'Crimson Text (Serif)', style: 'serif', path: '/fonts/CrimsonText-Regular.ttf' },
-    { id: 'montserrat', label: 'Montserrat (Sans-serif)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf' },
+    { id: 'inkstitch-medium-satin', label: 'Ink/Stitch Medium (Satin)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/inkstitch-medium-satin.json', minSizeMm: 11.43, maxSizeMm: 22.86 },
+    { id: 'auberge-small-satin', label: 'Auberge Small (Thin-thread Satin)', style: 'script', path: '/fonts/Parisienne-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/auberge-small-satin.json', minSizeMm: 6.8, maxSizeMm: 18.7 },
+    { id: 'venezia-satin', label: 'Venezia (Satin)', style: 'serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/venezia-satin.json', minSizeMm: 11.9, maxSizeMm: 30.6 },
   ],
   TEXT_SIZE_OPTIONS: [
     { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 },
@@ -37,6 +34,35 @@ jest.mock('@/lib/text-renderer', () => ({
     { value: 'xlarge', label: 'Extra large - 36 mm', scale: 1.65, previewFontSizePx: 38, textOnlyFontSizeMm: 36 },
     { value: 'xxlarge', label: 'Jumbo - 50 mm', scale: 2.1, previewFontSizePx: 46, textOnlyFontSizeMm: 50 },
   ].find(option => option.value === sizeMode) ?? { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 }),
+  getFontOption: (fontId: string | undefined) => ({
+    'inkstitch-medium-satin': { minSizeMm: 11.43, maxSizeMm: 22.86 },
+    'auberge-small-satin': { minSizeMm: 6.8, maxSizeMm: 18.7 },
+    'venezia-satin': { minSizeMm: 11.9, maxSizeMm: 30.6 },
+  }[fontId ?? 'inkstitch-medium-satin'] ?? { minSizeMm: 11.43, maxSizeMm: 22.86 }),
+  getSupportedTextSizeOptions: (fontId: string | undefined) => {
+    const ranges = {
+      'inkstitch-medium-satin': [11.43, 22.86],
+      'auberge-small-satin': [6.8, 18.7],
+      'venezia-satin': [11.9, 30.6],
+    } as Record<string, [number, number]>;
+    const [min, max] = ranges[fontId ?? 'inkstitch-medium-satin'] ?? ranges['inkstitch-medium-satin'];
+    return [
+      { value: 'tiny', label: 'Tiny - 8 mm', textOnlyFontSizeMm: 8 },
+      { value: 'small', label: 'Small - 12 mm', textOnlyFontSizeMm: 12 },
+      { value: 'medium', label: 'Medium - 18 mm', textOnlyFontSizeMm: 18 },
+      { value: 'large', label: 'Large - 26 mm', textOnlyFontSizeMm: 26 },
+    ].filter(option => option.textOnlyFontSizeMm >= min && option.textOnlyFontSizeMm <= max);
+  },
+  clampFontSizeMm: (fontId: string | undefined, sizeMm: number) => {
+    const ranges = {
+      'inkstitch-medium-satin': [11.43, 22.86],
+      'auberge-small-satin': [6.8, 18.7],
+      'venezia-satin': [11.9, 30.6],
+    } as Record<string, [number, number]>;
+    const [min, max] = ranges[fontId ?? 'inkstitch-medium-satin'] ?? ranges['inkstitch-medium-satin'];
+    return Math.max(min, Math.min(max, sizeMm));
+  },
+  renderTextToSvgPaths: jest.fn().mockResolvedValue('<path d="M0 0 L10 10"/>'),
 }));
 
 const mockRegions: TextRegion[] = [
@@ -59,6 +85,36 @@ const mockRegions: TextRegion[] = [
 ];
 
 describe('TextEditor', () => {
+  it('keeps an available authored satin font', () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[{ ...mockRegions[0], fontId: 'auberge-small-satin' }]}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    expect(onRegionsChange).not.toHaveBeenCalled();
+  });
+
+  it('migrates an unavailable font to Ink/Stitch Medium', () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[{ ...mockRegions[0], fontId: 'dancing-script' }]}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    expect(onRegionsChange).toHaveBeenCalledWith([
+      expect.objectContaining({ fontId: 'inkstitch-medium-satin' }),
+    ]);
+  });
+
   it('renders detected regions with text inputs', () => {
     render(
       <TextEditor
@@ -220,6 +276,24 @@ describe('TextEditor', () => {
     expect(screen.getByRole('option', { name: 'Jumbo' })).toBeInTheDocument();
   });
 
+  it('limits embroidery font overlay sizes to supported millimeter heights', () => {
+    render(
+      <TextEditor
+        regions={[{ ...mockRegions[0], fontId: 'auberge-small-satin', sizeMode: 'auto' }]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole('option', { name: '8 mm' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '12 mm' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '18 mm' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Auto (match original)' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '26 mm' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '50 mm' })).not.toBeInTheDocument();
+  });
+
   it('maps text-only dropdown sizes to actual millimeter height', () => {
     const onRegionsChange = jest.fn();
     render(
@@ -233,12 +307,12 @@ describe('TextEditor', () => {
       />,
     );
 
-    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'xlarge' } });
+    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'small' } });
 
     const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
-    expect(lastCall[0]).toMatchObject({ sizeMode: 'xlarge', fontSizeMm: 36 });
-    expect(lastCall[0].bbox.height).toBe(42);
-    expect(lastCall[0].baseline.y0).toBe(106);
+    expect(lastCall[0]).toMatchObject({ sizeMode: 'small', fontSizeMm: 12 });
+    expect(lastCall[0].bbox.height).toBe(14);
+    expect(lastCall[0].baseline.y0).toBe(82);
   });
 
   it('keeps normal overlay dropdown sizes relative instead of text-only millimeter sizing', () => {
@@ -261,20 +335,34 @@ describe('TextEditor', () => {
     expect(lastCall[0].bbox.height).toBe(mockRegions[0].bbox.height);
   });
 
-  it('shows a real-font preview for each editable region', () => {
+  it('loads the preview fallback face for a retained embroidery font', () => {
     render(
       <TextEditor
-        regions={[{ ...mockRegions[0], fontId: 'dancing-script' }]}
+        regions={[{ ...mockRegions[0], fontId: 'auberge-small-satin' }]}
         enabled={true}
         onRegionsChange={() => {}}
         onEnabledChange={() => {}}
       />,
     );
 
-    expect(screen.getByTestId('text-editor-font-faces')).toHaveTextContent('/fonts/DancingScript-Regular.ttf');
+    expect(screen.getByTestId('text-editor-font-faces')).toHaveTextContent('/fonts/Parisienne-Regular.ttf');
+    expect(screen.getByLabelText('Auberge Small (Thin-thread Satin) preview: Laie, Hawaii Temple'))
+      .toBeInTheDocument();
+  });
+
+  it('previews embroidery fonts using their exported glyph geometry', async () => {
+    render(
+      <TextEditor
+        regions={[{ ...mockRegions[0], fontId: 'inkstitch-medium-satin' }]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+
     const preview = screen.getByTestId('text-preview-text-region-0');
-    expect(preview).toHaveTextContent('Laie, Hawaii Temple');
-    expect(preview).toHaveStyle({ fontFamily: '"LaserTraceText-dancing-script", cursive' });
+    expect(preview.tagName).toBe('svg');
+    await waitFor(() => expect(preview.querySelector('path')).not.toBeNull());
   });
 
   it('renders a color picker using the default text color', () => {

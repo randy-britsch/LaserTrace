@@ -16,11 +16,8 @@ jest.mock('@/lib/text-detection', () => ({
 }));
 
 jest.mock('@/lib/text-renderer', () => ({
-  FONT_OPTIONS: [
-    { id: 'dancing-script', label: 'Dancing Script (Cursive)', style: 'cursive', path: '/fonts/DancingScript-Regular.ttf' },
-  ],
+  ...jest.requireActual('@/lib/text-renderer'),
   renderTextToSvgPaths: jest.fn().mockResolvedValue(''),
-  defaultFontForText: jest.fn().mockReturnValue('dancing-script'),
 }));
 
 jest.mock('@/lib/svg-merge', () => ({

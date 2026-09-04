@@ -159,4 +159,23 @@ describe('prepareEmbroiderySvg', () => {
     });
     expect(result.svg).toContain('data-inkstitch-running-stitch-length="3.5"');
   });
+
+  it('preserves authored satin and running text for Ink/Stitch', () => {
+    const source = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 10">
+      <path d="M 1 2 L 12 2 M 1 5 L 12 5 M 1 2 L 1 5 M 12 2 L 12 5" fill="none" stroke="#123456" data-text="true" data-embroidery-text-element="satin" data-embroidery-text-group="caption"/>
+      <path d="M 12 3.5 L 20 3.5" fill="none" stroke="#123456" data-text="true" data-embroidery-text-element="running" data-embroidery-text-group="caption"/>
+    </svg>`;
+
+    const result = prepareEmbroiderySvg(source, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'running_stitch',
+      threadColors: ['#ff0000', '#00ff00'],
+    });
+
+    expect(result.svg).toContain('xmlns:inkstitch="http://inkstitch.org/namespace"');
+    expect(result.svg).toContain('inkstitch:satin_column="True"');
+    expect(result.svg).toContain('data-embroidery-text-element="running"');
+    expect(result.svg.match(/stroke="#123456"/g)).toHaveLength(2);
+    expect(result.svg).not.toContain('stroke="#ff0000"');
+  });
 });

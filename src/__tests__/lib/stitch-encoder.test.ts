@@ -118,6 +118,40 @@ describe('encode', () => {
     expect(jumps.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('trims long internal jumps before moving to a disconnected fill region', () => {
+    const plan = makePlan([{
+      stitches: [
+        { x: 0, y: 0, cmd: STITCH },
+        { x: 1, y: 0, cmd: STITCH },
+        { x: 9, y: 0, cmd: JUMP },
+        { x: 10, y: 0, cmd: STITCH },
+      ],
+      color: '#ff0000',
+    }]);
+
+    const encoded = encode(plan, { tieOn: false, tieOff: false });
+    const trimIndex = encoded.stitches.findIndex(stitch => stitch.cmd === TRIM);
+    const jumpIndex = encoded.stitches.findIndex(stitch => stitch.cmd === JUMP && stitch.x === 9);
+
+    expect(trimIndex).toBeGreaterThanOrEqual(0);
+    expect(trimIndex).toBeLessThan(jumpIndex);
+  });
+
+  it('keeps short internal jumps untrimmed', () => {
+    const plan = makePlan([{
+      stitches: [
+        { x: 0, y: 0, cmd: STITCH },
+        { x: 1, y: 0, cmd: STITCH },
+        { x: 2.5, y: 0, cmd: JUMP },
+        { x: 3, y: 0, cmd: STITCH },
+      ],
+      color: '#ff0000',
+    }]);
+
+    const encoded = encode(plan, { tieOn: false, tieOff: false });
+    expect(encoded.stitches.some(stitch => stitch.cmd === TRIM)).toBe(false);
+  });
+
   it('forwards TRIM commands inside a block to the encoded stream', () => {
     // Exercises the `s.cmd === TRIM` branch in the main encoding loop.
     const plan = makePlan([{

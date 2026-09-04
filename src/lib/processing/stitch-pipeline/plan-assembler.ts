@@ -13,6 +13,7 @@ const DARK_DETAIL_LUMINANCE = 35;
 const SATURATED_DETAIL_LUMINANCE_MAX = 115;
 const SATURATED_DETAIL_SATURATION_MIN = 0.45;
 const FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX = 0.5;
+const EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX = 2.25;
 
 function isCoolDetailColor(hex: string): boolean {
   if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
@@ -65,6 +66,31 @@ function reorderNearestNeighbor(objects: RoutableStitchObject[]): Stitch[][] {
   }
 
   return bestOrder?.groups ?? objects.map((object) => object.stitches);
+}
+
+function orientPreservedSequence(objects: RoutableStitchObject[]): Stitch[][] {
+  if (objects.length <= 1) return objects.map(object => object.stitches);
+
+  const candidates = objects.map((object) => {
+    if (!object.reversible || object.stitches.length <= 1) return [object.stitches];
+    return [object.stitches, object.stitches.slice().reverse()];
+  });
+  let states = candidates[0].map((stitches) => ({ cost: 0, groups: [stitches] }));
+
+  for (let index = 1; index < candidates.length; index++) {
+    states = candidates[index].map((stitches) => {
+      let best: { cost: number; groups: Stitch[][] } | null = null;
+      for (const previous of states) {
+        const previousEnd = previous.groups[previous.groups.length - 1].at(-1)!;
+        const gap = Math.hypot(stitches[0].x - previousEnd.x, stitches[0].y - previousEnd.y);
+        const candidate = { cost: previous.cost + gap, groups: [...previous.groups, stitches] };
+        if (!best || candidate.cost < best.cost) best = candidate;
+      }
+      return best!;
+    });
+  }
+
+  return states.reduce((best, state) => state.cost < best.cost ? state : best).groups;
 }
 
 function routeObjectsFromSeed(
@@ -215,13 +241,15 @@ export function assemblePlan(
     renderLayer?: number;
     objects: RoutableStitchObject[];
     runningPolylines: StitchElement['polylines'];
+    preserveSequence: boolean;
   }>();
 
   for (const element of elements) {
     const colorKey = element.color.toLowerCase();
-    const groupKey = typeof element.renderLayer === 'number'
+    const baseGroupKey = typeof element.renderLayer === 'number'
       ? `${colorKey}@${element.renderLayer}`
       : colorKey;
+    const groupKey = element.routeGroupKey ? `${baseGroupKey}@route:${element.routeGroupKey}` : baseGroupKey;
     if (!elementGroups.has(groupKey)) {
       elementGroups.set(groupKey, {
         colorKey,
@@ -229,9 +257,11 @@ export function assemblePlan(
         renderLayer: element.renderLayer,
         objects: [],
         runningPolylines: [],
+        preserveSequence: false,
       });
     }
     const group = elementGroups.get(groupKey)!;
+    group.preserveSequence ||= element.preserveSequence === true;
     if (element.autorouteRunningStitch) {
       group.runningPolylines.push(...element.polylines);
       continue;
@@ -245,28 +275,36 @@ export function assemblePlan(
         objects.push({ stitches: run, reversible: true });
       }
     } else {
-      objects.push({ stitches, reversible: false });
+      objects.push({ stitches, reversible: element.reversible === true });
     }
   }
 
   const blocks: StitchBlock[] = [];
 
-  for (const { colorKey, color, renderLayer, objects, runningPolylines } of elementGroups.values()) {
+  for (const { colorKey, color, renderLayer, objects, runningPolylines, preserveSequence } of elementGroups.values()) {
     if (runningPolylines.length > 0) {
       const stitches = new RunningStitchElement(runningPolylines, color).digitize(settings);
       for (const run of splitContinuousRuns(stitches)) {
         objects.push({ stitches: run, reversible: true });
       }
     }
-    const ordered = reorderNearestNeighbor(objects);
+    const ordered = preserveSequence ? orientPreservedSequence(objects) : reorderNearestNeighbor(objects);
     const merged: Stitch[] = [];
     const stitchScale = Math.max(1, settings.stitchScaleCompensation ?? 1);
-    const directBridgeGap = settings.flatOutlinedIllustration
+    const directBridgeGap = preserveSequence
+      ? EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX
+      : settings.flatOutlinedIllustration
       ? FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX * stitchScale
       : settings.artworkStyle === 'cartoon_render' ? 0.15 : 0.5;
-    const trimGap = settings.flatOutlinedIllustration
+    const defaultTrimGap = preserveSequence
+      ? Infinity
+      : settings.flatOutlinedIllustration
       ? 6 * stitchScale
-      : settings.artworkStyle === 'cartoon_render' ? 0.75 : 3;
+      : settings.artworkStyle === 'cartoon_render' ? 12 * stitchScale : 3;
+    const configuredTrimGap = settings.trimJumpDistanceMm;
+    const trimGap = typeof configuredTrimGap === 'number' && Number.isFinite(configuredTrimGap) && configuredTrimGap >= 0
+      ? Math.max(directBridgeGap, configuredTrimGap)
+      : defaultTrimGap;
 
     for (let gi = 0; gi < ordered.length; gi++) {
       const group = ordered[gi];
@@ -321,15 +359,39 @@ export function assemblePlan(
     blocks.sort((a, b) => compareBlocksByLayer(a, b, settings));
   }
 
+  const colorBlocks = mergeAdjacentSameColorBlocks(blocks);
+
   // Add TRIM between color blocks
-  for (let i = 0; i < blocks.length - 1; i++) {
-    const lastStitch = blocks[i].stitches[blocks[i].stitches.length - 1];
+  for (let i = 0; i < colorBlocks.length - 1; i++) {
+    const lastStitch = colorBlocks[i].stitches[colorBlocks[i].stitches.length - 1];
     if (lastStitch && lastStitch.cmd !== TRIM) {
-      blocks[i].stitches.push({ x: lastStitch.x, y: lastStitch.y, cmd: TRIM });
+      colorBlocks[i].stitches.push({ x: lastStitch.x, y: lastStitch.y, cmd: TRIM });
     }
   }
 
-  return blocks.filter(b => b.stitches.length > 0);
+  return colorBlocks.filter(b => b.stitches.length > 0);
+}
+
+function mergeAdjacentSameColorBlocks(blocks: StitchBlock[]): StitchBlock[] {
+  const merged: StitchBlock[] = [];
+  for (const block of blocks) {
+    const previous = merged[merged.length - 1];
+    if (
+      previous
+      && previous.color.toLowerCase() === block.color.toLowerCase()
+    ) {
+      const last = previous.stitches[previous.stitches.length - 1];
+      const first = block.stitches[0];
+      if (last && first) {
+        previous.stitches.push({ x: last.x, y: last.y, cmd: TRIM });
+        previous.stitches.push({ x: first.x, y: first.y, cmd: JUMP });
+      }
+      appendStitches(previous.stitches, block.stitches);
+      continue;
+    }
+    merged.push({ ...block, stitches: block.stitches.slice() });
+  }
+  return merged;
 }
 
 const MAX_STITCH_LENGTH = 12.1;

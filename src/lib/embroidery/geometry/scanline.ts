@@ -1,4 +1,4 @@
-import { boundsOfPoints, type Point } from './polygon';
+import { boundsOfPoints, signedArea, type Point } from './polygon';
 
 export interface ScanlineSegment {
   y: number;
@@ -12,8 +12,10 @@ export interface ScanlineSegment {
  *   unioned. Compound holes/counters are NOT subtracted (legacy behavior).
  * - `even-odd`: crossings from every ring are combined per scanline row and
  *   paired with even-odd parity, so true counters/holes are left empty.
+ * - `outer`: only the largest exterior ring is filled. This is appropriate
+ *   when a later color operation owns the apparent inner counter.
  */
-export type CompoundFillRule = 'independent' | 'even-odd';
+export type CompoundFillRule = 'independent' | 'even-odd' | 'outer';
 
 /** Collect the x-coordinates where a ring crosses a horizontal scanline. */
 function ringScanlineCrossings(ring: Point[], y: number): number[] {
@@ -101,6 +103,11 @@ export function generateClippedScanlineSegments(
           rings.flatMap((ring) => ringScanlineCrossings(ring, rowY)),
           rowY,
         )
+      : fillRule === 'outer'
+        ? intersectPolygonWithHorizontalScanline(
+            rings.reduce((largest, ring) => Math.abs(signedArea(ring)) > Math.abs(signedArea(largest)) ? ring : largest),
+            rowY,
+          )
       : rings.flatMap((ring) => intersectPolygonWithHorizontalScanline(ring, rowY));
 
     rowSegments.sort((a, b) => a.x1 - b.x1 || a.x2 - b.x2);

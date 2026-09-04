@@ -8,12 +8,22 @@ import { RunningStitchElement } from '@/lib/processing/stitch-pipeline/elements/
 // ---------------------------------------------------------------------------
 // Helper: create a mock StitchElement
 // ---------------------------------------------------------------------------
-function mockElement(stitches: Stitch[], color: string, routeRunsIndependently = false): StitchElement {
+function mockElement(
+  stitches: Stitch[],
+  color: string,
+  routeRunsIndependently = false,
+  renderLayer?: number,
+  preserveSequence = false,
+  reversible = false,
+): StitchElement {
   return {
     type: 'test',
     polylines: [],
     color,
     routeRunsIndependently,
+    renderLayer,
+    preserveSequence,
+    reversible,
     digitize: () => stitches,
   };
 }
@@ -58,6 +68,29 @@ describe('assemblePlan', () => {
     // All stitches merged into one block
     const stitchCmds = blocks[0].stitches.filter(s => s.cmd === STITCH);
     expect(stitchCmds).toHaveLength(4);
+  });
+
+  it('merges adjacent same-color blocks after render-layer ordering', () => {
+    const lower: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const upper: Stitch[] = [
+      { x: 4, y: 4, cmd: STITCH },
+      { x: 5, y: 4, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [
+        mockElement(lower, '#000000', false, 1),
+        mockElement(upper, '#000000', false, 2),
+      ],
+      settings,
+    );
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].color).toBe('#000000');
+    expect(blocks[0].stitches.filter(s => s.cmd === STITCH)).toHaveLength(4);
+    expect(computePlanStats(blocks).colorChanges).toBe(0);
   });
 
   it('does not let a long first element strand same-color routing', () => {
@@ -395,6 +428,52 @@ describe('assemblePlan', () => {
     expect(jumps).toHaveLength(0);
     const stitchCmds = blocks[0].stitches.filter(s => s.cmd === STITCH);
     expect(stitchCmds).toHaveLength(4);
+  });
+
+  it('uses one JUMP instead of synthetic stitches across wide preserved text boundaries', () => {
+    const first: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const second: Stitch[] = [
+      { x: 10, y: 0, cmd: STITCH },
+      { x: 11, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [
+        mockElement(first, '#000000', false, undefined, true),
+        mockElement(second, '#000000', false, undefined, true),
+      ],
+      settings,
+    );
+
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.x))
+      .toEqual([0, 1, 10, 11]);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toEqual([
+      { x: 10, y: 0, cmd: JUMP },
+    ]);
+  });
+
+  it('reverses authored running connectors to minimize fixed-order text travel', () => {
+    const connector: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 10, y: 0, cmd: STITCH },
+    ];
+    const followingSatin: Stitch[] = [
+      { x: 0.1, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [
+        mockElement(connector, '#000000', false, undefined, true, true),
+        mockElement(followingSatin, '#000000', false, undefined, true),
+      ],
+      settings,
+    );
+
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.x))
+      .toEqual([10, 0, 0.1, 1]);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(0);
   });
 
   it('reorders same-color groups by nearest-neighbor to minimize travel', () => {

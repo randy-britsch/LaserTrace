@@ -5,7 +5,7 @@
  * for display and re-export.
  */
 
-import { STITCH, JUMP, COLOR_CHANGE, END, type StitchBlock, type StitchPlan } from './stitch';
+import { STITCH, JUMP, TRIM, COLOR_CHANGE, END, type StitchBlock, type StitchPlan } from './stitch';
 
 // Standard Brother PEC palette (same as pes-writer.ts)
 const PEC_COLORS: [number, number, number][] = [
@@ -190,6 +190,7 @@ function decodePecStitches(data: Uint8Array, startPos: number): RawStitch[] {
     // Decode dx
     let dx: number;
     let isJump = false;
+    let isTrim = false;
 
     if (b0 & 0x80) {
       // 12-bit value
@@ -198,6 +199,7 @@ function decodePecStitches(data: Uint8Array, startPos: number): RawStitch[] {
       pos += 2;
 
       isJump = !!(b0 & 0x20) || !!(b0 & 0x10);
+      isTrim = !!(b0 & 0x20);
       dx = ((b0 & 0x0F) << 8) | b1;
       if (dx >= 0x800) dx -= 0x1000;
     } else {
@@ -218,6 +220,7 @@ function decodePecStitches(data: Uint8Array, startPos: number): RawStitch[] {
       pos += 2;
 
       isJump = isJump || !!(c0 & 0x20) || !!(c0 & 0x10);
+      isTrim = isTrim || !!(c0 & 0x20);
       dy = ((c0 & 0x0F) << 8) | c1;
       if (dy >= 0x800) dy -= 0x1000;
     } else {
@@ -226,8 +229,14 @@ function decodePecStitches(data: Uint8Array, startPos: number): RawStitch[] {
       if (dy >= 0x40) dy -= 0x80;
     }
 
+    const previousX = x;
+    const previousY = y;
     x += dx;
     y += dy;
+
+    if (isTrim) {
+      stitches.push({ x: previousX / 10, y: previousY / 10, cmd: TRIM });
+    }
 
     stitches.push({
       x: x / 10,  // 1/10mm to mm

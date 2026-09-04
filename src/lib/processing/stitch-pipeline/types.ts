@@ -43,6 +43,11 @@ export interface SvgPathData {
   color: string;
   paintType?: 'fill' | 'stroke' | 'unknown';
   isText?: boolean;
+  embroideryTextElement?: 'running' | 'satin';
+  embroideryTextGroup?: string;
+  embroiderySatinSpacing?: number;
+  embroideryRunningStitchLength?: number;
+  embroideryCenterWalkUnderlayStitchLength?: number;
   fillMode?: EmbroiderySvgFillMode;
   lineArtFillOverlay?: boolean;
   lineArtSourceInk?: boolean;
@@ -67,6 +72,9 @@ export interface StitchElement {
   renderLayer?: number;
   routeRunsIndependently?: boolean;
   autorouteRunningStitch?: boolean;
+  preserveSequence?: boolean;
+  reversible?: boolean;
+  routeGroupKey?: string;
   digitize(settings: EmbroiderySettings): Stitch[];
 }
 

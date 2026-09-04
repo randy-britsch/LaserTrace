@@ -1,9 +1,19 @@
 'use client';
 
 import { useEffect, useEffectEvent, useRef } from 'react';
-import { FONT_OPTIONS, TEXT_SIZE_OPTIONS, getTextSizeOption, type TextSizeMode } from '@/lib/text-renderer';
+import {
+  FONT_OPTIONS,
+  TEXT_SIZE_OPTIONS,
+  clampFontSizeMm,
+  getFontOption,
+  getSupportedTextSizeOptions,
+  getTextSizeOption,
+  type TextSizeOption,
+  type TextSizeMode,
+} from '@/lib/text-renderer';
 import type { TextRegion } from '@/lib/text-detection';
 import TextRegionOverlay from './TextRegionOverlay';
+import EmbroideryFontPreview from './EmbroideryFontPreview';
 
 export interface EditableTextRegion extends TextRegion {
   fontId?: string;
@@ -32,6 +42,40 @@ function fontFamilyForFontId(fontId?: string): string {
   return `LaserTraceText-${fontId ?? FONT_OPTIONS[0].id}`;
 }
 
+function isEmbroideryFont(fontId?: string): boolean {
+  return Boolean(FONT_OPTIONS.find(font => font.id === fontId)?.embroideryAssetPath);
+}
+
+function usesMillimeterSizeOptions(textOnlyMode: boolean, fontId?: string): boolean {
+  return textOnlyMode || isEmbroideryFont(fontId);
+}
+
+function getRegionSizeOptions(textOnlyMode: boolean, fontId?: string): TextSizeOption[] {
+  return usesMillimeterSizeOptions(textOnlyMode, fontId)
+    ? getSupportedTextSizeOptions(fontId)
+    : TEXT_SIZE_OPTIONS;
+}
+
+function selectedTextSizeMode(region: EditableTextRegion, textOnlyMode: boolean): TextSizeMode {
+  const options = getRegionSizeOptions(textOnlyMode, region.fontId);
+  if (options.some(option => option.value === region.sizeMode)) return region.sizeMode as TextSizeMode;
+  const currentSize = region.fontSizeMm ?? region.fontSize ?? region.bbox.height * 0.85;
+  const nearest = options.reduce((best, option) => (
+    Math.abs((option.textOnlyFontSizeMm ?? currentSize) - currentSize)
+      < Math.abs((best.textOnlyFontSizeMm ?? currentSize) - currentSize)
+      ? option
+      : best
+  ), options[0]);
+  return nearest?.value ?? 'auto';
+}
+
+function textSizeLabel(option: TextSizeOption, textOnlyMode: boolean, fontId?: string): string {
+  if (usesMillimeterSizeOptions(textOnlyMode, fontId) && option.textOnlyFontSizeMm) {
+    return `${option.textOnlyFontSizeMm} mm`;
+  }
+  return option.label.replace(/ - \d+ mm$/, '');
+}
+
 const fontFaceCss = FONT_OPTIONS.map(font => `
 @font-face {
   font-family: "${fontFamilyForFontId(font.id)}";
@@ -52,6 +96,7 @@ export default function TextEditor({
   autoAdd = false,
 }: TextEditorProps) {
   const hasAutoAdded = useRef(false);
+  const hasMigratedUnavailableFont = useRef(false);
   const pendingInitialSelection = useRef(false);
   const firstTextInput = useRef<HTMLInputElement>(null);
   function handleTextChange(regionId: string, newText: string) {
@@ -66,14 +111,24 @@ export default function TextEditor({
 
   function handleFontChange(regionId: string, fontId: string) {
     onRegionsChange(
-      regions.map(r =>
-        r.id === regionId ? { ...r, fontId } : r,
-      ) as EditableTextRegion[],
+      regions.map(r => {
+        if (r.id !== regionId) return r;
+        if (!usesMillimeterSizeOptions(textOnlyMode, fontId)) return { ...r, fontId };
+        const supportedSizes = getSupportedTextSizeOptions(fontId);
+        const currentSize = r.fontSizeMm ?? getTextSizeOption(r.sizeMode).textOnlyFontSizeMm ?? 18;
+        const nearest = supportedSizes.reduce((best, option) => (
+          Math.abs((option.textOnlyFontSizeMm ?? currentSize) - currentSize)
+            < Math.abs((best.textOnlyFontSizeMm ?? currentSize) - currentSize)
+            ? option
+            : best
+        ), supportedSizes[0]);
+        return applyFontSizeMm({ ...r, fontId, sizeMode: nearest.value }, nearest.textOnlyFontSizeMm!);
+      }) as EditableTextRegion[],
     );
   }
 
   function applyFontSizeMm(region: EditableTextRegion, nextSize: number): EditableTextRegion {
-    const fontSizeMm = Math.max(4, Math.min(80, nextSize));
+    const fontSizeMm = clampFontSizeMm(region.fontId, nextSize);
     const nextHeight = Math.max(6, Math.round(fontSizeMm / 0.85));
     const nextBaselineY = region.bbox.y + Math.round(nextHeight * 0.85);
     return {
@@ -94,6 +149,9 @@ export default function TextEditor({
     onRegionsChange(
       regions.map(r => {
         if (r.id !== regionId) return r;
+        if (usesMillimeterSizeOptions(textOnlyMode, r.fontId) && option.textOnlyFontSizeMm) {
+          return applyFontSizeMm({ ...r, sizeMode }, option.textOnlyFontSizeMm);
+        }
         const nextRegion = textOnlyMode
           ? { ...r, sizeMode }
           : { ...r, sizeMode, fontSizeMm: undefined };
@@ -126,7 +184,10 @@ export default function TextEditor({
   function addRegionAt(y: number, placement: 'image' | 'below' = 'image') {
     const w = imageDims?.w ?? 800;
     const isTextOnly = textOnlyMode;
-    const regionH = isTextOnly ? Math.max(10, Math.round(w * 0.18)) : Math.round(w * (placement === 'below' ? 0.08 : 0.06));
+    const initialTextSizeMm = 18;
+    const regionH = isTextOnly
+      ? Math.max(10, Math.round(initialTextSizeMm / 0.85))
+      : Math.round(w * (placement === 'below' ? 0.08 : 0.06));
     const regionW = Math.round(w * (isTextOnly ? 0.82 : placement === 'below' ? 0.9 : 0.6));
     const x = Math.round((w - regionW) / 2);
 
@@ -137,10 +198,10 @@ export default function TextEditor({
       bbox: { x, y, width: regionW, height: regionH },
       baseline: { x0: x, y0: y + Math.round(regionH * 0.85), x1: x + regionW, y1: y + Math.round(regionH * 0.85) },
       fontSize: Math.round(regionH * 0.85),
-      fontId: 'dancing-script',
-      sizeMode: 'auto',
+      fontId: 'inkstitch-medium-satin',
+      sizeMode: isTextOnly ? 'medium' : 'auto',
       textColor: defaultTextColor,
-      fontSizeMm: isTextOnly ? Math.round(regionH * 0.85) : undefined,
+      fontSizeMm: isTextOnly ? initialTextSizeMm : undefined,
       placement,
     };
 
@@ -165,6 +226,17 @@ export default function TextEditor({
   const addInitialText = useEffectEvent(() => {
     handleAddOnImage();
   });
+
+  useEffect(() => {
+    if (hasMigratedUnavailableFont.current || regions.length === 0) return;
+    hasMigratedUnavailableFont.current = true;
+    const availableFontIds = new Set(FONT_OPTIONS.map(font => font.id));
+    if (regions.some(region => region.fontId && !availableFontIds.has(region.fontId))) {
+      onRegionsChange(regions.map(region => region.fontId && !availableFontIds.has(region.fontId)
+        ? { ...region, fontId: FONT_OPTIONS[0].id }
+        : region));
+    }
+  }, [regions, onRegionsChange]);
 
   useEffect(() => {
     if (!autoAdd || hasAutoAdded.current || regions.length > 0) return;
@@ -296,13 +368,13 @@ export default function TextEditor({
             <div className="flex-1">
               <label className="text-xs text-gray-500 block mb-1">Size</label>
               <select
-                value={region.sizeMode ?? 'auto'}
+                value={selectedTextSizeMode(region, textOnlyMode)}
                 onChange={e => handleSizeChange(region.id, e.target.value as TextSizeMode)}
                 className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1.5 rounded text-xs"
               >
-                {TEXT_SIZE_OPTIONS.map(option => (
+                {getRegionSizeOptions(textOnlyMode, region.fontId).map(option => (
                   <option key={option.value} value={option.value}>
-                    {textOnlyMode && option.textOnlyFontSizeMm ? option.label : option.label.replace(/ - \d+ mm$/, '')}
+                    {textSizeLabel(option, textOnlyMode, region.fontId)}
                   </option>
                 ))}
               </select>
@@ -324,8 +396,8 @@ export default function TextEditor({
                 <label className="text-xs text-gray-500 block mb-1">Height mm</label>
                 <input
                   type="number"
-                  min={4}
-                  max={80}
+                  min={getFontOption(region.fontId).minSizeMm}
+                  max={getFontOption(region.fontId).maxSizeMm}
                   step={1}
                   value={region.fontSizeMm ?? Math.round((region.fontSize || region.bbox.height * 0.85))}
                   onChange={e => handleFontSizeChange(region.id, Number(e.target.value))}
@@ -337,20 +409,25 @@ export default function TextEditor({
           </div>
 
           <div className="mt-2 rounded border border-gray-700 bg-gray-100 px-3 py-2 overflow-hidden">
-            <div
-              data-testid={`text-preview-${region.id}`}
-              className="truncate text-center text-gray-950"
+            <EmbroideryFontPreview
+              testId={`text-preview-${region.id}`}
+              text={region.text || 'Text preview'}
+              fontId={region.fontId}
+              color={region.textColor ?? defaultTextColor}
+              sizeMode={region.sizeMode}
+              className="block w-full text-center text-gray-950"
               style={{
                 fontFamily: `"${fontFamilyForFontId(region.fontId)}", ${FONT_OPTIONS.find(f => f.id === region.fontId)?.style ?? 'cursive'}`,
+                height: textOnlyMode && region.fontSizeMm
+                  ? Math.max(24, Math.min(60, Math.round(region.fontSizeMm * 1.25)))
+                  : getTextSizeOption(region.sizeMode).previewFontSizePx * 1.25,
                 fontSize: textOnlyMode && region.fontSizeMm
                   ? Math.max(16, Math.min(52, Math.round(region.fontSizeMm * 1.1)))
                   : getTextSizeOption(region.sizeMode).previewFontSizePx,
                 lineHeight: 1.15,
                 color: region.textColor ?? defaultTextColor,
               }}
-            >
-              {region.text || 'Text preview'}
-            </div>
+            />
           </div>
         </div>
       ))}

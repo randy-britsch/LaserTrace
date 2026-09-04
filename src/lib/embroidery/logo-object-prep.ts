@@ -128,12 +128,16 @@ function isNeutralLogoBackgroundArtifact(object: EmbroideryObject, objects: read
     const objectArea = object.geometry.areaMm2 ?? objectBoundsArea;
     const candidateArea = candidate.geometry.areaMm2 ?? Math.max(1, boundsArea(candidate));
     const objectMinWidth = object.geometry.minWidthMm ?? Math.min(object.geometry.bounds.width, object.geometry.bounds.height);
+    const nearWhiteNeutralArtifact = stats.luminance > 180 && stats.luminance < 245;
     const broadNeutralBand = monochromeDarkBody
-      && stats.luminance < 235
+      && stats.luminance <= 180
       && objectMinWidth >= 6
       && objectArea / Math.max(1, candidateArea) >= 0.12;
     if (broadNeutralBand) return false;
-    return boundsOverlapArea(object.geometry.bounds, candidate.geometry.bounds) / objectBoundsArea >= 0.45;
+    const overlapRatio = boundsOverlapArea(object.geometry.bounds, candidate.geometry.bounds) / objectBoundsArea;
+    return nearWhiteNeutralArtifact
+      ? overlapRatio >= 0.42
+      : overlapRatio >= 0.45;
   });
 }
 

@@ -31,7 +31,7 @@
  *     expected to come in already at the right scale.
  */
 
-import { JUMP, STITCH, type Stitch, type StitchBlock, type StitchPlan } from '../processing/stitch-pipeline/types';
+import { JUMP, STITCH, TRIM, type Stitch, type StitchBlock, type StitchPlan } from '../processing/stitch-pipeline/types';
 import type {
   DesignIR,
   Region,
@@ -56,6 +56,11 @@ export interface PlannerOptions {
    * Defaults to `0` (always JUMP between runs).
    */
   joinThresholdMm?: number;
+  /**
+   * Jump distance (mm) above which the carried thread is trimmed first.
+   * Defaults to `5` to avoid visible cross-design travel threads.
+   */
+  trimThresholdMm?: number;
 }
 
 export function planStitchPlan(
@@ -64,6 +69,7 @@ export function planStitchPlan(
 ): StitchPlan {
   const enableUnderlay = opts.enableUnderlay ?? true;
   const joinThreshold = opts.joinThresholdMm ?? 0;
+  const trimThreshold = opts.trimThresholdMm ?? 5;
 
   // ─── 1. Group by (zOrder, threadId). ───────────────────────────────
   const buckets = new Map<string, Region[]>(); // key = `${zIdx}::${threadId}`
@@ -109,6 +115,9 @@ export function planStitchPlan(
           const last = stitches[stitches.length - 1];
           const d = Math.hypot(start.x - last.x, start.y - last.y);
           if (d > joinThreshold) {
+            if (d > trimThreshold) {
+              stitches.push({ x: last.x, y: last.y, cmd: TRIM });
+            }
             stitches.push({ x: start.x, y: start.y, cmd: JUMP });
           }
         }

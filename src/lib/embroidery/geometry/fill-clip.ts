@@ -61,7 +61,7 @@ export function clipPathDataToScanlineSegments(
 
   // The "independent filled rings" approximation note no longer applies when
   // even-odd parity is used, because counters/holes are correctly subtracted.
-  const normalizedWarnings = fillRule === 'even-odd'
+  const normalizedWarnings = fillRule !== 'independent'
     ? normalized.warnings.filter(
         (warning) => warning !== 'Compound paths are approximated as independent filled rings.',
       )

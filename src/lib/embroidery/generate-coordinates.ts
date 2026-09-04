@@ -98,6 +98,28 @@ function isCompactLightLogoDetailFill(
     && minDim <= 9;
 }
 
+function hasLaterOverlayFill(
+  operation: StitchOperation,
+  followingOperations: StitchOperation[],
+  designAreaMm2: number,
+): boolean {
+  const bounds = operation.geometry.bounds;
+  const pathCount = operation.geometry.pathData?.match(/\bM\b/gi)?.length ?? 0;
+  if (!bounds || pathCount !== 2 || bounds.width * bounds.height < designAreaMm2 * 0.35) {
+    return false;
+  }
+
+  const toleranceMm = 0.5;
+  return followingOperations.some((candidate) => {
+    const candidateBounds = candidate.type === 'fill' ? candidate.geometry.bounds : undefined;
+    if (!candidateBounds || candidate.colorHex === operation.colorHex) return false;
+    return candidateBounds.x >= bounds.x - toleranceMm
+      && candidateBounds.y >= bounds.y - toleranceMm
+      && candidateBounds.x + candidateBounds.width <= bounds.x + bounds.width + toleranceMm
+      && candidateBounds.y + candidateBounds.height <= bounds.y + bounds.height + toleranceMm;
+  });
+}
+
 export function generateStitchCoordinates(
   plan: StitchPlan,
   options: StitchCoordinateOptions = {},
@@ -111,7 +133,7 @@ export function generateStitchCoordinates(
   let generatedFillStitches = 0;
   const designAreaMm2 = Math.max(1, plan.widthMm * plan.heightMm);
 
-  for (const op of plan.operations) {
+  for (const [operationIndex, op] of plan.operations.entries()) {
     if (op.type === 'color-change' || op.type === 'trim' || op.type === 'stop' || op.type === 'jump') {
       commands.push({
         type: op.type,
@@ -154,7 +176,14 @@ export function generateStitchCoordinates(
     }
 
     if (op.type === 'fill') {
-      const pts = generateFillPoints(op, cfg, warnings, generatedFillStitches, designAreaMm2);
+      const pts = generateFillPoints(
+        op,
+        cfg,
+        warnings,
+        generatedFillStitches,
+        designAreaMm2,
+        hasLaterOverlayFill(op, plan.operations.slice(operationIndex + 1), designAreaMm2),
+      );
       const needsJump = pts.length > 0 && Math.hypot(pts[0].x - currentX, pts[0].y - currentY) > 0.001;
       enforceCoordinateLimit(commands.length + pts.length + (needsJump ? 1 : 0), cfg.maxCoordinateCommands, op.id);
       if (pts.length > 0) {
@@ -371,6 +400,7 @@ function generateFillPoints(
   warnings: string[],
   currentTotalFillStitches: number,
   designAreaMm2: number,
+  hasOverlayFill: boolean,
 ): Point2D[] {
   const areaMm2 = Math.max(
     0,
@@ -422,13 +452,18 @@ function generateFillPoints(
   }
 
   fillSpacingMm = safety.adjustedSpacingMm ?? fillSpacingMm;
-  // Logo-flat wordmark fills use path-aware geometry with an even-odd compound
-  // rule so letter counters/holes stay open and letters read as letterforms.
+  // A later, differently colored fill owns a compound base's apparent counter.
+  // Stitching that base solid avoids a travel jump through the overlay on every row.
   const effectivePathAwareFill = options.logoFlatFill || options.pathAwareFill;
-  const compoundFillRule: 'independent' | 'even-odd' = options.logoFlatFill ? 'even-odd' : 'independent';
+  const compoundFillRule: 'independent' | 'even-odd' | 'outer' = hasOverlayFill
+    ? 'outer'
+    : options.logoFlatFill
+      ? 'even-odd'
+      : 'independent';
   const effectiveFillEdgeMarginMm = options.logoFlatFill
     ? Math.min(options.fillEdgeMarginMm, LOGO_FLAT_EDGE_MARGIN_MM)
     : options.fillEdgeMarginMm;
+  const preserveCompactLogoDetails = compactDenseLogoFill || compactLightLogoDetailFill;
   const preserveLogoOutline = options.logoFlatFill && (compactDenseLogoFill || compactLightLogoDetailFill);
   let result = generateFillCommands(operation, {
     defaultFillSpacingMm: fillSpacingMm,
@@ -438,7 +473,7 @@ function generateFillPoints(
     pathAwareFill: effectivePathAwareFill,
     fitPathDataToBounds: options.logoFlatFill,
     compoundFillRule,
-    preserveSmallDetails: options.logoFlatFill,
+    preserveSmallDetails: preserveCompactLogoDetails,
     preserveLargeThinStrokes: options.logoFlatFill,
     preserveExteriorOutline: false,
   });
@@ -455,7 +490,7 @@ function generateFillPoints(
       pathAwareFill: effectivePathAwareFill,
       fitPathDataToBounds: options.logoFlatFill,
       compoundFillRule,
-      preserveSmallDetails: options.logoFlatFill,
+      preserveSmallDetails: preserveCompactLogoDetails,
       preserveLargeThinStrokes: options.logoFlatFill,
       preserveExteriorOutline: false,
     });
@@ -474,40 +509,10 @@ function generateFillPoints(
       pathAwareFill: effectivePathAwareFill,
       fitPathDataToBounds: options.logoFlatFill,
       compoundFillRule,
-      preserveSmallDetails: options.logoFlatFill,
+      preserveSmallDetails: preserveCompactLogoDetails,
       preserveLargeThinStrokes: options.logoFlatFill,
       preserveExteriorOutline: false,
     });
-  }
-
-  if (compactDenseLogoFill && compactDenseLogoFillKind !== 'dark-wordmark') {
-    const crossFill = generateFillCommands({
-      ...operation,
-      stitchSettings: {
-        ...operation.stitchSettings,
-        angleDeg: ((operation.stitchSettings.angleDeg ?? options.defaultFillAngleDeg) + 90) % 180,
-      },
-    }, {
-      defaultFillSpacingMm: fillSpacingMm,
-      defaultFillAngleDeg: options.defaultFillAngleDeg,
-      maxFillStitchLengthMm: options.maxFillStitchLengthMm,
-      fillEdgeMarginMm: effectiveFillEdgeMarginMm,
-      pathAwareFill: effectivePathAwareFill,
-      fitPathDataToBounds: options.logoFlatFill,
-      compoundFillRule,
-      preserveSmallDetails: options.logoFlatFill,
-      preserveLargeThinStrokes: options.logoFlatFill,
-      preserveExteriorOutline: false,
-    });
-    if (crossFill.points.length > 0) {
-      crossFill.points[0] = { ...crossFill.points[0], jump: true };
-    }
-    result = {
-      points: [...result.points, ...crossFill.points],
-      rowCount: result.rowCount + crossFill.rowCount,
-      warnings: [...result.warnings, ...crossFill.warnings],
-      strategy: result.strategy === 'path-aware' && crossFill.strategy === 'path-aware' ? 'path-aware' : 'bounds',
-    };
   }
 
   if (preserveLogoOutline) {

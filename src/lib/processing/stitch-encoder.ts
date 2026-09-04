@@ -22,17 +22,20 @@ import {
 export interface EncoderSettings {
   maxStitchLength: number;   // mm — stitches longer than this are split
   maxJumpLength: number;     // mm — jumps longer than this are split
+  trimJumpDistance: number;  // mm — jumps at or above this distance trim first
   tieOn: boolean;            // Insert tie-on stitches at start of each block
   tieOff: boolean;           // Insert tie-off stitches at end of each block
 }
 
 const EZSTITCH_LONG_STITCH_LIMIT_MM = 7.5;
 const DEFAULT_MAX_TRAVEL_MM = 7.0;
+const DEFAULT_TRIM_JUMP_DISTANCE_MM = 3.0;
 const DEFAULT_LOCK_STITCH_MM = 0.6;
 
 export const DEFAULT_ENCODER_SETTINGS: EncoderSettings = {
   maxStitchLength: DEFAULT_MAX_TRAVEL_MM,
   maxJumpLength: DEFAULT_MAX_TRAVEL_MM,
+  trimJumpDistance: DEFAULT_TRIM_JUMP_DISTANCE_MM,
   tieOn: true,
   tieOff: true,
 };
@@ -100,6 +103,10 @@ export function encode(plan: StitchPlan, settings: Partial<EncoderSettings> = {}
         lastX = s.x;
         lastY = s.y;
       } else if (s.cmd === JUMP) {
+        const jumpDistance = Math.hypot(s.x - lastX, s.y - lastY);
+        if (jumpDistance >= cfg.trimJumpDistance && encoded[encoded.length - 1]?.cmd !== TRIM) {
+          encoded.push({ x: lastX, y: lastY, cmd: TRIM });
+        }
         insertJumps(encoded, lastX, lastY, s.x, s.y, cfg.maxJumpLength);
         lastX = s.x;
         lastY = s.y;

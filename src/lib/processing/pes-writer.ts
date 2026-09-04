@@ -445,9 +445,11 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
       case JUMP:
         jumping = true;
         if (init) {
-          writePecTrimJump(buf, dx, dy);
+          writePecJump(buf, dx, dy);
         } else if (needsTrim) {
-          writePecTrimJump(buf, dx, dy);
+          writePecTrimJump(buf, 0, 0);
+          writePecJump(buf, dx, dy);
+          needsTrim = false;
         } else {
           writePecJump(buf, dx, dy);
         }
@@ -503,8 +505,8 @@ function writePecJump(buf: GrowableBuffer, dx: number, dy: number): void {
 }
 
 function writePecTrimJump(buf: GrowableBuffer, dx: number, dy: number): void {
-  writePecValue(buf, dx, true, TRIM_CODE | JUMP_CODE);
-  writePecValue(buf, dy, true, TRIM_CODE | JUMP_CODE);
+  writePecValue(buf, dx, true, TRIM_CODE);
+  writePecValue(buf, dy, true, TRIM_CODE);
 }
 
 // ─── Color Matching ─────────────────────────────────────────────────────────
@@ -568,6 +570,9 @@ function findNearestAvailablePecColor(hex: string, used: ReadonlySet<number>): n
     const alternative = findBestPecCandidate(r, g, b, source, availableCandidates);
     const [alternativeR, alternativeG, alternativeB] = PEC_COLORS[alternative - 1];
     const alternativeScore = pecColorScore(r, g, b, source, alternativeR, alternativeG, alternativeB);
+    if (isGrayLike(r, g, b, source) && alternative !== preferred) {
+      return alternative;
+    }
     if (isAcceptablePecAlternative(preferredScore, alternativeScore)) {
       return alternative;
     }
@@ -580,9 +585,16 @@ function findNearestAvailablePecColor(hex: string, used: ReadonlySet<number>): n
   const alternative = findBestPecCandidate(r, g, b, source, availablePalette);
   const [alternativeR, alternativeG, alternativeB] = PEC_COLORS[alternative - 1];
   const alternativeScore = pecColorScore(r, g, b, source, alternativeR, alternativeG, alternativeB);
+  if (isGrayLike(r, g, b, source) && alternative !== preferred) {
+    return alternative;
+  }
   return isAcceptablePecAlternative(preferredScore, alternativeScore)
     ? alternative
     : null;
+}
+
+function isGrayLike(_r: number, _g: number, _b: number, source: ColorStats): boolean {
+  return source.saturation < 0.16 || (source.chroma <= 22 && source.saturation < 0.2 && source.luminance > 40);
 }
 
 function isAcceptablePecAlternative(preferredScore: number, alternativeScore: number): boolean {

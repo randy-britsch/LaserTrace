@@ -13,6 +13,7 @@ export interface WriterCommand {
   x: number;
   y: number;
   colorHex?: string;
+  sourceOperationId?: string;
 }
 
 export interface WriterThread {
@@ -69,6 +70,7 @@ export function toWriterInput(coordinatePlan: StitchCoordinatePlan): WriterInput
           x: command.x,
           y: command.y,
           colorHex: command.colorHex,
+          sourceOperationId: command.sourceOperationId,
         };
       default:
         warnings.push(`Unsupported command type dropped: ${(command as { type?: string }).type ?? 'unknown'}`);
@@ -82,6 +84,7 @@ export function toWriterInput(coordinatePlan: StitchCoordinatePlan): WriterInput
     x: tail.x,
     y: tail.y,
     colorHex: tail.colorHex,
+    sourceOperationId: tail.sourceOperationId,
   });
 
   const threads = coordinatePlan.threadPalette.map((thread) => ({

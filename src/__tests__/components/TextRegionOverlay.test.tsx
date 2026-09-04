@@ -8,14 +8,6 @@ import '@testing-library/jest-dom';
 import TextRegionOverlay from '@/components/TextRegionOverlay';
 import type { EditableTextRegion } from '@/components/TextEditor';
 
-jest.mock('next/image', () => ({
-  __esModule: true,
-  default: ({ alt, src, unoptimized: _unoptimized, ...props }: React.ImgHTMLAttributes<HTMLImageElement> & { unoptimized?: boolean }) => (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img alt={alt} src={src} {...props} />
-  ),
-}));
-
 class ResizeObserverMock {
   constructor(private readonly callback: ResizeObserverCallback) {}
   observe() { this.callback([], this as unknown as ResizeObserver); }

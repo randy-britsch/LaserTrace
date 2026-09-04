@@ -86,7 +86,7 @@ describe('PES round-trip (sample fixtures)', () => {
     return Array.from(bytes.slice(colorTableStart, colorTableStart + colorCount));
   }
 
-  it('encodes trim travel with both PEC trim and jump flags', () => {
+  it('encodes trim travel with the Ink/Stitch-compatible PEC trim flag', () => {
     const plan: StitchPlan = {
       blocks: [{
         color: '#ff0000',
@@ -105,9 +105,9 @@ describe('PES round-trip (sample fixtures)', () => {
     };
 
     const bytes = writePes(encode(plan, { tieOn: false, tieOff: false }));
-    const hasTrimJump = bytes.some((byte) => byte === 0xB0);
+    const hasTrimMovement = bytes.some((byte) => byte === 0xA0);
 
-    expect(hasTrimJump).toBe(true);
+    expect(hasTrimMovement).toBe(true);
   });
 
   it('does not force distant PEC palette substitutes for similar dark source colors', () => {
