@@ -11,7 +11,26 @@ export interface FontOption {
   maxSizeMm: number;
 }
 
-export type TextSizeMode = 'auto' | 'tiny' | 'small' | 'medium' | 'large' | 'xlarge' | 'xxlarge';
+export type TextSizeMode =
+  | 'auto'
+  | 'micro'
+  | 'tiny'
+  | 'compact'
+  | 'small'
+  | 'mediumSmall'
+  | 'petite'
+  | 'medium'
+  | 'mediumLarge'
+  | 'mediumPlus'
+  | 'largeSmall'
+  | 'large'
+  | 'largePlus'
+  | 'xlargeSmall'
+  | 'xlarge'
+  | 'xlargePlus'
+  | 'showcase'
+  | 'showcasePlus'
+  | 'xxlarge';
 
 export interface TextSizeOption {
   value: TextSizeMode;
@@ -23,17 +42,33 @@ export interface TextSizeOption {
 
 export const FONT_OPTIONS: FontOption[] = [
   { id: 'inkstitch-medium-satin', label: 'Ink/Stitch Medium (Satin)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/inkstitch-medium-satin.json', minSizeMm: 11.43, maxSizeMm: 22.86 },
+  { id: 'pacificlo-tiny-satin', label: 'Pacificlo Tiny (Script Satin)', style: 'script', path: '/fonts/Satisfy-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/pacificlo-tiny-satin.json', minSizeMm: 4.25, maxSizeMm: 9.35 },
   { id: 'auberge-small-satin', label: 'Auberge Small (Thin-thread Satin)', style: 'script', path: '/fonts/Parisienne-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/auberge-small-satin.json', minSizeMm: 6.8, maxSizeMm: 18.7 },
+  { id: 'magnolia-kor-satin', label: 'Magnolia KOR (Script Satin)', style: 'script', path: '/fonts/DancingScript-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/magnolia-kor-satin.json', minSizeMm: 16, maxSizeMm: 24 },
+  { id: 'amitaclo-satin', label: 'Amitaclo (Large Script Satin)', style: 'script', path: '/fonts/Allura-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/amitaclo-satin.json', minSizeMm: 18.4, maxSizeMm: 36.8 },
+  { id: 'auberge-marif-satin', label: 'Auberge Marif (Large Script Satin)', style: 'script', path: '/fonts/Parisienne-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/auberge-marif-satin.json', minSizeMm: 20.4, maxSizeMm: 47.6 },
   { id: 'venezia-satin', label: 'Venezia (Satin)', style: 'serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/venezia-satin.json', minSizeMm: 11.9, maxSizeMm: 30.6 },
 ];
 
 export const TEXT_SIZE_OPTIONS: TextSizeOption[] = [
   { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 },
+  { value: 'micro', label: 'Micro - 6 mm', scale: 0.333, previewFontSizePx: 14, textOnlyFontSizeMm: 6 },
   { value: 'tiny', label: 'Tiny - 8 mm', scale: 0.55, previewFontSizePx: 16, textOnlyFontSizeMm: 8 },
+  { value: 'compact', label: 'Compact - 10 mm', scale: 0.556, previewFontSizePx: 18, textOnlyFontSizeMm: 10 },
   { value: 'small', label: 'Small - 12 mm', scale: 0.7, previewFontSizePx: 20, textOnlyFontSizeMm: 12 },
+  { value: 'mediumSmall', label: 'Medium-small - 14 mm', scale: 0.778, previewFontSizePx: 22, textOnlyFontSizeMm: 14 },
+  { value: 'petite', label: 'Petite - 16 mm', scale: 0.889, previewFontSizePx: 24, textOnlyFontSizeMm: 16 },
   { value: 'medium', label: 'Medium - 18 mm', scale: 1.0, previewFontSizePx: 25, textOnlyFontSizeMm: 18 },
+  { value: 'mediumLarge', label: 'Medium-large - 20 mm', scale: 1.111, previewFontSizePx: 27, textOnlyFontSizeMm: 20 },
+  { value: 'mediumPlus', label: 'Medium-plus - 22 mm', scale: 1.222, previewFontSizePx: 28, textOnlyFontSizeMm: 22 },
+  { value: 'largeSmall', label: 'Large-small - 24 mm', scale: 1.333, previewFontSizePx: 29, textOnlyFontSizeMm: 24 },
   { value: 'large', label: 'Large - 26 mm', scale: 1.3, previewFontSizePx: 30, textOnlyFontSizeMm: 26 },
+  { value: 'largePlus', label: 'Large-plus - 30 mm', scale: 1.667, previewFontSizePx: 34, textOnlyFontSizeMm: 30 },
+  { value: 'xlargeSmall', label: 'Extra large-small - 34 mm', scale: 1.889, previewFontSizePx: 36, textOnlyFontSizeMm: 34 },
   { value: 'xlarge', label: 'Extra large - 36 mm', scale: 1.65, previewFontSizePx: 38, textOnlyFontSizeMm: 36 },
+  { value: 'xlargePlus', label: 'Extra large-plus - 40 mm', scale: 2.222, previewFontSizePx: 42, textOnlyFontSizeMm: 40 },
+  { value: 'showcase', label: 'Showcase - 42 mm', scale: 2.4, previewFontSizePx: 52, textOnlyFontSizeMm: 42 },
+  { value: 'showcasePlus', label: 'Showcase-plus - 46 mm', scale: 2.556, previewFontSizePx: 56, textOnlyFontSizeMm: 46 },
   { value: 'xxlarge', label: 'Jumbo - 50 mm', scale: 2.1, previewFontSizePx: 46, textOnlyFontSizeMm: 50 },
 ];
 
@@ -135,6 +170,18 @@ function normalizeTextColor(color?: string): string {
 }
 
 export function defaultFontForText(text: string): string {
-  void text;
+  const trimmed = text.trim();
+  if (looksLikeReadableScriptCaption(trimmed)) return 'auberge-small-satin';
   return 'inkstitch-medium-satin';
+}
+
+function looksLikeReadableScriptCaption(text: string): boolean {
+  if (!text) return false;
+  if (!/[a-z]/.test(text)) return false;
+  if (!/[A-Z]/.test(text)) return false;
+  if (/^[A-Z0-9\s.,'&-]+$/.test(text)) return false;
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length < 2) return false;
+  const titleCaseWords = words.filter(word => /^[A-Z][a-z]+/.test(word)).length;
+  return titleCaseWords >= Math.min(2, words.length);
 }

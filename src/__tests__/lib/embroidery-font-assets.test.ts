@@ -1,11 +1,18 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AuthoredRunningTextElement, AuthoredSatinTextElement } from '@/lib/processing/stitch-pipeline/elements/authored-satin-text';
 import { assemblePlan } from '@/lib/processing/stitch-pipeline/plan-assembler';
 import { JUMP, STITCH, TRIM } from '@/lib/processing/stitch-pipeline/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
+import { FONT_OPTIONS } from '@/lib/text-renderer';
 
 interface FontCatalog {
+  id: string;
+  name: string;
+  license: string;
+  nativeSizeMm: number;
+  minScale: number;
+  maxScale: number;
   defaultAdvance: number;
   spaceAdvance: number;
   glyphs: Record<string, {
@@ -22,14 +29,22 @@ interface FontCatalog {
 
 const FONT_ASSETS = [
   'auberge-small-satin.json',
+  'pacificlo-tiny-satin.json',
   'inkstitch-medium-satin.json',
+  'magnolia-kor-satin.json',
+  'amitaclo-satin.json',
+  'auberge-marif-satin.json',
   'venezia-satin.json',
 ];
 
 const SUPPORTED_FONT_SIZES: Record<string, number[]> = {
   'auberge-small-satin.json': [8, 12, 18],
-  'inkstitch-medium-satin.json': [12, 18],
-  'venezia-satin.json': [12, 18, 26],
+  'pacificlo-tiny-satin.json': [6, 8],
+  'inkstitch-medium-satin.json': [12, 14, 16, 18, 20, 22],
+  'magnolia-kor-satin.json': [16, 18, 20, 22, 24],
+  'amitaclo-satin.json': [20, 22, 24, 26, 30, 34, 36],
+  'auberge-marif-satin.json': [22, 24, 26, 30, 34, 36, 40, 42, 46],
+  'venezia-satin.json': [12, 14, 16, 18, 20, 22, 24, 26, 30],
 };
 
 function readCatalog(filename: string): FontCatalog {
@@ -96,6 +111,26 @@ function authoredElementsForText(catalog: FontCatalog, text: string, sizeMm: num
 }
 
 describe('embroidery font assets', () => {
+  it.each(FONT_OPTIONS)('%s keeps its catalog, license, and UI metadata aligned', (font) => {
+    const filename = path.basename(font.embroideryAssetPath!);
+    const catalog = readCatalog(filename);
+    const license = readFileSync(path.join(
+      process.cwd(),
+      'public/fonts/embroidery',
+      `${font.id}-LICENSE.txt`,
+    ), 'utf8');
+
+    expect(catalog.id).toBe(font.id);
+    expect(existsSync(path.join(process.cwd(), 'public', font.path))).toBe(true);
+    expect(catalog.name).toEqual(expect.any(String));
+    expect(catalog.license).toMatch(/SIL Open Font License/i);
+    expect(license).toMatch(/SIL Open Font License(?:,)?\s+Version 1\.1/i);
+    expect(font.minSizeMm).toBeCloseTo(catalog.nativeSizeMm * catalog.minScale, 2);
+    expect(font.maxSizeMm).toBeCloseTo(catalog.nativeSizeMm * catalog.maxScale, 2);
+    expect(catalog.glyphs).toEqual(expect.any(Object));
+    expect(Object.keys(catalog.glyphs).length).toBeGreaterThan(90);
+  });
+
   it('preserves every Medium satin element for lowercase y and t', () => {
     const catalog = readCatalog('inkstitch-medium-satin.json');
 

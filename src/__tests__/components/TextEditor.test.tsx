@@ -11,57 +11,7 @@ import type { TextRegion } from '@/lib/text-detection';
 
 // Mock the text-renderer module to avoid opentype.js dependency in tests
 jest.mock('@/lib/text-renderer', () => ({
-  FONT_OPTIONS: [
-    { id: 'inkstitch-medium-satin', label: 'Ink/Stitch Medium (Satin)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/inkstitch-medium-satin.json', minSizeMm: 11.43, maxSizeMm: 22.86 },
-    { id: 'auberge-small-satin', label: 'Auberge Small (Thin-thread Satin)', style: 'script', path: '/fonts/Parisienne-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/auberge-small-satin.json', minSizeMm: 6.8, maxSizeMm: 18.7 },
-    { id: 'venezia-satin', label: 'Venezia (Satin)', style: 'serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/venezia-satin.json', minSizeMm: 11.9, maxSizeMm: 30.6 },
-  ],
-  TEXT_SIZE_OPTIONS: [
-    { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 },
-    { value: 'tiny', label: 'Tiny - 8 mm', scale: 0.55, previewFontSizePx: 16, textOnlyFontSizeMm: 8 },
-    { value: 'small', label: 'Small - 12 mm', scale: 0.7, previewFontSizePx: 20, textOnlyFontSizeMm: 12 },
-    { value: 'medium', label: 'Medium - 18 mm', scale: 1.0, previewFontSizePx: 25, textOnlyFontSizeMm: 18 },
-    { value: 'large', label: 'Large - 26 mm', scale: 1.3, previewFontSizePx: 30, textOnlyFontSizeMm: 26 },
-    { value: 'xlarge', label: 'Extra large - 36 mm', scale: 1.65, previewFontSizePx: 38, textOnlyFontSizeMm: 36 },
-    { value: 'xxlarge', label: 'Jumbo - 50 mm', scale: 2.1, previewFontSizePx: 46, textOnlyFontSizeMm: 50 },
-  ],
-  getTextSizeOption: (sizeMode: string | undefined) => ([
-    { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 },
-    { value: 'tiny', label: 'Tiny - 8 mm', scale: 0.55, previewFontSizePx: 16, textOnlyFontSizeMm: 8 },
-    { value: 'small', label: 'Small - 12 mm', scale: 0.7, previewFontSizePx: 20, textOnlyFontSizeMm: 12 },
-    { value: 'medium', label: 'Medium - 18 mm', scale: 1.0, previewFontSizePx: 25, textOnlyFontSizeMm: 18 },
-    { value: 'large', label: 'Large - 26 mm', scale: 1.3, previewFontSizePx: 30, textOnlyFontSizeMm: 26 },
-    { value: 'xlarge', label: 'Extra large - 36 mm', scale: 1.65, previewFontSizePx: 38, textOnlyFontSizeMm: 36 },
-    { value: 'xxlarge', label: 'Jumbo - 50 mm', scale: 2.1, previewFontSizePx: 46, textOnlyFontSizeMm: 50 },
-  ].find(option => option.value === sizeMode) ?? { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 }),
-  getFontOption: (fontId: string | undefined) => ({
-    'inkstitch-medium-satin': { minSizeMm: 11.43, maxSizeMm: 22.86 },
-    'auberge-small-satin': { minSizeMm: 6.8, maxSizeMm: 18.7 },
-    'venezia-satin': { minSizeMm: 11.9, maxSizeMm: 30.6 },
-  }[fontId ?? 'inkstitch-medium-satin'] ?? { minSizeMm: 11.43, maxSizeMm: 22.86 }),
-  getSupportedTextSizeOptions: (fontId: string | undefined) => {
-    const ranges = {
-      'inkstitch-medium-satin': [11.43, 22.86],
-      'auberge-small-satin': [6.8, 18.7],
-      'venezia-satin': [11.9, 30.6],
-    } as Record<string, [number, number]>;
-    const [min, max] = ranges[fontId ?? 'inkstitch-medium-satin'] ?? ranges['inkstitch-medium-satin'];
-    return [
-      { value: 'tiny', label: 'Tiny - 8 mm', textOnlyFontSizeMm: 8 },
-      { value: 'small', label: 'Small - 12 mm', textOnlyFontSizeMm: 12 },
-      { value: 'medium', label: 'Medium - 18 mm', textOnlyFontSizeMm: 18 },
-      { value: 'large', label: 'Large - 26 mm', textOnlyFontSizeMm: 26 },
-    ].filter(option => option.textOnlyFontSizeMm >= min && option.textOnlyFontSizeMm <= max);
-  },
-  clampFontSizeMm: (fontId: string | undefined, sizeMm: number) => {
-    const ranges = {
-      'inkstitch-medium-satin': [11.43, 22.86],
-      'auberge-small-satin': [6.8, 18.7],
-      'venezia-satin': [11.9, 30.6],
-    } as Record<string, [number, number]>;
-    const [min, max] = ranges[fontId ?? 'inkstitch-medium-satin'] ?? ranges['inkstitch-medium-satin'];
-    return Math.max(min, Math.min(max, sizeMm));
-  },
+  ...jest.requireActual('@/lib/text-renderer'),
   renderTextToSvgPaths: jest.fn().mockResolvedValue('<path d="M0 0 L10 10"/>'),
 }));
 
@@ -261,6 +211,69 @@ describe('TextEditor', () => {
     expect(selects.length).toBeGreaterThanOrEqual(4);
   });
 
+  it('keeps each font option styled with its matching preview face', () => {
+    render(
+      <TextEditor
+        regions={[mockRegions[0]]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    const fontSelect = screen.getByRole('combobox', { name: 'Font for region 1' });
+    for (const option of Array.from(fontSelect.querySelectorAll('option'))) {
+      expect(option.style.fontFamily).toContain(`LaserTraceText-${option.value}`);
+    }
+  });
+
+  it('shows compiled embroidery samples for every font in the picker', async () => {
+    render(
+      <TextEditor
+        regions={[mockRegions[0]]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Choose font for region 1' }));
+
+    for (const fontId of [
+      'inkstitch-medium-satin',
+      'pacificlo-tiny-satin',
+      'auberge-small-satin',
+      'magnolia-kor-satin',
+      'amitaclo-satin',
+      'auberge-marif-satin',
+      'venezia-satin',
+    ]) {
+      expect(screen.getByTestId(`font-sample-1-${fontId}`)).toBeInTheDocument();
+    }
+  });
+
+  it('selects a font from the sampled picker without changing the text', async () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[mockRegions[0]]}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Choose font for region 1' }));
+    await userEvent.click(screen.getByTestId('font-picker-option-magnolia-kor-satin'));
+
+    expect(onRegionsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        fontId: 'magnolia-kor-satin',
+        text: 'Laie, Hawaii Temple',
+      }),
+    ]);
+  });
+
   it('offers expanded text size choices', () => {
     render(
       <TextEditor
@@ -274,6 +287,7 @@ describe('TextEditor', () => {
     expect(screen.getByRole('option', { name: 'Tiny' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Extra large' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Jumbo' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Showcase' })).toBeInTheDocument();
   });
 
   it('limits embroidery font overlay sizes to supported millimeter heights', () => {
@@ -291,6 +305,24 @@ describe('TextEditor', () => {
     expect(screen.getByRole('option', { name: '18 mm' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Auto (match original)' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: '26 mm' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '50 mm' })).not.toBeInTheDocument();
+  });
+
+  it('offers the larger catalog-supported sizes for large script fonts', () => {
+    render(
+      <TextEditor
+        regions={[{ ...mockRegions[0], fontId: 'auberge-marif-satin' }]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+        imageDims={{ w: 100, h: 100 }}
+        textOnlyMode
+      />,
+    );
+
+    for (const size of [22, 24, 26, 30, 34, 36, 40, 42, 46]) {
+      expect(screen.getByRole('option', { name: `${size} mm` })).toBeInTheDocument();
+    }
     expect(screen.queryByRole('option', { name: '50 mm' })).not.toBeInTheDocument();
   });
 
@@ -315,24 +347,25 @@ describe('TextEditor', () => {
     expect(lastCall[0].baseline.y0).toBe(82);
   });
 
-  it('keeps normal overlay dropdown sizes relative instead of text-only millimeter sizing', () => {
+  it('maps overlay embroidery font sizes through the design hoop width', () => {
     const onRegionsChange = jest.fn();
     render(
       <TextEditor
-        regions={[{ ...mockRegions[0], sizeMode: 'medium', fontSizeMm: 18 }]}
+        regions={[{ ...mockRegions[0], fontId: 'amitaclo-satin', sizeMode: 'medium', fontSizeMm: 18 }]}
         enabled={true}
         onRegionsChange={onRegionsChange}
         onEnabledChange={() => {}}
         imageDims={{ w: 200, h: 100 }}
+        hoopWidthMm={100}
       />,
     );
 
-    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'xlarge' } });
+    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'large' } });
 
     const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
-    expect(lastCall[0]).toMatchObject({ sizeMode: 'xlarge' });
-    expect(lastCall[0].fontSizeMm).toBeUndefined();
-    expect(lastCall[0].bbox.height).toBe(mockRegions[0].bbox.height);
+    expect(lastCall[0]).toMatchObject({ sizeMode: 'large', fontSizeMm: 26 });
+    expect(lastCall[0].bbox.height).toBe(61);
+    expect(lastCall[0].baseline.y0).toBe(122);
   });
 
   it('loads the preview fallback face for a retained embroidery font', () => {

@@ -24,10 +24,14 @@ global.fetch = jest.fn().mockResolvedValue({
 describe('text-renderer', () => {
   describe('FONT_OPTIONS', () => {
     it('offers only authored embroidery fonts', () => {
-      expect(FONT_OPTIONS).toHaveLength(3);
+      expect(FONT_OPTIONS).toHaveLength(7);
       expect(FONT_OPTIONS.map(font => font.id)).toEqual([
         'inkstitch-medium-satin',
+        'pacificlo-tiny-satin',
         'auberge-small-satin',
+        'magnolia-kor-satin',
+        'amitaclo-satin',
+        'auberge-marif-satin',
         'venezia-satin',
       ]);
       expect(FONT_OPTIONS.every(font => font.embroideryAssetPath)).toBe(true);
@@ -45,16 +49,26 @@ describe('text-renderer', () => {
 
     it('exposes only native-supported physical sizes per font', () => {
       expect(getSupportedTextSizeOptions('inkstitch-medium-satin').map(option => option.textOnlyFontSizeMm))
-        .toEqual([12, 18]);
+        .toEqual([12, 14, 16, 18, 20, 22]);
+      expect(getSupportedTextSizeOptions('pacificlo-tiny-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([6, 8]);
       expect(getSupportedTextSizeOptions('auberge-small-satin').map(option => option.textOnlyFontSizeMm))
-        .toEqual([8, 12, 18]);
+        .toEqual([8, 10, 12, 14, 16, 18]);
+      expect(getSupportedTextSizeOptions('magnolia-kor-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([16, 18, 20, 22, 24]);
+      expect(getSupportedTextSizeOptions('amitaclo-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([20, 22, 24, 26, 30, 34, 36]);
+      expect(getSupportedTextSizeOptions('auberge-marif-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([22, 24, 26, 30, 34, 36, 40, 42, 46]);
       expect(getSupportedTextSizeOptions('venezia-satin').map(option => option.textOnlyFontSizeMm))
-        .toEqual([12, 18, 26]);
+        .toEqual([12, 14, 16, 18, 20, 22, 24, 26, 30]);
     });
 
     it('clamps manual heights to each font native range', () => {
       expect(clampFontSizeMm('auberge-small-satin', 50)).toBe(18.7);
+      expect(clampFontSizeMm('pacificlo-tiny-satin', 2)).toBe(4.25);
       expect(clampFontSizeMm('inkstitch-medium-satin', 8)).toBe(11.43);
+      expect(clampFontSizeMm('amitaclo-satin', 50)).toBe(36.8);
       expect(clampFontSizeMm('venezia-satin', 26)).toBe(26);
     });
   });
@@ -85,8 +99,9 @@ describe('text-renderer', () => {
       expect(defaultFontForText('EST. 1919')).toBe('inkstitch-medium-satin');
     });
 
-    it('returns a regular-thread satin font for mixed-case text', () => {
-      expect(defaultFontForText('Laie, Hawaii Temple')).toBe('inkstitch-medium-satin');
+    it('returns an authored script font for mixed-case temple captions', () => {
+      expect(defaultFontForText('Laie, Hawaii Temple')).toBe('auberge-small-satin');
+      expect(defaultFontForText('Salt Lake Temple')).toBe('auberge-small-satin');
     });
 
     it('returns a validated satin font for empty text', () => {
@@ -134,6 +149,34 @@ describe('text-renderer', () => {
       expect(svgPaths).toContain('stroke="#123456"');
     });
 
+    it('applies the showcase scale to embroidery font geometry', async () => {
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          defaultAdvance: 10,
+          spaceAdvance: 5,
+          glyphs: {
+            A: {
+              advance: 12,
+              elements: [{ type: 'running', paths: [[{ x: 0, y: 0 }, { x: 2, y: 2 }]] }],
+            },
+          },
+        }),
+      });
+
+      const svgPaths = await renderTextToSvgPaths({
+        text: 'A',
+        fontId: 'pacificlo-tiny-satin',
+        bbox: { x: 0, y: 0, width: 60, height: 20 },
+        baseline: { x0: 0, y0: 10, x1: 60, y1: 10 },
+        sizeMode: 'showcase',
+        imageWidth: 60,
+        imageHeight: 20,
+      });
+
+      expect(svgPaths).toContain('M9.6 -10.4 L50.4 30.4');
+    });
+
     it('throws for unknown font id', async () => {
       const request: TextRenderRequest = {
         text: 'Test',
@@ -155,7 +198,7 @@ describe('text-renderer', () => {
       expect(defaultFontForText('   ')).toBe('inkstitch-medium-satin');
     });
 
-    it('returns the validated default regardless of letter case', () => {
+    it('keeps short mixed-case labels on the validated default', () => {
       expect(defaultFontForText('ABCDx')).toBe('inkstitch-medium-satin');
       expect(defaultFontForText('ABCxx')).toBe('inkstitch-medium-satin');
     });

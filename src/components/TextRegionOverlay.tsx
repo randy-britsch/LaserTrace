@@ -3,12 +3,14 @@
 import { useRef, useState, useEffect } from 'react';
 import { FONT_OPTIONS, getTextSizeOption } from '@/lib/text-renderer';
 import type { EditableTextRegion } from './TextEditor';
+import EmbroideryFontPreview from './EmbroideryFontPreview';
 
 interface TextRegionOverlayProps {
   imageData: string;
   regions: EditableTextRegion[];
   onRegionsChange: (regions: EditableTextRegion[]) => void;
   defaultTextColor?: string;
+  hoopWidthMm?: number;
 }
 
 type DragState = {
@@ -25,11 +27,16 @@ function fontFamilyForFontId(fontId?: string): string {
   return `"LaserTraceText-${fontId ?? FONT_OPTIONS[0].id}", ${FONT_OPTIONS.find(f => f.id === fontId)?.style ?? 'cursive'}`;
 }
 
+function hasEmbroideryFontGeometry(fontId?: string): boolean {
+  return Boolean(FONT_OPTIONS.find(font => font.id === fontId)?.embroideryAssetPath);
+}
+
 export default function TextRegionOverlay({
   imageData,
   regions,
   onRegionsChange,
   defaultTextColor = '#000000',
+  hoopWidthMm,
 }: TextRegionOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
@@ -55,8 +62,16 @@ export default function TextRegionOverlay({
     return <div ref={containerRef} className="w-full h-4" />;
   }
 
+  const imageUnitsPerMm = hoopWidthMm ? imgSize.w / Math.max(1, hoopWidthMm) : 1;
+  const effectiveRegionHeight = (region: EditableTextRegion): number => {
+    if (typeof region.fontSizeMm !== 'number' || !Number.isFinite(region.fontSizeMm)) {
+      return region.bbox.height;
+    }
+    return Math.max(region.bbox.height, (region.fontSizeMm * imageUnitsPerMm) / 0.85);
+  };
+
   const maxRegionBottom = regions.length > 0
-    ? Math.max(...regions.map(r => r.bbox.y + r.bbox.height))
+    ? Math.max(...regions.map(r => r.bbox.y + effectiveRegionHeight(r)))
     : 0;
   const canvasH = Math.max(imgSize.h, maxRegionBottom + Math.round(imgSize.h * 0.03));
 
@@ -69,18 +84,20 @@ export default function TextRegionOverlay({
   const displayCanvasH = canvasH * scale;
   const extensionBelow = canvasH - imgSize.h;
 
-  function toDisplay(bbox: { x: number; y: number; width: number; height: number }) {
+  function toDisplay(region: EditableTextRegion) {
+    const bbox = region.bbox;
     return {
       left: bbox.x * scale,
       top: bbox.y * scale,
       width: bbox.width * scale,
-      height: bbox.height * scale,
+      height: effectiveRegionHeight(region) * scale,
     };
   }
 
-  function handleMouseDown(e: React.MouseEvent, regionId: string, mode: DragState['mode']) {
+  function handlePointerDown(e: React.PointerEvent, regionId: string, mode: DragState['mode']) {
     e.preventDefault();
     e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
     const region = regions.find(r => r.id === regionId);
     if (!region) return;
     dragRef.current = {
@@ -92,7 +109,7 @@ export default function TextRegionOverlay({
     };
   }
 
-  function handleMouseMove(e: React.MouseEvent) {
+  function handlePointerMove(e: React.PointerEvent) {
     const drag = dragRef.current;
     if (!drag) return;
     e.preventDefault();
@@ -136,7 +153,10 @@ export default function TextRegionOverlay({
     onRegionsChange(updated);
   }
 
-  function handleMouseUp() {
+  function handlePointerUp(e: React.PointerEvent) {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
     dragRef.current = null;
   }
 
@@ -144,10 +164,9 @@ export default function TextRegionOverlay({
     <div ref={containerRef} className="w-full flex justify-center">
       <div
         className="relative select-none mx-auto rounded border border-gray-700/30 overflow-hidden"
-        style={{ width: displayW, height: displayCanvasH }}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
+        style={{ width: displayW, height: displayCanvasH, touchAction: 'none' }}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -166,14 +185,15 @@ export default function TextRegionOverlay({
         )}
 
         {regions.map((region) => {
-          const box = toDisplay(region.bbox);
+          const box = toDisplay(region);
           const isBelow = region.bbox.y >= imgSize.h;
           const textSizeScale = region.sizeMode === 'auto' ? 1 : getTextSizeOption(region.sizeMode).scale;
           const previewFontSize = Math.max(8, Math.min(48, box.height * 0.82 * textSizeScale));
           return (
             <div key={region.id}>
               <div
-                onMouseDown={e => handleMouseDown(e, region.id, 'move')}
+                onPointerDown={e => handlePointerDown(e, region.id, 'move')}
+                data-testid={`text-region-box-${region.id}`}
                 className={`absolute border-2 cursor-move ${isBelow ? 'border-emerald-400 bg-emerald-500/20' : 'border-purple-400 bg-purple-500/20'}`}
                 style={{
                   left: box.left,
@@ -185,20 +205,37 @@ export default function TextRegionOverlay({
                 <span className={`absolute -top-4 left-0 text-[9px] text-white px-1 rounded-t whitespace-nowrap ${isBelow ? 'bg-emerald-600' : 'bg-purple-600'}`}>
                   {region.text.length > 20 ? region.text.slice(0, 20) + '…' : region.text}
                 </span>
-                <span
-                  className="absolute inset-x-1 top-1/2 -translate-y-1/2 overflow-hidden text-center whitespace-nowrap pointer-events-none"
-                  style={{
-                    fontFamily: fontFamilyForFontId(region.fontId),
-                    fontSize: previewFontSize,
-                    lineHeight: 1,
-                    color: region.textColor ?? defaultTextColor,
-                    textShadow: isBelow ? 'none' : '0 0 2px white, 0 0 4px white',
-                  }}
-                >
-                  {region.text}
-                </span>
+                {hasEmbroideryFontGeometry(region.fontId) ? (
+                  <EmbroideryFontPreview
+                    testId={`text-region-preview-${region.id}`}
+                    text={region.text}
+                    fontId={region.fontId}
+                    color={region.textColor ?? defaultTextColor}
+                    fontSizeMm={region.fontSizeMm}
+                    sizeMode={region.sizeMode}
+                    className="absolute inset-x-1 top-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{
+                      height: Math.max(12, box.height * 0.88),
+                      color: region.textColor ?? defaultTextColor,
+                      filter: isBelow ? undefined : 'drop-shadow(0 0 1px white) drop-shadow(0 0 2px white)',
+                    }}
+                  />
+                ) : (
+                  <span
+                    className="absolute inset-x-1 top-1/2 -translate-y-1/2 overflow-hidden text-center whitespace-nowrap pointer-events-none"
+                    style={{
+                      fontFamily: fontFamilyForFontId(region.fontId),
+                      fontSize: previewFontSize,
+                      lineHeight: 1,
+                      color: region.textColor ?? defaultTextColor,
+                      textShadow: isBelow ? 'none' : '0 0 2px white, 0 0 4px white',
+                    }}
+                  >
+                    {region.text}
+                  </span>
+                )}
                 <div
-                  onMouseDown={e => handleMouseDown(e, region.id, 'resize-br')}
+                  onPointerDown={e => handlePointerDown(e, region.id, 'resize-br')}
                   className={`absolute -bottom-1 -right-1 w-2.5 h-2.5 border border-white rounded-sm cursor-se-resize ${isBelow ? 'bg-emerald-500' : 'bg-purple-500'}`}
                 />
               </div>

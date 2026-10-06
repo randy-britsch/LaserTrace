@@ -8,6 +8,7 @@ interface EmbroideryFontPreviewProps {
   fontId?: string;
   color: string;
   sizeMode?: TextSizeMode;
+  fontSizeMm?: number;
   className?: string;
   style?: React.CSSProperties;
   testId?: string;
@@ -21,6 +22,7 @@ export default function EmbroideryFontPreview({
   fontId = FONT_OPTIONS[0].id,
   color,
   sizeMode = 'auto',
+  fontSizeMm,
   className,
   style,
   testId,
@@ -42,7 +44,12 @@ export default function EmbroideryFontPreview({
       bbox: { x: 0, y: 0, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT },
       baseline: { x0: 0, y0: 85, x1: PREVIEW_WIDTH, y1: 85 },
       sizeMode,
-      fontSize: 85,
+      // The surrounding element carries the physical-size scaling. Keep the
+      // geometry normalized inside this preview viewport so large sizes do not
+      // overflow the fixed viewBox while using the same renderer as export.
+      fontSize: typeof fontSizeMm === 'number'
+        ? 85
+        : sizeMode === 'auto' ? 85 : undefined,
       imageWidth: PREVIEW_WIDTH,
       imageHeight: PREVIEW_HEIGHT,
     }).then(markup => {
@@ -52,7 +59,7 @@ export default function EmbroideryFontPreview({
     return () => {
       cancelled = true;
     };
-  }, [color, fontId, option?.embroideryAssetPath, sizeMode, text]);
+  }, [color, fontId, fontSizeMm, option?.embroideryAssetPath, sizeMode, text]);
 
   if (!option?.embroideryAssetPath) {
     return (

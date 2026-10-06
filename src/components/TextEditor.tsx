@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useEffectEvent, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   FONT_OPTIONS,
   TEXT_SIZE_OPTIONS,
@@ -31,6 +31,7 @@ interface TextEditorProps {
   imageDims?: { w: number; h: number } | null;
   imageData?: string | null;
   defaultTextColor?: string;
+  hoopWidthMm?: number;
   textOnlyMode?: boolean;
   panelId?: string;
   autoAdd?: boolean;
@@ -83,6 +84,94 @@ const fontFaceCss = FONT_OPTIONS.map(font => `
   font-display: swap;
 }`).join('\n');
 
+interface FontPickerProps {
+  regionNumber: number;
+  value: string;
+  onChange: (fontId: string) => void;
+}
+
+function FontPicker({ regionNumber, value, onChange }: FontPickerProps) {
+  const [open, setOpen] = useState(false);
+  const selectedFont = getFontOption(value);
+
+  return (
+    <div className="relative">
+      <select
+        aria-label={`Font for region ${regionNumber}`}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        className="sr-only"
+      >
+        {FONT_OPTIONS.map(font => (
+          <option
+            key={font.id}
+            value={font.id}
+            style={{ fontFamily: `"LaserTraceText-${font.id}", ${font.style}` }}
+          >
+            {font.label}
+          </option>
+        ))}
+      </select>
+
+      <button
+        type="button"
+        aria-label={`Choose font for region ${regionNumber}`}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        onClick={() => setOpen(current => !current)}
+        onKeyDown={event => {
+          if (event.key === 'Escape') setOpen(false);
+        }}
+        className="w-full flex items-center gap-2 bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1 rounded text-xs text-left"
+      >
+        <span className="min-w-0 flex-1 truncate">{selectedFont.label}</span>
+        <EmbroideryFontPreview
+          text="Aa"
+          fontId={selectedFont.id}
+          color="#e5e7eb"
+          sizeMode="auto"
+          testId={`selected-font-sample-${regionNumber}`}
+          className="w-16 h-6 shrink-0"
+        />
+        <span aria-hidden="true" className="text-gray-500">▾</span>
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label={`Font samples for region ${regionNumber}`}
+          className="absolute z-30 mt-1 w-full max-h-72 overflow-auto rounded border border-gray-600 bg-gray-900 p-1 shadow-xl"
+        >
+          {FONT_OPTIONS.map(font => (
+            <button
+              key={font.id}
+              type="button"
+              role="option"
+              aria-selected={font.id === selectedFont.id}
+              data-testid={`font-picker-option-${font.id}`}
+              onClick={() => {
+                onChange(font.id);
+                setOpen(false);
+              }}
+              className="w-full flex items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800"
+            >
+              <EmbroideryFontPreview
+                text="Aa Bb"
+                fontId={font.id}
+                color="#f3f4f6"
+                sizeMode="auto"
+                testId={`font-sample-${regionNumber}-${font.id}`}
+                className="w-24 h-7 shrink-0"
+              />
+              <span className="min-w-0 truncate">{font.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function TextEditor({
   regions,
   enabled,
@@ -91,6 +180,7 @@ export default function TextEditor({
   imageDims,
   imageData,
   defaultTextColor = '#000000',
+  hoopWidthMm,
   textOnlyMode = false,
   panelId,
   autoAdd = false,
@@ -129,7 +219,10 @@ export default function TextEditor({
 
   function applyFontSizeMm(region: EditableTextRegion, nextSize: number): EditableTextRegion {
     const fontSizeMm = clampFontSizeMm(region.fontId, nextSize);
-    const nextHeight = Math.max(6, Math.round(fontSizeMm / 0.85));
+    const imageUnitsPerMm = !textOnlyMode && imageDims?.w && hoopWidthMm
+      ? imageDims.w / Math.max(1, hoopWidthMm)
+      : 1;
+    const nextHeight = Math.max(6, Math.round((fontSizeMm * imageUnitsPerMm) / 0.85));
     const nextBaselineY = region.bbox.y + Math.round(nextHeight * 0.85);
     return {
       ...region,
@@ -253,7 +346,7 @@ export default function TextEditor({
   }, [regions.length]);
 
   return (
-    <div id={panelId} className="border border-purple-500/40 rounded-lg overflow-hidden my-3">
+    <div id={panelId} className="border border-purple-500/40 rounded-lg overflow-visible my-3">
       <style data-testid="text-editor-font-faces">{fontFaceCss}</style>
       {/* Header */}
       <div className="bg-purple-900/20 px-3 py-2 flex items-center justify-between border-b border-purple-500/20">
@@ -309,6 +402,7 @@ export default function TextEditor({
             regions={regions}
             onRegionsChange={onRegionsChange}
             defaultTextColor={defaultTextColor}
+            hoopWidthMm={hoopWidthMm}
           />
         </div>
       )}
@@ -352,17 +446,11 @@ export default function TextEditor({
           <div className="flex gap-2 mt-2">
             <div className="flex-[2]">
               <label className="text-xs text-gray-500 block mb-1">Font</label>
-              <select
+              <FontPicker
+                regionNumber={i + 1}
                 value={region.fontId ?? FONT_OPTIONS[0].id}
-                onChange={e => handleFontChange(region.id, e.target.value)}
-                className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1.5 rounded text-xs"
-              >
-                {FONT_OPTIONS.map(f => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
+                onChange={fontId => handleFontChange(region.id, fontId)}
+              />
             </div>
 
             <div className="flex-1">
@@ -414,6 +502,7 @@ export default function TextEditor({
               text={region.text || 'Text preview'}
               fontId={region.fontId}
               color={region.textColor ?? defaultTextColor}
+              fontSizeMm={textOnlyMode ? region.fontSizeMm : undefined}
               sizeMode={region.sizeMode}
               className="block w-full text-center text-gray-950"
               style={{

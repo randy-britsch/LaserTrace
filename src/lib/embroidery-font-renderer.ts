@@ -100,7 +100,26 @@ function resolveRequestedHeight(request: TextRenderRequest): number {
   }
   const scale = request.sizeMode === 'auto'
     ? 1
-    : ({ tiny: 0.55, small: 0.7, medium: 1, large: 1.3, xlarge: 1.65, xxlarge: 2.1 }[request.sizeMode] ?? 1);
+    : ({
+      micro: 0.333,
+      tiny: 0.55,
+      compact: 0.556,
+      small: 0.7,
+      mediumSmall: 0.778,
+      petite: 0.889,
+      medium: 1,
+      mediumLarge: 1.111,
+      mediumPlus: 1.222,
+      largeSmall: 1.333,
+      large: 1.3,
+      largePlus: 1.667,
+      xlargeSmall: 1.889,
+      xlarge: 1.65,
+      xlargePlus: 2.222,
+      showcase: 2.4,
+      showcasePlus: 2.556,
+      xxlarge: 2.1,
+    }[request.sizeMode] ?? 1);
   return Math.max(1, request.bbox.height * 0.85 * scale);
 }
 

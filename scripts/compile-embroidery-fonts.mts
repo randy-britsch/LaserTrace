@@ -1,5 +1,7 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { flattenPath, type Point } from '../src/lib/processing/svg-path';
 
 interface FontSource {
@@ -22,44 +24,70 @@ interface CompiledGlyph {
 
 const sources: FontSource[] = [
   { id: 'auberge-small-satin', directory: 'auberge_small' },
+  { id: 'pacificlo-tiny-satin', directory: 'pacificlo_tiny' },
   { id: 'inkstitch-medium-satin', directory: 'medium_font' },
+  { id: 'magnolia-kor-satin', directory: 'magnolia_KOR' },
+  { id: 'amitaclo-satin', directory: 'amitaclo' },
+  { id: 'auberge-marif-satin', directory: 'auberge_marif' },
   { id: 'venezia-satin', directory: 'venezia' },
 ];
 
-const sourceRoot = process.argv[2];
-const outputRoot = process.argv[3] ?? path.resolve('public/fonts/embroidery');
+const xzcat = promisify(execFile);
 
-if (!sourceRoot) {
-  throw new Error('Usage: compile-embroidery-fonts.mts <inkstitch-fonts-src> [output-directory]');
+async function main(): Promise<void> {
+  const sourceRoot = process.argv[2];
+  const outputRoot = process.argv[3] ?? path.resolve('public/fonts/embroidery');
+
+  if (!sourceRoot) {
+    throw new Error('Usage: compile-embroidery-fonts.mts <inkstitch-fonts-src> [output-directory]');
+  }
+
+  await mkdir(outputRoot, { recursive: true });
+
+  for (const source of sources) {
+    const directory = path.join(sourceRoot, source.directory);
+    const [svg, metadata, license] = await Promise.all([
+      readTextMaybeCompressed(path.join(directory, 'ltr.svg')),
+      readTextMaybeCompressed(path.join(directory, 'font.json')).then(JSON.parse),
+      readFile(path.join(directory, 'LICENSE'), 'utf8'),
+    ]);
+    const glyphs = compileGlyphs(svg, metadata);
+    const catalog = {
+      id: source.id,
+      name: metadata.name,
+      description: metadata.description,
+      license: metadata.font_license,
+      unitsPerEm: metadata.units_per_em,
+      nativeSizeMm: metadata.size,
+      minScale: metadata.min_scale,
+      maxScale: metadata.max_scale,
+      spaceAdvance: metadata.horiz_adv_x_space,
+      defaultAdvance: metadata.horiz_adv_x_default,
+      glyphs,
+    };
+
+    await writeFile(path.join(outputRoot, `${source.id}.json`), `${JSON.stringify(catalog)}\n`);
+    await writeFile(path.join(outputRoot, `${source.id}-LICENSE.txt`), license);
+    console.log(`${source.id}: ${Object.keys(glyphs).length} glyphs`);
+  }
 }
 
-await mkdir(outputRoot, { recursive: true });
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
 
-for (const source of sources) {
-  const directory = path.join(sourceRoot, source.directory);
-  const [svg, metadata, license] = await Promise.all([
-    readFile(path.join(directory, 'ltr.svg'), 'utf8'),
-    readFile(path.join(directory, 'font.json'), 'utf8').then(JSON.parse),
-    readFile(path.join(directory, 'LICENSE'), 'utf8'),
-  ]);
-  const glyphs = compileGlyphs(svg, metadata);
-  const catalog = {
-    id: source.id,
-    name: metadata.name,
-    description: metadata.description,
-    license: metadata.font_license,
-    unitsPerEm: metadata.units_per_em,
-    nativeSizeMm: metadata.size,
-    minScale: metadata.min_scale,
-    maxScale: metadata.max_scale,
-    spaceAdvance: metadata.horiz_adv_x_space,
-    defaultAdvance: metadata.horiz_adv_x_default,
-    glyphs,
-  };
+async function readTextMaybeCompressed(filePath: string): Promise<string> {
+  try {
+    return await readFile(filePath, 'utf8');
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT') throw error;
+  }
 
-  await writeFile(path.join(outputRoot, `${source.id}.json`), `${JSON.stringify(catalog)}\n`);
-  await writeFile(path.join(outputRoot, `${source.id}-LICENSE.txt`), license);
-  console.log(`${source.id}: ${Object.keys(glyphs).length} glyphs`);
+  const compressedPath = `${filePath}.xz`;
+  const { stdout } = await xzcat('xzcat', [compressedPath], { maxBuffer: 50 * 1024 * 1024 });
+  return stdout;
 }
 
 function compileGlyphs(svg: string, metadata: Record<string, unknown>): Record<string, CompiledGlyph> {
