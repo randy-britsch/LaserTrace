@@ -77,6 +77,55 @@ function textSizeLabel(option: TextSizeOption, textOnlyMode: boolean, fontId?: s
   return option.label.replace(/ - \d+ mm$/, '');
 }
 
+interface RegionTextInputProps {
+  value: string;
+  label: string;
+  onCommit: (text: string) => void;
+  className: string;
+  inputRef?: React.Ref<HTMLInputElement>;
+}
+
+function RegionTextInput({ value, label, onCommit, className, inputRef }: RegionTextInputProps) {
+  const [draft, setDraft] = useState(value);
+  const observedValue = useRef(value);
+  const committedValue = useRef(value);
+
+  useEffect(() => {
+    if (value === observedValue.current) return;
+    observedValue.current = value;
+    committedValue.current = value;
+    setDraft(value);
+  }, [value]);
+
+  useEffect(() => {
+    if (draft === committedValue.current) return;
+    const timer = window.setTimeout(() => {
+      if (draft === committedValue.current) return;
+      committedValue.current = draft;
+      onCommit(draft);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [draft, onCommit]);
+
+  function commitDraft() {
+    if (draft === committedValue.current) return;
+    committedValue.current = draft;
+    onCommit(draft);
+  }
+
+  return (
+    <input
+      ref={inputRef}
+      type="text"
+      aria-label={label}
+      value={draft}
+      onChange={event => setDraft(event.target.value)}
+      onBlur={commitDraft}
+      className={className}
+    />
+  );
+}
+
 const fontFaceCss = FONT_OPTIONS.map(font => `
 @font-face {
   font-family: "${fontFamilyForFontId(font.id)}";
@@ -126,12 +175,13 @@ function FontPicker({ regionNumber, value, onChange }: FontPickerProps) {
       >
         <span className="min-w-0 flex-1 truncate">{selectedFont.label}</span>
         <EmbroideryFontPreview
-          text="Aa"
+          text="Aa Bb"
           fontId={selectedFont.id}
           color="#e5e7eb"
           sizeMode="auto"
           testId={`selected-font-sample-${regionNumber}`}
-          className="w-16 h-6 shrink-0"
+          strokeWidth={2.2}
+          className="w-20 h-6 shrink-0"
         />
         <span aria-hidden="true" className="text-gray-500">▾</span>
       </button>
@@ -140,7 +190,7 @@ function FontPicker({ regionNumber, value, onChange }: FontPickerProps) {
         <div
           role="listbox"
           aria-label={`Font samples for region ${regionNumber}`}
-          className="absolute z-30 mt-1 w-full max-h-72 overflow-auto rounded border border-gray-600 bg-gray-900 p-1 shadow-xl"
+          className="absolute z-30 mt-1 w-full max-h-80 overflow-auto rounded border border-gray-600 bg-gray-900 p-1 shadow-xl"
         >
           {FONT_OPTIONS.map(font => (
             <button
@@ -158,12 +208,13 @@ function FontPicker({ regionNumber, value, onChange }: FontPickerProps) {
               <EmbroideryFontPreview
                 text="Aa Bb"
                 fontId={font.id}
-                color="#f3f4f6"
+                color="#ffffff"
                 sizeMode="auto"
                 testId={`font-sample-${regionNumber}-${font.id}`}
+                strokeWidth={2.5}
                 className="w-24 h-7 shrink-0"
               />
-              <span className="min-w-0 truncate">{font.label}</span>
+              <span className="min-w-0 truncate font-medium">{font.label}</span>
             </button>
           ))}
         </div>
@@ -349,9 +400,9 @@ export default function TextEditor({
     <div id={panelId} className="border border-purple-500/40 rounded-lg overflow-visible my-3">
       <style data-testid="text-editor-font-faces">{fontFaceCss}</style>
       {/* Header */}
-      <div className="bg-purple-900/20 px-3 py-2 flex items-center justify-between border-b border-purple-500/20">
+      <div className="bg-purple-100 dark:bg-purple-950/40 px-3 py-2.5 flex items-center justify-between border-b border-purple-300 dark:border-purple-700/70">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold text-purple-300">
+          <span className="text-sm font-bold tracking-wide text-purple-950 dark:text-purple-100">
             {textOnlyMode ? 'Embroidery Text' : 'Text Overlay'}
           </span>
           {regions.length > 0 && (
@@ -364,7 +415,7 @@ export default function TextEditor({
           <button
             type="button"
             onClick={handleAddOnImage}
-            className="text-xs text-purple-300 border border-purple-500/40 px-2 py-0.5 rounded hover:bg-purple-500/20 transition-colors"
+            className="text-xs font-semibold text-purple-950 dark:text-purple-100 bg-white/80 dark:bg-purple-900/50 border border-purple-400 dark:border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
           >
             {textOnlyMode ? '+ Add Text' : '+ Replace Text'}
           </button>
@@ -372,13 +423,13 @@ export default function TextEditor({
             <button
               type="button"
               onClick={handleAddBelow}
-              className="text-xs text-purple-300 border border-purple-500/40 px-2 py-0.5 rounded hover:bg-purple-500/20 transition-colors"
+              className="text-xs font-semibold text-purple-950 dark:text-purple-100 bg-white/80 dark:bg-purple-900/50 border border-purple-400 dark:border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
             >
               + Add Below
             </button>
           )}
           {regions.length > 0 && (
-            <label className="flex items-center gap-1.5 text-xs text-gray-400 cursor-pointer">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-300 cursor-pointer">
               <input
                 type="checkbox"
                 checked={enabled}
@@ -394,7 +445,7 @@ export default function TextEditor({
       {/* Image overlay for positioning */}
       {imageData && (
         <div className="px-3 pt-3">
-          <p className="text-[10px] text-gray-500 mb-1.5">
+          <p className="text-[10px] text-gray-600 dark:text-gray-400 mb-1.5">
             Drag boxes to cover old text. New text renders in the same position.
           </p>
           <TextRegionOverlay
@@ -434,12 +485,11 @@ export default function TextEditor({
             </button>
           </div>
 
-          <input
-            ref={i === 0 ? firstTextInput : undefined}
-            type="text"
-            aria-label={`Region ${i + 1} text`}
+          <RegionTextInput
             value={region.text}
-            onChange={e => handleTextChange(region.id, e.target.value)}
+            label={`Region ${i + 1} text`}
+            onCommit={text => handleTextChange(region.id, text)}
+            inputRef={i === 0 ? firstTextInput : undefined}
             className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2.5 py-1.5 rounded text-sm font-serif"
           />
 

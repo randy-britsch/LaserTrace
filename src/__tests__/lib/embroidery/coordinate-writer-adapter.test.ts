@@ -178,7 +178,7 @@ describe('coordinate-writer-adapter', () => {
     expect(result.bytes.length).toBeGreaterThan(0);
   });
 
-  it('writes machine-compatible PES v1 with PEC palette colors', () => {
+  it('writes PES v6 with exact thread colors for the modern export path', () => {
     const input = makeWriterInput([
       { type: 'stitch', x: 0, y: 0 },
       { type: 'stitch', x: 1, y: 1 },
@@ -191,7 +191,9 @@ describe('coordinate-writer-adapter', () => {
     const signature = String.fromCharCode(...result.bytes.slice(0, 8));
     const readback = readPes(result.bytes);
 
-    expect(signature).toBe('#PES0001');
+    expect(signature).toBe('#PES0060');
     expect(readback.blocks).toHaveLength(2);
+    expect(readback.blocks[0].color).toBe('#111111');
+    expect(readback.blocks[1].color).toBe('#ff0000');
   });
 });

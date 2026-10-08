@@ -37,7 +37,16 @@ interface GridSegment {
   end: GridPoint;
 }
 
-export function digitize(svgContent: string, settings: EmbroiderySettings): StitchPlan {
+export interface DigitizeOptions {
+  /** Keep SVG coordinates in their physical canvas instead of centering the design to the hoop. */
+  fitToHoop?: boolean;
+}
+
+export function digitize(
+  svgContent: string,
+  settings: EmbroiderySettings,
+  options: DigitizeOptions = {},
+): StitchPlan {
   const geometry = parseSvgGeometry(svgContent);
   const paths = extractPathsWithColors(svgContent);
   const hoopMargin = paths.some(path => path.isText) ? TEXT_HOOP_MARGIN_MM : 0;
@@ -111,12 +120,14 @@ export function digitize(svgContent: string, settings: EmbroiderySettings): Stit
     : [];
   const borderColor = chooseBorderColor(blocks, paths, palette, shouldAddCartoonEdgeBorder);
   const edgeBorderBlock = createEdgeBorder(edgePolylines, borderColor, eff);
-  const fitted = fitToHoop(
-    edgeBorderBlock ? [...blocks, { ...edgeBorderBlock, color: EDGE_BORDER_REFERENCE_COLOR }] : blocks,
-    settings.hoopWidth,
-    settings.hoopHeight,
-    hoopMargin,
-  );
+  const fitted = options.fitToHoop === false
+    ? { blocks, width: designW, height: designH }
+    : fitToHoop(
+      edgeBorderBlock ? [...blocks, { ...edgeBorderBlock, color: EDGE_BORDER_REFERENCE_COLOR }] : blocks,
+      settings.hoopWidth,
+      settings.hoopHeight,
+      hoopMargin,
+    );
 
   let fittedBlocks = fitted.blocks.filter(block => block.color !== EDGE_BORDER_REFERENCE_COLOR);
   const fittedEdgeBorder = fitted.blocks.find(block => block.color === EDGE_BORDER_REFERENCE_COLOR);

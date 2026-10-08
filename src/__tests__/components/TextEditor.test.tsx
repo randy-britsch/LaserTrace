@@ -105,7 +105,7 @@ describe('TextEditor', () => {
     expect(onEnabledChange).toHaveBeenCalledWith(false);
   });
 
-  it('calls onRegionsChange when text is edited', async () => {
+  it('keeps typing immediate and commits edited text when the input blurs', async () => {
     const onRegionsChange = jest.fn();
     render(
       <TextEditor
@@ -116,9 +116,38 @@ describe('TextEditor', () => {
       />,
     );
     const input = screen.getByDisplayValue('Laie, Hawaii Temple');
-    await userEvent.clear(input);
-    await userEvent.type(input, 'Laie Hawaii');
-    expect(onRegionsChange).toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'Laie Hawaii' } });
+    expect(input).toHaveValue('Laie Hawaii');
+    expect(onRegionsChange).not.toHaveBeenCalled();
+
+    fireEvent.blur(input);
+
+    expect(onRegionsChange).toHaveBeenCalledWith([
+      { ...mockRegions[0], text: 'Laie Hawaii' },
+      mockRegions[1],
+    ]);
+  });
+
+  it('commits edited text after a brief pause while the input stays focused', async () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={mockRegions}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+      />,
+    );
+    const input = screen.getByDisplayValue('Laie, Hawaii Temple');
+    input.focus();
+    fireEvent.change(input, { target: { value: 'Laie Hawaii' } });
+
+    expect(onRegionsChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(onRegionsChange).toHaveBeenCalledWith([
+      { ...mockRegions[0], text: 'Laie Hawaii' },
+      mockRegions[1],
+    ]));
+    expect(input).toHaveFocus();
   });
 
   it('calls onRegionsChange when Remove is clicked (removes the region)', async () => {
@@ -150,6 +179,21 @@ describe('TextEditor', () => {
     expect(screen.getByText(/Add text to overlay/i)).toBeInTheDocument();
     expect(screen.getByText('+ Replace Text')).toBeInTheDocument();
     expect(screen.getByText('+ Add Below')).toBeInTheDocument();
+  });
+
+  it('keeps the overlay heading and add actions readable on the light panel', () => {
+    render(
+      <TextEditor
+        regions={[]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    expect(screen.getByText('Text Overlay')).toHaveClass('text-purple-950');
+    expect(screen.getByText('+ Replace Text')).toHaveClass('font-semibold', 'text-purple-950');
+    expect(screen.getByText('+ Add Below')).toHaveClass('font-semibold', 'text-purple-950');
   });
 
   it('automatically adds generic text when text-only embroidery starts', () => {
@@ -242,8 +286,11 @@ describe('TextEditor', () => {
     for (const fontId of [
       'inkstitch-medium-satin',
       'pacificlo-tiny-satin',
+      'pacificlo-satin',
       'auberge-small-satin',
       'magnolia-kor-satin',
+      'magnolia-small-satin',
+      'mam-script-satin',
       'amitaclo-satin',
       'auberge-marif-satin',
       'venezia-satin',

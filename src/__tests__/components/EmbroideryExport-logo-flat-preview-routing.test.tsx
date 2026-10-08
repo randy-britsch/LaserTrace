@@ -523,13 +523,16 @@ describe('EmbroideryExport logo-flat preview routing', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
 
       await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
-      expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(
-        classificationReason === 'flat-opaque-illustration',
-      );
+      expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
       if (classificationReason === 'flat-opaque-illustration') {
+        const exportTraceCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
+        const exportTraceBody = JSON.parse((exportTraceCall?.[1] as RequestInit).body as string);
+        expect(exportTraceBody.artworkStyle).toBe('cartoon_render');
+        expect(exportTraceBody.perceptionCategoryHint).toBe('cartoon');
+        expect(exportTraceBody.traceProfile).toBe('flat-outlined-illustration');
         const exportedBlob = jest.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
         expect(exportedBlob).toBeInstanceOf(Blob);
-        expect(String.fromCharCode(...await blobToBytes(exportedBlob as Blob))).toBe('modern-pes-bytes');
+        expect(String.fromCharCode(...(await blobToBytes(exportedBlob as Blob)).slice(0, 8))).toBe('#PES0060');
       }
     },
   );

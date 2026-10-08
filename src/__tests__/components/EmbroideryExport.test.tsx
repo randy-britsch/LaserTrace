@@ -5,14 +5,16 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import EmbroideryExport, { detectMonochromeLineArt, resizeImageForApi } from '@/components/EmbroideryExport';
+import EmbroideryExport, { detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, renderRasterLineArtPreviewSvg, resizeImageForApi, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg } from '@/components/EmbroideryExport';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
-import { digitize } from '@/lib/processing/stitch';
+import { digitize, STITCH } from '@/lib/processing/stitch';
+import * as stitchEncoder from '@/lib/processing/stitch-encoder';
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
 import { readPes, readDst } from '@/lib/processing/embroidery-reader';
 import type { StitchPlan } from '@/lib/processing/stitch';
+import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 
 const detectTextMock = detectText as jest.MockedFunction<typeof detectText>;
 const renderTextToSvgPathsMock = renderTextToSvgPaths as jest.MockedFunction<typeof renderTextToSvgPaths>;
@@ -22,6 +24,83 @@ const digitizeMock = digitize as jest.MockedFunction<typeof digitize>;
 const digitizeWithEngineMock = digitizeWithEngine as jest.MockedFunction<typeof digitizeWithEngine>;
 const readPesMock = readPes as jest.MockedFunction<typeof readPes>;
 const readDstMock = readDst as jest.MockedFunction<typeof readDst>;
+
+describe('authored embroidery lettering routing', () => {
+  it('uses the source-faithful export for cartoon artwork but keeps logo exports modern', () => {
+    expect(shouldUseSourceFaithfulIllustrationExport(null, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      artworkStyle: 'cartoon_render',
+    })).toBe(true);
+    expect(shouldUseSourceFaithfulIllustrationExport({
+      detectedType: 'illustration',
+      recommendedPipeline: 'patch-simplified',
+      classificationReason: 'flat-opaque-illustration',
+    } as never, DEFAULT_EMBROIDERY_SETTINGS)).toBe(true);
+    expect(shouldUseSourceFaithfulIllustrationExport({
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      classificationReason: 'opaque-white-background-logo',
+    } as never, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      artworkStyle: 'logo',
+      stitchType: 'auto_fill',
+    })).toBe(false);
+  });
+
+  it('preserves below-image lettering placement when fitting a source canvas to the hoop', () => {
+    const result = fitPlanToHoopCanvas({
+      width: 100,
+      height: 120,
+      stitchCount: 2,
+      colorChanges: 0,
+      blocks: [{
+        color: '#000000',
+        stitches: [
+          { x: 40, y: 100, cmd: STITCH },
+          { x: 60, y: 100, cmd: STITCH },
+        ],
+      }],
+    }, 100, 100);
+
+    expect(result.blocks[0].stitches[0].y).toBeCloseTo(83.333, 2);
+    expect(result.blocks[0].stitches[1].y).toBeCloseTo(83.333, 2);
+    expect(result.blocks[0].stitches[0].x).toBeCloseTo(41.667, 2);
+  });
+
+  it('recognizes machine-ready font geometry without treating ordinary text as authored lettering', () => {
+    expect(hasAuthoredEmbroideryLettering('<path data-embroidery-text-element="satin"/>')).toBe(true);
+    expect(hasAuthoredEmbroideryLettering('<path data-embroidery-text-element="running"/>')).toBe(true);
+    expect(hasAuthoredEmbroideryLettering('<path data-text="below" d="M10 20 L80 20"/>')).toBe(false);
+    expect(hasAuthoredEmbroideryLettering(null)).toBe(false);
+  });
+
+  it('keeps authored font paths out of the modern artwork request while preserving their SVG dimensions', () => {
+    const result = splitAuthoredEmbroideryLetteringSvg(
+      '<svg width="100mm" height="80mm" viewBox="0 0 100 80">'
+      + '<path d="M0 0 L10 10" stroke="#000000"/>'
+      + '<path d="M20 70 L30 70" data-text="true" data-embroidery-text-element="satin"/>'
+      + '</svg>',
+    );
+
+    expect(result.artworkSvg).toContain('M0 0 L10 10');
+    expect(result.artworkSvg).not.toContain('M20 70 L30 70');
+    expect(result.letteringSvg).toContain('width="100mm"');
+    expect(result.letteringSvg).toContain('data-embroidery-text-element="satin"');
+  });
+
+  it('keeps stale ordinary text paths out of modern artwork as lightweight lettering', () => {
+    const result = splitAuthoredEmbroideryLetteringSvg(
+      '<svg viewBox="0 0 100 80">'
+      + '<path d="M0 0 L10 10" stroke="#000000"/>'
+      + '<path d="M20 70 L30 70" data-text="true" fill="#000000"/>'
+      + '</svg>',
+    );
+
+    expect(result.artworkSvg).not.toContain('M20 70 L30 70');
+    expect(result.letteringSvg).toBeNull();
+    expect(result.hasUnmarkedText).toBe(true);
+  });
+});
 
 describe('embroidery image preprocessing', () => {
   const originalImage = global.Image;
@@ -48,6 +127,60 @@ describe('embroidery image preprocessing', () => {
 
     await expect(resizeImageForApi('data:image/png;base64,test')).resolves.toBe('data:image/png;base64,test');
     await expect(detectMonochromeLineArt('data:image/png;base64,test')).resolves.toBe(false);
+  });
+
+  it('allows embroidery preview tracing to request a lower resize cap', async () => {
+    global.Image = class {
+      onload: (() => void) | null = null;
+      width = 1800;
+      height = 900;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    } as unknown as typeof Image;
+    const drawImage = jest.fn();
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+      clearRect: jest.fn(),
+      drawImage,
+    }) as unknown as CanvasRenderingContext2D);
+    jest.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,resized');
+
+    await expect(resizeImageForApi('data:image/png;base64,test', 900)).resolves.toBe('data:image/png;base64,resized');
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 900, 450);
+  });
+
+  it('renders a lightweight SVG from raster line art pixels', async () => {
+    global.Image = class {
+      onload: (() => void) | null = null;
+      width = 6;
+      height = 4;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    } as unknown as typeof Image;
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+      fillStyle: '#ffffff',
+      fillRect: jest.fn(),
+      clearRect: jest.fn(),
+      drawImage: jest.fn(),
+      getImageData: jest.fn(() => ({
+        data: new Uint8ClampedArray([
+          255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+          255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+          255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+          255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        ]),
+      })),
+    }) as unknown as CanvasRenderingContext2D);
+
+    const svg = await renderRasterLineArtPreviewSvg('data:image/png;base64,test', {
+      hoopWidth: 60,
+      hoopHeight: 40,
+      threadColors: ['#111827'],
+    });
+
+    expect(svg).toContain('data-lasertrace-raster-line-art-preview="true"');
+    expect(svg).toContain('<path d="M 1 0 L 2 0"');
   });
 });
 
@@ -188,6 +321,75 @@ describe('EmbroideryExport', () => {
 
     expect(screen.getByText('Target Format')).toBeInTheDocument();
     expect(screen.getByText('Stitch Plan')).toBeInTheDocument();
+    const letteringStyle = screen.getByLabelText('Embroidery lettering stitch style');
+    expect(letteringStyle).toHaveValue('font_default');
+
+    fireEvent.change(letteringStyle, { target: { value: 'running' } });
+    expect(letteringStyle).toHaveValue('running');
+  });
+
+  it('shows lettering controls without artwork stitch-plan controls in text-only mode', () => {
+    render(<EmbroideryExport svgContent={null} defaultOpen />);
+
+    expect(screen.getByLabelText('Embroidery lettering stitch style')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Embroidery stitch plan')).not.toBeInTheDocument();
+    expect(screen.queryByText('Highlights only')).not.toBeInTheDocument();
+  });
+
+  it('keeps OCR idle while using convert tracing for raster fine line art auto-preview', async () => {
+    const fetchMock = jest.fn((url: string) => {
+      if (url === '/api/embroidery/analyze') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            analysis: {
+              detectedType: 'line-art',
+              recommendedPipeline: 'line-running',
+              classificationReason: 'antialiased-monochrome-line-art',
+              stitchability: {
+                score: 90,
+                recommendedMinWidthMm: 75,
+                warnings: [],
+              },
+            },
+          }),
+        });
+      }
+      if (url === '/api/convert') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            result: {
+              svg: '<svg viewBox="0 0 100 100"><path d="M0 0 L10 10"/></svg>',
+            },
+          }),
+        });
+      }
+
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+    Object.defineProperty(global, 'fetch', {
+      writable: true,
+      value: fetchMock,
+    });
+
+    render(
+      <EmbroideryExport
+        imageData="data:image/png;base64,abc"
+        defaultOpen
+      />,
+    );
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/embroidery/analyze');
+    }, { timeout: 6000 });
+
+    expect(detectTextMock).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/convert');
+    }, { timeout: 6000 });
   });
 
   it('does not force direct SVG uploads into logo auto-fill defaults', () => {
@@ -269,6 +471,29 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Direct Export')).toBeInTheDocument();
   });
 
+  it('applies the white line-art text preset to stitch settings', async () => {
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'White Line Art + Text' }));
+
+    expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('running_stitch');
+    expect(screen.getByLabelText('Artwork style')).toHaveValue('line_art');
+    await waitFor(() => {
+      expect(digitizeWithEngineMock).toHaveBeenLastCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          stitchType: 'running_stitch',
+          artworkStyle: 'line_art',
+          threadColors: ['#ffffff'],
+          fabricColor: '#ffffff',
+          runningStitchLength: 2.2,
+          outlineOnly: true,
+          trimJumpDistanceMm: 0.6,
+        }),
+      );
+    });
+  });
+
   it('supports preset and custom hoop sizes', () => {
     render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
 
@@ -338,7 +563,8 @@ describe('EmbroideryExport', () => {
   });
 
   it('opens text-only embroidery with a generic text region ready to edit', async () => {
-    render(<EmbroideryExport svgContent={null} defaultOpen startWithText />);
+    const onStitchPlanChange = jest.fn();
+    render(<EmbroideryExport svgContent={null} defaultOpen startWithText onStitchPlanChange={onStitchPlanChange} />);
 
     const textInput = await screen.findByRole('textbox', { name: 'Region 1 text' });
     expect(textInput).toHaveValue('Text');
@@ -347,6 +573,7 @@ describe('EmbroideryExport', () => {
     expect(textInput).toHaveProperty('selectionEnd', 4);
     expect(screen.getByText('Embroidery Text')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Use in embroidery' })).toBeChecked();
+    await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(0));
   });
 
   it('updates target machine format hints', () => {
@@ -832,7 +1059,7 @@ describe('EmbroideryExport', () => {
     expect(downloadedFilename).toMatch(/^NiCE-logo-\d{8}-\d{6}\.pes$/);
   });
 
-  it('includes added-below text overlay in direct modern PES export', async () => {
+  it('uses the visible stitch plan for PES export with added-below text', async () => {
     const TRACED_SVG = '<svg viewBox="0 0 200 100"><path d="M0 0 L20 20" fill="#000000"/></svg>';
     const TEXT_PATH_MARKER = '<path data-text="below" d="M10 120 L80 120" fill="#000000"/>';
 
@@ -887,6 +1114,7 @@ describe('EmbroideryExport', () => {
     });
     Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
 
+    const onStitchPlanChange = jest.fn();
     render(
       <EmbroideryExport
         svgContent={SVG_CONTENT}
@@ -894,6 +1122,7 @@ describe('EmbroideryExport', () => {
         fileName="captioned-logo"
         defaultOpen
         initialPlan={MINIMAL_STITCH_PLAN}
+        onStitchPlanChange={onStitchPlanChange}
       />,
     );
 
@@ -915,17 +1144,22 @@ describe('EmbroideryExport', () => {
 
     const downloadButton = screen.getByLabelText('Download PES file');
     await waitFor(() => expect(downloadButton).not.toBeDisabled());
+    await waitFor(() => expect(digitizeWithEngineMock).toHaveBeenCalledWith(
+      expect.stringContaining('data-text="below"'),
+      expect.any(Object),
+    ));
+    await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]).not.toBe(MINIMAL_STITCH_PLAN));
+    const visiblePlan = onStitchPlanChange.mock.calls.at(-1)?.[0] as StitchPlan;
+    expect(visiblePlan.stitchCount).toBeGreaterThan(0);
+    const compareCallsBeforeDownload = fetchMock.mock.calls.filter(([url]) => url === '/api/embroidery/compare').length;
+    const encodeSpy = jest.spyOn(stitchEncoder, 'encode');
     fireEvent.click(downloadButton);
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object)));
-
-    const compareCall = fetchMock.mock.calls.filter(([url]) => url === '/api/embroidery/compare').at(-1);
-    const compareBody = JSON.parse(compareCall?.[1]?.body as string);
-    expect(compareBody.svg).toContain('data-text="below"');
-    expect(compareBody.options.classificationMode).toBe('logo-fill');
+    await waitFor(() => expect(encodeSpy).toHaveBeenCalledWith(visiblePlan, expect.any(Object)));
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/embroidery/compare')).toHaveLength(compareCallsBeforeDownload);
   });
 
-  it('includes added-below text overlay in fallback direct PES export', async () => {
+  it('uses the visible stitch plan for fallback PES export with added-below text', async () => {
     const TEXT_PATH_MARKER = '<path data-text="below" d="M10 120 L80 120" fill="#000000"/>';
 
     renderTextToSvgPathsMock.mockResolvedValue(TEXT_PATH_MARKER);
@@ -947,12 +1181,16 @@ describe('EmbroideryExport', () => {
 
     const downloadButton = screen.getByLabelText('Download PES file');
     await waitFor(() => expect(downloadButton).not.toBeDisabled());
-    fireEvent.click(downloadButton);
-
     await waitFor(() => expect(digitizeWithEngineMock).toHaveBeenCalledWith(
       expect.stringContaining('data-text="below"'),
       expect.any(Object),
     ));
+    fireEvent.click(downloadButton);
+
+    expect(digitizeWithEngineMock).toHaveBeenCalledWith(
+      expect.stringContaining('data-text="below"'),
+      expect.any(Object),
+    );
   });
 
   it('adds a thread color', () => {
@@ -1312,7 +1550,7 @@ describe('EmbroideryExport', () => {
     });
   });
 
-  it('shows TextEditor with OCR-detected text and manual add button', async () => {
+  it('keeps OCR idle until text replacement is requested', async () => {
     render(
       <EmbroideryExport
         svgContent={SVG_CONTENT}
@@ -1326,9 +1564,14 @@ describe('EmbroideryExport', () => {
     });
     expect(screen.getByText('+ Replace Text')).toBeInTheDocument();
     expect(screen.getByText('+ Add Below')).toBeInTheDocument();
+    expect(detectTextMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('+ Replace Text'));
+
     await waitFor(() => {
       expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument();
     });
+    expect(detectTextMock).toHaveBeenCalledTimes(1);
   });
 
   it('clears enabled OCR text overlay when a different image is loaded', async () => {
@@ -1340,10 +1583,10 @@ describe('EmbroideryExport', () => {
       />,
     );
 
+    fireEvent.click(screen.getByText('+ Replace Text'));
     await waitFor(() => {
       expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByLabelText('Replace in embroidery'));
     expect(screen.getByLabelText('Replace in embroidery')).toBeChecked();
 
     detectTextMock.mockResolvedValueOnce({
@@ -1426,13 +1669,12 @@ describe('EmbroideryExport', () => {
       />,
     );
 
-    // Wait for first trace + OCR.
+    // Wait for first trace, then request OCR for text replacement.
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fireEvent.click(screen.getByText('+ Replace Text'));
     await waitFor(() => expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument());
 
-    // Enable text replacement on the OCR-detected region. This sets
-    // textReplaceEnabled=true and triggers the text merge effect.
-    fireEvent.click(screen.getByLabelText('Replace in embroidery'));
+    // The OCR request enabled text replacement and triggers the text merge effect.
 
     // Wait for colorSvg to contain the merged text marker.
     await waitFor(() => {

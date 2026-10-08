@@ -2560,7 +2560,7 @@ export async function POST(request: NextRequest) {
         CARTOON_RENDER_MIN_WHITE_COMPONENT_PIXELS,
       )
       : [];
-    const sourceWhiteDarkRecoveryBounds = useCartoonRenderTrace && !isFlatOutlinedIllustration
+    const detectedSourceWhiteDarkRecoveryBounds = useCartoonRenderTrace
       ? collectInternalFeatureBounds(
         sourceWhiteFeatureAssignment,
         w,
@@ -2574,7 +2574,10 @@ export async function POST(request: NextRequest) {
           && width * height <= Math.max(24000, Math.round(w * h * 0.016));
       })
       : [];
-    const sourceWhiteEyeOutlineBounds = sourceWhiteDarkRecoveryBounds.filter(bounds => {
+    const sourceWhiteDarkRecoveryBounds = isFlatOutlinedIllustration
+      ? []
+      : detectedSourceWhiteDarkRecoveryBounds;
+    const sourceWhiteEyeOutlineBounds = detectedSourceWhiteDarkRecoveryBounds.filter(bounds => {
       const centerY = (bounds.minY + bounds.maxY) / 2;
       const width = bounds.maxX - bounds.minX + 1;
       const height = bounds.maxY - bounds.minY + 1;
@@ -2582,7 +2585,7 @@ export async function POST(request: NextRequest) {
       return centerY <= h * 0.68
         && maxDim <= Math.max(96, Math.round(Math.min(w, h) * 0.18));
     });
-    const protectedSourceOutlineBounds = sourceWhiteEyeOutlineBounds;
+      const protectedSourceOutlineBounds = isFlatOutlinedIllustration ? [] : sourceWhiteEyeOutlineBounds;
 
     const traceMaskPaths = async (
       mask: Buffer,
@@ -3052,6 +3055,97 @@ export async function POST(request: NextRequest) {
         alphaMax: 0.58,
         optTolerance: 0.04,
       });
+    };
+
+    const createSourceIrisPupilPaths = async (colorIndex: number): Promise<string[]> => {
+      const irisMask = new Uint8Array(w * h);
+      for (let index = 0; index < w * h; index++) {
+        if (alphaMask[index] < ALPHA_THRESHOLD) continue;
+        const stats = sourcePixelStats(pixels, index);
+        if (stats.hue !== null && stats.hue >= 175 && stats.hue <= 230
+          && stats.saturation >= 0.25 && stats.luminance >= 70 && stats.luminance <= 245) {
+          irisMask[index] = 1;
+        }
+      }
+
+      const irisBounds = collectInternalFeatureBounds(
+        irisMask,
+        w,
+        h,
+        color => color === 1,
+        Math.max(24, Math.round(w * h * 0.00003)),
+      ).filter(bounds => {
+        const width = bounds.maxX - bounds.minX + 1;
+        const height = bounds.maxY - bounds.minY + 1;
+        const aspectRatio = width / Math.max(1, height);
+        const centerY = (bounds.minY + bounds.maxY) / 2;
+        return width >= 8
+          && height >= 8
+          && Math.max(width, height) <= Math.min(w, h) * 0.24
+          && aspectRatio >= 0.45
+          && aspectRatio <= 1.6
+          && centerY <= h * 0.68;
+      });
+      const paths: string[] = [];
+      const darkNeighbors = [
+        [-1, -1], [0, -1], [1, -1],
+        [-1, 0],           [1, 0],
+        [-1, 1],  [0, 1],  [1, 1],
+      ] as const;
+
+      for (const bounds of irisBounds) {
+        const visited = new Uint8Array(w * h);
+        const candidates: number[][] = [];
+        const irisArea = (bounds.maxX - bounds.minX + 1) * (bounds.maxY - bounds.minY + 1);
+        const minPupilPixels = Math.max(12, Math.round(irisArea * 0.008));
+        const maxPupilPixels = Math.round(irisArea * 0.8);
+
+        for (let y = bounds.minY; y <= bounds.maxY; y++) {
+          for (let x = bounds.minX; x <= bounds.maxX; x++) {
+            const start = y * w + x;
+            if (visited[start] || alphaMask[start] < ALPHA_THRESHOLD) continue;
+            const startStats = sourcePixelStats(pixels, start);
+            if (startStats.luminance > 95 || startStats.saturation > 0.65) continue;
+
+            const component: number[] = [];
+            const stack = [start];
+            visited[start] = 1;
+            while (stack.length > 0) {
+              const current = stack.pop() as number;
+              component.push(current);
+              const currentX = current % w;
+              const currentY = (current - currentX) / w;
+              for (const [dx, dy] of darkNeighbors) {
+                const nextX = currentX + dx;
+                const nextY = currentY + dy;
+                if (nextX < bounds.minX || nextX > bounds.maxX || nextY < bounds.minY || nextY > bounds.maxY) continue;
+                const next = nextY * w + nextX;
+                if (visited[next] || alphaMask[next] < ALPHA_THRESHOLD) continue;
+                const nextStats = sourcePixelStats(pixels, next);
+                if (nextStats.luminance > 95 || nextStats.saturation > 0.65) continue;
+                visited[next] = 1;
+                stack.push(next);
+              }
+            }
+
+            if (component.length >= minPupilPixels && component.length <= maxPupilPixels) {
+              candidates.push(component);
+            }
+          }
+        }
+
+        const pupilPixels = candidates.sort((a, b) => b.length - a.length)[0];
+        if (!pupilPixels) continue;
+        const pupilMask = Buffer.alloc(w * h, 255);
+        for (const index of pupilPixels) pupilMask[index] = 0;
+        paths.push(...await traceMaskPaths(pupilMask, threadColors[colorIndex], {
+          turdSize: CARTOON_RENDER_DETAIL_TURD_SIZE,
+          alphaMax: 0.58,
+          optTolerance: 0.04,
+        }));
+      }
+
+      return paths;
     };
 
     const createSourceWhiteEyeRetinaPaths = (colorIndex: number): string[] => {
@@ -3655,8 +3749,9 @@ export async function POST(request: NextRequest) {
             .filter(path => !isThinCartoonBlackOutlinePath(path, w, h) && !isBroadSourceDarkInkLinePath(path, w, h))
             .map(path => markSourceDetailPath(colorizePath(path, threadColors[c], EMBROIDERY_FILL_MODE.solid), true))
           : [];
-        const sourceWhiteEyeRetinaPaths = useCartoonRenderTrace && isBlackIdx[c]
-          ? createSourceWhiteEyeRetinaPaths(c)
+        const sourceWhiteEyeRetinaPaths = useCartoonRenderTrace
+          && (isFlatOutlinedIllustration ? c === isBlackIdx.findIndex(Boolean) : isBlackIdx[c])
+          ? (isFlatOutlinedIllustration ? await createSourceIrisPupilPaths(c) : createSourceWhiteEyeRetinaPaths(c))
             .map(path => markSourceDetailPath(colorizePath(path, threadColors[c], EMBROIDERY_FILL_MODE.solid), true))
           : [];
         const paletteStat = paletteStats[c];

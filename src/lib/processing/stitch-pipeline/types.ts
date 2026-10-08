@@ -75,6 +75,8 @@ export interface StitchElement {
   preserveSequence?: boolean;
   reversible?: boolean;
   routeGroupKey?: string;
+  /** Maximum gap that may be sewn directly when this element is sequence-preserved. */
+  directBridgeMaxMm?: number;
   digitize(settings: EmbroiderySettings): Stitch[];
 }
 

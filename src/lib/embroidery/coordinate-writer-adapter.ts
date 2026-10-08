@@ -1,7 +1,7 @@
 import { writeDst } from '@/lib/processing/dst-writer';
 import { writeExp } from '@/lib/processing/exp-writer';
 import { writeJef } from '@/lib/processing/jef-writer';
-import { writePes } from '@/lib/processing/pes-writer';
+import { writePesV6 } from '@/lib/processing/pes-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
 import type { EncodedPattern, EncodedStitch } from '@/lib/processing/stitch-encoder';
 import { COLOR_CHANGE, END, JUMP, STITCH, STOP, TRIM } from '@/lib/processing/stitch';
@@ -169,7 +169,11 @@ export function writeDebugEmbroideryFile(input: WriterInput, format: DebugEmbroi
       };
     case 'pes':
       return {
-        bytes: writePes(pattern),
+        bytes: writePesV6(pattern, {
+          designName: 'LaserTrace embroidery',
+          category: 'Lettering and artwork',
+          author: 'LaserTrace',
+        }),
         mimeType: 'application/octet-stream',
         extension: 'pes',
       };

@@ -6,10 +6,17 @@ import { JUMP, STITCH, TRIM, type EmbroiderySettings, type Stitch, type StitchEl
 
 const MAX_SATIN_STITCH_LENGTH = 4;
 const PHASE_DIRECT_BRIDGE_MAX = 2.25;
+const AUTHORED_TEXT_DIRECT_BRIDGE_MAX = 0.5;
+const AUTHORED_TEXT_MIN_SATIN_SPACING = 0.2;
+// Keep standard lettering near the normal satin density used by Ink/Stitch.
+// A 0.25 mm cap multiplies stitch counts on larger script captions without
+// improving coverage enough to justify the slower, heavier machine file.
+const AUTHORED_TEXT_MAX_SATIN_SPACING = 0.4;
 
 export class AuthoredSatinTextElement implements StitchElement {
   type = 'authored-satin-text';
   preserveSequence = true;
+  directBridgeMaxMm = AUTHORED_TEXT_DIRECT_BRIDGE_MAX;
 
   constructor(
     public polylines: Point[][],
@@ -24,7 +31,12 @@ export class AuthoredSatinTextElement implements StitchElement {
     const railB = this.polylines[1];
     if (!railA || !railB || railA.length < 2 || railB.length < 2) return [];
 
-    const topSpacing = this.spacingMm ?? Math.min(0.4, Math.max(0.25, settings.rowSpacing));
+    // Keep lettering dense enough to close thin satin columns while honoring
+    // the native spacing from each font asset whenever it is machine-safe.
+    const topSpacing = Math.min(
+      AUTHORED_TEXT_MAX_SATIN_SPACING,
+      Math.max(AUTHORED_TEXT_MIN_SATIN_SPACING, this.spacingMm ?? settings.rowSpacing),
+    );
     const params = { ...defaultSatinParams(), zigzagSpacing: topSpacing };
     let top = generateSatinColumn({ rails: [railA, railB], rungs: this.polylines.slice(2) }, params);
 
@@ -92,6 +104,7 @@ export class AuthoredRunningTextElement implements StitchElement {
   type = 'authored-running-text';
   preserveSequence = true;
   reversible = true;
+  directBridgeMaxMm = AUTHORED_TEXT_DIRECT_BRIDGE_MAX;
 
   constructor(
     public polylines: Point[][],

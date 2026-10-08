@@ -24,13 +24,26 @@ describe('AuthoredSatinTextElement', () => {
       [{ x: 0, y: 0 }, { x: 12, y: 0 }],
       [{ x: 0, y: 2 }, { x: 12, y: 2 }],
     ];
-    const nativeDensity = new AuthoredSatinTextElement(rails, '#000000', 'caption', 0.25)
+    const nativeDensity = new AuthoredSatinTextElement(rails, '#000000', 'caption', 0.2)
       .digitize(DEFAULT_EMBROIDERY_SETTINGS);
     const defaultDensity = new AuthoredSatinTextElement(rails, '#000000', 'caption')
       .digitize(DEFAULT_EMBROIDERY_SETTINGS);
 
     expect(nativeDensity.filter(stitch => stitch.cmd === STITCH).length)
       .toBeGreaterThan(defaultDensity.filter(stitch => stitch.cmd === STITCH).length);
+  });
+
+  it('caps overly sparse authored satin spacing at standard lettering density', () => {
+    const rails = [
+      [{ x: 0, y: 0 }, { x: 12, y: 0 }],
+      [{ x: 0, y: 2 }, { x: 12, y: 2 }],
+    ];
+    const cappedNativeSpacing = new AuthoredSatinTextElement(rails, '#ffffff', 'caption', 0.4)
+      .digitize(DEFAULT_EMBROIDERY_SETTINGS);
+    const explicitCap = new AuthoredSatinTextElement(rails, '#ffffff', 'caption', 0.4)
+      .digitize(DEFAULT_EMBROIDERY_SETTINGS);
+
+    expect(cappedNativeSpacing).toEqual(explicitCap);
   });
 
   it('adds the authored center-walk underlay before top satin', () => {
@@ -57,6 +70,21 @@ describe('AuthoredSatinTextElement', () => {
 
     expect(nativeDensity.filter(stitch => stitch.cmd === STITCH).length)
       .toBeGreaterThan(defaultDensity.filter(stitch => stitch.cmd === STITCH).length);
+  });
+
+  it('marks authored components for short-only direct bridges', () => {
+    const satin = new AuthoredSatinTextElement([
+      [{ x: 0, y: 0 }, { x: 8, y: 0 }],
+      [{ x: 0, y: 2 }, { x: 8, y: 2 }],
+    ], '#ffffff', 'word-0');
+    const running = new AuthoredRunningTextElement(
+      [[{ x: 0, y: 0 }, { x: 8, y: 0 }]],
+      '#ffffff',
+      'word-0',
+    );
+
+    expect(satin.directBridgeMaxMm).toBe(0.5);
+    expect(running.directBridgeMaxMm).toBe(0.5);
   });
 
   it('splits wide satin swings into machine-safe stitches', () => {

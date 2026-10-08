@@ -195,6 +195,16 @@ describe('classifyPixelToPalette', () => {
     expect(classifyCartoon(155, 185, 198)).toBe(0);
   });
 
+  it('keeps a warm-tinted neutral pixel on a closer gray thread in cartoon renders', () => {
+    const palette = ['#030202', '#1e1d1c', '#fda347', '#6c6865', '#aea8a4', '#ffffff'].map(hexToRgb);
+    const classifyCartoon = createPaletteClassifier(palette, {
+      preferChromaticLowSaturation: true,
+    });
+
+    expect(classifyCartoon(174, 168, 164)).toBe(4);
+    expect(classifyCartoon(75, 72, 70)).toBe(3);
+  });
+
   it('still maps green-tinted shadow pixels to the green palette family', () => {
     expect(classifyPixelToPalette(20, 24, 18, knucklesPalette)).toBe(greenIdx);
   });

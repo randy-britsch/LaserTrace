@@ -70,6 +70,7 @@ const CARTOON_FINAL_OUTLINE_MIN_LENGTH = 20;
 const CARTOON_FINAL_OUTLINE_MAX_POLYLINES_PER_PATH = 18;
 const CARTOON_TOP_SOURCE_DETAIL_RENDER_LAYER = 7;
 const CARTOON_TOP_HARDWARE_DETAIL_RENDER_LAYER = 8;
+const CARTOON_TOP_PROTECTED_DARK_DETAIL_RENDER_LAYER = 9;
 
 interface CartoonLineworkRegion {
   color: string;
@@ -91,6 +92,7 @@ class LayeredElement implements StitchElement {
   preserveSequence?: boolean;
   reversible?: boolean;
   routeGroupKey?: string;
+  directBridgeMaxMm?: number;
 
   constructor(private inner: StitchElement, public renderLayer: number) {
     this.type = inner.type;
@@ -101,6 +103,7 @@ class LayeredElement implements StitchElement {
     this.preserveSequence = inner.preserveSequence;
     this.reversible = inner.reversible;
     this.routeGroupKey = inner.routeGroupKey;
+    this.directBridgeMaxMm = inner.directBridgeMaxMm;
   }
 
   digitize(settings: EmbroiderySettings) {
@@ -143,16 +146,16 @@ const DIRECT_SVG_DARK_DETAIL_RAW_MAX_DIM = 18;
 const DIRECT_SVG_DARK_DETAIL_RAW_MAX_BBOX_AREA = 220;
 const CARTOON_SOURCE_DETAIL_RAW_MAX_DIM = 36;
 const CARTOON_SOURCE_DETAIL_RAW_MAX_BBOX_AREA = 1200;
-const CARTOON_PROTECTED_SOURCE_DETAIL_RAW_MAX_DIM = 72;
-const CARTOON_PROTECTED_SOURCE_DETAIL_RAW_MAX_BBOX_AREA = 3600;
+const CARTOON_PROTECTED_SOURCE_DETAIL_RAW_MAX_DIM = 90;
+const CARTOON_PROTECTED_SOURCE_DETAIL_RAW_MAX_BBOX_AREA = 6000;
 const CARTOON_BLACK_FILL_DETAIL_MIN_DIM = 3;
 const CARTOON_BLACK_FILL_DETAIL_MIN_BBOX_AREA = 8;
 const CARTOON_SOURCE_DETAIL_MIN_DIM = 0.35;
 const CARTOON_SOURCE_DETAIL_MIN_BBOX_AREA = 0.12;
 const CARTOON_SOURCE_DETAIL_MAX_DIM = 7;
 const CARTOON_SOURCE_DETAIL_MAX_BBOX_AREA = 28;
-const CARTOON_PROTECTED_SOURCE_DETAIL_MAX_DIM = 6.2;
-const CARTOON_PROTECTED_SOURCE_DETAIL_MAX_BBOX_AREA = 28;
+const CARTOON_PROTECTED_SOURCE_DETAIL_MAX_DIM = 7.5;
+const CARTOON_PROTECTED_SOURCE_DETAIL_MAX_BBOX_AREA = 42;
 const CARTOON_SOURCE_DETAIL_ROW_SPACING_MAX = 0.18;
 const CARTOON_SOURCE_DETAIL_STITCH_LENGTH_MAX = 0.8;
 const CARTOON_SOURCE_DETAIL_OUTLINE_RUNNING_LENGTH_MAX = 0.8;
@@ -1444,16 +1447,27 @@ export function createElements(
     };
 
     if (path.embroideryTextElement && path.embroideryTextGroup) {
-      elements.push(path.embroideryTextElement === 'satin'
+      const requestedLetteringStyle = settings.letteringStyle ?? 'font_default';
+      const canUseSatin = path.embroideryTextElement === 'satin' || polylines.length >= 2;
+      const useSatin = requestedLetteringStyle === 'satin'
+        ? canUseSatin
+        : requestedLetteringStyle === 'running'
+          ? false
+          : path.embroideryTextElement === 'satin';
+      const authoredPolylines = !useSatin && path.embroideryTextElement === 'satin'
+        ? polylines.slice(0, 2)
+        : polylines;
+
+      elements.push(useSatin
         ? new AuthoredSatinTextElement(
-          polylines,
+          authoredPolylines,
           color,
           path.embroideryTextGroup,
           path.embroiderySatinSpacing,
           path.embroideryCenterWalkUnderlayStitchLength,
         )
         : new AuthoredRunningTextElement(
-          polylines,
+          authoredPolylines,
           color,
           path.embroideryTextGroup,
           path.embroideryRunningStitchLength,
@@ -1487,7 +1501,12 @@ export function createElements(
         seenCartoonCompactDarkDetails,
       );
       if (newDetailPolylines.length > 0) {
-        topLayerBlackOutlines.push(new CartoonSourceDarkDetailElement(newDetailPolylines, color));
+        const element = new CartoonSourceDarkDetailElement(newDetailPolylines, color);
+        if (path.stitchRole === EMBROIDERY_STITCH_ROLE.tinyDetail) {
+          elements.push(new LayeredElement(element, CARTOON_TOP_PROTECTED_DARK_DETAIL_RENDER_LAYER));
+        } else {
+          topLayerBlackOutlines.push(element);
+        }
       }
       continue;
     }

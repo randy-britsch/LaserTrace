@@ -15,6 +15,7 @@ function mockElement(
   renderLayer?: number,
   preserveSequence = false,
   reversible = false,
+  directBridgeMaxMm?: number,
 ): StitchElement {
   return {
     type: 'test',
@@ -24,6 +25,7 @@ function mockElement(
     renderLayer,
     preserveSequence,
     reversible,
+    directBridgeMaxMm,
     digitize: () => stitches,
   };
 }
@@ -161,6 +163,28 @@ describe('assemblePlan', () => {
       settings,
     );
 
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
+  });
+
+  it('keeps authored font components separated even when their endpoints are close', () => {
+    const first: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const second: Stitch[] = [
+      { x: 1.1, y: 0, cmd: STITCH },
+      { x: 2.1, y: 0, cmd: STITCH },
+    ];
+
+    const blocks = assemblePlan(
+      [
+        mockElement(first, '#ffffff', false, undefined, true, false, 0.5),
+        mockElement(second, '#ffffff', false, undefined, true, false, 0.5),
+      ].map((element, index) => ({ ...element, routeGroupKey: `font-element-${index}` })),
+      settings,
+    );
+
+    expect(blocks).toHaveLength(1);
     expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
   });
 
@@ -452,6 +476,31 @@ describe('assemblePlan', () => {
     expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toEqual([
       { x: 10, y: 0, cmd: JUMP },
     ]);
+  });
+
+  it('honors a tighter direct-bridge limit for authored lettering', () => {
+    const first: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const second: Stitch[] = [
+      { x: 1.75, y: 0, cmd: STITCH },
+      { x: 2.75, y: 0, cmd: STITCH },
+    ];
+
+    const blocks = assemblePlan(
+      [
+        mockElement(first, '#000000', false, undefined, true, false, 0.5),
+        mockElement(second, '#000000', false, undefined, true, false, 0.5),
+      ],
+      settings,
+    );
+
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toEqual([
+      { x: 1.75, y: 0, cmd: JUMP },
+    ]);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.x))
+      .toEqual([0, 1, 1.75, 2.75]);
   });
 
   it('reverses authored running connectors to minimize fixed-order text travel', () => {

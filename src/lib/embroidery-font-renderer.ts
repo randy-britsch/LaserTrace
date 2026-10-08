@@ -80,6 +80,8 @@ export async function renderEmbroideryFont(
     const centerWalkLength = element.centerWalkUnderlayStitchLengthMm
       ? ` data-embroidery-center-walk-underlay-stitch-length="${element.centerWalkUnderlayStitchLengthMm}"`
       : '';
+    // Route authored components by word so component transitions stay
+    // non-sewing without forcing a trim at every element boundary.
     return `<path d="${d}" fill="none" stroke="${color}" data-text="true" data-embroidery-text-element="${element.type}" data-embroidery-text-group="${group}-word-${element.routeGroupKey}" data-embroidery-text-order="${index}"${spacing}${runningLength}${centerWalkLength}/>`;
   }).join('\n');
 }

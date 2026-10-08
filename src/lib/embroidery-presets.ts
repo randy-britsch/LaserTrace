@@ -1,14 +1,47 @@
-import type { EmbroideryStitchType } from './types';
+import type {
+  ArtworkStyle,
+  EmbroiderySettings,
+  EmbroideryStitchType,
+  PerceptionCategoryHint,
+} from './types';
+
+export const LETTERING_STYLE_OPTIONS: {
+  value: NonNullable<EmbroiderySettings['letteringStyle']>;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    value: 'font_default',
+    label: 'Font default',
+    hint: 'Use the stitch construction authored into the selected embroidery font.',
+  },
+  {
+    value: 'satin',
+    label: 'Satin columns',
+    hint: 'Use dense satin columns for supported embroidery font paths.',
+  },
+  {
+    value: 'running',
+    label: 'Running outlines',
+    hint: 'Trace authored lettering rails as running stitches for a lighter outline.',
+  },
+];
 
 export interface EmbroideryPreset {
   label: string;
   threadColor: string;
   fabricColor: string;
   stitchType: EmbroideryStitchType;
+  artworkStyle?: ArtworkStyle;
+  perceptionCategoryHint?: PerceptionCategoryHint;
+  runningStitchLength?: number;
   rowSpacing: number;
   fillStitchLength: number;
   pullCompensation: number;
   outlineOnly?: boolean;
+  trimJumpDistanceMm?: number;
+  textFontId?: string;
+  minCaptionSizeMm?: number;
 }
 
 export const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: string }[] = [
@@ -70,8 +103,46 @@ export const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; 
 ];
 
 export const EMBROIDERY_PRESETS: EmbroideryPreset[] = [
+  {
+    label: 'White Line Art + Text',
+    threadColor: '#ffffff',
+    fabricColor: '#ffffff',
+    stitchType: 'running_stitch',
+    artworkStyle: 'line_art',
+    perceptionCategoryHint: 'auto',
+    runningStitchLength: 2.2,
+    rowSpacing: 0.8,
+    fillStitchLength: 4.0,
+    pullCompensation: 0.05,
+    outlineOnly: true,
+    trimJumpDistanceMm: 0.6,
+    textFontId: 'auberge-small-satin',
+    minCaptionSizeMm: 12,
+  },
   { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'whitework', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
   { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'whitework', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
   { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'whitework', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
   { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'outline_light_fill', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
 ];
+
+export function applyEmbroideryPresetSettings(
+  current: EmbroiderySettings,
+  preset: EmbroideryPreset,
+): EmbroiderySettings {
+  return {
+    ...current,
+    threadColors: [preset.threadColor],
+    fabricColor: preset.fabricColor,
+    stitchType: preset.stitchType,
+    artworkStyle: preset.artworkStyle ?? current.artworkStyle,
+    perceptionCategoryHint: preset.perceptionCategoryHint ?? current.perceptionCategoryHint,
+    runningStitchLength: preset.runningStitchLength ?? current.runningStitchLength,
+    outlineOnly: preset.outlineOnly ?? false,
+    rowSpacing: preset.rowSpacing,
+    fillStitchLength: preset.fillStitchLength,
+    pullCompensation: preset.pullCompensation,
+    trimJumpDistanceMm: preset.trimJumpDistanceMm,
+    directSvgSparseFill: undefined,
+    flatOutlinedIllustration: undefined,
+  };
+}

@@ -9,4 +9,4 @@ export {
   stitchPlanToSvg,
 } from './stitch-pipeline';
 
-export type { Stitch, StitchBlock, StitchPlan } from './stitch-pipeline';
+export type { DigitizeOptions, Stitch, StitchBlock, StitchPlan } from './stitch-pipeline';

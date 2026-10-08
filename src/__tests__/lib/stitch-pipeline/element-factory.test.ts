@@ -3,6 +3,7 @@ import {
   normalizePalette,
   createElements,
 } from '@/lib/processing/stitch-pipeline/element-factory';
+import { assemblePlan } from '@/lib/processing/stitch-pipeline/plan-assembler';
 import { JUMP, STITCH, TRIM } from '@/lib/processing/stitch-pipeline/types';
 import type { SvgPathData } from '@/lib/processing/stitch-pipeline/types';
 import type { EmbroiderySettings } from '@/lib/types';
@@ -1001,6 +1002,18 @@ describe('createElements', () => {
       { d: 'M0 0 L10 0 L10 10 L0 10 Z', color: '#000000', isText: true },
     ];
 
+    const authoredSatinPath: SvgPathData = {
+      d: 'M0 0 L12 0 M0 2 L12 2',
+      color: '#000000',
+      isText: true,
+      embroideryTextElement: 'satin',
+      embroideryTextGroup: 'caption-word-0',
+    };
+    const authoredSatinRails: Point[][] = [
+      [{ x: 0, y: 0 }, { x: 12, y: 0 }],
+      [{ x: 0, y: 2 }, { x: 12, y: 2 }],
+    ];
+
     it('routes text paths to a fill-stitch element regardless of stitchType', () => {
       for (const stitchType of ['running_stitch', 'outline_light_fill', 'whitework', 'satin_column', 'auto_fill'] as const) {
         const settings: EmbroiderySettings = { ...DEFAULT_EMBROIDERY_SETTINGS, stitchType };
@@ -1008,6 +1021,50 @@ describe('createElements', () => {
         expect(elements).toHaveLength(1);
         expect(elements[0].type).toBe('fill-stitch');
       }
+    });
+
+    it('keeps font-default authored lettering on its font construction', () => {
+      const elements = createElements(
+        [authoredSatinPath],
+        [[authoredSatinRails[0], authoredSatinRails[1]]],
+        { ...DEFAULT_EMBROIDERY_SETTINGS, letteringStyle: 'font_default' },
+        ['#000000'],
+      );
+
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('authored-satin-text');
+    });
+
+    it('supports explicit satin columns for authored lettering', () => {
+      const elements = createElements(
+        [authoredSatinPath],
+        [[authoredSatinRails[0], authoredSatinRails[1]]],
+        { ...DEFAULT_EMBROIDERY_SETTINGS, letteringStyle: 'satin' },
+        ['#000000'],
+      );
+
+      expect(elements).toHaveLength(1);
+      expect(elements[0].type).toBe('authored-satin-text');
+    });
+
+    it('switches authored satin lettering to running outlines when requested', () => {
+      const satinElements = createElements(
+        [authoredSatinPath],
+        [[authoredSatinRails[0], authoredSatinRails[1]]],
+        { ...DEFAULT_EMBROIDERY_SETTINGS, letteringStyle: 'font_default' },
+        ['#000000'],
+      );
+      const runningElements = createElements(
+        [authoredSatinPath],
+        [[authoredSatinRails[0], authoredSatinRails[1]]],
+        { ...DEFAULT_EMBROIDERY_SETTINGS, letteringStyle: 'running' },
+        ['#000000'],
+      );
+
+      expect(satinElements[0].type).toBe('authored-satin-text');
+      expect(runningElements[0].type).toBe('authored-running-text');
+      expect(runningElements[0].digitize(DEFAULT_EMBROIDERY_SETTINGS).length)
+        .not.toBe(satinElements[0].digitize(DEFAULT_EMBROIDERY_SETTINGS).length);
     });
 
     it('keeps text paths as filled glyphs when outlineOnly (Highlights only) is enabled', () => {
@@ -1469,14 +1526,14 @@ describe('createElements', () => {
         stitchScaleCompensation: 11.7,
       };
       const retina: Point[] = [
-        { x: 0, y: 0 }, { x: 42, y: 0 }, { x: 42, y: 70 }, { x: 0, y: 70 }, { x: 0, y: 0 },
+        { x: 0, y: 0 }, { x: 63, y: 0 }, { x: 63, y: 84 }, { x: 0, y: 84 }, { x: 0, y: 0 },
       ];
       const broadEyeWedge: Point[] = [
         { x: 80, y: 0 }, { x: 178, y: 0 }, { x: 178, y: 98 }, { x: 80, y: 98 }, { x: 80, y: 0 },
       ];
       const protectedPaths: SvgPathData[] = [
         {
-          d: 'M0 0 L42 0 L42 70 L0 70 Z',
+          d: 'M0 0 L63 0 L63 84 L0 84 Z',
           color: '#000000',
           fillMode: 'solid',
           stitchRole: 'tiny-detail',
@@ -1500,6 +1557,41 @@ describe('createElements', () => {
       expect(elements).toHaveLength(1);
       expect(elements[0].type).toBe('fill-stitch');
       expect(elements[0].polylines).toEqual([retina]);
+    });
+
+    it('sews protected dark pupil details after light eye fills', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'auto_fill',
+        artworkStyle: 'cartoon_render',
+        stitchScaleCompensation: 11.7,
+      };
+      const eye: Point[] = [
+        { x: 0, y: 0 }, { x: 63, y: 0 }, { x: 63, y: 84 }, { x: 0, y: 84 }, { x: 0, y: 0 },
+      ];
+      const paths: SvgPathData[] = [
+        {
+          d: 'M0 0 L63 0 L63 84 L0 84 Z',
+          color: '#ffffff',
+          fillMode: 'solid',
+          stitchRole: 'source-detail',
+          traceMode: 'cartoon_render',
+        },
+        {
+          d: 'M0 0 L63 0 L63 84 L0 84 Z',
+          color: '#030202',
+          fillMode: 'solid',
+          stitchRole: 'tiny-detail',
+          traceMode: 'cartoon_render',
+        },
+      ];
+      const elements = createElements(paths, [[eye], [eye]], settings, ['#ffffff', '#030202']);
+      const blocks = assemblePlan(elements, settings);
+      const eyeFillIndex = blocks.findIndex(block => block.color === '#ffffff' && block.renderLayer === 8);
+      const pupilIndex = blocks.findIndex(block => block.color === '#030202' && block.renderLayer === 9);
+
+      expect(eyeFillIndex).toBeGreaterThanOrEqual(0);
+      expect(pupilIndex).toBeGreaterThan(eyeFillIndex);
     });
 
     it('deduplicates overlapping compact cartoon dark details without dropping neighboring pupils', () => {

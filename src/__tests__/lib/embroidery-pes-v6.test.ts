@@ -157,6 +157,21 @@ describe('writePesV6', () => {
       expect(replan.blocks.map((block) => block.color)).toEqual(['#ff0000', '#0000ff']);
     });
 
+    it('preserves source-like flower colors instead of reducing them to PEC palette values', () => {
+      const flowerPlan: StitchPlan = {
+        ...plan,
+        blocks: [
+          { ...plan.blocks[0], color: '#9475ce' },
+          { ...plan.blocks[1], color: '#74ac48' },
+        ],
+      };
+      const bytes = writePesV6(encode(flowerPlan));
+      const replan = readPes(bytes);
+
+      expect(replan.blocks.map((block) => block.color)).toEqual(['#9475ce', '#74ac48']);
+      expect(replan.blocks.map((block) => block.color)).not.toEqual(['#686ab0', '#70bc1f']);
+    });
+
     it('truncates strings longer than 255 bytes without throwing', () => {
       const longName = 'X'.repeat(500);
       const bytes = writePesV6(encoded, { designName: longName });

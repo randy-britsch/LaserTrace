@@ -1,5 +1,10 @@
-import { STITCH_TYPE_OPTIONS, EMBROIDERY_PRESETS } from '@/lib/embroidery-presets';
+import {
+  STITCH_TYPE_OPTIONS,
+  EMBROIDERY_PRESETS,
+  applyEmbroideryPresetSettings,
+} from '@/lib/embroidery-presets';
 import type { EmbroideryStitchType } from '@/lib/types';
+import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 
 const ALL_STITCH_TYPES: EmbroideryStitchType[] = [
   'running_stitch',
@@ -56,8 +61,8 @@ describe('STITCH_TYPE_OPTIONS', () => {
 });
 
 describe('EMBROIDERY_PRESETS', () => {
-  it('has 4 presets', () => {
-    expect(EMBROIDERY_PRESETS).toHaveLength(4);
+  it('has 5 presets', () => {
+    expect(EMBROIDERY_PRESETS).toHaveLength(5);
   });
 
   it('each preset has a valid 6-digit hex threadColor', () => {
@@ -114,6 +119,55 @@ describe('EMBROIDERY_PRESETS', () => {
       if (preset.outlineOnly !== undefined) {
         expect(typeof preset.outlineOnly).toBe('boolean');
       }
+      if (preset.runningStitchLength !== undefined) {
+        expect(typeof preset.runningStitchLength).toBe('number');
+        expect(preset.runningStitchLength).toBeGreaterThan(0);
+      }
+      if (preset.trimJumpDistanceMm !== undefined) {
+        expect(typeof preset.trimJumpDistanceMm).toBe('number');
+        expect(preset.trimJumpDistanceMm).toBeGreaterThan(0);
+      }
     }
+  });
+
+  it('includes a first-use-case preset for single-color line art with captions', () => {
+    const preset = EMBROIDERY_PRESETS.find((p) => p.label === 'White Line Art + Text');
+    expect(preset).toMatchObject({
+      threadColor: '#ffffff',
+      fabricColor: '#ffffff',
+      stitchType: 'running_stitch',
+      artworkStyle: 'line_art',
+      perceptionCategoryHint: 'auto',
+      outlineOnly: true,
+      textFontId: 'auberge-small-satin',
+      minCaptionSizeMm: 12,
+    });
+  });
+
+  it('applies line-art preset settings without changing hoop or export format', () => {
+    const preset = EMBROIDERY_PRESETS.find((p) => p.label === 'White Line Art + Text')!;
+    const settings = applyEmbroideryPresetSettings({
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      targetFormat: 'dst',
+      hoopWidth: 140,
+      hoopHeight: 80,
+      directSvgSparseFill: true,
+      flatOutlinedIllustration: true,
+    }, preset);
+
+    expect(settings).toMatchObject({
+      targetFormat: 'dst',
+      hoopWidth: 140,
+      hoopHeight: 80,
+      threadColors: ['#ffffff'],
+      artworkStyle: 'line_art',
+      perceptionCategoryHint: 'auto',
+      stitchType: 'running_stitch',
+      outlineOnly: true,
+      runningStitchLength: 2.2,
+      trimJumpDistanceMm: 0.6,
+    });
+    expect(settings.directSvgSparseFill).toBeUndefined();
+    expect(settings.flatOutlinedIllustration).toBeUndefined();
   });
 });

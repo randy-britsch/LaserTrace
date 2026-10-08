@@ -352,6 +352,47 @@ async function createRenderedCharacterImageDataUrl(): Promise<string> {
   return `data:image/png;base64,${buffer.toString('base64')}`;
 }
 
+async function createFlatOutlinedEyeImageDataUrl(): Promise<string> {
+  const width = 96;
+  const height = 96;
+  const pixels = Buffer.alloc(width * height * 4);
+  const fillRect = (
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+    color: [number, number, number, number],
+  ) => {
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = color[0];
+        pixels[i + 1] = color[1];
+        pixels[i + 2] = color[2];
+        pixels[i + 3] = color[3];
+      }
+    }
+  };
+
+  fillRect(0, 0, width, height, [255, 255, 255, 255]);
+  fillRect(10, 10, 86, 82, [174, 168, 164, 255]);
+  fillRect(37, 12, 51, 26, [255, 255, 255, 255]);
+  fillRect(41, 17, 47, 20, [3, 2, 2, 255]);
+  fillRect(23, 26, 45, 56, [255, 255, 255, 255]);
+  fillRect(51, 26, 73, 56, [255, 255, 255, 255]);
+  fillRect(23, 26, 45, 29, [3, 2, 2, 255]);
+  fillRect(51, 26, 73, 29, [3, 2, 2, 255]);
+  fillRect(27, 30, 42, 53, [116, 192, 228, 255]);
+  fillRect(55, 30, 70, 53, [116, 192, 228, 255]);
+  fillRect(31, 34, 37, 47, [3, 2, 2, 255]);
+  fillRect(59, 34, 65, 47, [3, 2, 2, 255]);
+
+  const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+  return `data:image/png;base64,${buffer.toString('base64')}`;
+}
+
 describe('POST /api/color-trace', () => {
   it('preserves compound trace paths so nested holes remain holes downstream', async () => {
     const imageData = await createSolidImageDataUrl([229, 16, 20]);
@@ -572,6 +613,23 @@ describe('POST /api/color-trace', () => {
     expect(data.recommendedStitchType).toBe('auto_fill');
     expect(data.detectedColors).toContain('#ffffff');
     expect(getThreadGroup(data.svg, '#ffffff')).not.toContain('data-fill-mode="sparse"');
+  });
+
+  it('preserves centered pupils in the flat outlined illustration profile', async () => {
+    const imageData = await createFlatOutlinedEyeImageDataUrl();
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'cartoon_render',
+      traceProfile: 'flat-outlined-illustration',
+    }));
+    const data = await response.json();
+    const pupilPaths = data.svg.match(/data-stitch-role="tiny-detail"/g) ?? [];
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(pupilPaths).toHaveLength(2);
   });
 
   it('marks dark cartoon clothing colors as solid fill', async () => {

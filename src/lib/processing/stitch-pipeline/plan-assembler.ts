@@ -242,6 +242,7 @@ export function assemblePlan(
     objects: RoutableStitchObject[];
     runningPolylines: StitchElement['polylines'];
     preserveSequence: boolean;
+    directBridgeMaxMm?: number;
   }>();
 
   for (const element of elements) {
@@ -258,10 +259,16 @@ export function assemblePlan(
         objects: [],
         runningPolylines: [],
         preserveSequence: false,
+        directBridgeMaxMm: undefined,
       });
     }
     const group = elementGroups.get(groupKey)!;
     group.preserveSequence ||= element.preserveSequence === true;
+    if (typeof element.directBridgeMaxMm === 'number' && Number.isFinite(element.directBridgeMaxMm)) {
+      group.directBridgeMaxMm = group.directBridgeMaxMm === undefined
+        ? element.directBridgeMaxMm
+        : Math.min(group.directBridgeMaxMm, element.directBridgeMaxMm);
+    }
     if (element.autorouteRunningStitch) {
       group.runningPolylines.push(...element.polylines);
       continue;
@@ -281,7 +288,15 @@ export function assemblePlan(
 
   const blocks: StitchBlock[] = [];
 
-  for (const { colorKey, color, renderLayer, objects, runningPolylines, preserveSequence } of elementGroups.values()) {
+  for (const {
+    colorKey,
+    color,
+    renderLayer,
+    objects,
+    runningPolylines,
+    preserveSequence,
+    directBridgeMaxMm,
+  } of elementGroups.values()) {
     if (runningPolylines.length > 0) {
       const stitches = new RunningStitchElement(runningPolylines, color).digitize(settings);
       for (const run of splitContinuousRuns(stitches)) {
@@ -292,7 +307,7 @@ export function assemblePlan(
     const merged: Stitch[] = [];
     const stitchScale = Math.max(1, settings.stitchScaleCompensation ?? 1);
     const directBridgeGap = preserveSequence
-      ? EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX
+      ? directBridgeMaxMm ?? EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX
       : settings.flatOutlinedIllustration
       ? FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX * stitchScale
       : settings.artworkStyle === 'cartoon_render' ? 0.15 : 0.5;

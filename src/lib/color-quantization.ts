@@ -207,6 +207,15 @@ export function createPaletteClassifier(
 
     if (!isChromaticPixel) return bestAnyIdx;
     if (
+      pixelStats.luminance >= 64
+      && pixelStats.saturation < 0.12
+      && bestAchromaticIdx !== -1
+      && bestHueIdx !== -1
+      && bestAchromaticDist * 2 < bestHueDist
+    ) {
+      return bestAchromaticIdx;
+    }
+    if (
       !options.preferChromaticLowSaturation
       && pixelStats.saturation < 0.2
       && pxDominant !== 0

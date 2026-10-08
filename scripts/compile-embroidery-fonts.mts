@@ -25,8 +25,11 @@ interface CompiledGlyph {
 const sources: FontSource[] = [
   { id: 'auberge-small-satin', directory: 'auberge_small' },
   { id: 'pacificlo-tiny-satin', directory: 'pacificlo_tiny' },
+  { id: 'pacificlo-satin', directory: 'pacificlo' },
   { id: 'inkstitch-medium-satin', directory: 'medium_font' },
   { id: 'magnolia-kor-satin', directory: 'magnolia_KOR' },
+  { id: 'magnolia-small-satin', directory: 'magnolia_small' },
+  { id: 'mam-script-satin', directory: 'mam_script' },
   { id: 'amitaclo-satin', directory: 'amitaclo' },
   { id: 'auberge-marif-satin', directory: 'auberge_marif' },
   { id: 'venezia-satin', directory: 'venezia' },

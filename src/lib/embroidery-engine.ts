@@ -11,9 +11,15 @@ import type { StitchPlan } from './processing/stitch';
 import type { EmbroiderySettings } from './types';
 import { resolveEngine, svgToStitchPlanV2 } from './embroidery-v2';
 
+export interface DigitizeWithEngineOptions {
+  /** Preserve the source SVG canvas so positioned lettering stays positioned. */
+  fitToHoop?: boolean;
+}
+
 export function digitizeWithEngine(
   svgContent: string,
   settings: EmbroiderySettings,
+  options: DigitizeWithEngineOptions = {},
 ): StitchPlan {
   const engine = resolveEngine(settings.engine);
   if (engine === 'perception') {
@@ -35,5 +41,5 @@ export function digitizeWithEngine(
       },
     });
   }
-  return digitize(svgContent, settings);
+  return digitize(svgContent, settings, options);
 }

@@ -392,7 +392,6 @@ function isFlatOpaqueWhiteBackgroundIllustration(
     && format !== 'jpg'
     && (metrics.nearWhiteRatio ?? 0) >= 0.3
     && metrics.estimatedColorCount >= 64
-    && metrics.hasGradients
     && hasOutlinedPalette
     && signals.dominantColorCount <= 20
     && signals.largeFlatRegionRatio >= 0.32

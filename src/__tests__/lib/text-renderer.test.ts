@@ -7,6 +7,8 @@ import {
   getSupportedTextSizeOptions,
   type TextRenderRequest,
 } from '@/lib/text-renderer';
+import { digitize } from '@/lib/processing/stitch-pipeline';
+import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 
 jest.mock('opentype.js', () => ({
   parse: jest.fn().mockReturnValue({
@@ -24,13 +26,16 @@ global.fetch = jest.fn().mockResolvedValue({
 describe('text-renderer', () => {
   describe('FONT_OPTIONS', () => {
     it('offers only authored embroidery fonts', () => {
-      expect(FONT_OPTIONS).toHaveLength(7);
-      expect(FONT_OPTIONS.map(font => font.id)).toEqual([
-        'inkstitch-medium-satin',
-        'pacificlo-tiny-satin',
-        'auberge-small-satin',
-        'magnolia-kor-satin',
-        'amitaclo-satin',
+    expect(FONT_OPTIONS).toHaveLength(10);
+    expect(FONT_OPTIONS.map(font => font.id)).toEqual([
+      'inkstitch-medium-satin',
+      'pacificlo-tiny-satin',
+      'pacificlo-satin',
+      'auberge-small-satin',
+      'magnolia-kor-satin',
+      'magnolia-small-satin',
+      'mam-script-satin',
+      'amitaclo-satin',
         'auberge-marif-satin',
         'venezia-satin',
       ]);
@@ -144,9 +149,50 @@ describe('text-renderer', () => {
       expect(svgPaths).toContain('data-embroidery-text-element="running"');
       expect(svgPaths).toContain('data-embroidery-text-element="satin"');
       expect(svgPaths).toContain('data-embroidery-text-order="1"');
-      expect(svgPaths).toContain('data-embroidery-text-group="venezia-satin-0-0-word-0"');
-      expect(svgPaths).toContain('data-embroidery-text-group="venezia-satin-0-0-word-1"');
+      expect(svgPaths.match(/data-embroidery-text-group="venezia-satin-0-0-word-0"/g)).toHaveLength(2);
+      expect(svgPaths.match(/data-embroidery-text-group="venezia-satin-0-0-word-1"/g)).toHaveLength(2);
       expect(svgPaths).toContain('stroke="#123456"');
+    });
+
+    it('keeps close authored font components separated in the stitch plan', async () => {
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          defaultAdvance: 10,
+          spaceAdvance: 5,
+          glyphs: {
+            A: {
+              advance: 12,
+              elements: [
+                { type: 'running', paths: [[{ x: 0, y: 0 }, { x: 4, y: 0 }]] },
+                { type: 'running', paths: [[{ x: 4.1, y: 0 }, { x: 8, y: 0 }]] },
+              ],
+            },
+          },
+        }),
+      });
+
+      const svgPaths = await renderTextToSvgPaths({
+        text: 'A',
+        fontId: 'amitaclo-satin',
+        color: '#ffffff',
+        bbox: { x: 0, y: 0, width: 60, height: 12 },
+        baseline: { x0: 0, y0: 10, x1: 60, y1: 10 },
+        sizeMode: 'auto',
+        imageWidth: 60,
+        imageHeight: 12,
+      });
+
+      const plan = digitize(svgPaths, {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        hoopWidth: 100,
+        hoopHeight: 100,
+        threadColors: ['#ffffff'],
+      });
+
+      expect(plan.blocks).toHaveLength(1);
+      expect(plan.blocks[0].stitches.some(stitch => stitch.cmd === 1)).toBe(true);
+      expect(plan.blocks[0].stitches.some(stitch => stitch.cmd === 1)).toBe(true);
     });
 
     it('applies the showcase scale to embroidery font geometry', async () => {

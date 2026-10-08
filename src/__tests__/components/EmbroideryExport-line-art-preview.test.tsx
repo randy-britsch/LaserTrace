@@ -294,7 +294,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
     expect(screen.queryByText('Line-art cleanup')).not.toBeInTheDocument();
   });
 
-  it('uses centerline tracing for anti-aliased monochrome line art', async () => {
+  it('uses centerline tracing for anti-aliased monochrome line art preview', async () => {
     const onModernPreviewChange = jest.fn();
     const onColorSvgChange = jest.fn();
     const fetchMock = jest.fn(async (input: RequestInfo | URL) => {

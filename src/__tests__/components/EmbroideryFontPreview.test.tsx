@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { render, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import EmbroideryFontPreview from '@/components/EmbroideryFontPreview';
 import {
@@ -56,5 +56,19 @@ describe('EmbroideryFontPreview', () => {
       fontId: 'auberge-small-satin',
       sizeMode: size.value,
     })));
+  });
+
+  it('uses a high-contrast stroke for readable picker samples', async () => {
+    render(
+      <EmbroideryFontPreview
+        text="Aa Bb"
+        fontId="magnolia-kor-satin"
+        color="#ffffff"
+        testId="font-preview"
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('font-preview').querySelector('g'))
+      .toHaveAttribute('stroke-width', '2.2'));
   });
 });

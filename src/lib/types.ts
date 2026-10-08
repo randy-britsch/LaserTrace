@@ -46,6 +46,7 @@ export interface ConversionSettings {
   despeckle: number;            // 0-20, remove speckle artifacts (px radius)
   lineArtFillOverlays?: boolean; // Centerline mode: add compact filled dark details
   lineArtStrictOutline?: boolean; // Line-art mode: direct trace contours for source-faithful outlines
+  skipQualityEnhancement?: boolean; // Preview mode: do not upscale before tracing
 
   // Output
   outputWidth: number;          // Output width in mm or inches
@@ -432,6 +433,8 @@ export type EmbroideryStitchType =
   | 'circular_fill'
   | 'meander_fill';
 
+export type EmbroideryLetteringStyle = 'font_default' | 'satin' | 'running';
+
 export interface EmbroideryFormatOption {
   value: EmbroideryFormat;
   label: string;
@@ -472,6 +475,8 @@ export type PerceptionCategoryHint =
 export interface EmbroiderySettings {
   targetFormat: EmbroideryFormat;
   stitchType: EmbroideryStitchType;
+  /** Controls authored embroidery text without changing artwork stitch planning. */
+  letteringStyle?: EmbroideryLetteringStyle;
   artworkStyle: ArtworkStyle;
   /**
    * Optional perception-category hint set by the user. `'auto'`
@@ -509,6 +514,7 @@ export interface EmbroiderySettings {
 export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   targetFormat: 'pes',
   stitchType: 'outline_light_fill',
+  letteringStyle: 'font_default',
   artworkStyle: 'auto',
   perceptionCategoryHint: 'auto',
   hoopWidth: 100,

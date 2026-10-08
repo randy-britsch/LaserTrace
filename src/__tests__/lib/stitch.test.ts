@@ -45,6 +45,18 @@ describe('digitize', () => {
     expect(plan.blocks[0].stitches.length).toBeGreaterThan(4);
   });
 
+  it('can preserve positioned SVG content instead of centering its stitch bounding box', () => {
+    const positionedSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="120mm" viewBox="0 0 100 120">
+      <path d="M 40 100 L 60 100" fill="none" stroke="#ff0000"/>
+    </svg>`;
+    const plan = digitize(positionedSvg, settings, { fitToHoop: false });
+    const stitches = plan.blocks.flatMap(block => block.stitches.filter(stitch => stitch.cmd === STITCH));
+
+    expect(plan.width).toBe(100);
+    expect(plan.height).toBe(120);
+    expect(Math.min(...stitches.map(stitch => stitch.y))).toBeGreaterThan(90);
+  });
+
   it('produces running stitches with correct commands', () => {
     const plan = digitize(SIMPLE_SVG, settings);
     const stitchCmds = plan.blocks[0].stitches.filter((s) => s.cmd === STITCH);

@@ -423,6 +423,33 @@ describe('embroidery analyzer classifier', () => {
     expect(result.classificationReason).toBe('flat-opaque-character');
   });
 
+  it('routes high-color monochrome-antialiased outlined illustrations to patch-simplified', () => {
+    const result = classifyEmbroideryMetrics(makeMetrics({
+      width: 1299,
+      height: 1211,
+      format: 'png',
+      hasAlpha: false,
+      hasTransparentBackground: false,
+      estimatedColorCount: 440,
+      dominantColors: ['#fefefe', '#fdfdfd', '#ffffff', '#fcf7f1', '#000000', '#aea8a4', '#fefdfe', '#fefdfd'],
+      hasGradients: false,
+      isMostlyMonochrome: true,
+      edgeDensity: 0.1975,
+      tinyDetailScore: 0.9441,
+      connectedComponentCount: 150,
+      dominantColorCount: 10,
+      largeFlatRegionRatio: 0.58,
+      gradientScore: 0.58,
+      textOrMarkLikeShapeCount: 0,
+      aspectRatio: 1299 / 1211,
+      nearWhiteRatio: 0.45,
+    }));
+
+    expect(result.detectedType).toBe('illustration');
+    expect(result.recommendedPipeline).toBe('patch-simplified');
+    expect(result.classificationReason).toBe('flat-opaque-illustration');
+  });
+
   it.each([
     {
       label: 'near-white-dominated botanical artwork',

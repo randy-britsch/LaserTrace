@@ -12,9 +12,10 @@ interface EmbroideryFontPreviewProps {
   className?: string;
   style?: React.CSSProperties;
   testId?: string;
+  strokeWidth?: number;
 }
 
-const PREVIEW_WIDTH = 1000;
+const PREVIEW_WIDTH = 700;
 const PREVIEW_HEIGHT = 100;
 
 export default function EmbroideryFontPreview({
@@ -26,6 +27,7 @@ export default function EmbroideryFontPreview({
   className,
   style,
   testId,
+  strokeWidth = 2.2,
 }: EmbroideryFontPreviewProps) {
   const option = FONT_OPTIONS.find(font => font.id === fontId);
   const [paths, setPaths] = useState('');
@@ -78,7 +80,7 @@ export default function EmbroideryFontPreview({
       viewBox={`0 0 ${PREVIEW_WIDTH} ${PREVIEW_HEIGHT}`}
       preserveAspectRatio="xMidYMid meet"
     >
-      <g strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" dangerouslySetInnerHTML={{ __html: renderedPaths }} />
+      <g strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" dangerouslySetInnerHTML={{ __html: renderedPaths }} />
     </svg>
   );
 }
