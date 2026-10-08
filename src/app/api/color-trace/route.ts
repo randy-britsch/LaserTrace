@@ -1821,6 +1821,19 @@ function isBroadSourceDarkInkLinePath(pathElement: string, imageWidth: number, i
     || intricacy > 1.75;
 }
 
+export function isCompactCartoonSourceOutlinePath(pathElement: string, imageWidth: number, imageHeight: number): boolean {
+  const d = extractPathD(pathElement);
+  if (!d) return false;
+
+  const summary = summarizeSubpath(d);
+  if (!summary) return false;
+
+  const minImageDim = Math.min(imageWidth, imageHeight);
+  return summary.maxDim >= minImageDim * 0.14
+    && summary.maxDim <= minImageDim * 0.24
+    && summary.aspectRatio <= 2.5;
+}
+
 function isProtectedFeatureSolidDarkMark(pathElement: string, featureBounds: readonly Bounds[], imageWidth: number, imageHeight: number): boolean {
   if (featureBounds.length === 0) return false;
   const d = extractPathD(pathElement);
@@ -2702,7 +2715,10 @@ export async function POST(request: NextRequest) {
       });
     };
 
-    const traceSourceDarkInkPaths = async (colorIndex: number): Promise<string[]> => {
+    const traceSourceDarkInkPaths = async (
+      colorIndex: number,
+      allowBroadComponents = isFlatOutlinedIllustration,
+    ): Promise<string[]> => {
       const candidate = new Uint8Array(w * h);
       for (let i = 0; i < w * h; i++) {
         if (alphaMask[i] < ALPHA_THRESHOLD) continue;
@@ -2785,13 +2801,13 @@ export async function POST(request: NextRequest) {
         const heightPx = maxY - minY + 1;
         if (touchesEdge || component.length < minPixels) continue;
         const isBroadComponent = component.length > maxPixels || Math.max(widthPx, heightPx) > maxDim;
-        if (shouldDiscardBroadSourceInkComponent(isBroadComponent, hasProtectedFeatureInk, isFlatOutlinedIllustration)) continue;
+        if (shouldDiscardBroadSourceInkComponent(isBroadComponent, hasProtectedFeatureInk, allowBroadComponents)) continue;
         if (!hasStrictSourceInk) {
           const componentBounds = { minX, minY, maxX, maxY };
           if (!protectedWhiteFeatureBounds.some(bounds => boundsAreNear(componentBounds, bounds, protectedFeaturePadding))) continue;
         }
         for (const index of component) {
-          if (isBroadComponent && !isFlatOutlinedIllustration && !isNearProtectedFeature(index)) continue;
+          if (isBroadComponent && !allowBroadComponents && !isNearProtectedFeature(index)) continue;
           mask[index] = 0;
         }
       }
@@ -3965,6 +3981,28 @@ export async function POST(request: NextRequest) {
             isBlack: true,
             drawPriority: 4,
             markup: `  <g id="color-${blackIndex}-late-dark" ${EMBROIDERY_SVG_ATTR.threadColor}="${threadColors[blackIndex]}">\n${lateDarkMarkup.join('\n')}\n  </g>`,
+          });
+        }
+      }
+    }
+
+    if (useCartoonRenderTrace && isFlatOutlinedIllustration) {
+      const blackIndex = isBlackIdx.findIndex(Boolean);
+      if (blackIndex >= 0) {
+        const compactSourceOutlines = (await traceSourceDarkInkPaths(blackIndex, false))
+          .flatMap(splitPathElementSubpaths)
+          .filter(path => isCompactCartoonSourceOutlinePath(path, w, h))
+          .map(path => markCartoonRenderPath(markDetailLinePath(markStitchRolePath(
+            colorizePath(path, threadColors[blackIndex], EMBROIDERY_FILL_MODE.solid),
+            EMBROIDERY_STITCH_ROLE.sourceOutline,
+          ))));
+        if (compactSourceOutlines.length > 0) {
+          pathGroups.push({
+            colorIndex: blackIndex,
+            luminance: paletteStats[blackIndex]?.luminance,
+            isBlack: true,
+            drawPriority: 4,
+            markup: `  <g id="color-${blackIndex}-compact-source-outlines" ${EMBROIDERY_SVG_ATTR.threadColor}="${threadColors[blackIndex]}">\n${compactSourceOutlines.join('\n')}\n  </g>`,
           });
         }
       }

@@ -419,6 +419,41 @@ describe('createElements', () => {
     expect(stitches.length).toBeGreaterThan(10);
   });
 
+  it('preserves source ink for source outlines inside colored fill regions', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      artworkStyle: 'cartoon_render',
+      stitchScaleCompensation: 12.99,
+    };
+    const paths: SvgPathData[] = [
+      {
+        d: 'M0 0 L20 0 L20 20 L0 20 Z',
+        color: '#15551b',
+        fillMode: 'solid',
+        stitchRole: EMBROIDERY_STITCH_ROLE.fillRegion,
+        traceMode: 'cartoon_render',
+      },
+      {
+        d: 'M5 10 L15 10',
+        color: '#1e1d1c',
+        paintType: 'stroke',
+        detailMode: 'line',
+        stitchRole: EMBROIDERY_STITCH_ROLE.sourceOutline,
+        traceMode: 'cartoon_render',
+      },
+    ];
+    const polylines: Point[][][] = [
+      [[{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 }, { x: 0, y: 0 }]],
+      [[{ x: 5, y: 10 }, { x: 15, y: 10 }]],
+    ];
+
+    const elements = createElements(paths, polylines, settings, ['#15551b', '#1e1d1c']);
+    const sourceOutline = elements.find(element => element.type === 'detail-line');
+
+    expect(sourceOutline?.color).toBe('#1e1d1c');
+  });
+
   it('preserves explicit near-black generated cartoon detail lines', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,

@@ -1385,7 +1385,7 @@ export function createElements(
     const hasExplicitStitchRole = path.stitchRole !== undefined;
     const isSourceOutlineRole = isEmbroiderySourceOutlineRole(path.stitchRole);
     const isDetailLineRole = isEmbroideryLineworkRole(path.stitchRole) || path.detailMode === 'line';
-    if (isGeneratedCartoon && isDetailLineRole && isNearBlackCartoonInk(color)) {
+    if (isGeneratedCartoon && isDetailLineRole && !isSourceOutlineRole && isNearBlackCartoonInk(color)) {
       color = regionalCartoonLineworkColor(path, polylines, cartoonLineworkRegions, palette, color);
     }
     const shouldTrimCartoonTravel = isGeneratedCartoon

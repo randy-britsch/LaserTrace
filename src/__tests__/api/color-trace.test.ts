@@ -1,6 +1,11 @@
 import { NextRequest } from 'next/server';
 import sharp from 'sharp';
-import { POST, reconcileRecoveredDetailsWithCounters, shouldDiscardBroadSourceInkComponent } from '@/app/api/color-trace/route';
+import {
+  isCompactCartoonSourceOutlinePath,
+  POST,
+  reconcileRecoveredDetailsWithCounters,
+  shouldDiscardBroadSourceInkComponent,
+} from '@/app/api/color-trace/route';
 
 jest.mock('potrace', () => ({
   trace: jest.fn((_input, _options, callback) => {
@@ -30,6 +35,16 @@ describe('broad source ink ownership', () => {
     expect(shouldDiscardBroadSourceInkComponent(true, false, false)).toBe(true);
     expect(shouldDiscardBroadSourceInkComponent(true, false, true)).toBe(false);
     expect(shouldDiscardBroadSourceInkComponent(true, true, false)).toBe(false);
+  });
+
+  it('keeps flower-scale source contours while rejecting oversized and elongated paths', () => {
+    const flowerContour = '<path d="M94 710 L288 710 L288 908 L94 908 Z" />';
+    const oversizedContour = '<path d="M56 27 L1258 27 L1258 1165 L56 1165 Z" />';
+    const elongatedContour = '<path d="M100 800 L500 800 L500 850 L100 850 Z" />';
+
+    expect(isCompactCartoonSourceOutlinePath(flowerContour, 1299, 1211)).toBe(true);
+    expect(isCompactCartoonSourceOutlinePath(oversizedContour, 1299, 1211)).toBe(false);
+    expect(isCompactCartoonSourceOutlinePath(elongatedContour, 1299, 1211)).toBe(false);
   });
 });
 
