@@ -1,11 +1,11 @@
 import { NextRequest } from 'next/server';
 import sharp from 'sharp';
+import { POST } from '@/app/api/color-trace/route';
 import {
   isCompactCartoonSourceOutlinePath,
-  POST,
   reconcileRecoveredDetailsWithCounters,
   shouldDiscardBroadSourceInkComponent,
-} from '@/app/api/color-trace/route';
+} from '@/lib/color-trace-helpers';
 
 jest.mock('potrace', () => ({
   trace: jest.fn((_input, _options, callback) => {

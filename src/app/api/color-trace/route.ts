@@ -16,6 +16,11 @@ import {
   removeSmallMaskComponents,
 } from '@/lib/color-trace-cleanup';
 import {
+  isCompactCartoonSourceOutlinePath,
+  reconcileRecoveredDetailsWithCounters,
+  shouldDiscardBroadSourceInkComponent,
+} from '@/lib/color-trace-helpers';
+import {
   applyPaletteIndexMap,
   createCartoonRenderPaletteMap,
   getCartoonRenderProtectedColors,
@@ -156,14 +161,6 @@ interface ColorTraceRequest {
    */
   perceptionCategoryHint?: PerceptionCategoryHint;
   textMasks?: TextMask[];    // regions to white out before tracing (text replacement)
-}
-
-export function shouldDiscardBroadSourceInkComponent(
-  isBroadComponent: boolean,
-  hasProtectedFeatureInk: boolean,
-  isFlatOutlinedIllustration: boolean,
-): boolean {
-  return isBroadComponent && !hasProtectedFeatureInk && !isFlatOutlinedIllustration;
 }
 
 interface AssignmentDebugStage {
@@ -1500,98 +1497,6 @@ function summarizeSubpath(d: string): SubpathSummary | null {
   };
 }
 
-interface PrimaryPathRegion {
-  bounds: Bounds;
-  depth: number;
-  pathData: string;
-}
-
-function collectPrimaryPathRegions(pathElements: readonly string[]): PrimaryPathRegion[] {
-  const rings = pathElements.flatMap(pathElement => {
-    const d = extractPathD(pathElement);
-    return d ? splitSvgSubpaths(d) : [];
-  }).flatMap(pathData => flattenPath(pathData, 0.75)
-    .filter(points => points.length >= 4)
-    .map(points => ({ points, pathData, area: Math.abs(polygonArea(points)) })));
-
-  return rings.flatMap((ring) => {
-    const probe = polygonCentroid(ring.points);
-    const depth = rings.filter(candidate => (
-      candidate !== ring
-      && candidate.area > ring.area
-      && pointInPolygon(probe, candidate.points)
-    )).length;
-    const summary = summarizeSubpath(pointsToClosedPathData(ring.points));
-    return summary ? [{ bounds: summary.bounds, depth, pathData: ring.pathData }] : [];
-  });
-}
-
-function polygonCentroid(points: readonly Point[]): Point {
-  const area = polygonArea(points);
-  if (Math.abs(area) < 1e-9) {
-    const x = points.reduce((sum, point) => sum + point.x, 0) / points.length;
-    const y = points.reduce((sum, point) => sum + point.y, 0) / points.length;
-    return { x, y };
-  }
-
-  let x = 0;
-  let y = 0;
-  for (let index = 0; index < points.length - 1; index++) {
-    const current = points[index];
-    const next = points[index + 1];
-    const cross = current.x * next.y - next.x * current.y;
-    x += (current.x + next.x) * cross;
-    y += (current.y + next.y) * cross;
-  }
-  const factor = 1 / (6 * area);
-  return { x: x * factor, y: y * factor };
-}
-
-function pointInPolygon(point: Point, polygon: readonly Point[]): boolean {
-  let inside = false;
-  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index++) {
-    const current = polygon[index];
-    const prior = polygon[previous];
-    if ((current.y > point.y) === (prior.y > point.y)) continue;
-    const xAtY = ((prior.x - current.x) * (point.y - current.y)) / (prior.y - current.y) + current.x;
-    if (point.x < xAtY) inside = !inside;
-  }
-  return inside;
-}
-
-function pointsToClosedPathData(points: readonly Point[]): string {
-  return points.length === 0
-    ? ''
-    : `M ${points.map(point => `${point.x} ${point.y}`).join(' L ')} Z`;
-}
-
-export function reconcileRecoveredDetailsWithCounters(
-  primaryPathElements: readonly string[],
-  recoveredPathElements: readonly string[],
-): string[] {
-  const primaryRegions = collectPrimaryPathRegions(primaryPathElements);
-  const counterRegions = primaryRegions.filter(region => region.depth % 2 === 1);
-  const primaryGlyphRegions = primaryRegions.filter(region => region.depth % 2 === 0);
-  return recoveredPathElements.flatMap(pathElement => {
-    const d = extractPathD(pathElement);
-    const summary = d ? summarizeSubpath(d) : null;
-    if (!summary) return [pathElement];
-
-    if (counterRegions.some(counter => (
-      paddedBoundsContainMostOfBounds(summary.bounds, counter.bounds, 1, 0.9)
-    ))) return [];
-
-    const duplicatesPrimaryGlyph = primaryGlyphRegions.some(region => {
-      const width = region.bounds.maxX - region.bounds.minX;
-      const height = region.bounds.maxY - region.bounds.minY;
-      return width <= height * 3
-        && paddedBoundsContainMostOfBounds(summary.bounds, region.bounds, 2, 0.8)
-        && paddedBoundsContainMostOfBounds(region.bounds, summary.bounds, 2, 0.8);
-    });
-    return duplicatesPrimaryGlyph ? [] : [pathElement];
-  });
-}
-
 function collectInternalFeatureBounds(
   assignment: Uint8Array,
   width: number,
@@ -1819,19 +1724,6 @@ function isBroadSourceDarkInkLinePath(pathElement: string, imageWidth: number, i
     || summary.aspectRatio >= 3
     || summary.fillRatio < 0.72
     || intricacy > 1.75;
-}
-
-export function isCompactCartoonSourceOutlinePath(pathElement: string, imageWidth: number, imageHeight: number): boolean {
-  const d = extractPathD(pathElement);
-  if (!d) return false;
-
-  const summary = summarizeSubpath(d);
-  if (!summary) return false;
-
-  const minImageDim = Math.min(imageWidth, imageHeight);
-  return summary.maxDim >= minImageDim * 0.14
-    && summary.maxDim <= minImageDim * 0.24
-    && summary.aspectRatio <= 2.5;
 }
 
 function isProtectedFeatureSolidDarkMark(pathElement: string, featureBounds: readonly Bounds[], imageWidth: number, imageHeight: number): boolean {
