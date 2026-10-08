@@ -43,8 +43,11 @@ export interface TextSizeOption {
 export const FONT_OPTIONS: FontOption[] = [
   { id: 'inkstitch-medium-satin', label: 'Ink/Stitch Medium (Satin)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/inkstitch-medium-satin.json', minSizeMm: 11.43, maxSizeMm: 22.86 },
   { id: 'pacificlo-tiny-satin', label: 'Pacificlo Tiny (Script Satin)', style: 'script', path: '/fonts/Satisfy-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/pacificlo-tiny-satin.json', minSizeMm: 4.25, maxSizeMm: 9.35 },
+  { id: 'pacificlo-satin', label: 'Pacificlo (Script Satin)', style: 'script', path: '/fonts/Satisfy-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/pacificlo-satin.json', minSizeMm: 13.6, maxSizeMm: 23.8 },
   { id: 'auberge-small-satin', label: 'Auberge Small (Thin-thread Satin)', style: 'script', path: '/fonts/Parisienne-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/auberge-small-satin.json', minSizeMm: 6.8, maxSizeMm: 18.7 },
   { id: 'magnolia-kor-satin', label: 'Magnolia KOR (Script Satin)', style: 'script', path: '/fonts/DancingScript-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/magnolia-kor-satin.json', minSizeMm: 16, maxSizeMm: 24 },
+  { id: 'magnolia-small-satin', label: 'Magnolia Small (Thin-thread Satin)', style: 'script', path: '/fonts/DancingScript-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/magnolia-small-satin.json', minSizeMm: 5, maxSizeMm: 10 },
+  { id: 'mam-script-satin', label: 'MAM Script (Satin)', style: 'script', path: '/fonts/KaushanScript-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/mam-script-satin.json', minSizeMm: 19.6, maxSizeMm: 49 },
   { id: 'amitaclo-satin', label: 'Amitaclo (Large Script Satin)', style: 'script', path: '/fonts/Allura-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/amitaclo-satin.json', minSizeMm: 18.4, maxSizeMm: 36.8 },
   { id: 'auberge-marif-satin', label: 'Auberge Marif (Large Script Satin)', style: 'script', path: '/fonts/Parisienne-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/auberge-marif-satin.json', minSizeMm: 20.4, maxSizeMm: 47.6 },
   { id: 'venezia-satin', label: 'Venezia (Satin)', style: 'serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/venezia-satin.json', minSizeMm: 11.9, maxSizeMm: 30.6 },

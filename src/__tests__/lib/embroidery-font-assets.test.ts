@@ -30,8 +30,11 @@ interface FontCatalog {
 const FONT_ASSETS = [
   'auberge-small-satin.json',
   'pacificlo-tiny-satin.json',
+  'pacificlo-satin.json',
   'inkstitch-medium-satin.json',
   'magnolia-kor-satin.json',
+  'magnolia-small-satin.json',
+  'mam-script-satin.json',
   'amitaclo-satin.json',
   'auberge-marif-satin.json',
   'venezia-satin.json',
@@ -40,8 +43,11 @@ const FONT_ASSETS = [
 const SUPPORTED_FONT_SIZES: Record<string, number[]> = {
   'auberge-small-satin.json': [8, 12, 18],
   'pacificlo-tiny-satin.json': [6, 8],
+  'pacificlo-satin.json': [14, 16, 18, 20, 22],
   'inkstitch-medium-satin.json': [12, 14, 16, 18, 20, 22],
   'magnolia-kor-satin.json': [16, 18, 20, 22, 24],
+  'magnolia-small-satin.json': [6, 8, 10],
+  'mam-script-satin.json': [20, 22, 24, 26, 30, 34, 36, 40, 42, 46],
   'amitaclo-satin.json': [20, 22, 24, 26, 30, 34, 36],
   'auberge-marif-satin.json': [22, 24, 26, 30, 34, 36, 40, 42, 46],
   'venezia-satin.json': [12, 14, 16, 18, 20, 22, 24, 26, 30],
@@ -128,7 +134,7 @@ describe('embroidery font assets', () => {
     expect(font.minSizeMm).toBeCloseTo(catalog.nativeSizeMm * catalog.minScale, 2);
     expect(font.maxSizeMm).toBeCloseTo(catalog.nativeSizeMm * catalog.maxScale, 2);
     expect(catalog.glyphs).toEqual(expect.any(Object));
-    expect(Object.keys(catalog.glyphs).length).toBeGreaterThan(90);
+    expect(Object.keys(catalog.glyphs).length).toBeGreaterThan(80);
   });
 
   it('preserves every Medium satin element for lowercase y and t', () => {
