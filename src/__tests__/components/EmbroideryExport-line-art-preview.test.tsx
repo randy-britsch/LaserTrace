@@ -349,7 +349,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
     });
   });
 
-  it('keeps source-faithful line-art preview active when applying a preset', async () => {
+  it('keeps source-faithful line-art preview active across settings changes', async () => {
     const onModernPreviewChange = jest.fn();
     const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
       const url = normalizeUrl(input);
@@ -377,9 +377,12 @@ describe('EmbroideryExport line-art preview clarity', () => {
     fireEvent.click(screen.getByRole('button', { name: 'White on White' }));
 
     await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Automatically convert eligible satin regions' }));
+
+    await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));
   });
 
-  it('exports source-faithful line art from the cached centerline stitch plan', async () => {
+  it('exports source-faithful line art from the cached plan with auto-satin enabled', async () => {
     let exportedBlob: Blob | null = null;
     jest.mocked(URL.createObjectURL).mockImplementation((blob: Blob | MediaSource) => {
       exportedBlob = blob instanceof Blob ? blob : null;
@@ -400,6 +403,8 @@ describe('EmbroideryExport line-art preview clarity', () => {
 
     render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" fileName="slc-temple" defaultOpen />);
 
+    await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Automatically convert eligible satin regions' }));
     await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));
     fetchMock.mockClear();
 

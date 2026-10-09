@@ -2207,6 +2207,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     imageLength: imageData?.length ?? 0,
     sourceSvg: colorSvg ?? svgContent ?? null,
     centerlineTrace: isAntialiasedMonochromeLineArtAnalysis(analysis),
+    automaticSatinConversion: settings.automaticSatinConversion,
     hoopWidth: settings.hoopWidth,
     hoopHeight: settings.hoopHeight,
     rowSpacing: settings.rowSpacing,
@@ -2216,7 +2217,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     threadColors: validThreadColors(settings.threadColors),
     textOverlay: showTextOverlay ? textRegionsKey : null,
     textOnly: textOnlyDesignActive,
-  }), [analysis, colorSvg, svgContent, imageData, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors, showTextOverlay, textRegionsKey, textOnlyDesignActive]);
+  }), [analysis, colorSvg, svgContent, imageData, settings.automaticSatinConversion, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors, showTextOverlay, textRegionsKey, textOnlyDesignActive]);
 
   useEffect(() => {
     if (!isAntialiasedMonochromeLineArtAnalysis(analysis) || !imageData || !colorSvg) {
@@ -2614,7 +2615,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       onColorSvgChange?.(stitchPlanToSvg(importedPlan));
       return;
     }
-    if (settings.automaticSatinConversion) {
+    if (settings.automaticSatinConversion && !sourceFaithfulLineArtPreview) {
       setPreviewSource('legacy');
       onModernPreviewChange?.(null);
       onColorSvgChange?.(stitchPlan ? stitchPlanToSvg(stitchPlan) : embroideryInputSvg ?? null);
