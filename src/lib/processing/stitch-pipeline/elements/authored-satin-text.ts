@@ -13,9 +13,17 @@ const AUTHORED_TEXT_MIN_SATIN_SPACING = 0.2;
 // improving coverage enough to justify the slower, heavier machine file.
 const AUTHORED_TEXT_MAX_SATIN_SPACING = 0.4;
 
+export interface SatinTextRoutingOptions {
+  preserveSequence?: boolean;
+  reversible?: boolean;
+  alternateRailOrder?: boolean;
+}
+
 export class AuthoredSatinTextElement implements StitchElement {
   type = 'authored-satin-text';
-  preserveSequence = true;
+  preserveSequence: boolean;
+  reversible?: boolean;
+  private alternateRailOrder: boolean;
   directBridgeMaxMm = AUTHORED_TEXT_DIRECT_BRIDGE_MAX;
 
   constructor(
@@ -24,11 +32,26 @@ export class AuthoredSatinTextElement implements StitchElement {
     public routeGroupKey: string,
     private spacingMm?: number,
     private centerWalkUnderlayStitchLengthMm?: number,
-  ) {}
+    routing: SatinTextRoutingOptions = {},
+  ) {
+    this.preserveSequence = routing.preserveSequence ?? true;
+    this.reversible = routing.reversible;
+    this.alternateRailOrder = routing.alternateRailOrder ?? false;
+  }
 
   digitize(settings: EmbroiderySettings): Stitch[] {
-    const railA = this.polylines[0];
-    const railB = this.polylines[1];
+    return this.digitizeWithRailOrder(settings, false);
+  }
+
+  digitizeVariants(settings: EmbroiderySettings): Stitch[][] {
+    const defaultRoute = this.digitize(settings);
+    if (!this.alternateRailOrder) return [defaultRoute];
+    return [defaultRoute, this.digitizeWithRailOrder(settings, true)];
+  }
+
+  private digitizeWithRailOrder(settings: EmbroiderySettings, swapRails: boolean): Stitch[] {
+    const railA = this.polylines[swapRails ? 1 : 0];
+    const railB = this.polylines[swapRails ? 0 : 1];
     if (!railA || !railB || railA.length < 2 || railB.length < 2) return [];
 
     // Keep lettering dense enough to close thin satin columns while honoring

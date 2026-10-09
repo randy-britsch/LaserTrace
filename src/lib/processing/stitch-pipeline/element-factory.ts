@@ -1465,6 +1465,9 @@ export function createElements(
           path.embroideryTextGroup,
           path.embroiderySatinSpacing,
           path.embroideryCenterWalkUnderlayStitchLength,
+          path.automaticSatinRegion
+            ? { preserveSequence: false, reversible: true, alternateRailOrder: true }
+            : undefined,
         )
         : new AuthoredRunningTextElement(
           authoredPolylines,

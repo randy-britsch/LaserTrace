@@ -53,6 +53,7 @@ export interface SvgPathData {
   transform?: SvgTransformMatrix;
   paintType?: 'fill' | 'stroke' | 'unknown';
   isText?: boolean;
+  automaticSatinRegion?: boolean;
   embroideryTextElement?: 'running' | 'satin';
   embroideryTextGroup?: string;
   embroiderySatinSpacing?: number;
@@ -87,6 +88,7 @@ export interface StitchElement {
   routeGroupKey?: string;
   /** Maximum gap that may be sewn directly when this element is sequence-preserved. */
   directBridgeMaxMm?: number;
+  digitizeVariants?(settings: EmbroiderySettings): Stitch[][];
   digitize(settings: EmbroiderySettings): Stitch[];
 }
 

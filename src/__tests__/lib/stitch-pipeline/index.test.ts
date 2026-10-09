@@ -477,6 +477,25 @@ describe('digitize (integration)', () => {
     expect(stitches.filter(stitch => stitch.cmd === TRIM).length).toBeLessThan(4);
     expect(plan.stitchCount).toBeLessThan(2000);
   });
+
+  it('routes adjacent automatic satin regions together without forced trims or jumps', () => {
+    const paths = Array.from({ length: 8 }, (_, index) => {
+      const x = 10 + index * 20.2;
+      return `<path d="M ${x} 48.5 L ${x + 20} 48.5 L ${x + 20} 51.5 L ${x} 51.5 Z" fill="#000000" stroke="none" data-fill-mode="sparse" data-stitch-role="fill-region" />`;
+    }).join('\n');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200mm" height="100mm" viewBox="0 0 200 100">${paths}</svg>`;
+    const plan = digitize(svg, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      automaticSatinConversion: true,
+      stitchType: 'auto_fill',
+      hoopWidth: 200,
+      hoopHeight: 100,
+    });
+    const stitches = plan.blocks.flatMap(block => block.stitches);
+
+    expect(stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(0);
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
+  });
 });
 
 // ---------------------------------------------------------------------------

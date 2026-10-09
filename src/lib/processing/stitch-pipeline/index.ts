@@ -242,8 +242,9 @@ function prepareAutomaticSatinPaths(
     for (const candidate of candidates) {
       convertedPaths.push({
         ...path,
+        automaticSatinRegion: true,
         embroideryTextElement: 'satin',
-        embroideryTextGroup: `auto-satin-${pathIndex}-${candidate.sourceIndex}`,
+        embroideryTextGroup: 'automatic-satin-regions',
         embroiderySatinSpacing: Math.min(0.4, Math.max(0.2, rowSpacing)),
       });
       convertedPolylines.push(candidate.rails);

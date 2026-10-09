@@ -26,6 +26,7 @@ function isCoolDetailColor(hex: string): boolean {
 interface RoutableStitchObject {
   stitches: Stitch[];
   reversible: boolean;
+  variants?: Stitch[][];
 }
 
 function splitContinuousRuns(stitches: Stitch[]): Stitch[][] {
@@ -55,13 +56,20 @@ function reorderNearestNeighbor(objects: RoutableStitchObject[]): Stitch[][] {
 
   let bestOrder: { groups: Stitch[][]; maxTravel: number; travel: number } | null = null;
   for (const seedIndex of seedIndices) {
-    const candidate = routeObjectsFromSeed(objects, seedIndex);
-    if (
-      !bestOrder
-      || candidate.maxTravel < bestOrder.maxTravel
-      || (candidate.maxTravel === bestOrder.maxTravel && candidate.travel < bestOrder.travel)
-    ) {
-      bestOrder = candidate;
+    const seed = objects[seedIndex];
+    const seedVariants = seed.variants ?? [seed.stitches];
+    const seedOrientations = seed.variants && seed.reversible
+      ? seedVariants.flatMap(stitches => [stitches, stitches.slice().reverse()])
+      : seedVariants;
+    for (const seedStitches of seedOrientations) {
+      const candidate = routeObjectsFromSeed(objects, seedIndex, seedStitches);
+      if (
+        !bestOrder
+        || candidate.maxTravel < bestOrder.maxTravel
+        || (candidate.maxTravel === bestOrder.maxTravel && candidate.travel < bestOrder.travel)
+      ) {
+        bestOrder = candidate;
+      }
     }
   }
 
@@ -96,8 +104,9 @@ function orientPreservedSequence(objects: RoutableStitchObject[]): Stitch[][] {
 function routeObjectsFromSeed(
   objects: RoutableStitchObject[],
   seedIndex: number,
+  seedStitches: Stitch[],
 ): { groups: Stitch[][]; maxTravel: number; travel: number } {
-  const ordered = [objects[seedIndex].stitches];
+  const ordered = [seedStitches];
   const used = new Set<number>([seedIndex]);
   let maxTravel = 0;
   let travel = 0;
@@ -112,13 +121,14 @@ function routeObjectsFromSeed(
     let bestStitches: Stitch[] | null = null;
     for (let i = 0; i < objects.length; i++) {
       if (used.has(i)) continue;
-      const oriented = orientObjectFrom(objects[i], endPt);
-      const startPt = oriented[0];
-      const dist = Math.hypot(startPt.x - endPt.x, startPt.y - endPt.y);
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestIdx = i;
-        bestStitches = oriented;
+      for (const oriented of orientObjectVariantsFrom(objects[i], endPt)) {
+        const startPt = oriented[0];
+        const dist = Math.hypot(startPt.x - endPt.x, startPt.y - endPt.y);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+          bestStitches = oriented;
+        }
       }
     }
 
@@ -129,6 +139,11 @@ function routeObjectsFromSeed(
   }
 
   return { groups: ordered, maxTravel, travel };
+}
+
+function orientObjectVariantsFrom(object: RoutableStitchObject, current: Stitch): Stitch[][] {
+  if (!object.variants) return [orientObjectFrom(object, current)];
+  return object.variants.map(stitches => orientObjectFrom({ ...object, stitches, variants: undefined }, current));
 }
 
 function orientObjectFrom(object: RoutableStitchObject, current: Stitch): Stitch[] {
@@ -274,7 +289,8 @@ export function assemblePlan(
       continue;
     }
 
-    const stitches = element.digitize(settings);
+    const variants = element.digitizeVariants?.(settings).filter(stitches => stitches.length > 0);
+    const stitches = variants?.[0] ?? element.digitize(settings);
     if (stitches.length === 0) continue;
     const objects = group.objects;
     if (element.routeRunsIndependently) {
@@ -282,7 +298,11 @@ export function assemblePlan(
         objects.push({ stitches: run, reversible: true });
       }
     } else {
-      objects.push({ stitches, reversible: element.reversible === true });
+      objects.push({
+        stitches,
+        reversible: element.reversible === true,
+        variants: variants && variants.length > 1 ? variants : undefined,
+      });
     }
   }
 
