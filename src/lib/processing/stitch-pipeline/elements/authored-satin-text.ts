@@ -60,9 +60,35 @@ export class AuthoredSatinTextElement implements StitchElement {
         top = top.slice().reverse();
       }
     }
+    const exitCenter = nearestRungMidpoint(top[top.length - 1], this.polylines.slice(2));
+    if (exitCenter && top.length > 0) {
+      const last = top[top.length - 1];
+      const gap = Math.hypot(exitCenter.x - last.x, exitCenter.y - last.y);
+      if (gap > 1e-6 && gap <= PHASE_DIRECT_BRIDGE_MAX) {
+        top.push(exitCenter);
+      }
+    }
     appendPhase(stitches, top.map(point => ({ ...point, cmd: STITCH })));
     return splitLongStitches(stitches, MAX_SATIN_STITCH_LENGTH);
   }
+}
+
+function nearestRungMidpoint(point: Point | undefined, rungs: Point[][]): Point | undefined {
+  if (!point) return undefined;
+  let nearest: Point | undefined;
+  let nearestDistance = Infinity;
+  for (const rung of rungs) {
+    if (rung.length < 2) continue;
+    const first = rung[0];
+    const last = rung[rung.length - 1];
+    const midpoint = { x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 };
+    const distance = Math.hypot(midpoint.x - point.x, midpoint.y - point.y);
+    if (distance < nearestDistance) {
+      nearest = midpoint;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 function appendPhase(stitches: Stitch[], phase: Stitch[]): void {

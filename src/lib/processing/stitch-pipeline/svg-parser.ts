@@ -1,5 +1,6 @@
-import type { SvgGeometry, SvgPathData } from './types';
+import type { SvgGeometry, SvgPathData, SvgTransformMatrix } from './types';
 import { flattenPath } from '../svg-path';
+import type { Point } from '../svg-path';
 import {
   EMBROIDERY_DETAIL_MODE,
   EMBROIDERY_FILL_MODE,
@@ -22,6 +23,7 @@ const CSS_NAMED_COLORS: Record<string, string> = {
 };
 
 const SIMILAR_THREAD_COLOR_DISTANCE = 32;
+const IDENTITY_TRANSFORM: SvgTransformMatrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
 
 function normalizeColor(raw: string): string {
   const normalized = CSS_NAMED_COLORS[raw.toLowerCase()] ?? raw;
@@ -60,6 +62,31 @@ export function parseSvgGeometry(svgContent: string): SvgGeometry {
   };
 }
 
+export function applySvgTransform(point: { x: number; y: number }, transform: SvgTransformMatrix): { x: number; y: number } {
+  return {
+    x: transform.a * point.x + transform.c * point.y + transform.e,
+    y: transform.b * point.x + transform.d * point.y + transform.f,
+  };
+}
+
+export function orderSatinPathSubpaths(paths: Point[][]): Point[][] {
+  if (paths.length <= 2) return paths;
+
+  const rails = paths
+    .map((points, index) => ({ index, length: points.slice(1).reduce((total, point, pointIndex) => (
+      total + Math.hypot(point.x - points[pointIndex].x, point.y - points[pointIndex].y)
+    ), 0) }))
+    .sort((left, right) => right.length - left.length)
+    .slice(0, 2)
+    .map(({ index }) => index);
+  const railIndices = new Set(rails);
+
+  return [
+    ...rails.map((index) => paths[index]),
+    ...paths.filter((_, index) => !railIndices.has(index)),
+  ];
+}
+
 function parsePhysicalDimension(match: RegExpMatchArray | null, fallback: number): number {
   if (!match) return fallback;
   if (match[2] === '%') return fallback;
@@ -94,9 +121,19 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
     if (!paint) continue;
 
     const isText = /data-text\s*=\s*"true"/i.test(attrs);
+    const isInkstitchSatinColumn = /^(?:true|1|yes)$/i.test(
+      readAttribute(attrs, 'inkstitch:satin_column')?.trim() ?? '',
+    );
     const embroideryTextElement = readAttribute(attrs, 'data-embroidery-text-element');
-    const embroideryTextGroup = readAttribute(attrs, 'data-embroidery-text-group') ?? undefined;
-    const embroiderySatinSpacingValue = Number(readAttribute(attrs, 'data-embroidery-satin-spacing'));
+    const embroideryTextGroup = readAttribute(attrs, 'data-embroidery-text-group')
+      ?? (isInkstitchSatinColumn ? `inkstitch-satin-${results.length}` : undefined);
+    const embroiderySatinSpacingValue = Number(
+      readAttribute(attrs, 'data-embroidery-satin-spacing')
+        ?? (isInkstitchSatinColumn
+          ? readAttribute(attrs, 'inkstitch:zigzag_spacing_mm')
+            ?? readAttribute(attrs, 'inkstitch:zigzag_spacing')
+          : null),
+    );
     const embroiderySatinSpacing = Number.isFinite(embroiderySatinSpacingValue) && embroiderySatinSpacingValue > 0
       ? embroiderySatinSpacingValue
       : undefined;
@@ -105,8 +142,13 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
       && embroideryRunningStitchLengthValue > 0
       ? embroideryRunningStitchLengthValue
       : undefined;
+    const hasInkstitchCenterWalkUnderlay = isInkstitchSatinColumn
+      && /^(?:true|1|yes)$/i.test(readAttribute(attrs, 'inkstitch:center_walk_underlay')?.trim() ?? '');
     const embroideryCenterWalkUnderlayStitchLengthValue = Number(
-      readAttribute(attrs, 'data-embroidery-center-walk-underlay-stitch-length'),
+      readAttribute(attrs, 'data-embroidery-center-walk-underlay-stitch-length')
+        ?? (hasInkstitchCenterWalkUnderlay
+          ? readAttribute(attrs, 'inkstitch:center_walk_underlay_stitch_length_mm') ?? '2.5'
+          : null),
     );
     const embroideryCenterWalkUnderlayStitchLength = Number.isFinite(embroideryCenterWalkUnderlayStitchLengthValue)
       && embroideryCenterWalkUnderlayStitchLengthValue > 0
@@ -133,12 +175,18 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
       d,
       color: normalizeColor(paint.color),
       paintType: paint.paintType,
+      transform: multiplyTransforms(
+        groupStack.at(-1)?.transform ?? IDENTITY_TRANSFORM,
+        parseSvgTransform(readAttribute(attrs, 'transform')),
+      ),
       isText: isText || undefined,
       embroiderySatinSpacing,
       embroideryRunningStitchLength,
       embroideryCenterWalkUnderlayStitchLength,
-      embroideryTextElement: embroideryTextElement === 'running' || embroideryTextElement === 'satin'
-        ? embroideryTextElement
+      embroideryTextElement: isInkstitchSatinColumn
+        ? 'satin'
+        : embroideryTextElement === 'running' || embroideryTextElement === 'satin'
+          ? embroideryTextElement
         : undefined,
       embroideryTextGroup,
       fillMode: hasSolidFillMode || hasLineArtSourceInk
@@ -174,17 +222,99 @@ interface SvgPaintContext {
   fillOpacity?: string;
   strokeOpacity?: string;
   opacity?: string;
+  transform?: SvgTransformMatrix;
 }
 
 function mergePaintContext(parent: SvgPaintContext | undefined, attrs: string): SvgPaintContext {
   const child = readPaintContext(attrs);
   return {
     ...parent,
+    transform: multiplyTransforms(
+      parent?.transform ?? IDENTITY_TRANSFORM,
+      parseSvgTransform(readAttribute(attrs, 'transform')),
+    ),
     ...(child.fill !== undefined ? { fill: child.fill } : {}),
     ...(child.stroke !== undefined ? { stroke: child.stroke } : {}),
     ...(child.fillOpacity !== undefined ? { fillOpacity: child.fillOpacity } : {}),
     ...(child.strokeOpacity !== undefined ? { strokeOpacity: child.strokeOpacity } : {}),
     ...(child.opacity !== undefined ? { opacity: child.opacity } : {}),
+  };
+}
+
+function parseSvgTransform(value: string | null): SvgTransformMatrix {
+  if (!value) return IDENTITY_TRANSFORM;
+
+  let result = IDENTITY_TRANSFORM;
+  const transformPattern = /([a-z]+)\s*\(([^)]*)\)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = transformPattern.exec(value)) !== null) {
+    const values = (match[2].match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/gi) ?? [])
+      .map(Number);
+    let next: SvgTransformMatrix | null = null;
+
+    switch (match[1].toLowerCase()) {
+      case 'matrix':
+        if (values.length === 6) {
+          next = { a: values[0], b: values[1], c: values[2], d: values[3], e: values[4], f: values[5] };
+        }
+        break;
+      case 'translate':
+        if (values.length >= 1) {
+          next = { ...IDENTITY_TRANSFORM, e: values[0], f: values[1] ?? 0 };
+        }
+        break;
+      case 'scale':
+        if (values.length >= 1) {
+          next = { ...IDENTITY_TRANSFORM, a: values[0], d: values[1] ?? values[0] };
+        }
+        break;
+      case 'rotate':
+        if (values.length >= 1) {
+          const radians = values[0] * Math.PI / 180;
+          const cosine = Math.cos(radians);
+          const sine = Math.sin(radians);
+          const rotation = { a: cosine, b: sine, c: -sine, d: cosine, e: 0, f: 0 };
+          const centerX = values[1] ?? 0;
+          const centerY = values[2] ?? 0;
+          next = values.length >= 3
+            ? multiplyTransforms(
+              multiplyTransforms(
+                { ...IDENTITY_TRANSFORM, e: centerX, f: centerY },
+                rotation,
+              ),
+              { ...IDENTITY_TRANSFORM, e: -centerX, f: -centerY },
+            )
+            : rotation;
+        }
+        break;
+      case 'skewx':
+        if (values.length === 1) {
+          next = { ...IDENTITY_TRANSFORM, c: Math.tan(values[0] * Math.PI / 180) };
+        }
+        break;
+      case 'skewy':
+        if (values.length === 1) {
+          next = { ...IDENTITY_TRANSFORM, b: Math.tan(values[0] * Math.PI / 180) };
+        }
+        break;
+    }
+
+    if (next && Object.values(next).every(Number.isFinite)) {
+      result = multiplyTransforms(result, next);
+    }
+  }
+
+  return result;
+}
+
+function multiplyTransforms(left: SvgTransformMatrix, right: SvgTransformMatrix): SvgTransformMatrix {
+  return {
+    a: left.a * right.a + left.c * right.b,
+    b: left.b * right.a + left.d * right.b,
+    c: left.a * right.c + left.c * right.d,
+    d: left.b * right.c + left.d * right.d,
+    e: left.a * right.e + left.c * right.f + left.e,
+    f: left.b * right.e + left.d * right.f + left.f,
   };
 }
 
@@ -317,7 +447,7 @@ function isLikelyOuterStrokeArtifact(path: SvgPathData, geometry: SvgGeometry): 
 function dedupeEquivalentPaths(paths: SvgPathData[]): SvgPathData[] {
   const seen = new Set<string>();
   return paths.filter((path) => {
-    const key = `${path.color}|${path.paintType ?? ''}|${path.d.replace(/\s+/g, ' ').trim()}`;
+    const key = `${path.color}|${path.paintType ?? ''}|${JSON.stringify(path.transform)}|${path.d.replace(/\s+/g, ' ').trim()}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

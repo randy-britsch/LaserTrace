@@ -391,7 +391,7 @@ describe('digitize (integration)', () => {
     expect(planTextMarked.stitchCount).not.toBe(planNoTextMarker.stitchCount);
   });
 
-  it('preserves authored satin text order without trimming across visible gaps', () => {
+  it('preserves authored satin text order and omits trims across visible gaps', () => {
     const satinTextSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="12mm" viewBox="0 0 40 12">
       <path d="M 1 9 L 5 6" fill="none" stroke="#000000" data-text="true" data-embroidery-text-element="running" data-embroidery-text-group="caption" data-embroidery-text-order="0"/>
       <path d="M 5 6 L 14 6 M 5 8 L 14 8 M 5 6 L 5 8 M 14 6 L 14 8" fill="none" stroke="#000000" data-text="true" data-embroidery-text-element="satin" data-embroidery-text-group="caption" data-embroidery-text-order="1"/>
@@ -408,7 +408,9 @@ describe('digitize (integration)', () => {
     const stitches = plan.blocks.flatMap(block => block.stitches);
     const jumpIndices = stitches.flatMap((stitch, index) => stitch.cmd === JUMP ? [index] : []);
 
-    expect(jumpIndices).toHaveLength(0);
+    expect(jumpIndices).toHaveLength(1);
+    const gapIndex = jumpIndices[0];
+    expect(Math.hypot(stitches[gapIndex].x - stitches[gapIndex - 1].x, stitches[gapIndex].y - stitches[gapIndex - 1].y)).toBeGreaterThan(8);
     expect(jumpIndices.every(index => stitches[index - 1]?.cmd !== TRIM)).toBe(true);
     expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
     expect(stitches.filter(stitch => stitch.cmd === STITCH).length).toBeGreaterThan(40);
@@ -429,9 +431,51 @@ describe('digitize (integration)', () => {
     const stitches = plan.blocks.flatMap(block => block.stitches);
     const jumpIndices = stitches.flatMap((stitch, index) => stitch.cmd === JUMP ? [index] : []);
 
-    expect(jumpIndices).toHaveLength(0);
+    expect(jumpIndices).toHaveLength(1);
+    const gapIndex = jumpIndices[0];
+    expect(Math.hypot(stitches[gapIndex].x - stitches[gapIndex - 1].x, stitches[gapIndex].y - stitches[gapIndex - 1].y)).toBeGreaterThan(3.5);
     expect(jumpIndices.every(index => stitches[index - 1]?.cmd !== TRIM)).toBe(true);
     expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
+  });
+
+  it('converts eligible fills individually in mixed artwork without dropping ordinary fills', () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+      <path d="M 20 48.5 L 80 48.5 L 80 51.5 L 20 51.5 Z M 10 10 L 30 10 L 30 30 L 10 30 Z" fill="#000000" stroke="none" data-fill-mode="sparse" data-stitch-role="fill-region" />
+    </svg>`;
+    const settings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      automaticSatinConversion: true,
+      stitchType: 'auto_fill' as const,
+      hoopWidth: 100,
+      hoopHeight: 100,
+    };
+    const legacyPlan = digitize(svg, { ...settings, automaticSatinConversion: false });
+    const plan = digitize(svg, settings);
+    const stitches = plan.blocks.flatMap(block => block.stitches);
+    const ordinaryFillStitchCoordinates = (candidate: StitchPlan) => candidate.blocks
+      .flatMap(block => block.stitches)
+      .filter(stitch => (
+        stitch.cmd === STITCH
+        && stitch.x >= 10 && stitch.x <= 30
+        && stitch.y >= 10 && stitch.y <= 30
+      ))
+      .map(stitch => `${stitch.x.toFixed(2)},${stitch.y.toFixed(2)}`);
+    const hasSatinCrossing = stitches.some((stitch, index) => {
+      const next = stitches[index + 1];
+      return stitch.cmd === STITCH
+        && next?.cmd === STITCH
+        && Math.abs(stitch.x - next.x) < 0.01
+        && Math.abs(Math.abs(stitch.y - next.y) - 3) < 0.01;
+    });
+    expect(hasSatinCrossing).toBe(true);
+    const legacySquareStitches = ordinaryFillStitchCoordinates(legacyPlan);
+    const convertedSquareStitches = ordinaryFillStitchCoordinates(plan);
+    expect(new Set(convertedSquareStitches).size).toBeGreaterThan(0);
+    expect(new Set(convertedSquareStitches)).toEqual(new Set(legacySquareStitches));
+    expect(convertedSquareStitches.length).toBeLessThanOrEqual(legacySquareStitches.length + 1);
+    expect(stitches.filter(stitch => stitch.cmd === JUMP).length).toBeLessThan(10);
+    expect(stitches.filter(stitch => stitch.cmd === TRIM).length).toBeLessThan(4);
+    expect(plan.stitchCount).toBeLessThan(2000);
   });
 });
 

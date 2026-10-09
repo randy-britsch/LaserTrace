@@ -2,6 +2,9 @@ import {
   parseSvgGeometry,
   extractPathsWithColors,
 } from '@/lib/processing/stitch-pipeline/svg-parser';
+import { digitize } from '@/lib/processing/stitch-pipeline';
+import { STITCH } from '@/lib/processing/stitch-pipeline/types';
+import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import { EMBROIDERY_TRACE_MODE } from '@/lib/embroidery-svg-contract';
 
 describe('svg-parser', () => {
@@ -97,6 +100,59 @@ describe('svg-parser', () => {
   });
 
   describe('extractPathsWithColors', () => {
+    it('accumulates nested group and path transforms', () => {
+      const paths = extractPathsWithColors(`<svg>
+        <g transform="translate(1 1)">
+          <path d="M 2 2 L 5 2" transform="matrix(2 0 0 2 0 0)" stroke="#000000" fill="none"/>
+        </g>
+      </svg>`);
+
+      expect(paths[0].transform).toEqual({ a: 2, b: 0, c: 0, d: 2, e: 1, f: 1 });
+    });
+
+    it('imports native Ink/Stitch satin rails, rungs, spacing, and center-walk metadata', () => {
+      const svg = `<svg viewBox="0 0 40 20" width="40mm" height="20mm">
+        <g transform="translate(1 1)">
+        <path id="native-column" transform="scale(2)" d="M 3.5 2 L 3.5 4 M 2 2 L 5 2 M 2 4 L 5 4"
+          fill="none" stroke="#222222" inkstitch:satin_column="True" inkstitch:zigzag_spacing_mm="0.35"
+          inkstitch:center_walk_underlay="True" inkstitch:center_walk_underlay_stitch_length_mm="0.8"/>
+        </g>
+      </svg>`;
+
+      const [path] = extractPathsWithColors(svg);
+      expect(path).toMatchObject({
+        embroideryTextElement: 'satin',
+        embroideryTextGroup: 'inkstitch-satin-0',
+        embroiderySatinSpacing: 0.35,
+        embroideryCenterWalkUnderlayStitchLength: 0.8,
+      });
+
+      const plan = digitize(svg, DEFAULT_EMBROIDERY_SETTINGS, { fitToHoop: false });
+      const stitches = plan.blocks.flatMap(block => block.stitches)
+        .filter(stitch => stitch.cmd === STITCH);
+      const hasStitchAt = (x: number, y: number) => stitches.some(stitch =>
+        Math.abs(stitch.x - x) < 1e-6 && Math.abs(stitch.y - y) < 1e-6,
+      );
+
+      expect(hasStitchAt(5, 5)).toBe(true);
+      expect(hasStitchAt(5, 9)).toBe(true);
+      expect(hasStitchAt(11, 5)).toBe(true);
+      expect(hasStitchAt(11, 9)).toBe(true);
+      expect(hasStitchAt(8, 5)).toBe(true);
+      expect(hasStitchAt(8, 9)).toBe(true);
+      expect(hasStitchAt(5, 7)).toBe(true);
+    });
+
+    it('does not classify unmarked SVG paths as native satin columns', () => {
+      const paths = extractPathsWithColors(
+        '<svg><path d="M 0 0 L 10 0 M 0 2 L 10 2" fill="none" stroke="#000000"/></svg>',
+      );
+
+      expect(paths[0].embroideryTextElement).toBeUndefined();
+      expect(paths[0].embroideryTextGroup).toBeUndefined();
+      expect(paths[0].embroiderySatinSpacing).toBeUndefined();
+    });
+
     it('extracts a single path with fill color', () => {
       const svg = '<svg><path d="M 0 0 L 10 10" fill="#ff0000"/></svg>';
       const paths = extractPathsWithColors(svg);

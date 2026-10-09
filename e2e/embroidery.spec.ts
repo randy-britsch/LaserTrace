@@ -28,8 +28,13 @@ test.describe('Embroidery export', () => {
     await expect(page.getByText('Thread Colors')).toBeVisible();
   });
 
+  test('embroidery mode is selected by default after upload', async ({ page }) => {
+    await expect(page.getByText('Target Format')).toBeVisible();
+    await expect(page.getByText('Stitch Plan', { exact: true })).toBeVisible();
+  });
+
   test('embroidery panel is hidden in laser mode', async ({ page }) => {
-    // In laser mode by default, embroidery content should not be visible
+    await page.getByRole('button', { name: /Laser Engraving/ }).click();
     await expect(page.getByText('Target Format')).not.toBeVisible();
   });
 

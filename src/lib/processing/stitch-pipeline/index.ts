@@ -4,7 +4,12 @@ export type { Stitch, StitchBlock, StitchPlan } from './types';
 import type { EmbroiderySettings } from '../../types';
 import type { StitchBlock, StitchPlan, SvgGeometry, SvgPathData } from './types';
 import { JUMP, STITCH } from './types';
-import { parseSvgGeometry, extractPathsWithColors } from './svg-parser';
+import {
+  applySvgTransform,
+  extractPathsWithColors,
+  orderSatinPathSubpaths,
+  parseSvgGeometry,
+} from './svg-parser';
 import { createElements, normalizePalette, hexLuminance } from './element-factory';
 import { assemblePlan, computePlanStats } from './plan-assembler';
 import { fitToHoop } from './hoop-fitter';
@@ -12,7 +17,13 @@ import { SatinColumnElement } from './elements/satin-column';
 import { BeanStitchElement } from './elements/bean-stitch';
 import { RunningStitchElement } from './elements/running-stitch';
 import { distance, flattenPath, pointsEqual, type Point } from '../svg-path';
-import { EMBROIDERY_SVG_ATTR, EMBROIDERY_TRACE_PROFILE } from '../../embroidery-svg-contract';
+import {
+  EMBROIDERY_STITCH_ROLE,
+  EMBROIDERY_SVG_ATTR,
+  EMBROIDERY_TRACE_PROFILE,
+} from '../../embroidery-svg-contract';
+import { classifySatins } from '../../embroidery-v2/satin-classifier';
+import { svgToDesignIR } from '../../embroidery-v2/svg-to-ir';
 
 const EDGE_BORDER_REFERENCE_COLOR = '__lasertrace_edge_border_reference__';
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -81,15 +92,24 @@ export function digitize(
 
   const polylinesByPath: Point[][][] = paths.map(path => {
     const polylines = flattenPath(path.d);
-    return polylines.map(pl =>
-      pl.map(pt => ({
-        x: (pt.x - offsetX) * scaleX,
-        y: (pt.y - offsetY) * scaleY,
-      })),
+    const transformedPolylines = polylines.map(pl =>
+      pl.map((pt) => {
+        const transformed = path.transform ? applySvgTransform(pt, path.transform) : pt;
+        return {
+          x: (transformed.x - offsetX) * scaleX,
+          y: (transformed.y - offsetY) * scaleY,
+        };
+      }),
     );
+    return path.embroideryTextElement === 'satin'
+      ? orderSatinPathSubpaths(transformedPolylines)
+      : transformedPolylines;
   });
 
-  const elements = createElements(paths, polylinesByPath, eff, palette);
+  const elementInputs = settings.automaticSatinConversion
+    ? prepareAutomaticSatinPaths(svgContent, paths, polylinesByPath, settings.rowSpacing)
+    : { paths, polylinesByPath };
+  const elements = createElements(elementInputs.paths, elementInputs.polylinesByPath, eff, palette);
   const blocks = assemblePlan(elements, eff);
   // Silhouette edge border is a FALLBACK in outlineOnly mode. When at least
   // one non-text path produced its own outline stitches, those paths already
@@ -144,6 +164,93 @@ export function digitize(
     stitchCount: stats.stitchCount,
     colorChanges: stats.colorChanges,
   };
+}
+
+function prepareAutomaticSatinPaths(
+  svgContent: string,
+  paths: SvgPathData[],
+  polylinesByPath: Point[][][],
+  rowSpacing: number,
+): { paths: SvgPathData[]; polylinesByPath: Point[][][] } {
+  const regions = classifySatins(svgToDesignIR(svgContent)).ir.regions;
+  const sourceLocations = new Map<number, { pathIndex: number; polylineIndex: number }>();
+  let sourceIndex = 0;
+  for (let pathIndex = 0; pathIndex < polylinesByPath.length; pathIndex++) {
+    for (let polylineIndex = 0; polylineIndex < polylinesByPath[pathIndex].length; polylineIndex++) {
+      if (polylinesByPath[pathIndex][polylineIndex].length < 2) continue;
+      sourceLocations.set(sourceIndex++, { pathIndex, polylineIndex });
+    }
+  }
+
+  const candidatesByPath = new Map<number, Array<{
+    polylineIndex: number;
+    sourceIndex: number;
+    rails: [Point[], Point[]];
+  }>>();
+  for (const region of regions) {
+    const sourceMatch = /^svg-closed#(\d+)\+satin-auto$/.exec(region.sourceTag ?? '');
+    if (!sourceMatch || region.role !== 'satin' || region.geometry.kind !== 'rails') continue;
+
+    const regionSourceIndex = Number(sourceMatch[1]);
+    const location = sourceLocations.get(regionSourceIndex);
+    if (!location) continue;
+    const path = paths[location.pathIndex];
+    if (
+      path.paintType !== 'fill'
+      || path.embroideryTextElement
+      || path.isText
+      || (path.stitchRole !== undefined && path.stitchRole !== EMBROIDERY_STITCH_ROLE.fillRegion)
+      || (path.sourceRegionRole !== undefined && path.sourceRegionRole !== 'fill')
+      || path.lineArtSourceInk
+      || path.lineArtFillOverlay
+      || path.detailMode === 'line'
+    ) {
+      continue;
+    }
+
+    const candidates = candidatesByPath.get(location.pathIndex) ?? [];
+    candidates.push({
+      polylineIndex: location.polylineIndex,
+      sourceIndex: regionSourceIndex,
+      rails: region.geometry.rails.rails,
+    });
+    candidatesByPath.set(location.pathIndex, candidates);
+  }
+
+  if (candidatesByPath.size === 0) return { paths, polylinesByPath };
+
+  const convertedPaths: SvgPathData[] = [];
+  const convertedPolylines: Point[][][] = [];
+  for (let pathIndex = 0; pathIndex < paths.length; pathIndex++) {
+    const path = paths[pathIndex];
+    const pathPolylines = polylinesByPath[pathIndex];
+    const candidates = candidatesByPath.get(pathIndex);
+    if (!candidates) {
+      convertedPaths.push(path);
+      convertedPolylines.push(pathPolylines);
+      continue;
+    }
+
+    const satinSubpaths = new Set(candidates.map(candidate => candidate.polylineIndex));
+    const remainingPolylines = pathPolylines.filter((_, index) => !satinSubpaths.has(index));
+    if (remainingPolylines.length > 0) {
+      convertedPaths.push(path);
+      convertedPolylines.push(remainingPolylines);
+    }
+
+    candidates.sort((left, right) => left.polylineIndex - right.polylineIndex);
+    for (const candidate of candidates) {
+      convertedPaths.push({
+        ...path,
+        embroideryTextElement: 'satin',
+        embroideryTextGroup: `auto-satin-${pathIndex}-${candidate.sourceIndex}`,
+        embroiderySatinSpacing: Math.min(0.4, Math.max(0.2, rowSpacing)),
+      });
+      convertedPolylines.push(candidate.rails);
+    }
+  }
+
+  return { paths: convertedPaths, polylinesByPath: convertedPolylines };
 }
 
 /**

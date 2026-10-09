@@ -10,8 +10,23 @@ import type { EditableTextRegion } from '@/components/TextEditor';
 
 jest.mock('@/components/EmbroideryFontPreview', () => ({
   __esModule: true,
-  default: ({ text, fontId, fontSizeMm, testId }: { text: string; fontId?: string; fontSizeMm?: number; testId?: string }) => (
-    <svg data-testid={testId} data-font-id={fontId} data-font-size-mm={fontSizeMm}>
+  default: ({ text, fontId, fontSizeMm, previewBox, style, testId }: {
+    text: string;
+    fontId?: string;
+    fontSizeMm?: number;
+    previewBox?: { width: number; height: number; fontSize: number };
+    style?: React.CSSProperties;
+    testId?: string;
+  }) => (
+    <svg
+      data-testid={testId}
+      data-font-id={fontId}
+      data-font-size-mm={fontSizeMm}
+      data-preview-width={previewBox?.width}
+      data-preview-height={previewBox?.height}
+      data-preview-font-size={previewBox?.fontSize}
+      style={style}
+    >
       <text>{text}</text>
     </svg>
   ),
@@ -148,10 +163,12 @@ describe('TextRegionOverlay', () => {
     const preview = await screen.findByTestId('text-region-preview-region-1');
     expect(preview).toHaveAttribute('data-font-id', 'amitaclo-satin');
     expect(preview).toHaveAttribute('data-font-size-mm', '26');
+    expect(preview).toHaveAttribute('data-preview-width', '160');
+    expect(preview).toHaveAttribute('data-preview-font-size', '52');
     expect(preview).toHaveTextContent('Your text');
   });
 
-  it('draws the region box from physical embroidery height when present', async () => {
+  it('sizes the text drag target from physical embroidery height when present', async () => {
     const regions: EditableTextRegion[] = [{
       id: 'region-1',
       text: 'Lindon Temple',
@@ -174,11 +191,13 @@ describe('TextRegionOverlay', () => {
       />,
     );
 
-    const box = await screen.findByTestId('text-region-box-region-1');
-    expect(parseFloat(box.style.height)).toBeCloseTo(61.18);
+    const dragTarget = await screen.findByTestId('text-region-drag-region-1');
+    expect(parseFloat(dragTarget.style.height)).toBeCloseTo(61.18);
+    expect(dragTarget).not.toHaveClass('border-2');
+    expect(dragTarget).not.toHaveClass('bg-purple-500/20');
   });
 
-  it('moves the box in image coordinates in both axes and expands the canvas below the image', async () => {
+  it('drags the visible text in image coordinates and expands the canvas below the image', async () => {
     const initialRegion: EditableTextRegion = {
       id: 'region-1',
       text: 'Move me',
@@ -209,16 +228,55 @@ describe('TextRegionOverlay', () => {
       />,
     );
 
-    const box = await screen.findByTestId('text-region-box-region-1');
-    dispatchPointer(box, 'pointerdown', { pointerId: 1, clientX: 20, clientY: 70 });
-    dispatchPointer(box, 'pointermove', { pointerId: 1, clientX: 55, clientY: 105 });
+    const dragTarget = await screen.findByTestId('text-region-drag-region-1');
+    dispatchPointer(dragTarget, 'pointerdown', { pointerId: 1, clientX: 20, clientY: 70 });
+    dispatchPointer(dragTarget, 'pointermove', { pointerId: 1, clientX: 55, clientY: 105 });
     expect(onRegionsChange).not.toHaveBeenCalled();
-    expect((await screen.findByTestId('text-region-box-region-1')).style.left).toBe('55px');
-    dispatchPointer(box, 'pointerup', { pointerId: 1, clientX: 55, clientY: 105 });
+    expect((await screen.findByTestId('text-region-drag-region-1')).style.left).toBe('55px');
+    dispatchPointer(dragTarget, 'pointerup', { pointerId: 1, clientX: 55, clientY: 105 });
 
     expect(currentRegions[0]).toMatchObject({ bbox: { x: 55, y: 105 } });
-    expect((await screen.findByTestId('text-region-box-region-1')).style.left).toBe('55px');
+    expect((await screen.findByTestId('text-region-drag-region-1')).style.left).toBe('55px');
     expect(screen.getByTestId('text-overlay-canvas')).toHaveStyle({ height: '128px' });
+  });
+
+  it('keeps light-colored text visible when moved from below the image onto it', async () => {
+    const region: EditableTextRegion = {
+      id: 'region-1',
+      text: 'Lindon Temple',
+      confidence: 100,
+      bbox: { x: 20, y: 105, width: 160, height: 30 },
+      baseline: { x0: 20, y0: 131, x1: 180, y1: 131 },
+      fontSize: 26,
+      fontId: 'inkstitch-medium-satin',
+      textColor: '#ffffff',
+      placement: 'below',
+    };
+
+    const view = render(
+      <TextRegionOverlay
+        imageData="data:image/png;base64,test"
+        regions={[region]}
+        onRegionsChange={() => {}}
+      />,
+    );
+
+    const preview = await screen.findByTestId('text-region-preview-region-1');
+    expect(preview).toHaveStyle({
+      filter: 'drop-shadow(0 0 1px #111827) drop-shadow(0 0 2px white)',
+    });
+
+    view.rerender(
+      <TextRegionOverlay
+        imageData="data:image/png;base64,test"
+        regions={[{ ...region, bbox: { ...region.bbox, y: 70 } }]}
+        onRegionsChange={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('text-region-preview-region-1')).toHaveStyle({
+      filter: 'drop-shadow(0 0 1px #111827) drop-shadow(0 0 2px white)',
+    });
   });
 
   it('keeps pointer-to-image movement stable while a below-image canvas grows', async () => {
@@ -246,17 +304,17 @@ describe('TextRegionOverlay', () => {
       <TextRegionOverlay imageData="data:image/png;base64,test" regions={next} onRegionsChange={onRegionsChange} />,
     );
 
-    const box = await screen.findByTestId('text-region-box-region-1');
-    dispatchPointer(box, 'pointerdown', { pointerId: 2, clientX: 100, clientY: 190 });
-    dispatchPointer(box, 'pointermove', { pointerId: 2, clientX: 150, clientY: 240 });
-    dispatchPointer(box, 'pointermove', { pointerId: 2, clientX: 200, clientY: 290 });
+    const dragTarget = await screen.findByTestId('text-region-drag-region-1');
+    dispatchPointer(dragTarget, 'pointerdown', { pointerId: 2, clientX: 100, clientY: 190 });
+    dispatchPointer(dragTarget, 'pointermove', { pointerId: 2, clientX: 150, clientY: 240 });
+    dispatchPointer(dragTarget, 'pointermove', { pointerId: 2, clientX: 200, clientY: 290 });
 
     expect(currentRegions[0].bbox.y).toBe(380);
-    dispatchPointer(box, 'pointerup', { pointerId: 2, clientX: 200, clientY: 290 });
+    dispatchPointer(dragTarget, 'pointerup', { pointerId: 2, clientX: 200, clientY: 290 });
     expect(currentRegions[0].bbox.y).toBe(580);
   });
 
-  it('resizes embroidery fonts from their visible physical box and updates millimeter size', async () => {
+  it('drags the visible embroidery text without changing its font size', async () => {
     const onRegionsChange = jest.fn();
     const regions: EditableTextRegion[] = [{
       id: 'region-1',
@@ -280,14 +338,18 @@ describe('TextRegionOverlay', () => {
       />,
     );
 
-    const handle = await screen.findByLabelText('Resize text region Resize me');
-    dispatchPointer(handle, 'pointerdown', { pointerId: 3, clientX: 180, clientY: 81 });
-    dispatchPointer(handle, 'pointermove', { pointerId: 3, clientX: 180, clientY: 101 });
+    const preview = await screen.findByTestId('text-region-preview-region-1');
+    const dragTarget = await screen.findByLabelText('Drag text Resize me');
+    expect(dragTarget).toHaveClass('cursor-grab');
+    dispatchPointer(preview, 'pointerdown', { pointerId: 3, clientX: 80, clientY: 80 });
+    dispatchPointer(preview, 'pointermove', { pointerId: 3, clientX: 90, clientY: 90 });
     expect(onRegionsChange).not.toHaveBeenCalled();
-    dispatchPointer(handle, 'pointerup', { pointerId: 3, clientX: 180, clientY: 101 });
+    dispatchPointer(preview, 'pointerup', { pointerId: 3, clientX: 90, clientY: 90 });
 
     const next = onRegionsChange.mock.calls.at(-1)?.[0] as EditableTextRegion[];
-    expect(next[0].fontSizeMm).toBeCloseTo(34.5, 0);
-    expect(next[0].bbox.height).toBe(81);
+    expect(next[0]).toMatchObject({
+      fontSizeMm: 26,
+      bbox: { x: 30, y: 30, width: 160, height: 20 },
+    });
   });
 });

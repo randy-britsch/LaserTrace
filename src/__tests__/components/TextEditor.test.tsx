@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import userEvent from '@testing-library/user-event';
 import TextEditor from '@/components/TextEditor';
@@ -150,6 +150,52 @@ describe('TextEditor', () => {
     expect(input).toHaveFocus();
   });
 
+  it('waits for typing to pause before committing and preserves newer input during a parent echo', () => {
+    jest.useFakeTimers();
+    const onRegionsChange = jest.fn();
+
+    function DelayedTextEditor() {
+      const [regions, setRegions] = React.useState([mockRegions[0]]);
+      return (
+        <TextEditor
+          regions={regions}
+          enabled={true}
+          onRegionsChange={nextRegions => {
+            onRegionsChange(nextRegions);
+            window.setTimeout(() => setRegions(nextRegions), 50);
+          }}
+          onEnabledChange={() => {}}
+        />
+      );
+    }
+
+    try {
+      render(<DelayedTextEditor />);
+      const input = screen.getByDisplayValue('Laie, Hawaii Temple');
+      fireEvent.change(input, { target: { value: 'Lindon' } });
+
+      act(() => jest.advanceTimersByTime(400));
+      expect(onRegionsChange).not.toHaveBeenCalled();
+      expect(input).toHaveValue('Lindon');
+
+      fireEvent.change(input, { target: { value: 'Lindon Temple' } });
+      act(() => jest.advanceTimersByTime(600));
+      expect(onRegionsChange).toHaveBeenCalledTimes(1);
+      expect(input).toHaveValue('Lindon Temple');
+
+      fireEvent.change(input, { target: { value: 'Lindon Temple!' } });
+      act(() => jest.advanceTimersByTime(50));
+      expect(input).toHaveValue('Lindon Temple!');
+
+      act(() => jest.advanceTimersByTime(600));
+      act(() => jest.advanceTimersByTime(50));
+      expect(onRegionsChange).toHaveBeenCalledTimes(2);
+      expect(input).toHaveValue('Lindon Temple!');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('calls onRegionsChange when Remove is clicked (removes the region)', async () => {
     const onRegionsChange = jest.fn();
     render(
@@ -222,15 +268,24 @@ describe('TextEditor', () => {
   it('marks manually added below-image text with below placement', async () => {
     const onRegionsChange = jest.fn();
     const onEnabledChange = jest.fn();
-    render(
-      <TextEditor
-        regions={[]}
-        enabled={false}
-        onRegionsChange={onRegionsChange}
-        onEnabledChange={onEnabledChange}
-        imageDims={{ w: 200, h: 100 }}
-      />,
-    );
+
+    function ControlledTextEditor() {
+      const [regions, setRegions] = React.useState<typeof mockRegions>([]);
+      return (
+        <TextEditor
+          regions={regions}
+          enabled={false}
+          onRegionsChange={nextRegions => {
+            onRegionsChange(nextRegions);
+            setRegions(nextRegions);
+          }}
+          onEnabledChange={onEnabledChange}
+          imageDims={{ w: 200, h: 100 }}
+        />
+      );
+    }
+
+    render(<ControlledTextEditor />);
 
     await userEvent.click(screen.getByText('+ Add Below'));
 
@@ -239,6 +294,7 @@ describe('TextEditor', () => {
     expect(lastCall).toHaveLength(1);
     expect(lastCall[0]).toMatchObject({ placement: 'below' });
     expect(lastCall[0].bbox.y).toBeGreaterThanOrEqual(100);
+    expect(screen.getByRole('textbox', { name: 'Region 1 text' })).toHaveFocus();
   });
 
   it('renders font and size dropdowns for each region', () => {
@@ -373,6 +429,38 @@ describe('TextEditor', () => {
     expect(screen.queryByRole('option', { name: '50 mm' })).not.toBeInTheDocument();
   });
 
+  it('offers smaller physical sizes for Allegria 55', () => {
+    render(
+      <TextEditor
+        regions={[{ ...mockRegions[0], fontId: 'allegria-55-satin' }]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+        textOnlyMode
+      />,
+    );
+
+    for (const size of [16, 18, 20, 22]) {
+      expect(screen.getByRole('option', { name: `${size} mm` })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole('option', { name: '14 mm' })).not.toBeInTheDocument();
+  });
+
+  it('keeps light-colored lettering visible in the text preview sample', () => {
+    render(
+      <TextEditor
+        regions={[{ ...mockRegions[0], fontId: 'inkstitch-medium-satin', textColor: '#ffffff' }]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('text-preview-text-region-0')).toHaveStyle({
+      filter: 'drop-shadow(0 0 1px #111827) drop-shadow(0 0 2px #111827)',
+    });
+  });
+
   it('maps text-only dropdown sizes to actual millimeter height', () => {
     const onRegionsChange = jest.fn();
     render(
@@ -398,7 +486,14 @@ describe('TextEditor', () => {
     const onRegionsChange = jest.fn();
     render(
       <TextEditor
-        regions={[{ ...mockRegions[0], fontId: 'amitaclo-satin', sizeMode: 'medium', fontSizeMm: 18 }]}
+        regions={[{
+          ...mockRegions[0],
+          bbox: { ...mockRegions[0].bbox, x: 80 },
+          baseline: { ...mockRegions[0].baseline, x0: 80, x1: 240 },
+          fontId: 'amitaclo-satin',
+          sizeMode: 'medium',
+          fontSizeMm: 18,
+        }]}
         enabled={true}
         onRegionsChange={onRegionsChange}
         onEnabledChange={() => {}}
@@ -413,6 +508,9 @@ describe('TextEditor', () => {
     expect(lastCall[0]).toMatchObject({ sizeMode: 'large', fontSizeMm: 26 });
     expect(lastCall[0].bbox.height).toBe(61);
     expect(lastCall[0].baseline.y0).toBe(122);
+    expect(lastCall[0].bbox.width).toBe(231);
+    expect(lastCall[0].bbox.x).toBe(0);
+    expect(lastCall[0].baseline).toMatchObject({ x0: 0, x1: 231 });
   });
 
   it('loads the preview fallback face for a retained embroidery font', () => {

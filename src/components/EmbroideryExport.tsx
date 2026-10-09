@@ -2614,6 +2614,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       onColorSvgChange?.(stitchPlanToSvg(importedPlan));
       return;
     }
+    if (settings.automaticSatinConversion) {
+      setPreviewSource('legacy');
+      onModernPreviewChange?.(null);
+      onColorSvgChange?.(stitchPlan ? stitchPlanToSvg(stitchPlan) : embroideryInputSvg ?? null);
+      return;
+    }
     if (modernPatchPreview) {
       setPreviewSource('modern-patch');
       onModernPreviewChange?.(modernPatchPreview);
@@ -2648,7 +2654,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       onColorSvgChange?.(embroideryInputSvg ?? null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [textOnlyDesignActive, showTextOverlay, textArtworkReady, embroideryInputSvg, stitchPlan, importedPlan, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
+  }, [textOnlyDesignActive, showTextOverlay, textArtworkReady, embroideryInputSvg, stitchPlan, importedPlan, settings.automaticSatinConversion, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
 
   // Notify parent when fabric color changes
   useEffect(() => {
@@ -2868,7 +2874,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       && (analysisChoice === 'override' || exportAnalysis?.recommendedPipeline !== 'manual-review')
       && !isAntialiasedMonochromeLineArtAnalysis(exportAnalysis)
       && isModernLogoExportEligible(exportAnalysis);
-    const shouldUseModernLogoExport = !showTextOverlay && (Boolean(imageData && authoredEmbroideryLettering)
+    const shouldUseModernLogoExport = !settings.automaticSatinConversion && !showTextOverlay && (Boolean(imageData && authoredEmbroideryLettering)
       || (
       modernLogoFlatPreview !== null
       || previewSource === 'modern-logo-flat'
@@ -3770,6 +3776,21 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                     ))}
                   </select>
                   <p className="text-[10px] text-text-muted mt-0.5">{selectedStitchType.hint}</p>
+                  <label className="flex items-center gap-2 mt-2 cursor-pointer group">
+                    <input
+                      type="checkbox"
+                      checked={settings.automaticSatinConversion ?? false}
+                      onChange={(e) => update('automaticSatinConversion', e.target.checked)}
+                      className="w-3.5 h-3.5 rounded border-border-subtle text-accent focus:ring-accent/40 accent-indigo-500"
+                      aria-label="Automatically convert eligible satin regions"
+                    />
+                    <span className="text-xs font-medium text-text-secondary group-hover:text-foreground transition-colors">
+                      Automatically convert eligible satin regions
+                    </span>
+                  </label>
+                  <p className="text-[10px] text-text-muted mt-0.5 ml-[22px]">
+                    Eligible narrow fills convert individually; other regions keep standard routing.
+                  </p>
                   <label className="flex items-center gap-2 mt-2 cursor-pointer group">
                     <input
                       type="checkbox"

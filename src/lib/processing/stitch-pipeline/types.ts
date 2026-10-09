@@ -38,9 +38,19 @@ export interface SvgGeometry {
   offsetY: number;
 }
 
+export interface SvgTransformMatrix {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+}
+
 export interface SvgPathData {
   d: string;
   color: string;
+  transform?: SvgTransformMatrix;
   paintType?: 'fill' | 'stroke' | 'unknown';
   isText?: boolean;
   embroideryTextElement?: 'running' | 'satin';

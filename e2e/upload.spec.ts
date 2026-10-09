@@ -18,6 +18,7 @@ test.describe('Image upload', () => {
     // Editor state: basic actions and preview should appear
     await expect(page.getByRole('button', { name: /Laser Engraving/ })).toBeVisible();
     await expect(page.getByText('Original Image')).toBeVisible();
+    await page.getByRole('button', { name: /Laser Engraving/ }).click();
     await expect(page.getByText('SVG Preview')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Trace Image' })).toBeVisible();
   });
@@ -41,6 +42,7 @@ test.describe('Image upload', () => {
   test('accepts and normalizes native SVG shapes', async ({ page }) => {
     await page.locator('#file-input').setInputFiles(fixture('native-shapes.svg'));
 
+    await page.getByRole('button', { name: /Laser Engraving/ }).click();
     await expect(page.getByText('SVG Preview')).toBeVisible();
     await expect(page.getByText('Upload needs attention')).not.toBeVisible();
   });
@@ -48,6 +50,7 @@ test.describe('Image upload', () => {
   test('routes a raster-only SVG wrapper through image tracing', async ({ page }) => {
     await page.locator('#file-input').setInputFiles(fixture('raster-wrapper.svg'));
 
+    await page.getByRole('button', { name: /Laser Engraving/ }).click();
     await expect(page.locator('img[alt="Original"]')).toHaveAttribute('src', /^data:image\/png;base64,/);
     await expect(page.getByRole('button', { name: 'Trace Image' })).toBeVisible();
   });
@@ -98,7 +101,11 @@ test.describe('Image upload', () => {
     const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(page.getByText('Target Format')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (
+      document.documentElement.scrollHeight > window.innerHeight
+    ))).toBe(true);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
 
     await page.getByRole('button', { name: 'Reset', exact: true }).click();

@@ -38,6 +38,10 @@ const FONT_ASSETS = [
   'amitaclo-satin.json',
   'auberge-marif-satin.json',
   'venezia-satin.json',
+  'allegria-55-satin.json',
+  'manga-impact-satin.json',
+  'barstitch-bold-satin.json',
+  'bathaus-fi-satin.json',
 ];
 
 const SUPPORTED_FONT_SIZES: Record<string, number[]> = {
@@ -51,6 +55,10 @@ const SUPPORTED_FONT_SIZES: Record<string, number[]> = {
   'amitaclo-satin.json': [20, 22, 24, 26, 30, 34, 36],
   'auberge-marif-satin.json': [22, 24, 26, 30, 34, 36, 40, 42, 46],
   'venezia-satin.json': [12, 14, 16, 18, 20, 22, 24, 26, 30],
+  'allegria-55-satin.json': [16, 18, 20, 22, 24, 26, 30, 34, 36, 40, 42, 46, 50],
+  'manga-impact-satin.json': [10, 12, 14, 16, 18, 20, 22, 24, 26, 30, 34, 36, 40, 42],
+  'barstitch-bold-satin.json': [12, 14, 16, 18, 20, 22, 24, 26],
+  'bathaus-fi-satin.json': [24, 26, 30, 34, 36, 40, 42],
 };
 
 function readCatalog(filename: string): FontCatalog {

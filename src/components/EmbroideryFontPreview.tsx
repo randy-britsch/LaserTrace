@@ -9,6 +9,7 @@ interface EmbroideryFontPreviewProps {
   color: string;
   sizeMode?: TextSizeMode;
   fontSizeMm?: number;
+  previewBox?: { width: number; height: number; fontSize: number };
   className?: string;
   style?: React.CSSProperties;
   testId?: string;
@@ -24,12 +25,17 @@ export default function EmbroideryFontPreview({
   color,
   sizeMode = 'auto',
   fontSizeMm,
+  previewBox,
   className,
   style,
   testId,
   strokeWidth = 2.2,
 }: EmbroideryFontPreviewProps) {
   const option = FONT_OPTIONS.find(font => font.id === fontId);
+  const previewWidth = previewBox?.width ?? PREVIEW_WIDTH;
+  const previewHeight = previewBox?.height ?? PREVIEW_HEIGHT;
+  const previewFontSize = previewBox?.fontSize
+    ?? (typeof fontSizeMm === 'number' ? 85 : sizeMode === 'auto' ? 85 : undefined);
   const [paths, setPaths] = useState('');
   const renderedPaths = option?.embroideryAssetPath && text ? paths : '';
 
@@ -43,17 +49,12 @@ export default function EmbroideryFontPreview({
       text,
       fontId,
       color,
-      bbox: { x: 0, y: 0, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT },
-      baseline: { x0: 0, y0: 85, x1: PREVIEW_WIDTH, y1: 85 },
+      bbox: { x: 0, y: 0, width: previewWidth, height: previewHeight },
+      baseline: { x0: 0, y0: previewHeight * 0.85, x1: previewWidth, y1: previewHeight * 0.85 },
       sizeMode,
-      // The surrounding element carries the physical-size scaling. Keep the
-      // geometry normalized inside this preview viewport so large sizes do not
-      // overflow the fixed viewBox while using the same renderer as export.
-      fontSize: typeof fontSizeMm === 'number'
-        ? 85
-        : sizeMode === 'auto' ? 85 : undefined,
-      imageWidth: PREVIEW_WIDTH,
-      imageHeight: PREVIEW_HEIGHT,
+      fontSize: previewFontSize,
+      imageWidth: previewWidth,
+      imageHeight: previewHeight,
     }).then(markup => {
       if (!cancelled) setPaths(markup);
     });
@@ -61,7 +62,7 @@ export default function EmbroideryFontPreview({
     return () => {
       cancelled = true;
     };
-  }, [color, fontId, fontSizeMm, option?.embroideryAssetPath, sizeMode, text]);
+  }, [color, fontId, fontSizeMm, option?.embroideryAssetPath, previewFontSize, previewHeight, previewWidth, sizeMode, text]);
 
   if (!option?.embroideryAssetPath) {
     return (
@@ -77,7 +78,7 @@ export default function EmbroideryFontPreview({
       aria-label={`${option.label} preview: ${text}`}
       className={className}
       style={style}
-      viewBox={`0 0 ${PREVIEW_WIDTH} ${PREVIEW_HEIGHT}`}
+      viewBox={`0 0 ${previewWidth} ${previewHeight}`}
       preserveAspectRatio="xMidYMid meet"
     >
       <g strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" dangerouslySetInnerHTML={{ __html: renderedPaths }} />

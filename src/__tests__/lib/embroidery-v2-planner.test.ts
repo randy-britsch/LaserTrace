@@ -42,6 +42,54 @@ describe('embroidery-v2 / underlay + stitch generators', () => {
     }
   });
 
+  it('keeps auto-satin center-walk underlay centered across the full rectangle', () => {
+    const svg = wrap('<path d="M 20 48.5 L 80 48.5 L 80 51.5 L 20 51.5 Z" fill="#000000"/>');
+    const stitches = svgToStitchPlanV2(svg).blocks[0].stitches;
+    const underlay = stitches.filter((stitch) => stitch.cmd === STITCH && Math.abs(stitch.y - 50) < 1e-6);
+
+    expect(underlay.length).toBeGreaterThan(20);
+    expect(Math.min(...underlay.map((stitch) => stitch.x))).toBeCloseTo(20, 6);
+    expect(Math.max(...underlay.map((stitch) => stitch.x))).toBeCloseTo(80, 6);
+    for (const stitch of underlay) expect(stitch.y).toBeCloseTo(50, 6);
+  });
+
+  it('interpolates center-walk between unequal rail samples by arc length', () => {
+    const region: Region = {
+      id: 'satin-unequal-rails',
+      role: 'satin',
+      threadId: 't0',
+      zOrder: 'mid',
+      geometry: {
+        kind: 'rails',
+        rails: {
+          rails: [
+            [{ x: 20, y: 48.5 }, { x: 50, y: 46.5 }, { x: 80, y: 48.5 }],
+            [{ x: 20, y: 51.5 }, { x: 80, y: 51.5 }],
+          ],
+          rungs: [],
+        },
+      },
+      params: { kind: 'satin', satin: defaultSatinParams() },
+    };
+    const ir: DesignIR = {
+      schemaVersion: 1,
+      units: 'mm',
+      hoop: { widthMm: 100, heightMm: 100 },
+      threads: [{ id: 't0', designColorName: '#000000', rgb: [0, 0, 0] }],
+      regions: [region],
+      topology: emptyRegionGraph(),
+      meta: { sourceKind: 'svg', pipelineVersion: 'test' },
+    };
+    const stitches = planStitchPlan(ir).blocks[0].stitches;
+    const nextJump = stitches.findIndex((stitch, index) => index > 0 && stitch.cmd === JUMP);
+    const underlay = stitches.slice(1, nextJump).filter((stitch) => stitch.cmd === STITCH);
+    const centerSampleDistance = Math.min(...underlay.map((stitch) => Math.hypot(stitch.x - 50, stitch.y - 49)));
+
+    expect(centerSampleDistance).toBeLessThan(0.15);
+    expect(Math.min(...underlay.map((stitch) => stitch.x))).toBeCloseTo(20, 6);
+    expect(Math.max(...underlay.map((stitch) => stitch.x))).toBeCloseTo(80, 1);
+  });
+
   it('generateRunningStitch produces stitches at <= stitchLengthMm spacing', () => {
     const line = [
       { x: 0, y: 0 },

@@ -71,4 +71,24 @@ describe('EmbroideryFontPreview', () => {
     await waitFor(() => expect(screen.getByTestId('font-preview').querySelector('g'))
       .toHaveAttribute('stroke-width', '2.2'));
   });
+
+  it('renders an overlay preview in its physical box without aspect-ratio letterboxing', async () => {
+    render(
+      <EmbroideryFontPreview
+        text="Lindon Temple"
+        fontId="allegria-55-satin"
+        color="#111827"
+        fontSizeMm={26}
+        previewBox={{ width: 160, height: 61.18, fontSize: 52 }}
+        testId="overlay-preview"
+      />,
+    );
+
+    await waitFor(() => expect(renderTextToSvgPathsMock).toHaveBeenCalledWith(expect.objectContaining({
+      bbox: { x: 0, y: 0, width: 160, height: 61.18 },
+      baseline: { x0: 0, y0: 52.003, x1: 160, y1: 52.003 },
+      fontSize: 52,
+    })));
+    expect(screen.getByTestId('overlay-preview')).toHaveAttribute('viewBox', '0 0 160 61.18');
+  });
 });

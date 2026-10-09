@@ -499,6 +499,8 @@ export interface EmbroiderySettings {
   directSvgSparseFill?: boolean; // Internal: direct SVG filled artwork may use route-level sparse fill spacing
   flatOutlinedIllustration?: boolean; // Internal: detailed outlined clipart uses sparse fills and consolidated travel
   trimJumpDistanceMm?: number; // Internal: jumps above this distance get a trim first
+  /** Opt in to v2 classification of eligible simple filled regions as satin columns. */
+  automaticSatinConversion?: boolean;
   /**
    * Optional embroidery engine selector. Defaults to v1 (the current
    * `digitize` pipeline). Setting `'v2'` routes through the new
@@ -525,6 +527,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   rowSpacing: 0.7,
   pullCompensation: 0.1,
   fabricColor: '#ede8df',
+  automaticSatinConversion: false,
 };
 
 // ─── API Types ──────────────────────────────────────────────────────────────

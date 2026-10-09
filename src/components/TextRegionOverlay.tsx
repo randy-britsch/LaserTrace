@@ -3,7 +3,6 @@
 import { useRef, useState, useEffect } from 'react';
 import {
   FONT_OPTIONS,
-  clampFontSizeMm,
   getTextSizeOption,
 } from '@/lib/text-renderer';
 import { getTextOverlayCanvasHeight, getTextRegionEffectiveHeight } from '@/lib/text-overlay-geometry';
@@ -20,13 +19,11 @@ interface TextRegionOverlayProps {
 
 type DragState = {
   regionId: string;
-  mode: 'move' | 'resize-br';
   startX: number;
   startY: number;
   scale: number;
   imageUnitsPerMm: number;
   origBbox: { x: number; y: number; width: number; height: number };
-  origDisplayHeight: number;
   captureTarget: HTMLElement;
   latestRegions?: EditableTextRegion[];
 };
@@ -76,15 +73,21 @@ export default function TextRegionOverlay({
   const imageUnitsPerMm = hoopWidthMm ? imgSize.w / Math.max(1, hoopWidthMm) : 1;
   const visibleRegions = draftRegions ?? regions;
   const canvasH = getTextOverlayCanvasHeight(visibleRegions, imgSize.h, imageUnitsPerMm);
+  const canvasW = Math.max(
+    imgSize.w,
+    ...visibleRegions.map(region => region.bbox.x + region.bbox.width),
+  );
 
-  const fitScaleW = containerW / imgSize.w;
+  const fitScaleW = containerW / canvasW;
   const fitScaleH = MAX_DISPLAY_H / canvasH;
   const scale = Math.min(fitScaleW, fitScaleH);
 
-  const displayW = imgSize.w * scale;
+  const displayW = canvasW * scale;
+  const displayImageW = imgSize.w * scale;
   const displayImgH = imgSize.h * scale;
   const displayCanvasH = canvasH * scale;
   const extensionBelow = canvasH - imgSize.h;
+  const extensionRight = canvasW - imgSize.w;
 
   function toDisplay(region: EditableTextRegion) {
     const bbox = region.bbox;
@@ -96,7 +99,7 @@ export default function TextRegionOverlay({
     };
   }
 
-  function handlePointerDown(e: React.PointerEvent, regionId: string, mode: DragState['mode']) {
+  function handlePointerDown(e: React.PointerEvent, regionId: string) {
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -104,13 +107,11 @@ export default function TextRegionOverlay({
     if (!region) return;
     dragRef.current = {
       regionId,
-      mode,
       startX: e.clientX,
       startY: e.clientY,
       scale,
       imageUnitsPerMm,
       origBbox: { ...region.bbox },
-      origDisplayHeight: getTextRegionEffectiveHeight(region, imageUnitsPerMm),
       captureTarget: e.currentTarget as HTMLElement,
     };
   }
@@ -119,56 +120,29 @@ export default function TextRegionOverlay({
     const drag = dragRef.current;
     if (!drag) return;
     e.preventDefault();
-    // The overlay canvas can grow while a below-image region is dragged. Use
-    // the scale from pointer-down so the pointer remains attached to the box
-    // instead of changing speed as the layout reflows.
+    // The overlay canvas can grow while text is dragged. Keep the pointer scale
+    // from pointer-down so it stays attached as the layout reflows.
     const dx = (e.clientX - drag.startX) / drag.scale;
     const dy = (e.clientY - drag.startY) / drag.scale;
 
     const updated = regions.map(r => {
       if (r.id !== drag.regionId) return r;
-      if (drag.mode === 'move') {
-        const newX = Math.max(0, Math.min(imgSize!.w - drag.origBbox.width, drag.origBbox.x + dx));
-        const newY = Math.max(0, drag.origBbox.y + dy);
-        const baselineHeight = getTextRegionEffectiveHeight(r, drag.imageUnitsPerMm);
-        return {
-          ...r,
-          bbox: { ...r.bbox, x: Math.round(newX), y: Math.round(newY) },
-          baseline: {
-            x0: Math.round(newX),
-            y0: Math.round(newY + baselineHeight * 0.85),
-            x1: Math.round(newX + r.bbox.width),
-            y1: Math.round(newY + baselineHeight * 0.85),
-          },
-        };
-      }
-      if (drag.mode === 'resize-br') {
-        const newW = Math.max(30, drag.origBbox.width + dx);
-        const requestedH = Math.max(10, drag.origDisplayHeight + dy);
-        const fontSizeMm = typeof r.fontSizeMm === 'number' && Number.isFinite(r.fontSizeMm)
-          ? clampFontSizeMm(
-            r.fontId,
-            (requestedH * 0.85) / Math.max(0.001, drag.imageUnitsPerMm),
-          )
-          : undefined;
-        const newH = fontSizeMm === undefined
-          ? requestedH
-          : Math.max(6, Math.round((fontSizeMm * drag.imageUnitsPerMm) / 0.85));
-        const nextFontSize = fontSizeMm === undefined ? r.fontSize : Math.round(fontSizeMm);
-        return {
-          ...r,
-          bbox: { ...r.bbox, width: Math.round(newW), height: Math.round(newH) },
-          baseline: {
-            x0: r.bbox.x,
-            y0: Math.round(r.bbox.y + newH * 0.85),
-            x1: Math.round(r.bbox.x + newW),
-            y1: Math.round(r.bbox.y + newH * 0.85),
-          },
-          fontSize: nextFontSize,
-          ...(fontSizeMm === undefined ? {} : { fontSizeMm }),
-        };
-      }
-      return r;
+      const maxX = drag.origBbox.width > imgSize!.w
+        ? imgSize!.w
+        : imgSize!.w - drag.origBbox.width;
+      const newX = Math.max(0, Math.min(maxX, drag.origBbox.x + dx));
+      const newY = Math.max(0, drag.origBbox.y + dy);
+      const baselineHeight = getTextRegionEffectiveHeight(r, drag.imageUnitsPerMm);
+      return {
+        ...r,
+        bbox: { ...r.bbox, x: Math.round(newX), y: Math.round(newY) },
+        baseline: {
+          x0: Math.round(newX),
+          y0: Math.round(newY + baselineHeight * 0.85),
+          x1: Math.round(newX + r.bbox.width),
+          y1: Math.round(newY + baselineHeight * 0.85),
+        },
+      };
     });
     drag.latestRegions = updated;
     setDraftRegions(updated);
@@ -200,7 +174,7 @@ export default function TextRegionOverlay({
           src={imageData}
           alt="Position text regions"
           className="absolute top-0 left-0"
-          style={{ width: displayW, height: displayImgH }}
+          style={{ width: displayImageW, height: displayImgH }}
           draggable={false}
         />
 
@@ -211,18 +185,28 @@ export default function TextRegionOverlay({
           />
         )}
 
+        {extensionRight > 0 && (
+          <div
+            data-testid="text-overlay-extension-right"
+            className="absolute top-0 bg-white border-l border-dashed border-gray-300"
+            style={{ left: displayImageW, width: extensionRight * scale, height: displayCanvasH }}
+          />
+        )}
+
         {visibleRegions.map((region) => {
           const box = toDisplay(region);
-          const isBelow = region.bbox.y >= imgSize.h;
           const textSizeScale = region.sizeMode === 'auto' ? 1 : getTextSizeOption(region.sizeMode).scale;
           const previewFontSize = Math.max(8, Math.min(48, box.height * 0.82 * textSizeScale));
+          const embroideryPreviewFontSize = region.fontSizeMm !== undefined
+            ? region.fontSizeMm * imageUnitsPerMm * scale
+            : box.height * 0.85 * textSizeScale;
           return (
             <div key={region.id}>
               <div
-                onPointerDown={e => handlePointerDown(e, region.id, 'move')}
-                data-testid={`text-region-box-${region.id}`}
-                aria-label={`Move text region ${region.text || region.id}`}
-                className={`absolute border-2 cursor-move ${isBelow ? 'border-emerald-400 bg-emerald-500/20' : 'border-purple-400 bg-purple-500/20'}`}
+                onPointerDown={e => handlePointerDown(e, region.id)}
+                data-testid={`text-region-drag-${region.id}`}
+                aria-label={`Drag text ${region.text || region.id}`}
+                className="absolute cursor-grab touch-none active:cursor-grabbing"
                 style={{
                   left: box.left,
                   top: box.top,
@@ -230,9 +214,6 @@ export default function TextRegionOverlay({
                   height: box.height,
                 }}
               >
-                <span className={`absolute -top-4 left-0 text-[9px] text-white px-1 rounded-t whitespace-nowrap ${isBelow ? 'bg-emerald-600' : 'bg-purple-600'}`}>
-                  {region.text.length > 20 ? region.text.slice(0, 20) + '…' : region.text}
-                </span>
                 {hasEmbroideryFontGeometry(region.fontId) ? (
                   <EmbroideryFontPreview
                     testId={`text-region-preview-${region.id}`}
@@ -241,14 +222,20 @@ export default function TextRegionOverlay({
                     color={region.textColor ?? defaultTextColor}
                     fontSizeMm={region.fontSizeMm}
                     sizeMode={region.sizeMode}
-                    className="absolute inset-x-1 top-1/2 -translate-y-1/2 pointer-events-none"
+                    previewBox={{
+                      width: box.width,
+                      height: box.height,
+                      fontSize: embroideryPreviewFontSize,
+                    }}
+                    className="absolute inset-0 pointer-events-none"
                     style={{
-                      width: 'calc(100% - 0.5rem)',
-                      height: Math.max(12, box.height * 0.88),
+                      width: box.width,
+                      height: box.height,
                       overflow: 'visible',
                       color: region.textColor ?? defaultTextColor,
-                      filter: isBelow ? undefined : 'drop-shadow(0 0 1px white) drop-shadow(0 0 2px white)',
+                      filter: 'drop-shadow(0 0 1px #111827) drop-shadow(0 0 2px white)',
                     }}
+                    strokeWidth={0.7}
                   />
                 ) : (
                   <span
@@ -259,17 +246,12 @@ export default function TextRegionOverlay({
                       fontSize: previewFontSize,
                       lineHeight: 1,
                       color: region.textColor ?? defaultTextColor,
-                      textShadow: isBelow ? 'none' : '0 0 2px white, 0 0 4px white',
+                      textShadow: '0 0 2px #111827, 0 0 4px white',
                     }}
                   >
                     {region.text}
                   </span>
                 )}
-                <div
-                  onPointerDown={e => handlePointerDown(e, region.id, 'resize-br')}
-                  aria-label={`Resize text region ${region.text || region.id}`}
-                  className={`absolute -bottom-1 -right-1 w-3 h-3 border border-white rounded-sm cursor-se-resize ${isBelow ? 'bg-emerald-500' : 'bg-purple-500'}`}
-                />
               </div>
             </div>
           );

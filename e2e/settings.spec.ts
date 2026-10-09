@@ -8,10 +8,13 @@ async function uploadFixture(page: Page) {
   await expect(page.getByTestId('drop-zone')).toBeVisible({ timeout: 30_000 });
   await page.waitForLoadState('networkidle');
 
+  const laserMode = page.getByRole('button', { name: /Laser Engraving/ });
   const editorReady = page.getByRole('button', { name: 'Trace Image' });
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await page.locator('#file-input').setInputFiles(FIXTURE_PATH);
     try {
+      await expect(laserMode).toBeVisible({ timeout: 15_000 });
+      await laserMode.click();
       await expect(editorReady).toBeVisible({ timeout: 15_000 });
       return;
     } catch (error) {

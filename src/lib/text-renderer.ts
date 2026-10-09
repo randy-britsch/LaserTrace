@@ -51,6 +51,10 @@ export const FONT_OPTIONS: FontOption[] = [
   { id: 'amitaclo-satin', label: 'Amitaclo (Large Script Satin)', style: 'script', path: '/fonts/Allura-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/amitaclo-satin.json', minSizeMm: 18.4, maxSizeMm: 36.8 },
   { id: 'auberge-marif-satin', label: 'Auberge Marif (Large Script Satin)', style: 'script', path: '/fonts/Parisienne-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/auberge-marif-satin.json', minSizeMm: 20.4, maxSizeMm: 47.6 },
   { id: 'venezia-satin', label: 'Venezia (Satin)', style: 'serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/venezia-satin.json', minSizeMm: 11.9, maxSizeMm: 30.6 },
+  { id: 'allegria-55-satin', label: 'Allegria 55 (Satin)', style: 'script', path: '/fonts/AlexBrush-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/allegria-55-satin.json', minSizeMm: 16, maxSizeMm: 77 },
+  { id: 'manga-impact-satin', label: 'Manga Impact (Satin)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/manga-impact-satin.json', minSizeMm: 8.56, maxSizeMm: 42.8 },
+  { id: 'barstitch-bold-satin', label: 'Barstitch Bold (Satin)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/barstitch-bold-satin.json', minSizeMm: 11.5, maxSizeMm: 29.9 },
+  { id: 'bathaus-fi-satin', label: 'Bathaus FI (Satin)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/bathaus-fi-satin.json', minSizeMm: 24, maxSizeMm: 45 },
 ];
 
 export const TEXT_SIZE_OPTIONS: TextSizeOption[] = [

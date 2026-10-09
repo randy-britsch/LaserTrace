@@ -33,6 +33,10 @@ const sources: FontSource[] = [
   { id: 'amitaclo-satin', directory: 'amitaclo' },
   { id: 'auberge-marif-satin', directory: 'auberge_marif' },
   { id: 'venezia-satin', directory: 'venezia' },
+  { id: 'allegria-55-satin', directory: 'allegria55' },
+  { id: 'manga-impact-satin', directory: 'manga_impact' },
+  { id: 'barstitch-bold-satin', directory: 'barstitch_bold' },
+  { id: 'bathaus-fi-satin', directory: 'bathaus_FI' },
 ];
 
 const xzcat = promisify(execFile);

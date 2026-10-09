@@ -9,7 +9,7 @@ import {
   dropClosingPoint,
 } from '@/lib/embroidery-v2/geometry';
 import { assemblePolygons, buildAdjacency } from '@/lib/embroidery-v2/topology';
-import { svgToDesignIR } from '@/lib/embroidery-v2';
+import { classifySatins, svgToDesignIR } from '@/lib/embroidery-v2';
 
 const square = (x: number, y: number, s: number) => [
   { x, y },
@@ -162,6 +162,110 @@ describe('embroidery-v2 / svgToDesignIR', () => {
     expect(ir.regions[0].role).toBe('running');
     if (ir.regions[0].geometry.kind !== 'polyline') throw new Error('expected polyline');
     expect(ir.regions[0].geometry.polyline.length).toBeGreaterThanOrEqual(2);
+  });
+
+  const SVG_AUTHORED_SATIN = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkstitch="http://inkstitch.org/namespace"
+  width="30mm" height="10mm" viewBox="0 0 30 10">
+  <path d="M 9 2 L 9 6 M 2 2 L 14 2 M 4 6 L 16 6" fill="none" stroke="#222222"
+    inkstitch:satin_column="True" inkstitch:zigzag_spacing_mm="0.35"
+    inkstitch:center_walk_underlay="True" inkstitch:center_walk_underlay_stitch_length_mm="0.8"/>
+</svg>`;
+
+  it('preserves authored satin rails, rungs, thread, and stitch parameters', () => {
+    const ir = svgToDesignIR(SVG_AUTHORED_SATIN);
+    expect(ir.regions).toHaveLength(1);
+    const satin = ir.regions[0];
+    expect(satin.role).toBe('satin');
+    expect(satin.sourceTag).toBe('svg-satin#inkstitch-satin-0');
+    expect(ir.threads.find((thread) => thread.id === satin.threadId)?.designColorName).toBe('#222222');
+    if (satin.geometry.kind !== 'rails') throw new Error('expected satin rails');
+    expect(satin.geometry.rails.rails).toEqual([
+      [{ x: 2, y: 2 }, { x: 14, y: 2 }],
+      [{ x: 4, y: 6 }, { x: 16, y: 6 }],
+    ]);
+    expect(satin.geometry.rails.rungs).toEqual([
+      [{ x: 9, y: 2 }, { x: 9, y: 6 }],
+    ]);
+    if (satin.params.kind !== 'satin') throw new Error('expected satin parameters');
+    expect(satin.params.satin.zigzagSpacing).toBe(0.35);
+    expect(satin.params.satin.underlay?.centerWalk).toMatchObject({
+      stitchLengthMm: 0.8,
+      repeats: 2,
+    });
+    expect(satin.params.satin.underlay?.contour).toBeNull();
+  });
+
+  it('applies nested group and path transforms to authored satin coordinates', () => {
+    const svg = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkstitch="http://inkstitch.org/namespace"
+  width="30mm" height="10mm" viewBox="0 0 30 10">
+  <g transform="translate(1 1)">
+    <path transform="scale(2)" d="M 2 2 L 5 2 M 2 4 L 5 4 M 3.5 2 L 3.5 4" fill="none" stroke="#222222"
+      inkstitch:satin_column="True" inkstitch:zigzag_spacing_mm="0.35"/>
+  </g>
+</svg>`;
+    const ir = svgToDesignIR(svg);
+    const satin = ir.regions[0];
+
+    if (satin.geometry.kind !== 'rails') throw new Error('expected satin rails');
+    expect(satin.geometry.rails.rails).toEqual([
+      [{ x: 5, y: 5 }, { x: 11, y: 5 }],
+      [{ x: 5, y: 9 }, { x: 11, y: 9 }],
+    ]);
+    expect(satin.geometry.rails.rungs).toEqual([
+      [{ x: 8, y: 5 }, { x: 8, y: 9 }],
+    ]);
+  });
+
+  it('does not interpret unmarked multi-subpath paths as authored satin', () => {
+    const svg = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="30mm" height="10mm" viewBox="0 0 30 10">
+  <path d="M 2 2 L 14 2 M 4 6 L 16 6 M 9 2 L 9 6" fill="none" stroke="#222222"/>
+</svg>`;
+    const ir = svgToDesignIR(svg);
+    expect(ir.regions).toHaveLength(3);
+    expect(ir.regions.every((region) => region.role === 'running')).toBe(true);
+    expect(ir.regions.every((region) => region.geometry.kind === 'polyline')).toBe(true);
+  });
+
+  it('keeps authored satin distinct while classifying an eligible fill', () => {
+    const svg = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkstitch="http://inkstitch.org/namespace"
+  width="100mm" height="100mm" viewBox="0 0 100 100">
+  <path d="M 2 2 L 14 2 M 4 6 L 16 6 M 9 2 L 9 6" fill="none" stroke="#222222"
+    inkstitch:satin_column="True" inkstitch:zigzag_spacing_mm="0.35"/>
+  <path d="M 20 49 L 80 49 L 80 51 L 20 51 Z" fill="#ff0000"/>
+</svg>`;
+    const ir = svgToDesignIR(svg);
+    const authored = ir.regions.find((region) => region.sourceTag === 'svg-satin#inkstitch-satin-0');
+    expect(authored?.role).toBe('satin');
+
+    const { ir: classified, stats } = classifySatins(ir);
+    expect(stats.reclassified).toBe(1);
+    const retainedAuthored = classified.regions.find((region) => region.sourceTag === 'svg-satin#inkstitch-satin-0');
+    expect(retainedAuthored?.role).toBe('satin');
+    expect(retainedAuthored?.threadId).toBe(authored?.threadId);
+    expect(retainedAuthored?.sourceTag).toBe(authored?.sourceTag);
+    const convertedFill = classified.regions.find((region) => region.sourceTag?.endsWith('+satin-auto'));
+    expect(convertedFill?.role).toBe('satin');
+    expect(convertedFill?.threadId).not.toBe(retainedAuthored?.threadId);
+  });
+
+  it('extracts longitudinal rails from a thin rectangle without its end caps', () => {
+    const svg = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+  <path d="M 20 48.5 L 80 48.5 L 80 51.5 L 20 51.5 Z" fill="#000000"/>
+</svg>`;
+    const { ir } = classifySatins(svgToDesignIR(svg));
+    const satin = ir.regions[0];
+
+    expect(satin.role).toBe('satin');
+    if (satin.geometry.kind !== 'rails') throw new Error('expected satin rails');
+    expect(satin.geometry.rails.rails).toEqual([
+      [{ x: 20, y: 48.5 }, { x: 80, y: 48.5 }],
+      [{ x: 20, y: 51.5 }, { x: 80, y: 51.5 }],
+    ]);
   });
 
   it('honours physicalSizeMm override and scales coordinates', () => {

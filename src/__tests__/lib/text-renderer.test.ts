@@ -26,7 +26,7 @@ global.fetch = jest.fn().mockResolvedValue({
 describe('text-renderer', () => {
   describe('FONT_OPTIONS', () => {
     it('offers only authored embroidery fonts', () => {
-    expect(FONT_OPTIONS).toHaveLength(10);
+    expect(FONT_OPTIONS).toHaveLength(14);
     expect(FONT_OPTIONS.map(font => font.id)).toEqual([
       'inkstitch-medium-satin',
       'pacificlo-tiny-satin',
@@ -38,6 +38,10 @@ describe('text-renderer', () => {
       'amitaclo-satin',
         'auberge-marif-satin',
         'venezia-satin',
+        'allegria-55-satin',
+        'manga-impact-satin',
+        'barstitch-bold-satin',
+        'bathaus-fi-satin',
       ]);
       expect(FONT_OPTIONS.every(font => font.embroideryAssetPath)).toBe(true);
     });
@@ -67,12 +71,21 @@ describe('text-renderer', () => {
         .toEqual([22, 24, 26, 30, 34, 36, 40, 42, 46]);
       expect(getSupportedTextSizeOptions('venezia-satin').map(option => option.textOnlyFontSizeMm))
         .toEqual([12, 14, 16, 18, 20, 22, 24, 26, 30]);
+      expect(getSupportedTextSizeOptions('allegria-55-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([16, 18, 20, 22, 24, 26, 30, 34, 36, 40, 42, 46, 50]);
+      expect(getSupportedTextSizeOptions('manga-impact-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([10, 12, 14, 16, 18, 20, 22, 24, 26, 30, 34, 36, 40, 42]);
+      expect(getSupportedTextSizeOptions('barstitch-bold-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([12, 14, 16, 18, 20, 22, 24, 26]);
+      expect(getSupportedTextSizeOptions('bathaus-fi-satin').map(option => option.textOnlyFontSizeMm))
+        .toEqual([24, 26, 30, 34, 36, 40, 42]);
     });
 
     it('clamps manual heights to each font native range', () => {
       expect(clampFontSizeMm('auberge-small-satin', 50)).toBe(18.7);
       expect(clampFontSizeMm('pacificlo-tiny-satin', 2)).toBe(4.25);
       expect(clampFontSizeMm('inkstitch-medium-satin', 8)).toBe(11.43);
+      expect(clampFontSizeMm('allegria-55-satin', 12)).toBe(16);
       expect(clampFontSizeMm('amitaclo-satin', 50)).toBe(36.8);
       expect(clampFontSizeMm('venezia-satin', 26)).toBe(26);
     });

@@ -328,6 +328,25 @@ describe('EmbroideryExport', () => {
     expect(letteringStyle).toHaveValue('running');
   });
 
+  it('keeps automatic satin conversion opt-in and routes preview through the selected mode', async () => {
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
+
+    const automaticSatinConversion = screen.getByRole('checkbox', {
+      name: 'Automatically convert eligible satin regions',
+    });
+    expect(automaticSatinConversion).not.toBeChecked();
+
+    fireEvent.click(automaticSatinConversion);
+
+    await waitFor(() => {
+      expect(automaticSatinConversion).toBeChecked();
+      expect(digitizeWithEngineMock).toHaveBeenCalledWith(
+        SVG_CONTENT,
+        expect.objectContaining({ automaticSatinConversion: true }),
+      );
+    });
+  });
+
   it('shows lettering controls without artwork stitch-plan controls in text-only mode', () => {
     render(<EmbroideryExport svgContent={null} defaultOpen />);
 

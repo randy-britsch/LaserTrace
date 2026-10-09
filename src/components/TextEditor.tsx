@@ -85,6 +85,8 @@ interface RegionTextInputProps {
   inputRef?: React.Ref<HTMLInputElement>;
 }
 
+const TEXT_INPUT_DEBOUNCE_MS = 600;
+
 function RegionTextInput({ value, label, onCommit, className, inputRef }: RegionTextInputProps) {
   const [draft, setDraft] = useState(value);
   const observedValue = useRef(value);
@@ -93,6 +95,7 @@ function RegionTextInput({ value, label, onCommit, className, inputRef }: Region
   useEffect(() => {
     if (value === observedValue.current) return;
     observedValue.current = value;
+    if (value === committedValue.current) return;
     committedValue.current = value;
     setDraft(value);
   }, [value]);
@@ -103,7 +106,7 @@ function RegionTextInput({ value, label, onCommit, className, inputRef }: Region
       if (draft === committedValue.current) return;
       committedValue.current = draft;
       onCommit(draft);
-    }, 250);
+    }, TEXT_INPUT_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [draft, onCommit]);
 
@@ -273,15 +276,28 @@ export default function TextEditor({
     const imageUnitsPerMm = !textOnlyMode && imageDims?.w && hoopWidthMm
       ? imageDims.w / Math.max(1, hoopWidthMm)
       : 1;
+    const currentFontSizeMm = region.fontSizeMm
+      ?? getTextSizeOption(region.sizeMode ?? 'auto').textOnlyFontSizeMm
+      ?? 18;
+    const widthScale = fontSizeMm / Math.max(0.001, currentFontSizeMm);
+    const requestedWidth = Math.max(30, Math.round(region.bbox.width * widthScale));
+    const imageWidth = !textOnlyMode ? imageDims?.w : undefined;
+    const width = requestedWidth;
+    const centerX = region.bbox.x + region.bbox.width / 2;
+    const x = imageWidth
+      ? Math.max(0, Math.min(imageWidth - width, Math.round(centerX - width / 2)))
+      : Math.round(centerX - width / 2);
     const nextHeight = Math.max(6, Math.round((fontSizeMm * imageUnitsPerMm) / 0.85));
     const nextBaselineY = region.bbox.y + Math.round(nextHeight * 0.85);
     return {
       ...region,
       fontSizeMm,
       fontSize: Math.round(fontSizeMm),
-      bbox: { ...region.bbox, height: nextHeight },
+      bbox: { ...region.bbox, x, width, height: nextHeight },
       baseline: {
         ...region.baseline,
+        x0: x,
+        x1: x + width,
         y0: nextBaselineY,
         y1: nextBaselineY,
       },
@@ -364,6 +380,7 @@ export default function TextEditor({
     const belowOffset = existingBelow.length > 0
       ? Math.max(...existingBelow.map(r => r.bbox.y + r.bbox.height)) + Math.round(h * 0.02)
       : h + Math.round(h * 0.03);
+    pendingInitialSelection.current = true;
     addRegionAt(belowOffset, 'below');
   }
 
@@ -557,6 +574,7 @@ export default function TextEditor({
               className="block w-full text-center text-gray-950"
               style={{
                 fontFamily: `"${fontFamilyForFontId(region.fontId)}", ${FONT_OPTIONS.find(f => f.id === region.fontId)?.style ?? 'cursive'}`,
+                  filter: 'drop-shadow(0 0 1px #111827) drop-shadow(0 0 2px #111827)',
                 height: textOnlyMode && region.fontSizeMm
                   ? Math.max(24, Math.min(60, Math.round(region.fontSizeMm * 1.25)))
                   : getTextSizeOption(region.sizeMode).previewFontSizePx * 1.25,

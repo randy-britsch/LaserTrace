@@ -9,6 +9,8 @@ test.describe('G-code export', () => {
     const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
 
+    await page.getByRole('button', { name: /Laser Engraving/ }).click();
+
     // Convert first
     await page.getByRole('button', { name: 'Trace Image' }).click();
     await expect(page.getByRole('button', { name: 'Download SVG' })).toBeVisible({ timeout: 30000 });

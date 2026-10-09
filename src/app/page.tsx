@@ -33,7 +33,7 @@ export default function Home() {
   const [embroideryOutputWarning, setEmbroideryOutputWarning] = useState<string | null>(null);
   const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [workflowMode, setWorkflowMode] = useState<'laser' | 'embroidery'>('laser');
+  const [workflowMode, setWorkflowMode] = useState<'laser' | 'embroidery'>('embroidery');
   const [deepReliefLayerCount, setDeepReliefLayerCount] = useState(4);
   const [lastUsedTraceType, setLastUsedTraceType] = useState<ConversionSettings['traceType']>(DEFAULT_SETTINGS.traceType);
   const [lastUsedLayerCount, setLastUsedLayerCount] = useState(4);

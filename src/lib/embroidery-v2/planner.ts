@@ -245,13 +245,48 @@ function rgbToHex([r, g, b]: [number, number, number]): string {
 function centerPolylineFromRails(rails: [Vec2[], Vec2[]]): Vec2[] {
   const [a, b] = rails;
   const n = Math.max(a.length, b.length);
+  if (n === 0) return [];
+  const sampledA = resamplePolylineToCount(a, n);
+  const sampledB = resamplePolylineToCount(b, n);
   const out: Vec2[] = [];
   for (let i = 0; i < n; i++) {
-    const pa = a[Math.min(i, a.length - 1)];
-    const pb = b[Math.min(i, b.length - 1)];
+    const pa = sampledA[i];
+    const pb = sampledB[i];
     out.push({ x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 });
   }
   return out;
+}
+
+function resamplePolylineToCount(line: Vec2[], count: number): Vec2[] {
+  if (line.length === 0 || count === 0) return [];
+  if (count === 1) return [line[0]];
+
+  const cumulativeLengths = [0];
+  let totalLength = 0;
+  for (let i = 1; i < line.length; i++) {
+    totalLength += Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y);
+    cumulativeLengths.push(totalLength);
+  }
+  if (totalLength <= 1e-12) return Array.from({ length: count }, () => line[0]);
+
+  const sampled: Vec2[] = [];
+  let segmentIndex = 1;
+  for (let i = 0; i < count; i++) {
+    const targetLength = totalLength * i / (count - 1);
+    while (segmentIndex < cumulativeLengths.length - 1 && cumulativeLengths[segmentIndex] < targetLength) {
+      segmentIndex++;
+    }
+    const segmentStartLength = cumulativeLengths[segmentIndex - 1];
+    const segmentLength = cumulativeLengths[segmentIndex] - segmentStartLength;
+    const fraction = segmentLength <= 1e-12 ? 0 : (targetLength - segmentStartLength) / segmentLength;
+    const start = line[segmentIndex - 1];
+    const end = line[segmentIndex];
+    sampled.push({
+      x: start.x + (end.x - start.x) * fraction,
+      y: start.y + (end.y - start.y) * fraction,
+    });
+  }
+  return sampled;
 }
 
 function resampleByStep(line: Vec2[], step: number): Vec2[] {

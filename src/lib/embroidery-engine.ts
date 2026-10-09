@@ -21,7 +21,7 @@ export function digitizeWithEngine(
   settings: EmbroiderySettings,
   options: DigitizeWithEngineOptions = {},
 ): StitchPlan {
-  const engine = resolveEngine(settings.engine);
+  const engine = settings.automaticSatinConversion ? 'v1' : resolveEngine(settings.engine);
   if (engine === 'perception') {
     // The perception pipeline starts from raw image bytes, not SVG, so it
     // cannot be wired through this SVG-in dispatcher. The route that calls

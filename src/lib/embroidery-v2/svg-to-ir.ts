@@ -25,8 +25,10 @@
  */
 
 import {
+  applySvgTransform,
   parseSvgGeometry,
   extractPathsWithColors,
+  orderSatinPathSubpaths,
 } from '../processing/stitch-pipeline/svg-parser';
 import { flattenPath } from '../processing/svg-path';
 import {
@@ -45,6 +47,7 @@ import {
   defaultFillParams,
   defaultRunningParams,
   emptyRegionGraph,
+  defaultSatinParams,
   type DesignIR,
   type Region,
   type ThreadAssignment,
@@ -109,16 +112,27 @@ export function svgToDesignIR(svgContent: string, opts: SvgToIrOptions = {}): De
   // ─── 1. Flatten every path into subpaths, in mm. ─────────────────────
   interface Subpath {
     sourceIndex: number;
+    sourcePathIndex: number;
     color: string;
     points: Vec2[];
     closed: boolean;
     paintType?: 'fill' | 'stroke';
+    authoredSatin: boolean;
+    embroideryTextGroup?: string;
+    satinSpacing?: number;
+    centerWalkUnderlayStitchLength?: number;
   }
 
   const subpaths: Subpath[] = [];
   let nextIndex = 0;
-  for (const p of paths) {
-    const polylines = flattenPath(p.d, cfg.flattenTolerance);
+  for (const [sourcePathIndex, p] of paths.entries()) {
+    const flattened = flattenPath(p.d, cfg.flattenTolerance);
+    const transformedPolylines = flattened.map((polyline) => polyline.map((point) => (
+      p.transform ? applySvgTransform(point, p.transform) : point
+    )));
+    const polylines = p.embroideryTextElement === 'satin'
+      ? orderSatinPathSubpaths(transformedPolylines)
+      : transformedPolylines;
     for (const pl of polylines) {
       if (pl.length < 2) continue;
       const points = pl.map(toMm);
@@ -126,10 +140,15 @@ export function svgToDesignIR(svgContent: string, opts: SvgToIrOptions = {}): De
       const cleaned = closed ? dropClosingPoint(points, cfg.closeToleranceMm) : points;
       subpaths.push({
         sourceIndex: nextIndex++,
+        sourcePathIndex,
         color: normalizeHex(p.color),
         points: cleaned,
         closed: closed && cleaned.length >= 3,
         paintType: p.paintType === 'fill' || p.paintType === 'stroke' ? p.paintType : undefined,
+        authoredSatin: p.embroideryTextElement === 'satin',
+        embroideryTextGroup: p.embroideryTextGroup,
+        satinSpacing: p.embroiderySatinSpacing,
+        centerWalkUnderlayStitchLength: p.embroideryCenterWalkUnderlayStitchLength,
       });
     }
   }
@@ -151,8 +170,57 @@ export function svgToDesignIR(svgContent: string, opts: SvgToIrOptions = {}): De
     return id;
   }
 
-  // ─── 3. Build polygon-with-holes regions from closed subpaths. ───────
-  const closedSubs = subpaths.filter((s) => s.closed);
+  const regions: Region[] = [];
+
+  // ─── 3. Preserve explicitly authored satin rails and rungs. ─────────
+  const satinSubsByPath = new Map<number, Subpath[]>();
+  for (const s of subpaths) {
+    if (!s.authoredSatin) continue;
+    const group = satinSubsByPath.get(s.sourcePathIndex) ?? [];
+    group.push(s);
+    satinSubsByPath.set(s.sourcePathIndex, group);
+  }
+
+  const authoredSatinSourceIndices = new Set<number>();
+  for (const pathSubs of satinSubsByPath.values()) {
+    if (pathSubs.length < 2) continue;
+    const [railA, railB] = pathSubs;
+    const satin = defaultSatinParams();
+    const spacing = pathSubs.find((s) => s.satinSpacing !== undefined)?.satinSpacing;
+    if (spacing !== undefined) satin.zigzagSpacing = spacing;
+    const centerWalkStitchLength = pathSubs.find(
+      (s) => s.centerWalkUnderlayStitchLength !== undefined,
+    )?.centerWalkUnderlayStitchLength;
+    const underlay = satin.underlay;
+    if (centerWalkStitchLength !== undefined && underlay?.centerWalk) {
+      satin.underlay = {
+        ...underlay,
+        centerWalk: { ...underlay.centerWalk, stitchLengthMm: centerWalkStitchLength },
+      };
+    }
+
+    for (const s of pathSubs) authoredSatinSourceIndices.add(s.sourceIndex);
+    regions.push({
+      id: `r${railA.sourceIndex}`,
+      role: 'satin',
+      threadId: threadIdFor(railA.color),
+      zOrder: 'mid',
+      geometry: {
+        kind: 'rails',
+        rails: {
+          rails: [railA.points, railB.points],
+          rungs: pathSubs.slice(2).map((s) => s.points),
+        },
+      },
+      params: { kind: 'satin', satin },
+      sourceTag: `svg-satin#${railA.embroideryTextGroup ?? railA.sourcePathIndex}`,
+    });
+  }
+
+  // ─── 4. Build polygon-with-holes regions from closed subpaths. ───────
+  const closedSubs = subpaths.filter(
+    (s) => s.closed && !authoredSatinSourceIndices.has(s.sourceIndex),
+  );
   // Group closed subpaths by color so containment is computed within each
   // color class. This matches the per-color tracer's intent and avoids
   // false "hole" relationships across different threads.
@@ -187,7 +255,6 @@ export function svgToDesignIR(svgContent: string, opts: SvgToIrOptions = {}): De
   const allAssemblies = polygonAssemblies.flatMap((a) => a.out);
   const adjacency = buildAdjacency(allAssemblies, cfg.adjacencyToleranceMm);
 
-  const regions: Region[] = [];
   for (const asm of allAssemblies) {
     regions.push({
       id: asm.id,
@@ -200,9 +267,9 @@ export function svgToDesignIR(svgContent: string, opts: SvgToIrOptions = {}): De
     });
   }
 
-  // ─── 4. Open subpaths → running-stitch regions. ──────────────────────
+  // ─── 5. Open subpaths → running-stitch regions. ──────────────────────
   for (const s of subpaths) {
-    if (s.closed) continue;
+    if (s.closed || authoredSatinSourceIndices.has(s.sourceIndex)) continue;
     regions.push({
       id: `r${s.sourceIndex}`,
       role: 'running',
@@ -214,12 +281,12 @@ export function svgToDesignIR(svgContent: string, opts: SvgToIrOptions = {}): De
     });
   }
 
-  // ─── 5. Topology graph (parent containment). ─────────────────────────
+  // ─── 6. Topology graph (parent containment). ─────────────────────────
   const topology = emptyRegionGraph();
   topology.adjacency = adjacency;
   for (const r of regions) topology.parent[r.id] = null; // M1: no cross-color containment
 
-  // ─── 6. Hoop and meta. ───────────────────────────────────────────────
+  // ─── 7. Hoop and meta. ───────────────────────────────────────────────
   const hoopWidthMm = opts.hoopMm?.widthMm ?? Math.max(physW, 1);
   const hoopHeightMm = opts.hoopMm?.heightMm ?? Math.max(physH, 1);
 
