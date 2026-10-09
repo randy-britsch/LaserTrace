@@ -177,11 +177,9 @@ describe('ImageUpload', () => {
     expect(onSelected).toHaveBeenCalledWith('<svg viewBox="0 0 10 10"></svg>', file);
   });
 
-  it('should handle file drop', () => {
+  it('should handle file drops anywhere on the page', () => {
     const onSelected = jest.fn();
     render(<ImageUpload onImageSelected={onSelected} />);
-    const dropZone = screen.getByTestId('drop-zone');
-
     const file = new File(['fake-png-data'], 'test.png', { type: 'image/png' });
 
     const mockReader = {
@@ -191,7 +189,7 @@ describe('ImageUpload', () => {
     };
     jest.spyOn(window, 'FileReader').mockImplementation(() => mockReader as unknown as FileReader);
 
-    fireEvent.drop(dropZone, {
+    fireEvent.drop(document.body, {
       dataTransfer: { files: [file] },
     });
 
@@ -200,6 +198,30 @@ describe('ImageUpload', () => {
       mockReader.onload({ target: { result: 'data:image/png;base64,iVBORw0KGgo=' } });
     }
 
+    expect(onSelected).toHaveBeenCalledWith('data:image/png;base64,iVBORw0KGgo=', file);
+  });
+
+  it('should handle pasted image files', () => {
+    const onSelected = jest.fn();
+    render(<ImageUpload onImageSelected={onSelected} />);
+
+    const file = new File(['fake-png-data'], 'pasted.png', { type: 'image/png' });
+    const mockReader = {
+      readAsDataURL: jest.fn(),
+      result: 'data:image/png;base64,iVBORw0KGgo=',
+      onload: null as ((e: { target: { result: string } }) => void) | null,
+    };
+    jest.spyOn(window, 'FileReader').mockImplementation(() => mockReader as unknown as FileReader);
+
+    fireEvent.paste(document.body, {
+      clipboardData: {
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+        files: [file],
+      },
+    });
+
+    expect(mockReader.readAsDataURL).toHaveBeenCalledWith(file);
+    mockReader.onload?.({ target: { result: 'data:image/png;base64,iVBORw0KGgo=' } });
     expect(onSelected).toHaveBeenCalledWith('data:image/png;base64,iVBORw0KGgo=', file);
   });
 

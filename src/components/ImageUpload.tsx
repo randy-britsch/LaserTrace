@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { inspectRasterUpload } from '@/lib/svg-upload';
 
 interface ImageUploadProps {
@@ -49,16 +49,48 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
     [onImageSelected],
   );
 
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
+  useEffect(() => {
+    const handleDragOver = (event: DragEvent) => {
+      if (!Array.from(event.dataTransfer?.types ?? []).includes('Files')) return;
+      event.preventDefault();
+      setDragActive(true);
+    };
+
+    const handleDragLeave = (event: DragEvent) => {
+      if (!event.relatedTarget) setDragActive(false);
+    };
+
+    const handleDrop = (event: DragEvent) => {
       setDragActive(false);
-      if (e.dataTransfer.files?.[0]) {
-        handleFile(e.dataTransfer.files[0]);
-      }
-    },
-    [handleFile],
-  );
+      const file = event.dataTransfer?.files[0];
+      if (!file) return;
+      event.preventDefault();
+      handleFile(file);
+    };
+
+    const handlePaste = (event: ClipboardEvent) => {
+      const clipboardData = event.clipboardData;
+      if (!clipboardData) return;
+      const file = Array.from(clipboardData.items)
+        .find((item) => item.kind === 'file' && item.type.startsWith('image/'))
+        ?.getAsFile()
+        ?? Array.from(clipboardData.files).find((item) => item.type.startsWith('image/'));
+      if (!file) return;
+      event.preventDefault();
+      handleFile(file);
+    };
+
+    window.addEventListener('dragover', handleDragOver);
+    window.addEventListener('dragleave', handleDragLeave);
+    window.addEventListener('drop', handleDrop);
+    window.addEventListener('paste', handlePaste);
+    return () => {
+      window.removeEventListener('dragover', handleDragOver);
+      window.removeEventListener('dragleave', handleDragLeave);
+      window.removeEventListener('drop', handleDrop);
+      window.removeEventListener('paste', handlePaste);
+    };
+  }, [handleFile]);
 
   const handleUrlSubmit = useCallback(
     async (e: React.FormEvent<HTMLFormElement>) => {
@@ -105,6 +137,14 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
 
   return (
     <div className="space-y-4">
+      {dragActive && (
+        <div
+          role="status"
+          className="pointer-events-none fixed inset-x-4 top-20 z-[60] mx-auto max-w-xl rounded-md border-2 border-dashed border-accent bg-surface/95 px-5 py-4 text-center text-sm font-semibold text-foreground shadow-lg"
+        >
+          Release to upload image
+        </div>
+      )}
       <div
         data-testid="drop-zone"
         className={`
@@ -114,9 +154,6 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
             : 'border-border-strong hover:border-accent/50 hover:bg-accent-soft/30 animate-glow-pulse'
           }
         `}
-        onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
-        onDragLeave={() => setDragActive(false)}
-        onDrop={handleDrop}
         onClick={() => document.getElementById('file-input')?.click()}
       >
         <input
@@ -134,7 +171,7 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
           </svg>
           <div>
             <p className="text-sm font-medium text-foreground">
-              Drop an image here or click to upload
+              Drop an image here, paste, or click to upload
             </p>
             <p className="text-xs text-text-muted mt-1">
               PNG, JPEG, WebP, BMP, or SVG &bull; Max 10 MB

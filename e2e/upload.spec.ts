@@ -32,6 +32,43 @@ test.describe('Image upload', () => {
     await expect(img).toHaveAttribute('src', /^data:image\/png;base64,/);
   });
 
+  test('accepts a pasted image on the landing page', async ({ page }) => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.evaluate(async (imageData) => {
+      const blob = await (await fetch(imageData)).blob();
+      await navigator.clipboard.write([
+        new ClipboardItem({ [blob.type]: blob }),
+      ]);
+    }, FIXTURE_DATA_URL);
+    await page.locator('body').click({ position: { x: 10, y: 10 } });
+    await page.keyboard.press('Control+V');
+
+    await expect(page.getByRole('button', { name: /Laser Engraving/ })).toBeVisible();
+    await expect(page.locator('img[alt="Original"]')).toHaveAttribute('src', /^data:image\/png;base64,/);
+  });
+
+  test('accepts a dropped image anywhere on the landing page', async ({ page }) => {
+    await page.evaluate(async (imageData) => {
+      const blob = await (await fetch(imageData)).blob();
+      const file = new File([blob], 'dropped-checkerboard.png', { type: 'image/png' });
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(file);
+      document.body.dispatchEvent(new DragEvent('dragover', {
+        dataTransfer,
+        bubbles: true,
+        cancelable: true,
+      }));
+      document.body.dispatchEvent(new DragEvent('drop', {
+        dataTransfer,
+        bubbles: true,
+        cancelable: true,
+      }));
+    }, FIXTURE_DATA_URL);
+
+    await expect(page.getByRole('button', { name: /Laser Engraving/ })).toBeVisible();
+    await expect(page.locator('img[alt="Original"]')).toHaveAttribute('src', /^data:image\/png;base64,/);
+  });
+
   test('shows Reset button after upload', async ({ page }) => {
     const fileInput = page.locator('#file-input');
     await fileInput.setInputFiles(FIXTURE_PATH);
