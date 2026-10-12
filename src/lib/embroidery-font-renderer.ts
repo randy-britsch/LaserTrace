@@ -121,6 +121,8 @@ function resolveRequestedHeight(request: TextRenderRequest): number {
       showcase: 2.4,
       showcasePlus: 2.556,
       xxlarge: 2.1,
+      xxlargePlus: 3.333,
+      xxxlarge: 3.889,
     }[request.sizeMode] ?? 1);
   return Math.max(1, request.bbox.height * 0.85 * scale);
 }

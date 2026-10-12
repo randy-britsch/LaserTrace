@@ -30,7 +30,9 @@ export type TextSizeMode =
   | 'xlargePlus'
   | 'showcase'
   | 'showcasePlus'
-  | 'xxlarge';
+  | 'xxlarge'
+  | 'xxlargePlus'
+  | 'xxxlarge';
 
 export interface TextSizeOption {
   value: TextSizeMode;
@@ -77,6 +79,8 @@ export const TEXT_SIZE_OPTIONS: TextSizeOption[] = [
   { value: 'showcase', label: 'Showcase - 42 mm', scale: 2.4, previewFontSizePx: 52, textOnlyFontSizeMm: 42 },
   { value: 'showcasePlus', label: 'Showcase-plus - 46 mm', scale: 2.556, previewFontSizePx: 56, textOnlyFontSizeMm: 46 },
   { value: 'xxlarge', label: 'Jumbo - 50 mm', scale: 2.1, previewFontSizePx: 46, textOnlyFontSizeMm: 50 },
+  { value: 'xxlargePlus', label: 'Extra jumbo - 60 mm', scale: 3.333, previewFontSizePx: 60, textOnlyFontSizeMm: 60 },
+  { value: 'xxxlarge', label: 'Ultra jumbo - 70 mm', scale: 3.889, previewFontSizePx: 70, textOnlyFontSizeMm: 70 },
 ];
 
 export function getTextSizeOption(sizeMode: string | undefined): TextSizeOption {

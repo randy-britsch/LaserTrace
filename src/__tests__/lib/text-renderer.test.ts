@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import {
   FONT_OPTIONS,
   scaleFontToFitBbox,
@@ -72,7 +73,7 @@ describe('text-renderer', () => {
       expect(getSupportedTextSizeOptions('venezia-satin').map(option => option.textOnlyFontSizeMm))
         .toEqual([12, 14, 16, 18, 20, 22, 24, 26, 30]);
       expect(getSupportedTextSizeOptions('allegria-55-satin').map(option => option.textOnlyFontSizeMm))
-        .toEqual([16, 18, 20, 22, 24, 26, 30, 34, 36, 40, 42, 46, 50]);
+        .toEqual([16, 18, 20, 22, 24, 26, 30, 34, 36, 40, 42, 46, 50, 60, 70]);
       expect(getSupportedTextSizeOptions('manga-impact-satin').map(option => option.textOnlyFontSizeMm))
         .toEqual([10, 12, 14, 16, 18, 20, 22, 24, 26, 30, 34, 36, 40, 42]);
       expect(getSupportedTextSizeOptions('barstitch-bold-satin').map(option => option.textOnlyFontSizeMm))
@@ -234,6 +235,77 @@ describe('text-renderer', () => {
       });
 
       expect(svgPaths).toContain('M9.6 -10.4 L50.4 30.4');
+    });
+
+    it('applies the ultra-jumbo scale when no explicit font height is provided', async () => {
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          defaultAdvance: 10,
+          spaceAdvance: 5,
+          glyphs: {
+            A: {
+              advance: 12,
+              elements: [{ type: 'running', paths: [[{ x: 0, y: 0 }, { x: 2, y: 2 }]] }],
+            },
+          },
+        }),
+      });
+
+      const svgPaths = await renderTextToSvgPaths({
+        text: 'A',
+        fontId: 'pacificlo-tiny-satin',
+        bbox: { x: 0, y: 0, width: 60, height: 20 },
+        baseline: { x0: 0, y0: 10, x1: 60, y1: 10 },
+        sizeMode: 'xxxlarge',
+        imageWidth: 60,
+        imageHeight: 20,
+      });
+
+      expect(svgPaths).toContain('M0 -20 L60 40');
+    });
+
+    it('does not add jumps or trims to large Allegria lettering', async () => {
+      const catalog = JSON.parse(await readFile('public/fonts/embroidery/allegria-55-satin.json', 'utf8'));
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => catalog,
+      });
+
+      const travelCounts: Array<{ fontSizeMm: number; jumps: number; trims: number }> = [];
+      for (const fontSizeMm of [50, 60, 70]) {
+        const boxHeight = fontSizeMm / 0.85;
+        const paths = await renderTextToSvgPaths({
+          text: 'APRON',
+          fontId: 'allegria-55-satin',
+          bbox: { x: 0, y: 0, width: 500, height: boxHeight },
+          baseline: { x0: 0, y0: fontSizeMm, x1: 500, y1: fontSizeMm },
+          sizeMode: fontSizeMm === 70 ? 'xxxlarge' : fontSizeMm === 60 ? 'xxlargePlus' : 'xxlarge',
+          fontSize: fontSizeMm,
+          imageWidth: 500,
+          imageHeight: boxHeight,
+        });
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="500mm" height="${boxHeight}mm" viewBox="0 0 500 ${boxHeight}">${paths}</svg>`;
+        const plan = digitize(svg, {
+          ...DEFAULT_EMBROIDERY_SETTINGS,
+          threadColors: ['#000000'],
+          hoopWidth: 500,
+          hoopHeight: 200,
+          satinBorder: false,
+        });
+        const stitches = plan.blocks.flatMap(block => block.stitches);
+        travelCounts.push({
+          fontSizeMm,
+          jumps: stitches.filter(stitch => stitch.cmd === 1).length,
+          trims: stitches.filter(stitch => stitch.cmd === 2).length,
+        });
+      }
+
+      expect(travelCounts).toEqual([
+        { fontSizeMm: 50, jumps: 14, trims: 0 },
+        { fontSizeMm: 60, jumps: 14, trims: 0 },
+        { fontSizeMm: 70, jumps: 14, trims: 0 },
+      ]);
     });
 
     it('throws for unknown font id', async () => {
