@@ -207,19 +207,19 @@ describe('assemblePlan', () => {
       { x: 2, y: 0, cmd: STITCH },
     ];
     const second: Stitch[] = [
+      { x: 6, y: 0, cmd: STITCH },
       { x: 4, y: 0, cmd: STITCH },
-      { x: 2.5, y: 0, cmd: STITCH },
     ];
     const blocks = assemblePlan(
       [
-        mockElement(first, '#000000', false, undefined, true, true, 1.5),
-        mockElement(second, '#000000', false, undefined, true, true, 1.5),
+        mockElement(first, '#000000', false, undefined, true, true, 2.25),
+        mockElement(second, '#000000', false, undefined, true, true, 2.25),
       ].map(element => ({ ...element, routeGroupKey: 'word-0' })),
       settings,
     );
 
     expect(blocks[0].stitches.filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.x))
-      .toEqual([0, 2, 2.5, 4]);
+      .toEqual([0, 2, 4, 6]);
     expect(blocks[0].stitches.some(stitch => stitch.cmd === JUMP)).toBe(false);
   });
 

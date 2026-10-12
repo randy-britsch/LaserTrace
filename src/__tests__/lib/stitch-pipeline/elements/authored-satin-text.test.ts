@@ -85,7 +85,7 @@ describe('AuthoredSatinTextElement', () => {
 
     expect(satin.preserveSequence).toBe(true);
     expect(satin.reversible).toBe(true);
-    expect(satin.directBridgeMaxMm).toBe(1.5);
+    expect(satin.directBridgeMaxMm).toBe(2.25);
     expect(running.directBridgeMaxMm).toBe(2.25);
   });
 
