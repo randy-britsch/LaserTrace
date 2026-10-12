@@ -9,6 +9,15 @@ import userEvent from '@testing-library/user-event';
 import TextEditor from '@/components/TextEditor';
 import type { TextRegion } from '@/lib/text-detection';
 
+const mockMeasureEmbroideryText = jest.fn(async (text: string) => (
+  text === 'APRON' ? { width: 3.87, height: 1 } : { width: 1, height: 1 }
+));
+
+jest.mock('@/lib/embroidery-font-renderer', () => ({
+  ...jest.requireActual('@/lib/embroidery-font-renderer'),
+  measureEmbroideryText: (text: string) => mockMeasureEmbroideryText(text),
+}));
+
 // Mock the text-renderer module to avoid opentype.js dependency in tests
 jest.mock('@/lib/text-renderer', () => ({
   ...jest.requireActual('@/lib/text-renderer'),
@@ -411,7 +420,7 @@ describe('TextEditor', () => {
     expect(screen.queryByRole('option', { name: '50 mm' })).not.toBeInTheDocument();
   });
 
-  it('offers the larger catalog-supported sizes for large script fonts', () => {
+  it('offers the larger catalog-supported sizes for large script fonts', async () => {
     render(
       <TextEditor
         regions={[{ ...mockRegions[0], fontId: 'auberge-marif-satin' }]}
@@ -423,13 +432,14 @@ describe('TextEditor', () => {
       />,
     );
 
+    await screen.findByRole('option', { name: '22 mm' });
     for (const size of [22, 24, 26, 30, 34, 36, 40, 42, 46]) {
       expect(screen.getByRole('option', { name: `${size} mm` })).toBeInTheDocument();
     }
     expect(screen.queryByRole('option', { name: '50 mm' })).not.toBeInTheDocument();
   });
 
-  it('offers apron-scale physical sizes for Allegria 55 within its supported range', () => {
+  it('offers apron-scale physical sizes for Allegria 55 when the hoop supports them', async () => {
     const onRegionsChange = jest.fn();
     render(
       <TextEditor
@@ -437,11 +447,12 @@ describe('TextEditor', () => {
         enabled={true}
         onRegionsChange={onRegionsChange}
         onEnabledChange={() => {}}
-        imageDims={{ w: 100, h: 100 }}
+        imageDims={{ w: 300, h: 300 }}
         textOnlyMode
       />,
     );
 
+    await screen.findByRole('option', { name: '70 mm' });
     for (const size of [16, 18, 20, 22, 24, 26, 30, 34, 36, 40, 42, 46, 50, 60, 70]) {
       expect(screen.getByRole('option', { name: `${size} mm` })).toBeInTheDocument();
     }
@@ -452,6 +463,44 @@ describe('TextEditor', () => {
 
     const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
     expect(lastCall[0]).toMatchObject({ sizeMode: 'xxxlarge', fontSizeMm: 70 });
+  });
+
+  it('limits text sizes to the selected 4x4 hoop using the lettering geometry', async () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[{
+          ...mockRegions[0],
+          text: 'APRON',
+          fontId: 'allegria-55-satin',
+          sizeMode: 'xxxlarge',
+          fontSizeMm: 70,
+          bbox: { x: -111, y: 43, width: 323, height: 82 },
+        }]}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+        imageDims={{ w: 101.6, h: 101.6 }}
+        textOnlyMode
+      />,
+    );
+
+    await screen.findByRole('option', { name: '24 mm' });
+    expect(screen.queryByRole('option', { name: '26 mm' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '70 mm' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('4 x 4 in');
+    expect(screen.getByRole('status')).toHaveTextContent('24 mm tall');
+    expect(screen.getByRole('status')).toHaveTextContent('larger hoop');
+    await waitFor(() => {
+      const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
+      expect(lastCall[0]).toMatchObject({ sizeMode: 'largeSmall', fontSizeMm: 24 });
+    });
+
+    const heightInput = screen.getByLabelText('Text height in millimeters for region 1');
+    expect(Number(heightInput.getAttribute('max'))).toBeCloseTo(24.7, 1);
+    fireEvent.change(heightInput, { target: { value: '70' } });
+    const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
+    expect(lastCall[0].fontSizeMm).toBeLessThanOrEqual(24.71);
   });
 
   it('keeps light-colored lettering visible in the text preview sample', () => {
@@ -469,7 +518,7 @@ describe('TextEditor', () => {
     });
   });
 
-  it('maps text-only dropdown sizes to actual millimeter height', () => {
+  it('maps text-only dropdown sizes to actual millimeter height', async () => {
     const onRegionsChange = jest.fn();
     render(
       <TextEditor
@@ -482,6 +531,7 @@ describe('TextEditor', () => {
       />,
     );
 
+    await screen.findByRole('option', { name: '12 mm' });
     fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'small' } });
 
     const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];

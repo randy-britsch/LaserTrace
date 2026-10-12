@@ -8,6 +8,7 @@ import {
   getSupportedTextSizeOptions,
   type TextRenderRequest,
 } from '@/lib/text-renderer';
+import { measureEmbroideryText } from '@/lib/embroidery-font-renderer';
 import { digitize } from '@/lib/processing/stitch-pipeline';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 
@@ -306,6 +307,12 @@ describe('text-renderer', () => {
         { fontSizeMm: 60, jumps: 14, trims: 0 },
         { fontSizeMm: 70, jumps: 14, trims: 0 },
       ]);
+
+      const bounds = await measureEmbroideryText('APRON', '/fonts/embroidery/allegria-55-satin.json');
+      expect(bounds).not.toBeNull();
+      const maximumHoopFitHeight = (101.6 - 6) * bounds!.height / bounds!.width;
+      expect(maximumHoopFitHeight).toBeGreaterThan(24);
+      expect(maximumHoopFitHeight).toBeLessThan(26);
     });
 
     it('throws for unknown font id', async () => {

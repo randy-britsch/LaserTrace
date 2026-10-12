@@ -20,6 +20,11 @@ interface EmbroideryFontCatalog {
   glyphs: Record<string, EmbroideryFontGlyph>;
 }
 
+export interface EmbroideryTextBounds {
+  width: number;
+  height: number;
+}
+
 interface PositionedElement extends EmbroideryFontElement {
   paths: Point[][];
   routeGroupKey: string;
@@ -32,31 +37,7 @@ export async function renderEmbroideryFont(
   assetPath: string,
 ): Promise<string> {
   const catalog = await loadCatalog(assetPath);
-  const elements: PositionedElement[] = [];
-  let cursorX = 0;
-  let wordIndex = 0;
-
-  for (const character of request.text.normalize('NFC')) {
-    if (character === ' ') {
-      cursorX += catalog.spaceAdvance;
-      wordIndex++;
-      continue;
-    }
-    const glyph = catalog.glyphs[character];
-    if (!glyph) {
-      cursorX += catalog.defaultAdvance;
-      continue;
-    }
-    for (const element of glyph.elements) {
-      elements.push({
-        ...element,
-        routeGroupKey: `${wordIndex}`,
-        paths: element.paths.map(path => path.map(point => ({ x: point.x + cursorX, y: point.y }))),
-      });
-    }
-    cursorX += glyph.advance;
-  }
-
+  const elements = positionTextElements(request.text, catalog);
   const points = elements.flatMap(element => element.paths.flat());
   if (points.length === 0) return '';
   const bounds = pointBounds(points);
@@ -86,6 +67,19 @@ export async function renderEmbroideryFont(
   }).join('\n');
 }
 
+export async function measureEmbroideryText(
+  text: string,
+  assetPath: string,
+): Promise<EmbroideryTextBounds | null> {
+  const catalog = await loadCatalog(assetPath);
+  const points = positionTextElements(text, catalog).flatMap(element => element.paths.flat());
+  if (points.length === 0) return null;
+  const bounds = pointBounds(points);
+  return bounds.width > 0 && bounds.height > 0
+    ? { width: bounds.width, height: bounds.height }
+    : null;
+}
+
 async function loadCatalog(assetPath: string): Promise<EmbroideryFontCatalog> {
   const cached = catalogCache.get(assetPath);
   if (cached) return cached;
@@ -94,6 +88,35 @@ async function loadCatalog(assetPath: string): Promise<EmbroideryFontCatalog> {
   const catalog = await response.json() as EmbroideryFontCatalog;
   catalogCache.set(assetPath, catalog);
   return catalog;
+}
+
+function positionTextElements(text: string, catalog: EmbroideryFontCatalog): PositionedElement[] {
+  const elements: PositionedElement[] = [];
+  let cursorX = 0;
+  let wordIndex = 0;
+
+  for (const character of text.normalize('NFC')) {
+    if (character === ' ') {
+      cursorX += catalog.spaceAdvance;
+      wordIndex++;
+      continue;
+    }
+    const glyph = catalog.glyphs[character];
+    if (!glyph) {
+      cursorX += catalog.defaultAdvance;
+      continue;
+    }
+    for (const element of glyph.elements) {
+      elements.push({
+        ...element,
+        routeGroupKey: `${wordIndex}`,
+        paths: element.paths.map(path => path.map(point => ({ x: point.x + cursorX, y: point.y }))),
+      });
+    }
+    cursorX += glyph.advance;
+  }
+
+  return elements;
 }
 
 function resolveRequestedHeight(request: TextRenderRequest): number {
