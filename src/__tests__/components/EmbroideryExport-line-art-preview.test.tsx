@@ -214,7 +214,6 @@ function makeCoordinateResponse(lineArt: boolean) {
 }
 
 async function driveToCoordinateSummary() {
-  fireEvent.click(screen.getByRole('button', { name: 'Analyze for Embroidery' }));
   await waitFor(() => expect(screen.getByText(/Recommended pipeline:/)).toBeInTheDocument());
 
   fireEvent.click(screen.getByText('Prepare Embroidery Objects'));
@@ -265,6 +264,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await driveToCoordinateSummary();
 
+    expect(screen.queryByRole('button', { name: 'Analyze for Embroidery' })).not.toBeInTheDocument();
     expect(screen.getByText('Line-art cleanup')).toBeInTheDocument();
     expect(screen.getByText('Recovered paths: 170')).toBeInTheDocument();
     expect(screen.getByText('Removed short fragments: 24')).toBeInTheDocument();

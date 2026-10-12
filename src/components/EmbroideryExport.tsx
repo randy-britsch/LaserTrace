@@ -3278,20 +3278,6 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           {textOnlyEditorMode && textEditorPanel}
 
           <div className="rounded-lg border border-border-subtle bg-background p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-xs font-semibold text-foreground">Analyze for Embroidery</p>
-                <p className="text-[10px] text-text-muted">Classify artwork and recommend a deterministic embroidery pipeline before digitizing.</p>
-              </div>
-              <button
-                onClick={handleAnalyzeForEmbroidery}
-                disabled={!imageData || isAnalyzing}
-                className="btn-lift px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 rounded-lg"
-              >
-                {isAnalyzing ? 'Analyzing...' : 'Analyze for Embroidery'}
-              </button>
-            </div>
-
             {analysisError && (
               <p className="mt-2 text-xs text-red-600 dark:text-red-400">{analysisError}</p>
             )}
