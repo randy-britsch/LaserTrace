@@ -3221,6 +3221,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       imageData={imageData}
       defaultTextColor={settings.threadColors[0] ?? '#000000'}
       hoopWidthMm={settings.hoopWidth}
+      hoopHeightMm={settings.hoopHeight}
       textOnlyMode={textOnlyEditorMode}
       panelId={textOnlyEditorMode ? 'text-only-embroidery-editor' : undefined}
       autoAdd={startWithText && textOnlyEditorMode}

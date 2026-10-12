@@ -503,6 +503,36 @@ describe('TextEditor', () => {
     expect(lastCall[0].fontSizeMm).toBeLessThanOrEqual(24.71);
   });
 
+  it('limits image-backed overlay sizes to the physical hoop dimensions', async () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[{
+          ...mockRegions[0],
+          text: 'APRON',
+          fontId: 'allegria-55-satin',
+          sizeMode: 'xxxlarge',
+          fontSizeMm: 70,
+        }]}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+        imageDims={{ w: 400, h: 600 }}
+        hoopWidthMm={40}
+        hoopHeightMm={60}
+      />,
+    );
+
+    await screen.findByRole('option', { name: 'No size fits this hoop' });
+    expect(screen.queryByRole('option', { name: '70 mm' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('40 x 60 mm');
+    expect(screen.getByRole('status')).toHaveTextContent('below this font');
+    await waitFor(() => {
+      const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
+      expect(lastCall[0].fontSizeMm).toBeCloseTo(34 / 3.87, 1);
+    });
+  });
+
   it('keeps light-colored lettering visible in the text preview sample', () => {
     render(
       <TextEditor

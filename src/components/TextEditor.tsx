@@ -33,6 +33,7 @@ interface TextEditorProps {
   imageData?: string | null;
   defaultTextColor?: string;
   hoopWidthMm?: number;
+  hoopHeightMm?: number;
   textOnlyMode?: boolean;
   panelId?: string;
   autoAdd?: boolean;
@@ -266,6 +267,7 @@ export default function TextEditor({
   imageData,
   defaultTextColor = '#000000',
   hoopWidthMm,
+  hoopHeightMm,
   textOnlyMode = false,
   panelId,
   autoAdd = false,
@@ -275,9 +277,14 @@ export default function TextEditor({
   const pendingInitialSelection = useRef(false);
   const firstTextInput = useRef<HTMLInputElement>(null);
   const [measuredTextBounds, setMeasuredTextBounds] = useState<Map<string, EmbroideryTextBounds | null>>(() => new Map());
+  const hoopWidthForFit = hoopWidthMm ?? (textOnlyMode ? imageDims?.w : undefined);
+  const hoopHeightForFit = hoopHeightMm ?? (textOnlyMode ? imageDims?.h : undefined);
+  const hoopDimensionsForFit = hoopWidthForFit && hoopHeightForFit
+    ? { w: hoopWidthForFit, h: hoopHeightForFit }
+    : null;
 
   useEffect(() => {
-    if (!textOnlyMode || regions.length === 0) return;
+    if (regions.length === 0) return;
 
     let cancelled = false;
     const requests = new Map<string, { text: string; assetPath: string }>();
@@ -312,14 +319,15 @@ export default function TextEditor({
     });
 
     return () => { cancelled = true; };
-  }, [regions, textOnlyMode]);
+  }, [regions]);
 
   function getFittingSizeOptions(region: EditableTextRegion): TextSizeOption[] {
     const options = getRegionSizeOptions(textOnlyMode, region.fontId);
-    if (!textOnlyMode || !imageDims || !region.text.trim()) return options;
+    if (!hoopDimensionsForFit || !region.text.trim()
+      || !usesMillimeterSizeOptions(textOnlyMode, region.fontId)) return options;
     const bounds = measuredTextBounds.get(textMeasurementKey(region));
     if (!bounds) return [];
-    const maxSizeMm = maxTextHeightForHoop(bounds, imageDims);
+    const maxSizeMm = maxTextHeightForHoop(bounds, hoopDimensionsForFit);
     return options.filter(option => (option.textOnlyFontSizeMm ?? Infinity) <= maxSizeMm + 0.001);
   }
 
@@ -355,12 +363,12 @@ export default function TextEditor({
 
   function applyFontSizeMm(region: EditableTextRegion, nextSize: number): EditableTextRegion {
     const fontOption = getFontOption(region.fontId);
-    const textBounds = textOnlyMode ? measuredTextBounds.get(textMeasurementKey(region)) : undefined;
-    const maxHoopSizeMm = textBounds && imageDims
-      ? maxTextHeightForHoop(textBounds, imageDims)
+    const textBounds = measuredTextBounds.get(textMeasurementKey(region));
+    const maxHoopSizeMm = textBounds && hoopDimensionsForFit
+      ? maxTextHeightForHoop(textBounds, hoopDimensionsForFit)
       : fontOption.maxSizeMm;
     const nativeSizeMm = clampFontSizeMm(region.fontId, nextSize);
-    const fontSizeMm = maxHoopSizeMm >= fontOption.minSizeMm
+    const fontSizeMm = textBounds && hoopDimensionsForFit
       ? Math.min(nativeSizeMm, maxHoopSizeMm)
       : nativeSizeMm;
     const imageUnitsPerMm = !textOnlyMode && imageDims?.w && hoopWidthMm
@@ -411,7 +419,7 @@ export default function TextEditor({
     onRegionsChange(
       regions.map(r => {
         if (r.id !== regionId) return r;
-        if (textOnlyMode && r.text.trim()
+        if (hoopDimensionsForFit && r.text.trim()
           && !getFittingSizeOptions(r).some(fittingOption => fittingOption.value === sizeMode)) return r;
         if (usesMillimeterSizeOptions(textOnlyMode, r.fontId) && option.textOnlyFontSizeMm) {
           return applyFontSizeMm({ ...r, sizeMode }, option.textOnlyFontSizeMm);
@@ -489,14 +497,25 @@ export default function TextEditor({
   }
 
   const constrainRegionsToHoop = useEffectEvent(() => {
+    if (!hoopDimensionsForFit) return;
     let changed = false;
     const nextRegions = regions.map(region => {
       if (!region.text.trim()) return region;
+      const bounds = measuredTextBounds.get(textMeasurementKey(region));
+      if (!bounds) return region;
+      const maxSizeMm = Math.min(
+        getFontOption(region.fontId).maxSizeMm,
+        maxTextHeightForHoop(bounds, hoopDimensionsForFit),
+      );
       const options = getFittingSizeOptions(region);
-      if (options.length === 0) return region;
-      const largestOption = options[options.length - 1];
-      const largestSizeMm = largestOption.textOnlyFontSizeMm!;
       const currentSizeMm = region.fontSizeMm ?? getTextSizeOption(region.sizeMode).textOnlyFontSizeMm ?? 18;
+      if (options.length === 0) {
+        if (currentSizeMm <= maxSizeMm + 0.001) return region;
+        changed = true;
+        return applyFontSizeMm(region, maxSizeMm);
+      }
+      const largestOption = options[options.length - 1];
+      const largestSizeMm = Math.min(largestOption.textOnlyFontSizeMm!, maxSizeMm);
       if (currentSizeMm <= largestSizeMm + 0.001) return region;
       changed = true;
       return applyFontSizeMm({ ...region, sizeMode: largestOption.value }, largestSizeMm);
@@ -504,12 +523,10 @@ export default function TextEditor({
     if (changed) onRegionsChange(nextRegions);
   });
 
-  const hoopWidthForFit = imageDims?.w;
-  const hoopHeightForFit = imageDims?.h;
   useEffect(() => {
-    if (!textOnlyMode || !hoopWidthForFit || !hoopHeightForFit) return;
+    if (!hoopWidthForFit || !hoopHeightForFit) return;
     constrainRegionsToHoop();
-  }, [regions, textOnlyMode, hoopWidthForFit, hoopHeightForFit, measuredTextBounds]);
+  }, [regions, hoopWidthForFit, hoopHeightForFit, measuredTextBounds]);
 
   const addInitialText = useEffectEvent(() => {
     handleAddOnImage();
@@ -614,17 +631,19 @@ export default function TextEditor({
       {regions.map((region, i) => {
         const sizeOptions = getFittingSizeOptions(region);
         const textKey = textMeasurementKey(region);
-        const fitCheckReady = !textOnlyMode || !region.text.trim() || measuredTextBounds.has(textKey);
+        const hoopFitApplies = Boolean(hoopDimensionsForFit
+          && usesMillimeterSizeOptions(textOnlyMode, region.fontId));
+        const fitCheckReady = !hoopFitApplies || !region.text.trim() || measuredTextBounds.has(textKey);
         const textBounds = measuredTextBounds.get(textKey);
-        const fitUnavailable = textOnlyMode && fitCheckReady && Boolean(region.text.trim()) && sizeOptions.length === 0;
-        const hoopMaxSizeMm = textBounds && imageDims
-          ? Math.min(getFontOption(region.fontId).maxSizeMm, maxTextHeightForHoop(textBounds, imageDims))
+        const fitUnavailable = hoopFitApplies && fitCheckReady && Boolean(region.text.trim()) && sizeOptions.length === 0;
+        const hoopMaxSizeMm = textBounds && hoopDimensionsForFit
+          ? Math.min(getFontOption(region.fontId).maxSizeMm, maxTextHeightForHoop(textBounds, hoopDimensionsForFit))
           : getFontOption(region.fontId).maxSizeMm;
         const largestSupportedSizeMm = getRegionSizeOptions(textOnlyMode, region.fontId)
           .at(-1)?.textOnlyFontSizeMm;
         const largestFittingSizeMm = sizeOptions[sizeOptions.length - 1]?.textOnlyFontSizeMm;
-        const hoopLimited = textOnlyMode
-          && Boolean(textBounds && imageDims && largestSupportedSizeMm !== undefined
+        const hoopLimited = hoopFitApplies
+          && Boolean(textBounds && hoopDimensionsForFit && largestSupportedSizeMm !== undefined
             && hoopMaxSizeMm + 0.001 < largestSupportedSizeMm);
         const selectedSizeMode = selectedTextSizeMode(region, textOnlyMode, sizeOptions);
 
@@ -669,7 +688,7 @@ export default function TextEditor({
               <select
                 value={selectedSizeMode}
                 onChange={e => handleSizeChange(region.id, e.target.value as TextSizeMode)}
-                disabled={textOnlyMode && (!fitCheckReady || fitUnavailable)}
+                disabled={hoopFitApplies && (!fitCheckReady || fitUnavailable)}
                 className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1.5 rounded text-xs"
               >
                 {!fitCheckReady && <option value="">Checking hoop fit...</option>}
@@ -713,14 +732,14 @@ export default function TextEditor({
 
           {fitUnavailable && (
             <p role="status" className="mt-2 text-xs text-amber-700 dark:text-amber-300">
-              {textBounds
-                ? `No supported size for "${region.text}" fits the ${imageDims ? formatHoopSize(imageDims) : 'selected'} hoop. Shorten the text, choose another font, or use a larger hoop.`
+              {textBounds && hoopDimensionsForFit
+                ? `No catalog size for "${region.text}" fits the ${formatHoopSize(hoopDimensionsForFit)} hoop. It was capped at ${Math.round(hoopMaxSizeMm * 10) / 10} mm to stay within the hoop${hoopMaxSizeMm < getFontOption(region.fontId).minSizeMm ? ', below this font\'s recommended minimum' : ''}. Choose another font, shorten the text, or use a larger hoop.`
                 : 'Could not measure this lettering against the selected hoop. Choose another font or try again.'}
             </p>
           )}
-          {hoopLimited && largestFittingSizeMm !== undefined && imageDims && (
+          {hoopLimited && largestFittingSizeMm !== undefined && hoopDimensionsForFit && (
             <p role="status" className="mt-2 text-xs text-amber-700 dark:text-amber-300">
-              {`The ${formatHoopSize(imageDims)} hoop limits "${region.text}" to ${largestFittingSizeMm} mm tall. Larger sizes would exceed the safe stitching area; use a larger hoop or shorten the text.`}
+              {`The ${formatHoopSize(hoopDimensionsForFit)} hoop limits "${region.text}" to ${largestFittingSizeMm} mm tall. Larger sizes would exceed the safe stitching area; use a larger hoop or shorten the text.`}
             </p>
           )}
 
