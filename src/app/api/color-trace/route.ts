@@ -16,7 +16,9 @@ import {
   removeSmallMaskComponents,
 } from '@/lib/color-trace-cleanup';
 import {
+  collapseDominantNeutralLogoAliases,
   isCompactCartoonSourceOutlinePath,
+  preserveBlackRegionSeparationWhileMergingAliases,
   reconcileRecoveredDetailsWithCounters,
   shouldDiscardBroadSourceInkComponent,
 } from '@/lib/color-trace-helpers';
@@ -864,13 +866,14 @@ function absorbOverlappingLogoAntialiasColorsIntoBlack(
   }
   if (total === 0) return;
 
+  const aliasColorIndices: number[] = [];
   for (let color = 0; color < paletteStats.length; color++) {
     if (color === blackIndex || isBlackIdx[color] || isWhiteIdx[color]) continue;
     if (counts[color] / total >= 0.06) continue;
 
     const stats = paletteStats[color];
     if (!stats) continue;
-    if (stats.luminance < 120 || stats.saturation >= 0.6) continue;
+    if (stats.luminance < 30 || stats.saturation >= 0.6) continue;
     if (stats.saturation >= 0.24 && stats.chroma >= 32) continue;
 
     const colorBounds = boundsForColor(assignment, width, height, color);
@@ -885,14 +888,16 @@ function absorbOverlappingLogoAntialiasColorsIntoBlack(
 
     if (overlapArea / colorArea < 0.72 || widthRatio < 0.55 || heightRatio < 0.55) continue;
 
-    for (let i = 0; i < assignment.length; i++) {
-      if (assignment[i] === color) assignment[i] = blackIndex;
-    }
+    aliasColorIndices.push(color);
   }
+
+  preserveBlackRegionSeparationWhileMergingAliases(assignment, width, height, aliasColorIndices, blackIndex);
 }
 
 function collapseFlatWordmarkAliasColors(
   assignment: Uint8Array,
+  width: number,
+  height: number,
   paletteStats: readonly ColorStats[],
   threadColors: string[],
   isBlackIdx: readonly boolean[],
@@ -922,10 +927,10 @@ function collapseFlatWordmarkAliasColors(
 
   if (darkTotal / total < 0.6 || chromaticTotal / total > 0.22) return;
 
-  for (let i = 0; i < assignment.length; i++) {
-    const color = assignment[i];
-    if (color !== 255 && darkNeutral[color]) assignment[i] = blackIndex;
-  }
+  const aliasColorIndices = darkNeutral
+    .map((isDarkNeutral, index) => isDarkNeutral && index !== blackIndex && counts[index] > 0 ? index : -1)
+    .filter(index => index !== -1);
+  preserveBlackRegionSeparationWhileMergingAliases(assignment, width, height, aliasColorIndices, blackIndex);
 
   const accentIndices = paletteStats
     .map((stats, index) => ({ stats, index, count: counts[index] }))
@@ -1012,6 +1017,8 @@ function collapseFlatLogoNeutralFringeIntoChromaticForeground(
 
 function dropOpaqueFlatLogoWhiteFabricPixels(
   assignment: Uint8Array,
+  width: number,
+  height: number,
   paletteStats: readonly ColorStats[],
   isWhiteIdx: readonly boolean[],
 ): void {
@@ -1033,59 +1040,96 @@ function dropOpaqueFlatLogoWhiteFabricPixels(
   ));
   if (!hasChromaticForeground) return;
 
-  const whitePixels = counts.reduce((sum, count, index) => (
-    sum + (isWhiteIdx[index] ? count : 0)
-  ), 0);
-  const hasSubstantialWhiteArtwork = whitePixels / total >= 0.12;
-  if (hasSubstantialWhiteArtwork) return;
+  const isAssignedWhite = (index: number) => {
+    const color = assignment[index];
+    return color !== 255 && isWhiteIdx[color];
+  };
+  const edgeQueue: number[] = [];
+  const enqueueEdgeWhite = (index: number) => {
+    if (!isAssignedWhite(index)) return;
+    assignment[index] = 255;
+    edgeQueue.push(index);
+  };
 
+  for (let x = 0; x < width; x++) {
+    enqueueEdgeWhite(x);
+    enqueueEdgeWhite((height - 1) * width + x);
+  }
+  for (let y = 0; y < height; y++) {
+    enqueueEdgeWhite(y * width);
+    enqueueEdgeWhite(y * width + width - 1);
+  }
+
+  for (let cursor = 0; cursor < edgeQueue.length; cursor++) {
+    const index = edgeQueue[cursor];
+    const x = index % width;
+    const y = Math.floor(index / width);
+    for (let dy = -1; dy <= 1; dy++) {
+      const nextY = y + dy;
+      if (nextY < 0 || nextY >= height) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nextX = x + dx;
+        if (nextX < 0 || nextX >= width) continue;
+        enqueueEdgeWhite(nextY * width + nextX);
+      }
+    }
+  }
+
+  let subjectPixels = 0;
   for (let i = 0; i < assignment.length; i++) {
     const color = assignment[i];
-    if (color !== 255 && isWhiteIdx[color]) assignment[i] = 255;
+    if (color === 255) continue;
+    subjectPixels++;
+  }
+
+  const visitedWhite = new Uint8Array(assignment.length);
+  for (let i = 0; i < assignment.length; i++) {
+    if (visitedWhite[i] || !isAssignedWhite(i)) continue;
+
+    const component = [i];
+    visitedWhite[i] = 1;
+    for (let cursor = 0; cursor < component.length; cursor++) {
+      const index = component[cursor];
+      const x = index % width;
+      const y = Math.floor(index / width);
+      for (let dy = -1; dy <= 1; dy++) {
+        const nextY = y + dy;
+        if (nextY < 0 || nextY >= height) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nextX = x + dx;
+          if (nextX < 0 || nextX >= width) continue;
+          const nextIndex = nextY * width + nextX;
+          if (visitedWhite[nextIndex] || !isAssignedWhite(nextIndex)) continue;
+          visitedWhite[nextIndex] = 1;
+          component.push(nextIndex);
+        }
+      }
+    }
+
+    if (component.length / Math.max(1, subjectPixels) < 0.12) {
+      for (const index of component) assignment[index] = 255;
+    }
   }
 }
 
 function collapseMonochromeLogoAliasColors(
   assignment: Uint8Array,
   paletteStats: readonly ColorStats[],
-  isBlackIdx: readonly boolean[],
   isWhiteIdx: readonly boolean[],
 ): boolean {
-  const blackIndex = largestColorIndex(assignment, isBlackIdx);
-  if (blackIndex === null) return false;
-
-  const counts = new Array(paletteStats.length).fill(0);
   let total = 0;
+  let chromaticTotal = 0;
   for (const color of assignment) {
-    if (color === 255) continue;
-    counts[color]++;
+    if (color === 255 || color >= paletteStats.length) continue;
     total++;
+    const stats = paletteStats[color];
+    if (stats.hue !== null && stats.saturation >= 0.22 && stats.chroma >= 24) chromaticTotal++;
   }
   if (total === 0) return false;
-
-  const chromaticTotal = counts.reduce((sum, count, index) => {
-    const stats = paletteStats[index];
-    return stats.hue !== null && stats.saturation >= 0.22 && stats.chroma >= 24 ? sum + count : sum;
-  }, 0);
   if (chromaticTotal / total > 0.08) return false;
-
-  const neutralInk = paletteStats.map((stats, index) => {
-    const share = counts[index] / total;
-    return !isWhiteIdx[index]
-      && (isBlackIdx[index] || (share < 0.06 && stats.saturation < 0.2 && stats.luminance <= 185));
-  });
-  const neutralInkTotal = counts.reduce((sum, count, index) => neutralInk[index] ? sum + count : sum, 0);
-  if (neutralInkTotal / total < 0.35) return false;
-
-  let changed = false;
-  for (let i = 0; i < assignment.length; i++) {
-    const color = assignment[i];
-    if (color !== 255 && color !== blackIndex && neutralInk[color]) {
-      assignment[i] = blackIndex;
-      changed = true;
-    }
-  }
-  return changed;
+  return collapseDominantNeutralLogoAliases(assignment, paletteStats, isWhiteIdx);
 }
 
 function collapseSameHueLogoAliasColors(
@@ -2467,9 +2511,9 @@ export async function POST(request: NextRequest) {
       );
     }
     if (useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors) {
-      collapseFlatWordmarkAliasColors(assignment, paletteStats, threadColors, isBlackIdx, isWhiteIdx);
+      collapseFlatWordmarkAliasColors(assignment, w, h, paletteStats, threadColors, isBlackIdx, isWhiteIdx);
       collapseFlatLogoNeutralFringeIntoChromaticForeground(assignment, w, h, paletteStats, isWhiteIdx);
-      collapseMonochromeLogoAliasColors(assignment, paletteStats, isBlackIdx, isWhiteIdx);
+      collapseMonochromeLogoAliasColors(assignment, paletteStats, isWhiteIdx);
       collapseSameHueLogoAliasColors(assignment, paletteStats, isWhiteIdx);
     }
     if (useCartoonRenderTrace) {
@@ -2490,7 +2534,7 @@ export async function POST(request: NextRequest) {
 
     const preserveFlatColorDetails = useFlatGraphicTrace;
     if (useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors && !hasNativeTransparency) {
-      dropOpaqueFlatLogoWhiteFabricPixels(assignment, paletteStats, isWhiteIdx);
+      dropOpaqueFlatLogoWhiteFabricPixels(assignment, w, h, paletteStats, isWhiteIdx);
     }
     // Palette merge protection: controls which colors survive createCartoonRenderPaletteMap
     const preserveCartoonDetails = getCartoonRenderProtectedColors(palette, assignedPixelCounts, totalOpaque);
@@ -3711,9 +3755,23 @@ export async function POST(request: NextRequest) {
         const isCartoonUnderlayFillGroup = useCartoonRenderTrace && (isBlackIdx[c] || isMutedDarkCartoonIdx[c]);
         const coloredPaths = (isFlatOutlinedIllustration && isBlackIdx[c] ? [] : pathParts)
           .map(path => {
+            const sourceRegionIds = readPathAttribute(path, EMBROIDERY_SVG_ATTR.sourceRegionIds)
+              ?.split(/\s+/)
+              .filter(Boolean) ?? [];
+            const isFlatLogoFillPath = useFlatGraphicTrace
+              && preserveLogoDetailColors
+              && !isFlatOutlinedIllustration
+              && !usingProvidedColors
+              && isBlackIdx[c]
+              && (
+                readSourceRegionRole(path) !== EMBROIDERY_SOURCE_REGION_ROLE.outline
+                || sourceRegionIds.length >= 3
+              );
             const pathFillMode = useCartoonRenderTrace && isBlackIdx[c]
               ? isThinCartoonBlackOutlinePath(path, w, h) ? undefined : EMBROIDERY_FILL_MODE.solid
-              : fillMode;
+              : isFlatLogoFillPath
+                ? EMBROIDERY_FILL_MODE.solid
+                : fillMode;
             const colored = colorizePath(path, threadColors[c], pathFillMode);
             const rolePath = pathFillMode
               ? markStitchRolePath(colored, isCartoonUnderlayFillGroup ? EMBROIDERY_STITCH_ROLE.underlayFill : EMBROIDERY_STITCH_ROLE.fillRegion)

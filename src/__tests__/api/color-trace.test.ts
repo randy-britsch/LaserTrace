@@ -2,7 +2,9 @@ import { NextRequest } from 'next/server';
 import sharp from 'sharp';
 import { POST } from '@/app/api/color-trace/route';
 import {
+  collapseDominantNeutralLogoAliases,
   isCompactCartoonSourceOutlinePath,
+  preserveBlackRegionSeparationWhileMergingAliases,
   reconcileRecoveredDetailsWithCounters,
   shouldDiscardBroadSourceInkComponent,
 } from '@/lib/color-trace-helpers';
@@ -17,6 +19,64 @@ jest.mock('potrace', () => ({
 }));
 
 jest.setTimeout(30000);
+
+describe('logo alias topology', () => {
+  it('absorbs a single-glyph fringe but drops alias bridges between separate glyphs', () => {
+    const width = 13;
+    const height = 7;
+    const assignment = new Uint8Array(width * height).fill(255);
+    const set = (x: number, y: number, color: number) => {
+      assignment[y * width + x] = color;
+    };
+
+    for (let y = 2; y <= 4; y++) {
+      set(1, y, 0);
+      set(2, y, 0);
+      set(10, y, 0);
+      set(11, y, 0);
+    }
+    for (let x = 3; x <= 6; x++) set(x, 3, 1);
+    for (let x = 7; x <= 9; x++) set(x, 3, 2);
+    set(1, 1, 2);
+
+    preserveBlackRegionSeparationWhileMergingAliases(assignment, width, height, [1, 2], 0);
+
+    expect(assignment[1 * width + 1]).toBe(0);
+    for (let x = 3; x <= 9; x++) expect(assignment[3 * width + x]).toBe(255);
+  });
+});
+
+describe('dominant neutral logo aliases', () => {
+  it('merges a neutral fringe above six percent into dominant ink', () => {
+    const assignment = new Uint8Array(100).fill(255);
+    assignment.fill(0, 0, 74);
+    assignment.fill(1, 74, 80);
+    const paletteStats = [
+      { luminance: 30, saturation: 0 },
+      { luminance: 140, saturation: 0 },
+      { luminance: 255, saturation: 0 },
+    ];
+
+    expect(collapseDominantNeutralLogoAliases(assignment, paletteStats, [false, false, true])).toBe(true);
+    expect([...assignment.slice(74, 80)]).toEqual(new Array(6).fill(0));
+  });
+
+  it('preserves grayscale logos without a clearly dominant neutral shade', () => {
+    const assignment = new Uint8Array(100);
+    assignment.fill(0, 0, 45);
+    assignment.fill(1, 45, 80);
+    assignment.fill(2, 80);
+    const originalAssignment = new Uint8Array(assignment);
+    const paletteStats = [
+      { luminance: 0, saturation: 0 },
+      { luminance: 85, saturation: 0 },
+      { luminance: 170, saturation: 0 },
+    ];
+
+    expect(collapseDominantNeutralLogoAliases(assignment, paletteStats, [false, false, false])).toBe(false);
+    expect(assignment).toEqual(originalAssignment);
+  });
+});
 
 function buildRequest(body: Record<string, unknown>): NextRequest {
   const jsonBody = JSON.stringify(body);
@@ -105,6 +165,16 @@ async function createBlackHeavyLogoImageDataUrl(): Promise<string> {
     }
   }
 
+  for (let x = 11; x < 75; x++) {
+    for (const y of [9, 38]) {
+      const index = (y * width + x) * 4;
+      pixels[index] = 96;
+      pixels[index + 1] = 96;
+      pixels[index + 2] = 96;
+      pixels[index + 3] = 255;
+    }
+  }
+
   for (let y = 6; y < 14; y++) {
     for (let x = 38; x < 46; x++) {
       const index = (y * width + x) * 4;
@@ -113,6 +183,75 @@ async function createBlackHeavyLogoImageDataUrl(): Promise<string> {
       pixels[index + 2] = 249;
       pixels[index + 3] = 255;
     }
+  }
+
+  const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+  return `data:image/png;base64,${buffer.toString('base64')}`;
+}
+
+async function createChromaticWordmarkWithNeutralAliasImageDataUrl(): Promise<string> {
+  const width = 180;
+  const height = 120;
+  const pixels = Buffer.alloc(width * height * 4, 255);
+  const fillRect = (
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+    color: [number, number, number, number],
+  ) => {
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const index = (y * width + x) * 4;
+        pixels[index] = color[0];
+        pixels[index + 1] = color[1];
+        pixels[index + 2] = color[2];
+        pixels[index + 3] = color[3];
+      }
+    }
+  };
+
+  const ink: [number, number, number, number] = [0, 0, 0, 255];
+  const roof: [number, number, number, number] = [202, 54, 51, 255];
+  fillRect(54, 10, 126, 23, roof);
+  fillRect(18, 23, 162, 36, roof);
+
+  fillRect(28, 45, 44, 108, ink);
+  fillRect(36, 45, 60, 55, ink);
+  fillRect(36, 67, 56, 77, ink);
+  fillRect(36, 98, 60, 108, ink);
+  fillRect(68, 45, 84, 108, ink);
+  fillRect(76, 45, 98, 55, ink);
+  fillRect(76, 67, 94, 77, ink);
+  fillRect(76, 98, 98, 108, ink);
+  fillRect(108, 45, 124, 108, ink);
+  fillRect(116, 45, 142, 55, ink);
+  fillRect(116, 67, 138, 77, ink);
+  fillRect(116, 98, 142, 108, ink);
+  fillRect(146, 45, 152, 108, ink);
+
+  const fringeColors: Array<[number, number, number, number]> = [
+    [64, 64, 64, 255],
+    [126, 126, 126, 255],
+    [176, 176, 176, 255],
+  ];
+  const setFringePixel = (x: number, y: number) => {
+    const color = fringeColors[(x + y) % fringeColors.length];
+    const index = (y * width + x) * 4;
+    pixels[index] = color[0];
+    pixels[index + 1] = color[1];
+    pixels[index + 2] = color[2];
+    pixels[index + 3] = color[3];
+  };
+  for (let x = 27; x <= 153; x++) {
+    setFringePixel(x, 44);
+    setFringePixel(x, 109);
+  }
+  for (let y = 45; y <= 108; y++) {
+    setFringePixel(27, y);
+    setFringePixel(153, y);
   }
 
   const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
@@ -446,6 +585,58 @@ describe('POST /api/color-trace', () => {
     expect(data.traceMode).toBe('flat_graphic');
     expect(data.recommendedStitchType).toBe('auto_fill');
     expect(data.svg).not.toContain('data-fill-mode="sparse"');
+  });
+
+  it('marks separated black logo wordmark regions as solid fill', async () => {
+    const width = 100;
+    const height = 60;
+    const pixels = Buffer.alloc(width * height * 4, 255);
+    for (const left of [8, 30, 52, 74]) {
+      for (let y = 15; y < 45; y++) {
+        for (let x = left; x < left + 12; x++) {
+          const index = (y * width + x) * 4;
+          pixels[index] = 0;
+          pixels[index + 1] = 0;
+          pixels[index + 2] = 0;
+        }
+      }
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
+    const imageData = `data:image/png;base64,${buffer.toString('base64')}`;
+    const response = await POST(buildRequest({ imageData, artworkStyle: 'logo' }));
+    const data = await response.json();
+    const blackGroup = getThreadGroup(data.svg, '#000000');
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(blackGroup).toContain('data-source-region-ids=');
+    expect(blackGroup).toContain('data-fill-mode="solid"');
+    expect(blackGroup).toContain('data-stitch-role="fill-region"');
+  });
+
+  it('collapses dark-gray wordmark edge aliases while preserving a chromatic logo accent', async () => {
+    const imageData = await createBlackHeavyLogoImageDataUrl();
+    const response = await POST(buildRequest({ imageData, artworkStyle: 'logo' }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.detectedColors).not.toContain('#606060');
+    expect(data.detectedColors).toContain('#000000');
+    expect(data.detectedColors).toContain('#3593f9');
+  });
+
+  it('collapses neutral wordmark edge shades without losing a large red logo region', async () => {
+    const imageData = await createChromaticWordmarkWithNeutralAliasImageDataUrl();
+    const response = await POST(buildRequest({ imageData, artworkStyle: 'logo' }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.detectedColors).toContain('#000000');
+    expect(data.detectedColors).not.toContain('#404040');
+    expect(data.detectedColors).toContain('#ca3633');
+    expect(data.detectedColors).not.toContain('#ffffff');
   });
 
   it('preserves broad neutral grayscale logo regions as separate thread colors', async () => {

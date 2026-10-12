@@ -23,6 +23,140 @@ interface PrimaryPathRegion {
   pathData: string;
 }
 
+export function preserveBlackRegionSeparationWhileMergingAliases(
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  aliasColorIndices: readonly number[],
+  blackIndex: number,
+): void {
+  const pixelCount = Math.min(assignment.length, width * height);
+  if (width <= 0 || height <= 0 || pixelCount === 0 || aliasColorIndices.length === 0) return;
+
+  const blackLabels = new Int32Array(pixelCount);
+  blackLabels.fill(-1);
+  const queue = new Int32Array(pixelCount);
+  const blackNeighbors = new Int32Array(4);
+  let componentId = 0;
+
+  for (let seed = 0; seed < pixelCount; seed++) {
+    if (assignment[seed] !== blackIndex || blackLabels[seed] !== -1) continue;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = seed;
+    blackLabels[seed] = componentId;
+
+    while (head < tail) {
+      const index = queue[head++];
+      const x = index % width;
+      const y = Math.floor(index / width);
+      blackNeighbors[0] = y > 0 ? index - width : -1;
+      blackNeighbors[1] = y + 1 < height ? index + width : -1;
+      blackNeighbors[2] = x > 0 ? index - 1 : -1;
+      blackNeighbors[3] = x + 1 < width ? index + 1 : -1;
+      for (const neighbor of blackNeighbors) {
+        if (neighbor < 0 || neighbor >= pixelCount
+          || assignment[neighbor] !== blackIndex
+          || blackLabels[neighbor] !== -1) continue;
+        blackLabels[neighbor] = componentId;
+        queue[tail++] = neighbor;
+      }
+    }
+    componentId++;
+  }
+
+  const aliasColorMask = new Uint8Array(256);
+  for (const aliasColorIndex of aliasColorIndices) {
+    if (aliasColorIndex >= 0 && aliasColorIndex < aliasColorMask.length && aliasColorIndex !== blackIndex) {
+      aliasColorMask[aliasColorIndex] = 1;
+    }
+  }
+
+  const visited = new Uint8Array(pixelCount);
+  for (let seed = 0; seed < pixelCount; seed++) {
+    if (!aliasColorMask[assignment[seed]] || visited[seed]) continue;
+    let head = 0;
+    let tail = 0;
+    const neighboringBlackComponents = new Set<number>();
+    queue[tail++] = seed;
+    visited[seed] = 1;
+
+    while (head < tail) {
+      const index = queue[head++];
+      const x = index % width;
+      const y = Math.floor(index / width);
+      for (let dy = -1; dy <= 1; dy++) {
+        const neighborY = y + dy;
+        if (neighborY < 0 || neighborY >= height) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const neighborX = x + dx;
+          if (neighborX < 0 || neighborX >= width) continue;
+          const neighbor = neighborY * width + neighborX;
+          if (neighbor >= pixelCount) continue;
+          const label = blackLabels[neighbor];
+          if (label !== -1) neighboringBlackComponents.add(label);
+          if (!visited[neighbor] && aliasColorMask[assignment[neighbor]]) {
+            visited[neighbor] = 1;
+            queue[tail++] = neighbor;
+          }
+        }
+      }
+    }
+
+    const replacement = neighboringBlackComponents.size === 1 ? blackIndex : 255;
+    for (let index = 0; index < tail; index++) assignment[queue[index]] = replacement;
+  }
+}
+
+export function collapseDominantNeutralLogoAliases(
+  assignment: Uint8Array,
+  paletteStats: readonly { luminance: number; saturation: number }[],
+  isWhiteIdx: readonly boolean[],
+): boolean {
+  const counts = new Array(paletteStats.length).fill(0);
+  let total = 0;
+  for (const color of assignment) {
+    if (color === 255 || color >= counts.length) continue;
+    counts[color]++;
+    total++;
+  }
+  if (total === 0) return false;
+
+  const neutralInk = paletteStats.map((stats, index) => (
+    !isWhiteIdx[index] && stats.saturation < 0.2 && stats.luminance <= 185
+  ));
+  const neutralTotal = counts.reduce((sum, count, index) => neutralInk[index] ? sum + count : sum, 0);
+  if (neutralTotal / total < 0.35) return false;
+
+  let targetIndex = -1;
+  for (let index = 0; index < counts.length; index++) {
+    if (neutralInk[index] && counts[index] > (targetIndex === -1 ? 0 : counts[targetIndex])) {
+      targetIndex = index;
+    }
+  }
+  if (targetIndex === -1) return false;
+
+  const targetCount = counts[targetIndex];
+  if (targetCount / neutralTotal < 0.6) return false;
+
+  const aliasIndices = new Set(
+    neutralInk
+      .map((isNeutral, index) => (
+        isNeutral && index !== targetIndex && counts[index] > 0 && counts[index] / targetCount < 0.1
+          ? index
+          : -1
+      ))
+      .filter(index => index !== -1),
+  );
+  if (aliasIndices.size === 0) return false;
+
+  for (let index = 0; index < assignment.length; index++) {
+    if (aliasIndices.has(assignment[index])) assignment[index] = targetIndex;
+  }
+  return true;
+}
+
 function extractPathD(pathElement: string): string | null {
   return pathElement.match(/\bd\s*=\s*"([^"]*)"/i)?.[1] ?? null;
 }
