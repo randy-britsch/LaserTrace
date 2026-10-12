@@ -440,9 +440,9 @@ export default function Home() {
               <p className="text-xs text-text-muted mb-2">Or try a sample image:</p>
               <div className="flex flex-wrap justify-center gap-3">
                 {[
-                  { src: '/samples/star-logo.png', label: 'Star Logo' },
-                  { src: '/samples/line-art.png', label: 'Line Art' },
-                  { src: '/samples/depth-rings.png', label: 'Depth Rings' },
+                  { src: '/samples/wildflower.png', label: 'Wildflower' },
+                  { src: '/samples/mountain-badge.png', label: 'Mountain Badge' },
+                  { src: '/samples/sailboat.png', label: 'Sailboat' },
                 ].map((sample) => (
                   <button
                     key={sample.label}
