@@ -6,7 +6,7 @@ import { JUMP, STITCH, TRIM, type EmbroiderySettings, type Stitch, type StitchEl
 
 const MAX_SATIN_STITCH_LENGTH = 4;
 const PHASE_DIRECT_BRIDGE_MAX = 2.25;
-const AUTHORED_SATIN_TEXT_DIRECT_BRIDGE_MAX = 0.5;
+const AUTHORED_SATIN_TEXT_DIRECT_BRIDGE_MAX = 1.5;
 const AUTHORED_RUNNING_TEXT_DIRECT_BRIDGE_MAX = 2.25;
 const AUTHORED_TEXT_MIN_SATIN_SPACING = 0.2;
 // Keep standard lettering near the normal satin density used by Ink/Stitch.
@@ -36,7 +36,7 @@ export class AuthoredSatinTextElement implements StitchElement {
     routing: SatinTextRoutingOptions = {},
   ) {
     this.preserveSequence = routing.preserveSequence ?? true;
-    this.reversible = routing.reversible;
+    this.reversible = routing.reversible ?? true;
     this.alternateRailOrder = routing.alternateRailOrder ?? false;
   }
 

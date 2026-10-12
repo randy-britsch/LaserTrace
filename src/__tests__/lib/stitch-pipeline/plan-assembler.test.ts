@@ -201,6 +201,28 @@ describe('assemblePlan', () => {
     expect(blocks[0].stitches.some(stitch => stitch.cmd === TRIM)).toBe(false);
   });
 
+  it('reverses authored satin columns without changing their glyph order', () => {
+    const first: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 2, y: 0, cmd: STITCH },
+    ];
+    const second: Stitch[] = [
+      { x: 4, y: 0, cmd: STITCH },
+      { x: 2.5, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [
+        mockElement(first, '#000000', false, undefined, true, true, 1.5),
+        mockElement(second, '#000000', false, undefined, true, true, 1.5),
+      ].map(element => ({ ...element, routeGroupKey: 'word-0' })),
+      settings,
+    );
+
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.x))
+      .toEqual([0, 2, 2.5, 4]);
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === JUMP)).toBe(false);
+  });
+
   it('keeps a trim for long travel between authored script strokes', () => {
     const element = new AuthoredRunningTextElement([
       [{ x: 0, y: 0 }, { x: 2, y: 0 }],

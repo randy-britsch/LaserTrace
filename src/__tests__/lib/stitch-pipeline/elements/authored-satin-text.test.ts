@@ -72,7 +72,7 @@ describe('AuthoredSatinTextElement', () => {
       .toBeGreaterThan(defaultDensity.filter(stitch => stitch.cmd === STITCH).length);
   });
 
-  it('keeps satin bridges conservative and allows longer script-running bridges', () => {
+  it('preserves satin glyph order and uses a conservative script connector', () => {
     const satin = new AuthoredSatinTextElement([
       [{ x: 0, y: 0 }, { x: 8, y: 0 }],
       [{ x: 0, y: 2 }, { x: 8, y: 2 }],
@@ -83,7 +83,9 @@ describe('AuthoredSatinTextElement', () => {
       'word-0',
     );
 
-    expect(satin.directBridgeMaxMm).toBe(0.5);
+    expect(satin.preserveSequence).toBe(true);
+    expect(satin.reversible).toBe(true);
+    expect(satin.directBridgeMaxMm).toBe(1.5);
     expect(running.directBridgeMaxMm).toBe(2.25);
   });
 
