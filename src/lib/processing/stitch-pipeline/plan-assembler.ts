@@ -326,11 +326,12 @@ export function assemblePlan(
     const ordered = preserveSequence ? orientPreservedSequence(objects) : reorderNearestNeighbor(objects);
     const merged: Stitch[] = [];
     const stitchScale = Math.max(1, settings.stitchScaleCompensation ?? 1);
-    const directBridgeGap = preserveSequence
-      ? directBridgeMaxMm ?? EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX
+    const directBridgeGap = directBridgeMaxMm
+      ?? (preserveSequence
+      ? EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX
       : settings.flatOutlinedIllustration
       ? FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX * stitchScale
-      : settings.artworkStyle === 'cartoon_render' ? 0.15 : 0.5;
+      : settings.artworkStyle === 'cartoon_render' ? 0.15 : 0.5);
     const defaultTrimGap = preserveSequence
       ? Infinity
       : settings.flatOutlinedIllustration

@@ -6,7 +6,8 @@ import { JUMP, STITCH, TRIM, type EmbroiderySettings, type Stitch, type StitchEl
 
 const MAX_SATIN_STITCH_LENGTH = 4;
 const PHASE_DIRECT_BRIDGE_MAX = 2.25;
-const AUTHORED_TEXT_DIRECT_BRIDGE_MAX = 0.5;
+const AUTHORED_SATIN_TEXT_DIRECT_BRIDGE_MAX = 0.5;
+const AUTHORED_RUNNING_TEXT_DIRECT_BRIDGE_MAX = 2.25;
 const AUTHORED_TEXT_MIN_SATIN_SPACING = 0.2;
 // Keep standard lettering near the normal satin density used by Ink/Stitch.
 // A 0.25 mm cap multiplies stitch counts on larger script captions without
@@ -24,7 +25,7 @@ export class AuthoredSatinTextElement implements StitchElement {
   preserveSequence: boolean;
   reversible?: boolean;
   private alternateRailOrder: boolean;
-  directBridgeMaxMm = AUTHORED_TEXT_DIRECT_BRIDGE_MAX;
+  directBridgeMaxMm = AUTHORED_SATIN_TEXT_DIRECT_BRIDGE_MAX;
 
   constructor(
     public polylines: Point[][],
@@ -151,9 +152,10 @@ function splitLongStitches(stitches: Stitch[], maxLength: number): Stitch[] {
 
 export class AuthoredRunningTextElement implements StitchElement {
   type = 'authored-running-text';
-  preserveSequence = true;
+  preserveSequence = false;
   reversible = true;
-  directBridgeMaxMm = AUTHORED_TEXT_DIRECT_BRIDGE_MAX;
+  routeRunsIndependently = true;
+  directBridgeMaxMm = AUTHORED_RUNNING_TEXT_DIRECT_BRIDGE_MAX;
 
   constructor(
     public polylines: Point[][],

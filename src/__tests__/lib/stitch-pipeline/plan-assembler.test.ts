@@ -4,6 +4,7 @@ import { STITCH, JUMP, TRIM } from '@/lib/processing/stitch-pipeline/types';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import { RunningStitchElement } from '@/lib/processing/stitch-pipeline/elements/running-stitch';
+import { AuthoredRunningTextElement } from '@/lib/processing/stitch-pipeline/elements/authored-satin-text';
 
 // ---------------------------------------------------------------------------
 // Helper: create a mock StitchElement
@@ -186,6 +187,29 @@ describe('assemblePlan', () => {
 
     expect(blocks).toHaveLength(1);
     expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
+  });
+
+  it('sews short gaps between authored script strokes within a word', () => {
+    const element = new AuthoredRunningTextElement([
+      [{ x: 0, y: 0 }, { x: 2, y: 0 }],
+      [{ x: 3.5, y: 0 }, { x: 5.5, y: 0 }],
+    ], '#000000', 'word-0');
+    const blocks = assemblePlan([element], settings);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === JUMP)).toBe(false);
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === TRIM)).toBe(false);
+  });
+
+  it('keeps a trim for long travel between authored script strokes', () => {
+    const element = new AuthoredRunningTextElement([
+      [{ x: 0, y: 0 }, { x: 2, y: 0 }],
+      [{ x: 6, y: 0 }, { x: 8, y: 0 }],
+    ], '#000000', 'word-0');
+    const blocks = assemblePlan([element], settings);
+
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === JUMP)).toBe(true);
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === TRIM)).toBe(true);
   });
 
   it('produces multiple blocks for different colors, sorted lightest-first', () => {

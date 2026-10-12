@@ -72,7 +72,7 @@ describe('AuthoredSatinTextElement', () => {
       .toBeGreaterThan(defaultDensity.filter(stitch => stitch.cmd === STITCH).length);
   });
 
-  it('marks authored components for short-only direct bridges', () => {
+  it('keeps satin bridges conservative and allows longer script-running bridges', () => {
     const satin = new AuthoredSatinTextElement([
       [{ x: 0, y: 0 }, { x: 8, y: 0 }],
       [{ x: 0, y: 2 }, { x: 8, y: 2 }],
@@ -84,7 +84,7 @@ describe('AuthoredSatinTextElement', () => {
     );
 
     expect(satin.directBridgeMaxMm).toBe(0.5);
-    expect(running.directBridgeMaxMm).toBe(0.5);
+    expect(running.directBridgeMaxMm).toBe(2.25);
   });
 
   it('splits wide satin swings into machine-safe stitches', () => {
