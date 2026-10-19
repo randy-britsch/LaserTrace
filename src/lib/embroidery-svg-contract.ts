@@ -12,6 +12,7 @@ export const EMBROIDERY_SVG_ATTR = {
   sourceRegionId: 'data-source-region-id',
   sourceRegionIds: 'data-source-region-ids',
   sourceRegionRole: 'data-source-region-role',
+  sourceOutlineWidth: 'data-source-outline-width',
 } as const;
 
 export const EMBROIDERY_TRACE_PROFILE = {

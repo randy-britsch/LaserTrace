@@ -52,6 +52,7 @@ export interface SvgPathData {
   color: string;
   transform?: SvgTransformMatrix;
   paintType?: 'fill' | 'stroke' | 'unknown';
+  fillRule?: 'evenodd' | 'nonzero';
   isText?: boolean;
   automaticSatinRegion?: boolean;
   embroideryTextElement?: 'running' | 'satin';
@@ -68,6 +69,7 @@ export interface SvgPathData {
   sourceRegionId?: string;
   sourceRegionIds?: string[];
   sourceRegionRole?: EmbroiderySvgSourceRegionRole;
+  sourceOutlineWidth?: number;
 }
 
 export interface ClassifiedContour {

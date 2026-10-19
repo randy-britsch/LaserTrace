@@ -106,9 +106,15 @@ export function digitize(
       : transformedPolylines;
   });
 
+  const scaledPaths = paths.map(path => path.sourceOutlineWidth === undefined
+    ? path
+    : {
+      ...path,
+      sourceOutlineWidth: path.sourceOutlineWidth * Math.sqrt(Math.abs(scaleX * scaleY)),
+    });
   const elementInputs = settings.automaticSatinConversion
-    ? prepareAutomaticSatinPaths(svgContent, paths, polylinesByPath, settings.rowSpacing)
-    : { paths, polylinesByPath };
+    ? prepareAutomaticSatinPaths(svgContent, scaledPaths, polylinesByPath, settings.rowSpacing)
+    : { paths: scaledPaths, polylinesByPath };
   const elements = createElements(elementInputs.paths, elementInputs.polylinesByPath, eff, palette);
   const blocks = assemblePlan(elements, eff);
   // Silhouette edge border is a FALLBACK in outlineOnly mode. When at least

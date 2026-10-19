@@ -119,6 +119,7 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
 
     const paint = resolvePathPaint(groupStack.at(-1), attrs, d);
     if (!paint) continue;
+    const fillRule = readPaintContext(attrs).fillRule ?? groupStack.at(-1)?.fillRule;
 
     const isText = /data-text\s*=\s*"true"/i.test(attrs);
     const isInkstitchSatinColumn = /^(?:true|1|yes)$/i.test(
@@ -167,6 +168,10 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
       .map((value) => value.trim())
       .filter(Boolean);
     const sourceRegionRole = readEmbroiderySourceRegionRole(attrs);
+    const sourceOutlineWidthValue = Number(readAttribute(attrs, EMBROIDERY_SVG_ATTR.sourceOutlineWidth));
+    const sourceOutlineWidth = Number.isFinite(sourceOutlineWidthValue) && sourceOutlineWidthValue > 0
+      ? sourceOutlineWidthValue
+      : undefined;
     const hasDetailLineMode = hasEmbroiderySvgValue(attrs, EMBROIDERY_SVG_ATTR.detailMode, EMBROIDERY_DETAIL_MODE.line)
       || isEmbroideryLineworkRole(stitchRole);
     const traceMode = readEmbroideryTraceMode(attrs);
@@ -175,6 +180,7 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
       d,
       color: normalizeColor(paint.color),
       paintType: paint.paintType,
+      fillRule,
       transform: multiplyTransforms(
         groupStack.at(-1)?.transform ?? IDENTITY_TRANSFORM,
         parseSvgTransform(readAttribute(attrs, 'transform')),
@@ -202,6 +208,7 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
       sourceRegionId,
       sourceRegionIds: sourceRegionIds && sourceRegionIds.length > 0 ? sourceRegionIds : undefined,
       sourceRegionRole,
+      sourceOutlineWidth,
       attrs,
     });
   }
@@ -219,6 +226,7 @@ export function extractPathsWithColors(svgContent: string): SvgPathData[] {
 interface SvgPaintContext {
   fill?: string;
   stroke?: string;
+  fillRule?: 'evenodd' | 'nonzero';
   fillOpacity?: string;
   strokeOpacity?: string;
   opacity?: string;
@@ -235,6 +243,7 @@ function mergePaintContext(parent: SvgPaintContext | undefined, attrs: string): 
     ),
     ...(child.fill !== undefined ? { fill: child.fill } : {}),
     ...(child.stroke !== undefined ? { stroke: child.stroke } : {}),
+    ...(child.fillRule !== undefined ? { fillRule: child.fillRule } : {}),
     ...(child.fillOpacity !== undefined ? { fillOpacity: child.fillOpacity } : {}),
     ...(child.strokeOpacity !== undefined ? { strokeOpacity: child.strokeOpacity } : {}),
     ...(child.opacity !== undefined ? { opacity: child.opacity } : {}),
@@ -320,9 +329,13 @@ function multiplyTransforms(left: SvgTransformMatrix, right: SvgTransformMatrix)
 
 function readPaintContext(attrs: string): SvgPaintContext {
   const style = readAttribute(attrs, 'style') ?? '';
+  const fillRuleValue = (readAttribute(attrs, 'fill-rule') ?? readStyleProperty(style, 'fill-rule'))
+    ?.trim()
+    .toLowerCase();
   return {
     fill: readAttribute(attrs, 'fill') ?? readStyleProperty(style, 'fill') ?? undefined,
     stroke: readAttribute(attrs, 'stroke') ?? readStyleProperty(style, 'stroke') ?? undefined,
+    fillRule: fillRuleValue === 'evenodd' || fillRuleValue === 'nonzero' ? fillRuleValue : undefined,
     fillOpacity: readAttribute(attrs, 'fill-opacity') ?? readStyleProperty(style, 'fill-opacity') ?? undefined,
     strokeOpacity: readAttribute(attrs, 'stroke-opacity') ?? readStyleProperty(style, 'stroke-opacity') ?? undefined,
     opacity: readAttribute(attrs, 'opacity') ?? readStyleProperty(style, 'opacity') ?? undefined,
@@ -447,7 +460,7 @@ function isLikelyOuterStrokeArtifact(path: SvgPathData, geometry: SvgGeometry): 
 function dedupeEquivalentPaths(paths: SvgPathData[]): SvgPathData[] {
   const seen = new Set<string>();
   return paths.filter((path) => {
-    const key = `${path.color}|${path.paintType ?? ''}|${JSON.stringify(path.transform)}|${path.d.replace(/\s+/g, ' ').trim()}`;
+    const key = `${path.color}|${path.paintType ?? ''}|${path.sourceOutlineWidth ?? ''}|${JSON.stringify(path.transform)}|${path.d.replace(/\s+/g, ' ').trim()}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

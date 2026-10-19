@@ -14,6 +14,7 @@ const SATURATED_DETAIL_LUMINANCE_MAX = 115;
 const SATURATED_DETAIL_SATURATION_MIN = 0.45;
 const FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX = 0.5;
 const EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX = 2.25;
+const ROUTE_BEAM_WIDTH = 8;
 
 function isCoolDetailColor(hex: string): boolean {
   if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
@@ -48,7 +49,7 @@ function splitContinuousRuns(stitches: Stitch[]): Stitch[][] {
 function reorderNearestNeighbor(objects: RoutableStitchObject[]): Stitch[][] {
   if (objects.length <= 1) return objects.map((object) => object.stitches);
 
-  const seedCount = Math.min(12, objects.length);
+  const seedCount = Math.min(24, objects.length);
   const seedIndices = new Set<number>();
   for (let index = 0; index < seedCount; index++) {
     seedIndices.add(Math.round(index * (objects.length - 1) / Math.max(1, seedCount - 1)));
@@ -106,39 +107,42 @@ function routeObjectsFromSeed(
   seedIndex: number,
   seedStitches: Stitch[],
 ): { groups: Stitch[][]; maxTravel: number; travel: number } {
-  const ordered = [seedStitches];
-  const used = new Set<number>([seedIndex]);
-  let maxTravel = 0;
-  let travel = 0;
+  let routes = [{
+    groups: [seedStitches],
+    used: new Set<number>([seedIndex]),
+    maxTravel: 0,
+    travel: 0,
+  }];
 
-  while (ordered.length < objects.length) {
-    const lastGroup = ordered[ordered.length - 1];
-    const endPt = lastGroup[lastGroup.length - 1];
-
-    let bestIdx = -1;
-    let bestDist = Infinity;
-
-    let bestStitches: Stitch[] | null = null;
-    for (let i = 0; i < objects.length; i++) {
-      if (used.has(i)) continue;
-      for (const oriented of orientObjectVariantsFrom(objects[i], endPt)) {
-        const startPt = oriented[0];
-        const dist = Math.hypot(startPt.x - endPt.x, startPt.y - endPt.y);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestIdx = i;
-          bestStitches = oriented;
+  while (routes[0].groups.length < objects.length) {
+    const candidates: typeof routes = [];
+    for (const route of routes) {
+      const lastGroup = route.groups[route.groups.length - 1];
+      const endPt = lastGroup[lastGroup.length - 1];
+      for (let index = 0; index < objects.length; index++) {
+        if (route.used.has(index)) continue;
+        for (const stitches of orientObjectVariantsFrom(objects[index], endPt)) {
+          const startPt = stitches[0];
+          const distance = Math.hypot(startPt.x - endPt.x, startPt.y - endPt.y);
+          candidates.push({
+            groups: [...route.groups, stitches],
+            used: new Set([...route.used, index]),
+            maxTravel: Math.max(route.maxTravel, distance),
+            travel: route.travel + distance,
+          });
         }
       }
     }
-
-    maxTravel = Math.max(maxTravel, bestDist);
-    travel += bestDist;
-    ordered.push(bestStitches ?? objects[bestIdx].stitches);
-    used.add(bestIdx);
+    candidates.sort((a, b) => a.maxTravel - b.maxTravel || a.travel - b.travel);
+    routes = candidates.slice(0, objects.length <= 32 ? ROUTE_BEAM_WIDTH : 1);
   }
 
-  return { groups: ordered, maxTravel, travel };
+  const bestRoute = routes[0];
+  return {
+    groups: bestRoute.groups,
+    maxTravel: bestRoute.maxTravel,
+    travel: bestRoute.travel,
+  };
 }
 
 function orientObjectVariantsFrom(object: RoutableStitchObject, current: Stitch): Stitch[][] {

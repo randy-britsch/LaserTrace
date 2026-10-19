@@ -108,6 +108,22 @@ describe('createElements', () => {
     expect(elements[0].color).toBe('#ff0000');
   });
 
+  it('keeps source-region outlines as linework instead of filling them', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      artworkStyle: 'logo',
+    };
+    const outlinePaths: SvgPathData[] = [
+      { d: 'M0 0 L10 0 L10 10 L0 10 Z', color: '#6b3544', sourceRegionRole: 'outline' },
+    ];
+
+    const elements = createElements(outlinePaths, [squarePolyline], settings, ['#6b3544']);
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe('detail-line');
+  });
+
   it('creates OutlineOnlyElement for dark paths when outlineOnly is true', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,
@@ -172,7 +188,6 @@ describe('createElements', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,
       stitchType: 'auto_fill',
-      artworkStyle: 'logo',
     };
     const broadBlackContour: Point[] = [
       { x: 0, y: 0 }, { x: 60, y: 0 }, { x: 60, y: 30 }, { x: 0, y: 30 }, { x: 0, y: 0 },
@@ -354,6 +369,179 @@ describe('createElements', () => {
 
     expect(elements).toHaveLength(1);
     expect(elements[0].type).toBe('running-stitch');
+  });
+
+  it('uses measured satin width for marked source outlines', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+    };
+    const sourceOutlinePaths: SvgPathData[] = [
+      {
+        d: 'M0 0 L10 0',
+        color: '#24384a',
+        paintType: 'stroke',
+        stitchRole: EMBROIDERY_STITCH_ROLE.sourceOutline,
+        sourceOutlineWidth: 12,
+      },
+    ];
+
+    const sourceOutlinePolylines: Point[][][] = [[[
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+    ]]];
+    const elements = createElements(sourceOutlinePaths, sourceOutlinePolylines, settings, ['#24384a']);
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe('satin-column');
+    expect(elements[0].renderLayer).toBe(100);
+    expect(elements[0].directBridgeMaxMm).toBe(4.5);
+  });
+
+  it('fills source outline regions instead of reducing them to running contours', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+    };
+    const outlineRegionPaths: SvgPathData[] = [
+      {
+        d: 'M0 0 L10 0 L10 10 L0 10 Z M3 3 L7 3 L7 7 L3 7 Z',
+        color: '#6b3544',
+        paintType: 'fill',
+        fillRule: 'evenodd',
+        sourceRegionRole: 'outline',
+      },
+    ];
+    const outlinePolylines: Point[][][] = [[
+      [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }],
+      [{ x: 3, y: 3 }, { x: 7, y: 3 }, { x: 7, y: 7 }, { x: 3, y: 7 }, { x: 3, y: 3 }],
+    ]];
+
+    const elements = createElements(outlineRegionPaths, outlinePolylines, settings, ['#6b3544']);
+    const stitches = elements[0].digitize(settings).filter(stitch => stitch.cmd === STITCH);
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe('fill-stitch');
+    expect(stitches.length).toBeGreaterThan(0);
+    expect(stitches.every(stitch => !(stitch.x > 3.25 && stitch.x < 6.75 && stitch.y > 3.25 && stitch.y < 6.75))).toBe(true);
+  });
+
+  it('scales source-outline bridge allowance with hoop compensation', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      stitchScaleCompensation: 4,
+    };
+    const sourceOutlinePaths: SvgPathData[] = [
+      {
+        d: 'M0 0 L10 0',
+        color: '#24384a',
+        paintType: 'stroke',
+        stitchRole: EMBROIDERY_STITCH_ROLE.sourceOutline,
+        sourceOutlineWidth: 12,
+      },
+    ];
+
+    const elements = createElements(sourceOutlinePaths, polylinesByPath, settings, ['#24384a']);
+
+    expect(elements[0].directBridgeMaxMm).toBe(18);
+  });
+
+  it('stitches bottom-reaching landscape fills after source outlines', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+    };
+    const paths: SvgPathData[] = [
+      {
+        d: 'M0 0 L100 0 L100 70 L0 70 Z',
+        color: '#d7835f',
+        paintType: 'fill',
+        sourceRegionRole: 'fill',
+      },
+      {
+        d: 'M80 40 L90 40 L90 70 L80 70 Z M0 70 L100 70 L100 100 L0 100 Z',
+        color: '#426c53',
+        paintType: 'fill',
+        sourceRegionRole: 'fill',
+      },
+      {
+        d: 'M10 70 L90 70',
+        color: '#24384a',
+        paintType: 'stroke',
+        stitchRole: EMBROIDERY_STITCH_ROLE.sourceOutline,
+        sourceOutlineWidth: 10,
+      },
+      {
+        d: 'M82 67 L84 69 L85 70 L88 70',
+        color: '#24384a',
+        paintType: 'stroke',
+        stitchRole: EMBROIDERY_STITCH_ROLE.sourceOutline,
+        sourceOutlineWidth: 2,
+      },
+      {
+        d: 'M88 70 L88 70.4',
+        color: '#24384a',
+        paintType: 'stroke',
+        stitchRole: EMBROIDERY_STITCH_ROLE.sourceOutline,
+        sourceOutlineWidth: 2,
+      },
+      {
+        d: 'M0 50 L50 0 L100 50 L50 100 Z',
+        color: '#24384a',
+        paintType: 'stroke',
+        stitchRole: EMBROIDERY_STITCH_ROLE.sourceOutline,
+        sourceOutlineWidth: 2,
+      },
+    ];
+    const polylines: Point[][][] = [
+      [[{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 70 }, { x: 0, y: 70 }, { x: 0, y: 0 }]],
+      [
+        [{ x: 80, y: 40 }, { x: 90, y: 40 }, { x: 90, y: 70 }, { x: 80, y: 70 }, { x: 80, y: 40 }],
+        [{ x: 0, y: 70 }, { x: 100, y: 70 }, { x: 100, y: 100 }, { x: 0, y: 100 }, { x: 0, y: 70 }],
+      ],
+      [[{ x: 10, y: 70 }, { x: 90, y: 70 }]],
+      [[{ x: 82, y: 67 }, { x: 84, y: 69 }, { x: 85, y: 70 }, { x: 88, y: 70 }]],
+      [[{ x: 88, y: 70 }, { x: 88, y: 70.4 }]],
+      [[{ x: 0, y: 50 }, { x: 50, y: 0 }, { x: 100, y: 50 }, { x: 50, y: 100 }, { x: 0, y: 50 }]],
+    ];
+
+    const elements = createElements(paths, polylines, settings, ['#d7835f', '#24384a', '#426c53']);
+    const foregroundTreeOutline = elements.find(element => (
+      element.type === 'satin-column'
+      && element.polylines.some(polyline => polyline.some(point => point.x === 85 && point.y === 70))
+    ));
+    const longSharedBoundary = elements.find(element => (
+      element.type === 'satin-column'
+      && element.polylines.some(polyline => polyline[0]?.x === 10 && polyline[0]?.y === 70)
+    ));
+    const shortTreeBase = elements.find(element => (
+      element.type === 'satin-column'
+      && element.polylines.some(polyline => polyline[0]?.x === 88 && polyline[0]?.y === 70)
+    ));
+    const circleOutline = elements.find(element => (
+      element.type === 'satin-column'
+      && element.polylines.some(polyline => (
+        polyline.length > 2
+        && polyline[0].x === polyline[polyline.length - 1].x
+        && polyline[0].y === polyline[polyline.length - 1].y
+      ))
+    ));
+    const blocks = assemblePlan(elements, settings);
+    const mountainFillIndex = blocks.findIndex(block => block.color === '#d7835f');
+    const treeFillIndex = blocks.findIndex(block => block.color === '#426c53' && block.renderLayer === undefined);
+    const openOutlineIndex = blocks.findIndex(block => block.color === '#24384a' && block.renderLayer === 100);
+    const grassFillIndex = blocks.findIndex(block => block.color === '#426c53' && block.renderLayer === 101);
+    const treeOutlineIndex = blocks.findIndex(block => block.color === '#24384a' && block.renderLayer === 102);
+
+    expect(mountainFillIndex).toBeLessThan(treeFillIndex);
+    expect(treeFillIndex).toBeLessThan(openOutlineIndex);
+    expect(openOutlineIndex).toBeLessThan(grassFillIndex);
+    expect(grassFillIndex).toBeLessThan(treeOutlineIndex);
+    expect(foregroundTreeOutline?.renderLayer).toBe(102);
+    expect(longSharedBoundary?.renderLayer).toBe(100);
+    expect(shortTreeBase?.renderLayer).toBe(102);
+    expect(circleOutline?.renderLayer).toBe(103);
   });
 
   it('routes generated cartoon detail-line paths to a compact bean stitch pass', () => {
@@ -680,29 +868,26 @@ describe('createElements', () => {
       return ys.size;
     }
 
-    it('auto_fill caps user-chosen rowSpacing at 0.55mm so fills render solid without over-densifying', () => {
-      // User picks 0.7mm — too sparse for solid coverage. The cap should kick in.
+    it('auto_fill caps larger user-chosen rowSpacing at 0.7mm', () => {
       const sparseSettings: EmbroiderySettings = {
         ...DEFAULT_EMBROIDERY_SETTINGS,
         stitchType: 'auto_fill',
-        rowSpacing: 0.7,
+        rowSpacing: 1.0,
       };
       const elements = createElements(largePath, largeSquare.map(p => [p]) as unknown as Point[][][], sparseSettings, ['#ff0000']);
       // Wrapper preserves type 'fill-stitch' from inner element.
       expect(elements).toHaveLength(1);
       expect(elements[0].type).toBe('fill-stitch');
 
-      // Calling digitize directly with rowSpacing 0.7 should produce ~0.55mm rows
-      // (the cap), giving roughly 30/0.55 = 55 rows for a 30mm-tall polygon.
+      // A larger requested spacing is capped at 0.7mm, giving roughly 43 rows.
       const stitches = elements[0].digitize(sparseSettings);
       const rowCount = countFillRows(stitches);
-      // At true 0.55mm: ~55 rows. At uncapped 0.7mm: ~43 rows. Require > 50 to
-      // confirm cap engaged.
-      expect(rowCount).toBeGreaterThan(50);
+      expect(rowCount).toBeGreaterThan(38);
+      expect(rowCount).toBeLessThan(48);
     });
 
     it('auto_fill does NOT override a user-chosen tighter rowSpacing (cap is a max)', () => {
-      // User picks 0.2mm — even tighter than the 0.55mm cap. Should be preserved.
+      // User picks 0.2mm — even tighter than the 0.7mm cap. Should be preserved.
       const tightSettings: EmbroiderySettings = {
         ...DEFAULT_EMBROIDERY_SETTINGS,
         stitchType: 'auto_fill',
@@ -712,7 +897,7 @@ describe('createElements', () => {
       const stitches = elements[0].digitize(tightSettings);
       const rowCount = countFillRows(stitches);
       // 30mm / 0.2mm = 150 rows. Require > 120 to confirm the user's tighter
-      // setting wasn't widened to the 0.55 cap.
+      // setting wasn't widened to the 0.7 cap.
       expect(rowCount).toBeGreaterThan(120);
     });
 
@@ -749,6 +934,7 @@ describe('createElements', () => {
       const settings: EmbroiderySettings = {
         ...DEFAULT_EMBROIDERY_SETTINGS,
         stitchType: 'auto_fill',
+        artworkStyle: 'logo',
       };
       const elements = createElements(
         cartoonPath,
@@ -1362,10 +1548,87 @@ describe('createElements', () => {
       const stitches = elements[0].digitize(settings);
       const ys = new Set(stitches.map(s => Math.round(s.y * 10) / 10));
 
-      // SolidFillRowCap caps at 0.55mm → ~55 rows for 30mm. The sparse
-      // CartoonRenderFillDensity (≥1.0mm) would give ~30 rows. Require >50
-      // to confirm the dense cap is used for dark fills.
+      // Dark cartoon fills use their separate 0.45mm cap to retain detail;
+      // the generic 0.7mm fill cap does not apply to these paths.
       expect(ys.size).toBeGreaterThan(50);
+    });
+
+    it('keeps generic dark solid fills on normal solid-fill row spacing', () => {
+      const largeSquare: Point[][] = [
+        [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 30 }, { x: 0, y: 30 }, { x: 0, y: 0 }],
+      ];
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        stitchType: 'auto_fill',
+        rowSpacing: 0.7,
+      };
+      const logoBlackPath: SvgPathData[] = [
+        {
+          d: 'M0 0 L30 0 L30 30 L0 30 Z',
+          color: '#000000',
+          fillMode: 'solid',
+          stitchRole: 'fill-region',
+        },
+      ];
+      const elements = createElements(
+        logoBlackPath,
+        [largeSquare] as unknown as Point[][][],
+        settings,
+        ['#000000'],
+      );
+      const stitches = elements[0].digitize(settings);
+      const ys = new Set(stitches.map(stitch => Math.round(stitch.y * 10) / 10));
+
+      expect(ys.size).toBeGreaterThan(38);
+      expect(ys.size).toBeLessThan(48);
+    });
+
+    it('fills dark multi-region logo wordmarks and keeps colored marks filled', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        artworkStyle: 'logo',
+        stitchType: 'auto_fill',
+      };
+      const paths: SvgPathData[] = [
+        { d: 'M0 0 L20 0 L20 10 L0 10 Z', color: '#ef0819', fillMode: 'solid', stitchRole: 'fill-region' },
+        {
+          d: 'M0 20 L20 20 L20 30 L0 30 Z',
+          color: '#000000',
+          fillMode: 'solid',
+          stitchRole: 'fill-region',
+          sourceRegionIds: ['wordmark-a', 'wordmark-b', 'wordmark-c'],
+        },
+      ];
+      const polylines: Point[][][] = [
+        [[{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }]],
+        [[{ x: 0, y: 20 }, { x: 20, y: 20 }, { x: 20, y: 30 }, { x: 0, y: 30 }, { x: 0, y: 20 }]],
+      ];
+      const elements = createElements(paths, polylines, settings, ['#ef0819', '#000000']);
+
+      expect(elements.find(element => element.color === '#ef0819')?.type).toBe('fill-stitch');
+      expect(elements.find(element => element.color === '#000000')?.type).toBe('logo-wordmark-fill');
+    });
+
+    it('keeps single-region dark logo marks filled', () => {
+      const settings: EmbroiderySettings = {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        artworkStyle: 'logo',
+        stitchType: 'auto_fill',
+      };
+      const elements = createElements(
+        [{
+          d: 'M0 0 L20 0 L20 10 L0 10 Z',
+          color: '#000000',
+          fillMode: 'solid',
+          stitchRole: 'fill-region',
+          sourceRegionIds: ['single-mark'],
+        }],
+        [[[{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }]]],
+        settings,
+        ['#000000'],
+      );
+
+      expect(elements[0].type).toBe('fill-stitch');
     });
 
     it('keeps medium dark cartoon shadow blobs as normal region-level fill pass elements', () => {

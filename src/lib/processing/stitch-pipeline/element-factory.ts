@@ -33,6 +33,10 @@ const CARTOON_RENDER_SOURCE_LINEWORK_MIN_HOLE_AREA = 40;
 const CARTOON_RENDER_SPARSE_MIN_POLYGON_AREA = 8;
 const CARTOON_RENDER_TRIM_JUMP_DISTANCE = 6.0;
 const CARTOON_RENDER_SOLID_FILL_ANGLE_DEG = 18;
+const SOURCE_OUTLINE_RENDER_LAYER = 100;
+const FOREGROUND_SOURCE_FILL_RENDER_LAYER = SOURCE_OUTLINE_RENDER_LAYER + 1;
+const FOREGROUND_FEATURE_OUTLINE_RENDER_LAYER = FOREGROUND_SOURCE_FILL_RENDER_LAYER + 1;
+const CLOSED_SOURCE_OUTLINE_RENDER_LAYER = FOREGROUND_FEATURE_OUTLINE_RENDER_LAYER + 1;
 const CARTOON_WHITE_DETAIL_LUMINANCE = 232;
 const CARTOON_WHITE_DETAIL_SATURATION_MAX = 0.18;
 const CARTOON_WHITE_DETAIL_MAX_DIM = 9;
@@ -62,6 +66,7 @@ const CARTOON_RENDER_SPARSE_ROW_SPACING = 0.42;
 const CARTOON_RENDER_LARGE_SPARSE_ROW_SPACING = 0.34;
 const CARTOON_RENDER_LARGE_SPARSE_MIN_DIM = 24;
 const CARTOON_RENDER_LARGE_SPARSE_MIN_BBOX_AREA = 320;
+const SOURCE_OUTLINE_DIRECT_BRIDGE_MAX_MM = 4.5;
 const CARTOON_DUPLICATE_DARK_DETAIL_MAX_DIM = 9;
 const CARTOON_DUPLICATE_DARK_DETAIL_MAX_BBOX_AREA = 70;
 const CARTOON_FINAL_OUTLINE_MIN_DIM = 10;
@@ -94,7 +99,7 @@ class LayeredElement implements StitchElement {
   routeGroupKey?: string;
   directBridgeMaxMm?: number;
 
-  constructor(private inner: StitchElement, public renderLayer: number) {
+  constructor(private inner: StitchElement, public renderLayer: number, directBridgeMaxMm?: number) {
     this.type = inner.type;
     this.polylines = inner.polylines;
     this.color = inner.color;
@@ -103,11 +108,15 @@ class LayeredElement implements StitchElement {
     this.preserveSequence = inner.preserveSequence;
     this.reversible = inner.reversible;
     this.routeGroupKey = inner.routeGroupKey;
-    this.directBridgeMaxMm = inner.directBridgeMaxMm;
+    this.directBridgeMaxMm = directBridgeMaxMm ?? inner.directBridgeMaxMm;
   }
 
   digitize(settings: EmbroiderySettings) {
     return this.inner.digitize(settings);
+  }
+
+  digitizeVariants(settings: EmbroiderySettings) {
+    return this.inner.digitizeVariants?.(settings) ?? [];
   }
 }
 
@@ -1138,6 +1147,33 @@ function polylineLength(polyline: readonly Point[]): number {
   return length;
 }
 
+function polylineLengthWithinBounds(
+  polyline: readonly Point[],
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+  padding: number,
+): number {
+  let totalLength = 0;
+  let containedLength = 0;
+  for (let i = 1; i < polyline.length; i++) {
+    const start = polyline[i - 1];
+    const end = polyline[i];
+    const segmentLength = Math.hypot(end.x - start.x, end.y - start.y);
+    if (segmentLength === 0) continue;
+    totalLength += segmentLength;
+    const steps = Math.max(1, Math.ceil(segmentLength));
+    for (let step = 0; step < steps; step++) {
+      const ratio = (step + 0.5) / steps;
+      if (pointInBounds({
+        x: start.x + (end.x - start.x) * ratio,
+        y: start.y + (end.y - start.y) * ratio,
+      }, bounds, padding)) {
+        containedLength += segmentLength / steps;
+      }
+    }
+  }
+  return totalLength > 0 ? containedLength / totalLength : 0;
+}
+
 function pointInPolyline(point: Point, polyline: readonly Point[]): boolean {
   let inside = false;
   for (let i = 0, j = polyline.length - 1; i < polyline.length; j = i++) {
@@ -1337,7 +1373,7 @@ function createFillElement(
   if (!isSolidFillPlan(stitchType)) return element;
   if (isFlatOutlinedIllustration) return new FlatOutlinedIllustrationFillDensityElement(element);
   if (isDarkSolidFill && preserveAutoFillRowSpacing) return new DirectSvgDarkSolidFillElement(element);
-  if (isDarkSolidFill) return new DarkSolidCartoonFillElement(element);
+  if (isGeneratedCartoon && isDarkSolidFill) return new DarkSolidCartoonFillElement(element);
   if (isGeneratedCartoon) return new CartoonRenderFillDensityElement(element);
   if (preserveAutoFillRowSpacing) return element;
   return new SolidFillRowCapElement(element);
@@ -1359,6 +1395,25 @@ export function createElements(
 ): StitchElement[] {
   const elements: StitchElement[] = [];
   const topLayerBlackOutlines: StitchElement[] = [];
+  const designBounds = polylineBounds(polylinesByPath.flat(2));
+  const isForegroundSourceFillBounds = (regionBounds: ReturnType<typeof polylineBounds>) => (
+    !!designBounds
+    && !!regionBounds
+    && designBounds.height > 0
+    && regionBounds.maxY >= designBounds.maxY - Math.max(2, designBounds.height * 0.02)
+    && regionBounds.width >= designBounds.width * 0.6
+  );
+  const foregroundSourceFillBounds: Array<NonNullable<ReturnType<typeof polylineBounds>>> = [];
+  for (let pathIndex = 0; pathIndex < paths.length; pathIndex++) {
+    const path = paths[pathIndex];
+    if (path.sourceRegionRole !== 'fill' || path.paintType !== 'fill') continue;
+    for (const regionPolylines of groupPolylinesByOuterContour(polylinesByPath[pathIndex] ?? [])) {
+      const bounds = polylineBounds(regionPolylines.flat());
+      if (bounds && isForegroundSourceFillBounds(bounds)) foregroundSourceFillBounds.push(bounds);
+    }
+  }
+  const sourceOutlineDirectBridgeMax = SOURCE_OUTLINE_DIRECT_BRIDGE_MAX_MM
+    * Math.max(1, settings.stitchScaleCompensation ?? 1);
   const cartoonFinalOutlineColor = chooseCartoonFinalOutlineColor(paths, palette);
   const cartoonLineworkRegions = buildCartoonLineworkRegions(paths, polylinesByPath, palette);
   const seenCartoonCompactDarkDetails: CartoonCompactDetailSignature[] = [];
@@ -1386,8 +1441,8 @@ export function createElements(
     }
     const isFillRegionRole = isEmbroideryFillRegionRole(path.stitchRole);
     const hasExplicitStitchRole = path.stitchRole !== undefined;
-    const isSourceOutlineRole = isEmbroiderySourceOutlineRole(path.stitchRole);
-    const isDetailLineRole = isEmbroideryLineworkRole(path.stitchRole) || path.detailMode === 'line';
+    const isSourceOutlineRole = isEmbroiderySourceOutlineRole(path.stitchRole) || path.sourceRegionRole === 'outline';
+    const isDetailLineRole = isEmbroideryLineworkRole(path.stitchRole) || path.detailMode === 'line' || isSourceOutlineRole;
     if (isGeneratedCartoon && isDetailLineRole && !isSourceOutlineRole && isNearBlackCartoonInk(color)) {
       color = regionalCartoonLineworkColor(path, polylines, cartoonLineworkRegions, palette, color);
     }
@@ -1439,12 +1494,61 @@ export function createElements(
       // Honor those holes during solid scanline fill instead of treating each
       // contour as an independent island.
       respectHoles: isCartoonSolidFillPath || path.lineArtSourceInk === true,
-      evenOddFill: path.lineArtSourceInk === true,
+      evenOddFill: path.fillRule === 'evenodd' || path.lineArtSourceInk === true,
       trimBetweenGroups: shouldTrimCartoonTravel && !settings.flatOutlinedIllustration,
       trimJumpDistance: shouldTrimCartoonTravel && !settings.flatOutlinedIllustration
         ? cartoonTrimJumpDistance
         : undefined,
     };
+
+    if (isSourceOutlineRole && path.sourceOutlineWidth !== undefined) {
+      const hasClosedOutline = polylines.some(polyline => (
+        polyline.length > 2
+        && Math.hypot(
+          polyline[0].x - polyline[polyline.length - 1].x,
+          polyline[0].y - polyline[polyline.length - 1].y,
+        ) < 0.001
+      ));
+      const maxForegroundFeatureOutlineDim = designBounds ? designBounds.width * 0.12 : 0;
+      const isForegroundFeatureOutline = !hasClosedOutline
+        && polylines.length > 0
+        && polylines.every(polyline => {
+          const outlineBounds = polylineBounds(polyline);
+          return foregroundSourceFillBounds.some(fillBounds => (
+            !!outlineBounds
+            && Math.max(outlineBounds.width, outlineBounds.height) <= maxForegroundFeatureOutlineDim
+            &&
+            polylineLengthWithinBounds(polyline, fillBounds, path.sourceOutlineWidth! / 2) >= 0.4
+          ));
+        });
+      elements.push(new LayeredElement(
+        new SatinColumnElement(polylines, color, path.sourceOutlineWidth),
+        hasClosedOutline
+          ? CLOSED_SOURCE_OUTLINE_RENDER_LAYER
+          : isForegroundFeatureOutline
+            ? FOREGROUND_FEATURE_OUTLINE_RENDER_LAYER
+            : SOURCE_OUTLINE_RENDER_LAYER,
+        sourceOutlineDirectBridgeMax,
+      ));
+      continue;
+    }
+
+    if (
+      path.sourceRegionRole === 'outline'
+      && path.stitchRole === undefined
+      && path.paintType === 'fill'
+    ) {
+      elements.push(createFillElement(
+        settings.stitchType,
+        polylines,
+        color,
+        { ...fillOptions, solidFill: true, sparseFill: false },
+        isGeneratedCartoon,
+        false,
+        settings.flatOutlinedIllustration === true,
+      ));
+      continue;
+    }
 
     if (path.embroideryTextElement && path.embroideryTextGroup) {
       const requestedLetteringStyle = settings.letteringStyle ?? 'font_default';
@@ -1607,6 +1711,27 @@ export function createElements(
       continue;
     }
 
+    if (
+      settings.artworkStyle === 'logo'
+      && settings.stitchType === 'auto_fill'
+      && isFillRegionRole
+      && isSolidFillMode
+      && (path.sourceRegionIds?.length ?? 0) >= 3
+      && hexLuminance(color) < 50
+    ) {
+      const fillElement = createFillElement(
+        settings.stitchType,
+        polylines,
+        color,
+        fillOptions,
+        isGeneratedCartoon,
+        settings.directSvgSparseFill === true,
+        settings.flatOutlinedIllustration === true,
+      );
+      elements.push(new LogoWordmarkFillElement(fillElement));
+      continue;
+    }
+
     if (settings.outlineOnly && path.paintType === 'stroke') {
       elements.push(new RunningStitchElement(polylines, color));
       continue;
@@ -1624,6 +1749,8 @@ export function createElements(
       !isGeneratedCartoon
       && isSolidFillPlan(settings.stitchType)
       && path.paintType === 'fill'
+      && !isSolidFillMode
+      && !isFillRegionRole
       && directSvgDarkDetailPolylines(color, polylines, settings.stitchScaleCompensation ?? 1).length > 0
     ) {
       const detailPolylines = directSvgDarkDetailPolylines(color, polylines, settings.stitchScaleCompensation ?? 1);
@@ -1665,11 +1792,16 @@ export function createElements(
       // look on fabric. Generated cartoon fills are split by outer contour so
       // body parts/regions route as separate embroidery objects instead of one
       // large same-color stitch field with visible travel between parts.
-      const regionGroups = isGeneratedCartoon && (fillOptions.solidFill || fillOptions.sparseFill)
+      const regionGroups = (isGeneratedCartoon && (fillOptions.solidFill || fillOptions.sparseFill))
+        || (path.sourceRegionRole === 'fill' && path.paintType === 'fill')
         ? groupPolylinesByOuterContour(polylines)
         : [polylines];
       const renderAsTopSourceDetail = isGeneratedCartoon && isCartoonTopSourceDetailRole(path.stitchRole);
       for (const regionPolylines of regionGroups) {
+        const regionBounds = path.sourceRegionRole === 'fill'
+          ? polylineBounds(regionPolylines.flat())
+          : null;
+        const isForegroundSourceFill = isForegroundSourceFillBounds(regionBounds);
         if (
           isGeneratedCartoon
           && isCompactCartoonColoredSourceDetail(path, color, regionPolylines, settings.stitchScaleCompensation ?? 1)
@@ -1684,7 +1816,9 @@ export function createElements(
         const element = createFillElement(settings.stitchType, regionPolylines, color, fillOptions, isGeneratedCartoon, settings.directSvgSparseFill === true, settings.flatOutlinedIllustration === true);
         elements.push(renderAsTopSourceDetail
           ? new LayeredElement(element, CARTOON_TOP_SOURCE_DETAIL_RENDER_LAYER)
-          : element);
+          : isForegroundSourceFill
+            ? new LayeredElement(element, FOREGROUND_SOURCE_FILL_RENDER_LAYER)
+            : element);
       }
       if (isGeneratedCartoon
         && !settings.flatOutlinedIllustration
@@ -1701,7 +1835,7 @@ export function createElements(
   return elements;
 }
 
-const SOLID_FILL_ROW_SPACING_MAX = 0.55;
+const SOLID_FILL_ROW_SPACING_MAX = 0.7;
 // Dark cartoon focal regions need tighter rows than generic fills so eyes and
 // clothing read as solid, but not the previous ultra-dense 0.30mm/1.8mm pass
 // that spent tens of thousands of stitches on black overlays.
@@ -1791,6 +1925,24 @@ class DirectSvgDarkSolidFillElement implements StitchElement {
       rowSpacing: Math.min(settings.rowSpacing, DIRECT_SVG_DARK_SOLID_ROW_SPACING_MAX * scale),
       fillStitchLength: Math.min(settings.fillStitchLength, DIRECT_SVG_DARK_SOLID_STITCH_LENGTH_MAX * scale),
     });
+  }
+}
+
+class LogoWordmarkFillElement implements StitchElement {
+  type = 'logo-wordmark-fill';
+  polylines: Point[][];
+  color: string;
+
+  constructor(private inner: StitchElement) {
+    this.polylines = inner.polylines;
+    this.color = inner.color;
+  }
+
+  digitize(settings: EmbroiderySettings) {
+    const stitches = this.inner.digitize(settings);
+    const outline = new RunningStitchElement(this.polylines, this.color).digitize(settings);
+    appendElementStitches(stitches, outline);
+    return stitches;
   }
 }
 

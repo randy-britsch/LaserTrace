@@ -306,6 +306,21 @@ describe('parseSvgPath - arc A/a commands (lines 162-179)', () => {
     expect(lineCommands.length).toBeGreaterThanOrEqual(4);
   });
 
+  it('respects flattening tolerance for large circular arcs', () => {
+    const radius = 213;
+    const tolerance = 0.25;
+    const path = `M ${radius} 0 A ${radius} ${radius} 0 1 1 ${-radius} 0 A ${radius} ${radius} 0 1 1 ${radius} 0 Z`;
+    const [points] = flattenPath(path, tolerance);
+    const maxChordError = Math.max(...points.slice(1).map((point, index) => {
+      const previous = points[index];
+      const midpointRadius = Math.hypot((previous.x + point.x) / 2, (previous.y + point.y) / 2);
+      return radius - midpointRadius;
+    }));
+
+    expect(points.length).toBeGreaterThan(64);
+    expect(maxChordError).toBeLessThanOrEqual(tolerance + 0.001);
+  });
+
   it('handles degenerate arc with zero radius', () => {
     // When rx or ry is 0, approximateArc returns just the endpoint
     const cmds = parseSvgPath('M 0 0 A 0 25 0 0 1 50 0');

@@ -162,6 +162,13 @@ describe('svg-parser', () => {
       expect(paths[0].paintType).toBe('fill');
     });
 
+    it('preserves inherited even-odd fill rules', () => {
+      const svg = '<svg><g fill-rule="evenodd"><path d="M 0 0 L 10 10" fill="#000000"/></g></svg>';
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths[0]).toHaveProperty('fillRule', 'evenodd');
+    });
+
     it('uses default black fill inside unpainted groups without leaking sibling colors', () => {
       const svg = `<svg viewBox="0 0 100 100"><g fill-rule="evenodd" clip-rule="evenodd">
         <path d="M 10 10 L 35 10 L 35 35 L 10 35 Z" fill="#fff"/>
@@ -181,6 +188,34 @@ describe('svg-parser', () => {
       expect(paths).toHaveLength(1);
       expect(paths[0].color).toBe('#00ff00');
       expect(paths[0].paintType).toBe('stroke');
+    });
+
+    it('preserves measured source outline width metadata', () => {
+      const svg = '<svg><path d="M 0 0 L 10 10" fill="none" stroke="#24384a" data-source-outline-width="12.5"/></svg>';
+      const paths = extractPathsWithColors(svg);
+
+      expect(paths[0].sourceOutlineWidth).toBe(12.5);
+    });
+
+    it('scales measured outline width once when fitting source pixels to the hoop', () => {
+      const svg = '<svg viewBox="0 0 500 500"><path d="M 100 100 L 400 100 L 400 400 L 100 400 Z" fill="#e8f0e9"/><path d="M 100 250 L 400 250" fill="none" stroke="#24384a" data-stitch-role="source-outline" data-source-outline-width="14"/></svg>';
+      const plan = digitize(svg, {
+        ...DEFAULT_EMBROIDERY_SETTINGS,
+        hoopWidth: 100,
+        hoopHeight: 100,
+        stitchType: 'auto_fill',
+        pullCompensation: 0,
+      });
+      const outlineBlock = plan.blocks.find(block => block.color === '#24384a');
+      const stitchY = (outlineBlock?.stitches ?? [])
+        .filter(stitch => stitch.cmd === STITCH)
+        .map(stitch => stitch.y);
+      const measuredWidth = Math.max(...stitchY) - Math.min(...stitchY);
+      // The outline's ends extend half a width past the fill, widening the fitted design.
+      const expectedWidth = 14 * (100 / (300 + 14));
+
+      expect(measuredWidth).toBeCloseTo(expectedWidth, 1);
+      expect(plan.blocks.at(-1)?.color).toBe('#24384a');
     });
 
     it('inherits visible group stroke styles for paths', () => {

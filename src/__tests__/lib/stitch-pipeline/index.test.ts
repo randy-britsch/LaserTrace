@@ -295,6 +295,30 @@ describe('digitize (integration)', () => {
     expect(orangeBlock!.stitches.some(isCenterStitch)).toBe(true);
   });
 
+  it('preserves even-odd counters in solid logo paths', () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+      <path data-fill-mode="solid" data-stitch-role="fill-region"
+        d="M 10 10 L 90 10 L 90 90 L 10 90 Z M 35 35 L 65 35 L 65 65 L 35 65 Z"
+        fill="#000000" fill-rule="evenodd"/>
+    </svg>`;
+    const plan = digitize(svg, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      threadColors: ['#000000'],
+      pullCompensation: 0,
+      rowSpacing: 2,
+      fillStitchLength: 2,
+      satinBorder: false,
+    });
+    const blackBlock = plan.blocks.find(block => block.color.toLowerCase() === '#000000');
+    const hasCounterStitch = (stitch: { x: number; y: number; cmd: number }) => (
+      stitch.cmd === STITCH && stitch.x > 42 && stitch.x < 58 && stitch.y > 42 && stitch.y < 58
+    );
+
+    expect(blackBlock).toBeDefined();
+    expect(blackBlock!.stitches.some(hasCounterStitch)).toBe(false);
+  });
+
   it('outlineOnly mode produces stitches with all-finite coordinates (regression)', () => {
     const outlineSettings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,

@@ -51,6 +51,228 @@ describe('SatinColumnElement', () => {
     expect(measuredWidth).toBeCloseTo(expectedWidth, 0);
   });
 
+  it('uses the explicit width for source-derived outlines', () => {
+    const line: Point[] = [
+      { x: 0, y: 50 },
+      { x: 100, y: 50 },
+    ];
+    const el = new SatinColumnElement([line], '#000', 2.4);
+    const stitches = el.digitize(settings);
+    const yValues = stitches.filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.y);
+    const measuredWidth = Math.max(...yValues) - Math.min(...yValues);
+
+    expect(measuredWidth).toBeCloseTo(2.4 + settings.pullCompensation * 2, 1);
+  });
+
+  it('caps satin width for short broad source outlines', () => {
+    const line: Point[] = [
+      { x: 0, y: 50 },
+      { x: 6, y: 50 },
+    ];
+    const stitches = new SatinColumnElement([line], '#000', 2.4).digitize(settings);
+    const yValues = stitches.filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.y);
+    const measuredWidth = Math.max(...yValues) - Math.min(...yValues);
+
+    expect(measuredWidth).toBeCloseTo(6 / 4 + settings.pullCompensation * 2, 1);
+  });
+
+  it('extends open source-outline ends by half the satin width', () => {
+    const line: Point[] = [
+      { x: 0, y: 50 },
+      { x: 100, y: 50 },
+    ];
+    const xValues = new SatinColumnElement([line], '#000', 2.4)
+      .digitize(settings)
+      .filter(stitch => stitch.cmd === STITCH)
+      .map(stitch => stitch.x);
+
+    expect(Math.min(...xValues)).toBeCloseTo(-1.2, 5);
+    expect(Math.max(...xValues)).toBeCloseTo(101.2, 5);
+  });
+
+  it('caps measured source-outline row spacing for short outlines too', () => {
+    const shortOutline: Point[] = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+    ];
+    const stitches = new SatinColumnElement([shortOutline], '#000', 2.4)
+      .digitize({ ...settings, rowSpacing: 0.7 })
+      .filter(stitch => stitch.cmd === STITCH);
+    const satinStitches = stitches.slice(-Math.round(10 / 0.45) - 1);
+    const maxStep = Math.max(...satinStitches.slice(1).map((stitch, index) => (
+      Math.abs(stitch.x - satinStitches[index].x)
+    )));
+
+    expect(maxStep).toBeLessThanOrEqual(0.47);
+  });
+
+  it('removes a short returning loop from the right-tree outline', () => {
+    const tracedTreeOutline: Point[] = [
+      { x: 392.285, y: 390.046 },
+      { x: 390.951, y: 391.376 },
+      { x: 388.282, y: 391.376 },
+      { x: 386.948, y: 392.706 },
+      { x: 384.279, y: 392.706 },
+      { x: 382.944, y: 394.036 },
+      { x: 380.275, y: 394.036 },
+      { x: 369.6, y: 394.036 },
+      { x: 368.265, y: 392.706 },
+      { x: 368.265, y: 390.046 },
+      { x: 369.6, y: 388.716 },
+      { x: 369.6, y: 375.416 },
+      { x: 372.269, y: 372.756 },
+      { x: 369.6, y: 374.086 },
+      { x: 369.6, y: 375.416 },
+      { x: 368.265, y: 374.086 },
+    ];
+    const scaledTreeOutline = tracedTreeOutline.map(point => ({ x: point.x * 0.2, y: point.y * 0.2 }));
+    const cleanTreeOutline = scaledTreeOutline.filter((_, index) => ![12, 13, 14].includes(index));
+    const noisyStitches = new SatinColumnElement([scaledTreeOutline], '#24384a', 3.4).digitize(settings);
+    const cleanStitches = new SatinColumnElement([cleanTreeOutline], '#24384a', 3.4).digitize(settings);
+
+    expect(noisyStitches).toEqual(cleanStitches);
+  });
+
+  it('densifies measured source-outline satin stitches along the path', () => {
+    const line: Point[] = [
+      { x: 0, y: 50 },
+      { x: 100, y: 50 },
+    ];
+    const stitches = new SatinColumnElement([line], '#000', 2.4).digitize(settings);
+    const underlayEndIndex = stitches.findIndex((stitch, index) => (
+      Math.abs(stitch.x - 101.2) < 1e-6
+      && stitch.y === 50
+      && stitches[index + 1]?.cmd === STITCH
+    ));
+    const satinStitches = stitches.slice(underlayEndIndex + 1);
+    const maxAlongPathStep = Math.max(...satinStitches.slice(1).map((stitch, index) => (
+      Math.abs(stitch.x - satinStitches[index].x)
+    )));
+
+    expect(underlayEndIndex).toBeGreaterThan(0);
+    expect(maxAlongPathStep).toBeLessThanOrEqual(0.46);
+  });
+
+  it('keeps loop-heavy long source outlines dense after removing trace noise', () => {
+    const noisyLine: Point[] = [{ x: 0, y: 0 }];
+    for (let index = 0; index < 20; index++) {
+      noisyLine.push({ x: 0.1, y: 0.1 }, { x: 0.01, y: 0.01 });
+    }
+    noisyLine.push({ x: 3.5, y: 0 });
+    const stitches = new SatinColumnElement([noisyLine], '#000', 0.5).digitize({
+      ...settings,
+      rowSpacing: 2,
+    });
+    const underlayEndIndex = stitches.findIndex((stitch, index) => (
+      Math.abs(stitch.x - 3.75) < 1e-6
+      && stitch.y === 0
+      && stitches[index + 1]?.cmd === STITCH
+    ));
+    const satinStitches = stitches.slice(underlayEndIndex + 1);
+    const maxAlongPathStep = Math.max(...satinStitches.slice(1).map((stitch, index) => (
+      Math.abs(stitch.x - satinStitches[index].x)
+    )));
+
+    expect(underlayEndIndex).toBeGreaterThan(0);
+    expect(maxAlongPathStep).toBeLessThanOrEqual(0.46);
+  });
+
+  it('uses standard row spacing for short broad source-outline dividers', () => {
+    const line: Point[] = [
+      { x: 0, y: 50 },
+      { x: 10, y: 50 },
+    ];
+    const stitches = new SatinColumnElement([line], '#000', 2.4).digitize(settings);
+    const underlayEndIndex = stitches.findIndex((stitch, index) => (
+      Math.abs(stitch.x - 11.2) < 1e-6
+      && stitch.y === 50
+      && stitches[index + 1]?.cmd === STITCH
+    ));
+    const satinStitches = stitches.slice(underlayEndIndex + 1);
+    const maxAlongPathStep = Math.max(...satinStitches.slice(1).map((stitch, index) => (
+      Math.abs(stitch.x - satinStitches[index].x)
+    )));
+
+    expect(underlayEndIndex).toBeGreaterThan(0);
+    expect(maxAlongPathStep).toBeGreaterThan(0.4);
+    expect(maxAlongPathStep).toBeLessThanOrEqual(0.46);
+  });
+
+  it('keeps long closed source-outline satin as compact as open outlines', () => {
+    const openLine: Point[] = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+    ];
+    const closedSquare: Point[] = [
+      { x: 0, y: 0 },
+      { x: 25, y: 0 },
+      { x: 25, y: 25 },
+      { x: 0, y: 25 },
+      { x: 0, y: 0 },
+    ];
+    const openStitches = new SatinColumnElement([openLine], '#000', 2.4).digitize(settings);
+    const closedStitches = new SatinColumnElement([closedSquare], '#000', 2.4).digitize(settings);
+
+    expect(closedStitches.length).toBeLessThanOrEqual(openStitches.length + 1);
+  });
+
+  it('caps center-run stitch length across a sharp source-outline peak', () => {
+    const peak: Point[] = [
+      { x: 0, y: 10 },
+      { x: 10, y: 0 },
+      { x: 20, y: 10 },
+    ];
+    const stitches = new SatinColumnElement([peak], '#000', 2.4).digitize(settings);
+    const peakEndOffset = 1.2 * Math.SQRT1_2;
+    const underlayEndIndex = stitches.findIndex((stitch, index) => (
+      Math.abs(stitch.x - (20 + peakEndOffset)) < 1e-6
+      && Math.abs(stitch.y - (10 + peakEndOffset)) < 1e-6
+      && stitches[index + 1]?.cmd === STITCH
+    ));
+    const underlay = stitches.slice(0, underlayEndIndex + 1);
+    const longestUnderlayStitch = Math.max(...underlay.slice(1).map((stitch, index) => (
+      Math.hypot(stitch.x - underlay[index].x, stitch.y - underlay[index].y)
+    )));
+
+    expect(underlayEndIndex).toBeGreaterThan(0);
+    expect(longestUnderlayStitch).toBeLessThanOrEqual(3);
+  });
+
+  it('skips source-outline fragments shorter than their measured satin width', () => {
+    const fragment: Point[] = [
+      { x: 0, y: 50 },
+      { x: 1, y: 50 },
+    ];
+    const stitches = new SatinColumnElement([fragment], '#000', 2.4).digitize(settings);
+
+    expect(stitches).toHaveLength(0);
+  });
+
+  it('smooths traced source-outline jitter without removing its sharp peak', () => {
+    const noisyPeak: Point[] = [
+      { x: 0, y: 5 },
+      { x: 1, y: 4.1 },
+      { x: 2, y: 2.9 },
+      { x: 3, y: 2.1 },
+      { x: 4, y: 0.9 },
+      { x: 5, y: 0 },
+      { x: 6, y: 1.1 },
+      { x: 7, y: 1.9 },
+      { x: 8, y: 3.1 },
+      { x: 9, y: 3.9 },
+      { x: 10, y: 5 },
+    ];
+    const cleanPeak: Point[] = [
+      { x: 0, y: 5 },
+      { x: 5, y: 0 },
+      { x: 10, y: 5 },
+    ];
+    const noisyStitches = new SatinColumnElement([noisyPeak], '#000', 2.4).digitize(settings);
+    const cleanStitches = new SatinColumnElement([cleanPeak], '#000', 2.4).digitize(settings);
+
+    expect(noisyStitches).toEqual(cleanStitches);
+  });
+
   it('pull compensation expands stitches outward', () => {
     const line: Point[] = [
       { x: 0, y: 50 },
@@ -122,7 +344,7 @@ describe('SatinColumnElement', () => {
     expect(jumpCount).toBeGreaterThanOrEqual(1);
   });
 
-  it('produces center-run underlay before zigzag pass', () => {
+  it('continues the satin pass from the underlay endpoint without an internal jump', () => {
     const line: Point[] = [
       { x: 0, y: 50 },
       { x: 100, y: 50 },
@@ -130,15 +352,45 @@ describe('SatinColumnElement', () => {
     const el = new SatinColumnElement([line], '#000');
     const stitches = el.digitize(settings);
 
-    // The first stitches should be along the centerline (y=50)
-    // before a JUMP to the left rail for zigzag
-    const firstJumpIdx = stitches.findIndex(s => s.cmd === JUMP);
-    expect(firstJumpIdx).toBeGreaterThan(0);
+    const centerRunEndIdx = stitches.findIndex((stitch, index) => (
+      stitch.cmd === STITCH
+      && stitch.x === 100
+      && stitch.y === 50
+      && stitches[index + 1]?.cmd === STITCH
+    ));
 
-    // All stitches before the JUMP should be center-run (y close to 50)
-    const underlayStitches = stitches.slice(0, firstJumpIdx).filter(s => s.cmd === STITCH);
-    for (const s of underlayStitches) {
-      expect(s.y).toBeCloseTo(50, 0);
-    }
+    expect(centerRunEndIdx).toBeGreaterThan(0);
+    expect(stitches[centerRunEndIdx + 1].x).toBeCloseTo(100, 5);
+    expect(stitches.slice(0, centerRunEndIdx + 2).some(stitch => stitch.cmd === JUMP)).toBe(false);
+    expect(stitches.some(stitch => stitch.cmd === JUMP)).toBe(false);
+  });
+
+  it('provides a reverse-sewing variant that starts at the opposite endpoint', () => {
+    const line: Point[] = [
+      { x: 0, y: 50 },
+      { x: 100, y: 50 },
+    ];
+    const variants = new SatinColumnElement([line], '#000', 2.4).digitizeVariants(settings);
+
+    expect(variants).toHaveLength(2);
+    expect(variants[0][0]).toMatchObject({ x: -1.2, y: 50, cmd: STITCH });
+    expect(variants[1][0]).toMatchObject({ x: 101.2, y: 50, cmd: STITCH });
+    expect(variants.every(variant => !variant.some(stitch => stitch.cmd === JUMP))).toBe(true);
+  });
+
+  it('rotates closed columns to provide multiple nearby start points', () => {
+    const ring: Point[] = [
+      { x: 0, y: 0 },
+      { x: 0, y: 10 },
+      { x: 10, y: 10 },
+      { x: 10, y: 0 },
+      { x: 0, y: 0 },
+    ];
+    const variants = new SatinColumnElement([ring], '#000', 2.4).digitizeVariants(settings);
+    const starts = new Set(variants.map(variant => `${variant[0].x},${variant[0].y}`));
+
+    expect(variants.length).toBeGreaterThan(2);
+    expect(starts.size).toBeGreaterThan(2);
+    expect(variants.every(variant => !variant.some(stitch => stitch.cmd === JUMP))).toBe(true);
   });
 });

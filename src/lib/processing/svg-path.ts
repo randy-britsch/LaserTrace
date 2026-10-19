@@ -20,7 +20,7 @@ export interface PathCommand {
  * Parse an SVG path `d` attribute into normalized absolute commands.
  * Handles M, L, H, V, C, S, Q, T, A, Z (both absolute and relative).
  */
-export function parseSvgPath(d: string): PathCommand[] {
+export function parseSvgPath(d: string, tolerance = 0.25): PathCommand[] {
   const commands: PathCommand[] = [];
   const tokens = d.match(/[MmLlCcQqZzHhVvSsTtAa][^MmLlCcQqZzHhVvSsTtAa]*/g);
   if (!tokens) return commands;
@@ -162,7 +162,7 @@ export function parseSvgPath(d: string): PathCommand[] {
       case 'A':
         for (let i = 0; i < nums.length; i += 7) {
           const end = { x: nums[i + 5], y: nums[i + 6] };
-          for (const pt of approximateArc(currentX, currentY, nums[i], nums[i + 1], nums[i + 2], nums[i + 3] !== 0, nums[i + 4] !== 0, end.x, end.y)) {
+          for (const pt of approximateArc(currentX, currentY, nums[i], nums[i + 1], nums[i + 2], nums[i + 3] !== 0, nums[i + 4] !== 0, end.x, end.y, tolerance)) {
             commands.push({ type: 'L', points: [pt] });
           }
           currentX = end.x; currentY = end.y;
@@ -171,7 +171,7 @@ export function parseSvgPath(d: string): PathCommand[] {
       case 'a':
         for (let i = 0; i < nums.length; i += 7) {
           const end = { x: currentX + nums[i + 5], y: currentY + nums[i + 6] };
-          for (const pt of approximateArc(currentX, currentY, nums[i], nums[i + 1], nums[i + 2], nums[i + 3] !== 0, nums[i + 4] !== 0, end.x, end.y)) {
+          for (const pt of approximateArc(currentX, currentY, nums[i], nums[i + 1], nums[i + 2], nums[i + 3] !== 0, nums[i + 4] !== 0, end.x, end.y, tolerance)) {
             commands.push({ type: 'L', points: [pt] });
           }
           currentX = end.x; currentY = end.y;
@@ -193,7 +193,7 @@ export function parseSvgPath(d: string): PathCommand[] {
  * Each subpath (M…Z or M…M) becomes one polyline.
  */
 export function flattenPath(d: string, tolerance = 0.25): Point[][] {
-  const commands = parseSvgPath(d);
+  const commands = parseSvgPath(d, tolerance);
   const polylines: Point[][] = [];
   let current: Point[] = [];
   let pos: Point = { x: 0, y: 0 };
@@ -282,7 +282,7 @@ function mid(a: Point, b: Point): Point {
 function approximateArc(
   x1: number, y1: number, rxIn: number, ryIn: number,
   angleDeg: number, largeArc: boolean, sweep: boolean,
-  x2: number, y2: number,
+  x2: number, y2: number, tolerance: number,
 ): Point[] {
   if ((x1 === x2 && y1 === y2) || rxIn === 0 || ryIn === 0) return [{ x: x2, y: y2 }];
 
@@ -316,7 +316,13 @@ function approximateArc(
   if (sweep && dTheta < 0) dTheta += 2 * Math.PI;
   if (!sweep && dTheta > 0) dTheta -= 2 * Math.PI;
 
-  const segments = Math.max(4, Math.ceil(Math.abs(dTheta) / (Math.PI / 8)));
+  const maxRadius = Math.max(rx, ry);
+  const safeTolerance = Math.max(0.01, Math.abs(tolerance));
+  const maxSegmentAngle = Math.min(
+    Math.PI / 8,
+    2 * Math.acos(Math.max(-1, 1 - safeTolerance / maxRadius)),
+  );
+  const segments = Math.max(4, Math.ceil(Math.abs(dTheta) / maxSegmentAngle));
   const points: Point[] = [];
   for (let i = 1; i <= segments; i++) {
     const t = startAngle + (i / segments) * dTheta;

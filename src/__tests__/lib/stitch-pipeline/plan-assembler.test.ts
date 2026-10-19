@@ -120,6 +120,25 @@ describe('assemblePlan', () => {
     expect(Math.max(...jumpDistances)).toBeLessThan(2);
   });
 
+  it('uses route lookahead to avoid a greedy long transfer', () => {
+    const points = [[2, 17], [19, 1], [0, 1], [15, 12], [18, 16], [7, 4], [5, 16]];
+    const blocks = assemblePlan(
+      points.map(([x, y]) => mockElement([{ x, y, cmd: STITCH }], '#ff0000')),
+      settings,
+    );
+
+    let previous: Stitch | undefined;
+    const jumpDistances: number[] = [];
+    for (const stitch of blocks[0].stitches) {
+      if (stitch.cmd === JUMP && previous) {
+        jumpDistances.push(Math.hypot(stitch.x - previous.x, stitch.y - previous.y));
+      }
+      if (stitch.cmd === STITCH || stitch.cmd === JUMP) previous = stitch;
+    }
+
+    expect(Math.max(...jumpDistances)).toBeCloseTo(13);
+  });
+
   it('reverses an open disconnected run when its end is nearer', () => {
     const first: Stitch[] = [
       { x: 0, y: 0, cmd: STITCH },
@@ -165,6 +184,28 @@ describe('assemblePlan', () => {
     );
 
     expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
+  });
+
+  it('sews short gaps between source-outline elements without a jump or trim', () => {
+    const first: Stitch[] = [
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 1, y: 0, cmd: STITCH },
+    ];
+    const second: Stitch[] = [
+      { x: 5.4, y: 0, cmd: STITCH },
+      { x: 6.4, y: 0, cmd: STITCH },
+    ];
+    const blocks = assemblePlan(
+      [
+        mockElement(first, '#24384a', false, 100, false, false, 4.5),
+        mockElement(second, '#24384a', false, 100, false, false, 4.5),
+      ],
+      settings,
+    );
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM)).toBe(false);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === STITCH)).toHaveLength(4);
   });
 
   it('keeps authored font components separated even when their endpoints are close', () => {
