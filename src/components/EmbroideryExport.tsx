@@ -70,6 +70,7 @@ interface EmbroideryExportProps {
   onColorSvgChange?: (svg: string | null) => void;
   onStitchPlanChange?: (plan: import('@/lib/processing/stitch').StitchPlan | null) => void;
   onProcessingChange?: (processing: boolean) => void;
+  onTraceErrorChange?: (error: string | null) => void;
   onFabricColorChange?: (color: string) => void;
   /**
    * Receives the modern logo-flat preview payload (SVG + stitch/color counts) when
@@ -677,7 +678,8 @@ export function splitAuthoredEmbroideryLetteringSvg(svg: string): {
   };
 }
 const BELOW_CAPTION_MIN_FONT_SIZE_MM = 12;
-const EMBROIDERY_PREVIEW_TRACE_TIMEOUT_MS = 45000;
+// Leave room for the 180-second server trace plus upload and download time.
+const EMBROIDERY_PREVIEW_TRACE_TIMEOUT_MS = 200000;
 
 function shouldUseCenterlineTrace(settings: EmbroiderySettings): boolean {
   if (settings.artworkStyle === 'line_art') {
@@ -824,7 +826,7 @@ export function renderRasterLineArtPreviewSvg(
   });
 }
 
-export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', sampleArtworkHint = null, defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', sampleArtworkHint = null, defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onTraceErrorChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
@@ -834,6 +836,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [isColorTracing, _setIsColorTracing] = useState(false);
   const colorTraceRunId = useRef(0);
   const [traceError, setTraceError] = useState<string | null>(null);
+  useEffect(() => {
+    onTraceErrorChange?.(traceError);
+  }, [traceError, onTraceErrorChange]);
   const [showPaletteSelector, setShowPaletteSelector] = useState(false);
   const [showAnimated, setShowAnimated] = useState(false);
   const [importedPlan, setImportedPlan] = useState<StitchPlan | null>(initialPlan ?? null);
@@ -1885,7 +1890,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       if (traceRunId !== colorTraceRunId.current) return;
       timedOut = true;
       abortController.abort();
-      setTraceError('Embroidery preview trace timed out. Using the current source preview so you can keep editing.');
+      setTraceError('Embroidery preview trace timed out. Try again or reduce the image size.');
       setIsColorTracing(false);
     }, EMBROIDERY_PREVIEW_TRACE_TIMEOUT_MS);
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -1966,7 +1971,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             signal,
           });
           if (!res.ok) {
-            if (!signal.aborted) setTraceError(`Tracing failed (${res.status}).`);
+            if (!signal.aborted) setTraceError(res.status === 504
+              ? 'The embroidery trace took too long on the server. Try again or reduce the image size.'
+              : `Tracing failed (${res.status}).`);
             return;
           }
           const data = await res.json();
@@ -2007,7 +2014,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 	          if (!signal.aborted) {
 	            setTraceError('Failed to process image. Check your connection and try again.');
 	          } else if (timedOut && error instanceof DOMException && error.name === 'AbortError') {
-	            setTraceError('Embroidery preview trace timed out. Using the current source preview so you can keep editing.');
+	            setTraceError('Embroidery preview trace timed out. Try again or reduce the image size.');
 	          }
 	        }
 	      } else {
@@ -2059,7 +2066,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 	          if (!signal.aborted) {
 	            setTraceError('Failed to process image. Check your connection and try again.');
 	          } else if (timedOut && error instanceof DOMException && error.name === 'AbortError') {
-	            setTraceError('Embroidery preview trace timed out. Using the current source preview so you can keep editing.');
+	            setTraceError('Embroidery preview trace timed out. Try again or reduce the image size.');
 	          }
 	        }
 	      }

@@ -95,7 +95,9 @@ interface DetailOverlayCandidate {
   score: number;
 }
 
-export const maxDuration = 30;
+// Complex illustrated artwork can require several Potrace passes. Keep the
+// production function alive long enough to finish the same trace as local dev.
+export const maxDuration = 180;
 
 const MAX_BODY_SIZE = 10 * 1024 * 1024;
 const ALPHA_THRESHOLD = 128;

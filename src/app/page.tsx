@@ -47,6 +47,7 @@ export default function Home() {
   const [embroideryPreview, setEmbroideryPreview] = useState<string | null>(null);
   const [embroideryStitchPlan, setEmbroideryStitchPlan] = useState<StitchPlan | null>(null);
   const [embroideryProcessing, setEmbroideryProcessing] = useState(false);
+  const [embroideryTraceError, setEmbroideryTraceError] = useState<string | null>(null);
   const [embroideryFabricColor, setEmbroideryFabricColor] = useState('#ede8df');
   // Modern logo-flat preview payload. When set, the preview panel renders the modern
   // filled preview (and its stitch count) instead of the legacy stitch-plan preview.
@@ -79,7 +80,7 @@ export default function Home() {
 
   const embroideryExportPanel = workflowMode === 'embroidery' ? (
     <div className="mt-4">
-      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen startWithText={textOnlyEmbroidery} initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={handleEmbroideryStitchPlanChange} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={handleEmbroideryModernPreviewChange} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} sampleArtworkHint={sampleArtworkHint} />
+      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen startWithText={textOnlyEmbroidery} initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={handleEmbroideryStitchPlanChange} onProcessingChange={setEmbroideryProcessing} onTraceErrorChange={setEmbroideryTraceError} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={handleEmbroideryModernPreviewChange} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} sampleArtworkHint={sampleArtworkHint} />
     </div>
   ) : null;
   const showTextOnlyEditorFirst = workflowMode === 'embroidery' && textOnlyEmbroidery;
@@ -184,6 +185,7 @@ export default function Home() {
     setDirectImportName('');
     setDirectImportStatus(null);
     setEmbroideryPreview(null);
+    setEmbroideryTraceError(null);
     setEmbroideryStitchPlan(null);
     setEmbroideryModernPreview(null);
     setEmbroideryPreviewDiagnostics(null);
@@ -257,6 +259,7 @@ export default function Home() {
     setDirectImportPlan(null);
     setDirectImportName('');
     setEmbroideryPreview(null);
+    setEmbroideryTraceError(null);
     setEmbroideryStitchPlan(null);
     setEmbroideryModernPreview(null);
     setEmbroideryPreviewDiagnostics(null);
@@ -277,6 +280,7 @@ export default function Home() {
     setDirectImportName('');
     setDirectImportStatus(null);
     setEmbroideryPreview(null);
+    setEmbroideryTraceError(null);
     setEmbroideryStitchPlan(null);
     setEmbroideryModernPreview(null);
     setEmbroideryPreviewDiagnostics(null);
@@ -780,6 +784,7 @@ export default function Home() {
                   embroideryStitchPlan={workflowMode === 'embroidery' && !textOnlyEmbroidery ? embroideryStitchPlan : null}
                   embroideryModernPreview={workflowMode === 'embroidery' ? embroideryModernPreview : null}
                   previewDiagnostics={workflowMode === 'embroidery' ? embroideryPreviewDiagnostics : null}
+                  embroideryError={workflowMode === 'embroidery' ? embroideryTraceError : null}
                   isEmbroideryMode={workflowMode === 'embroidery'}
                   importedEmbroideryName={workflowMode === 'embroidery' ? directImportName : null}
                   isTextOnlyEmbroidery={workflowMode === 'embroidery' && textOnlyEmbroidery}

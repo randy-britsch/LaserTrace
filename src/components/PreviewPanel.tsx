@@ -63,6 +63,7 @@ interface PreviewPanelProps {
   embroideryModernPreview?: EmbroideryModernPreview | null;
   /** Routing diagnosis backing the visible preview-source indicator / debug panel. */
   previewDiagnostics?: PreviewDiagnostics | null;
+  embroideryError?: string | null;
   isEmbroideryMode?: boolean;
   importedEmbroideryName?: string | null;
   isTextOnlyEmbroidery?: boolean;
@@ -79,6 +80,7 @@ export default function PreviewPanel({
   embroideryStitchPlan,
   embroideryModernPreview,
   previewDiagnostics,
+  embroideryError,
   isEmbroideryMode = false,
   importedEmbroideryName,
   isTextOnlyEmbroidery = false,
@@ -261,6 +263,10 @@ export default function PreviewPanel({
               className="max-w-full max-h-[400px] overflow-auto animate-scale-in [&_svg]:max-h-[400px] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto"
               dangerouslySetInnerHTML={{ __html: svgContent }}
             />
+          ) : embroideryError && showEmbroideryPreview ? (
+            <div role="alert" className="max-w-md rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-center text-sm text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">
+              {embroideryError}
+            </div>
           ) : (
             <div className="text-center">
               <p className="text-sm text-text-muted">
