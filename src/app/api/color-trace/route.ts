@@ -4424,11 +4424,9 @@ export async function POST(request: NextRequest) {
           }
           for (let i = 0; i < w * h; i++) mask[i] = eroded[i];
         }
-      } else if (useFlatGraphicTrace && isBlackIdx[c]) {
-        // Do not grow black logo ink into source-owned negative spaces. Small
-        // separations between touching logo facets (like star center seams)
-        // are real unstitched gaps, not anti-alias background to absorb.
-      } else {
+      } else if (!useFlatGraphicTrace) {
+        // Keep flat-graphic colors inside their source-owned masks. Growing
+        // colors into the background creates a fringe and closes real gaps.
         // Dilate non-black masks by 1px, but only into background pixels —
         // don't expand into pixels owned by another color region.
         const dilated = Buffer.from(mask);

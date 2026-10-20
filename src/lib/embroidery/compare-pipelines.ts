@@ -30,6 +30,7 @@ export interface EmbroideryPipelineComparisonRequest {
     widthMm?: number;
     heightMm?: number;
     includePreviewSvg?: boolean;
+    fabricColor?: string;
     classificationMode?: EmbroideryObjectClassificationMode;
     pathAwareFill?: boolean;
     defaultFillAngleDeg?: number;
@@ -532,7 +533,7 @@ export async function runModernPipelineSafely(
       : undefined;
 
     const previewSvg = request.options?.includePreviewSvg
-      ? renderCoordinatePreviewSvg(coordinatePlan)
+      ? renderCoordinatePreviewSvg(coordinatePlan, { fabricColor: request.options.fabricColor })
       : undefined;
 
     return {

@@ -323,6 +323,7 @@ interface CoordinatePreviewRenderOptions {
   includeJumpCommands?: boolean;
   includeTrimMarkers?: boolean;
   cropToStitches?: boolean;
+  fabricColor?: string;
 }
 
 export function renderCoordinatePreviewSvg(
@@ -333,6 +334,7 @@ export function renderCoordinatePreviewSvg(
     ? fullPlanViewport(coordinatePlan)
     : stitchedContentViewport(coordinatePlan) ?? fullPlanViewport(coordinatePlan);
   const runningSegments = buildRunningSegments(coordinatePlan.commands);
+  const fabricColor = normalizePreviewColor(options.fabricColor ?? '#ffffff');
   const jumpSegments = options.includeMachineCommands || options.includeJumpCommands
     ? buildJumpSegments(coordinatePlan.commands)
     : [];
@@ -347,7 +349,7 @@ export function renderCoordinatePreviewSvg(
       .map((c, i) => `<rect x="${c.x - 0.8}" y="${c.y - 0.8}" width="1.6" height="1.6" class="emb-color-change" fill="#2563eb" data-marker="cc-${i}"/>`)
     : [];
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${formatPreviewNumber(viewport.width)}mm" height="${formatPreviewNumber(viewport.height)}mm" viewBox="${formatPreviewNumber(viewport.x)} ${formatPreviewNumber(viewport.y)} ${formatPreviewNumber(viewport.width)} ${formatPreviewNumber(viewport.height)}">\n  <rect x="${formatPreviewNumber(viewport.x)}" y="${formatPreviewNumber(viewport.y)}" width="${formatPreviewNumber(viewport.width)}" height="${formatPreviewNumber(viewport.height)}" fill="#ffffff"/>\n  <g id="coordinate-preview">\n    ${runningSegments.join('\n    ')}\n    ${jumpSegments.join('\n    ')}\n    ${trimMarkers.join('\n    ')}\n    ${ccMarkers.join('\n    ')}\n  </g>\n</svg>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${formatPreviewNumber(viewport.width)}mm" height="${formatPreviewNumber(viewport.height)}mm" viewBox="${formatPreviewNumber(viewport.x)} ${formatPreviewNumber(viewport.y)} ${formatPreviewNumber(viewport.width)} ${formatPreviewNumber(viewport.height)}">\n  <rect x="${formatPreviewNumber(viewport.x)}" y="${formatPreviewNumber(viewport.y)}" width="${formatPreviewNumber(viewport.width)}" height="${formatPreviewNumber(viewport.height)}" fill="${fabricColor}"/>\n  <g id="coordinate-preview">\n    ${runningSegments.join('\n    ')}\n    ${jumpSegments.join('\n    ')}\n    ${trimMarkers.join('\n    ')}\n    ${ccMarkers.join('\n    ')}\n  </g>\n</svg>`;
 }
 
 function fullPlanViewport(coordinatePlan: StitchCoordinatePlan): { x: number; y: number; width: number; height: number } {
@@ -710,24 +712,11 @@ function renderRunningSegment(commands: NeedleCommand[], index: number): string 
   const [first, ...rest] = commands;
   const pathData = `M ${first.x} ${first.y} ${rest.map((point) => `L ${point.x} ${point.y}`).join(' ')}`;
   const threadColor = normalizePreviewColor(first.colorHex);
-  const displayColor = previewDisplayColor(threadColor);
-  return `<path d="${pathData}" class="emb-running" fill="none" stroke="${displayColor}" stroke-width="0.45" stroke-linecap="round" stroke-linejoin="round" data-segment="running-${index}" ${EMBROIDERY_SVG_ATTR.threadColor}="${threadColor}"/>`;
+  return `<path d="${pathData}" class="emb-running" fill="none" stroke="${threadColor}" stroke-width="0.45" stroke-linecap="round" stroke-linejoin="round" data-segment="running-${index}" ${EMBROIDERY_SVG_ATTR.threadColor}="${threadColor}"/>`;
 }
 
 function normalizePreviewColor(colorHex?: string): string {
   return /^#[0-9a-f]{6}$/i.test(colorHex ?? '') ? (colorHex as string).toLowerCase() : '#111827';
-}
-
-function previewDisplayColor(colorHex: string): string {
-  if (!/^#[0-9a-f]{6}$/i.test(colorHex)) return colorHex;
-
-  const r = parseInt(colorHex.slice(1, 3), 16);
-  const g = parseInt(colorHex.slice(3, 5), 16);
-  const b = parseInt(colorHex.slice(5, 7), 16);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  const saturation = Math.max(r, g, b) === 0 ? 0 : (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(r, g, b);
-
-  return luminance > 0.92 && saturation < 0.08 ? '#ede8df' : colorHex;
 }
 
 function buildJumpSegments(commands: NeedleCommand[]): string[] {

@@ -526,7 +526,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   fillStitchLength: 4.0,
   rowSpacing: 0.7,
   pullCompensation: 0.1,
-  fabricColor: '#ede8df',
+  fabricColor: '#ffffff',
   automaticSatinConversion: false,
 };
 
