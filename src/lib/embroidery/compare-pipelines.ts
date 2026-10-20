@@ -184,7 +184,7 @@ function isCompactSaturatedLogoOperation(operation: StitchOperation): boolean {
   return saturation >= 0.25 && luminance >= 35 && (compactAccent || compactWordmarkRegion || largeSaturatedWordmarkRegion);
 }
 
-function isCompactDarkWordmarkOperation(operation: StitchOperation): boolean {
+function isCompactDarkWordmarkOperation(operation: StitchOperation, wordmarkDetected = false): boolean {
   const bounds = operation.geometry.bounds;
   const hex = operation.colorHex?.match(/^#?([0-9a-f]{6})$/i)?.[1];
   if (!bounds || !hex) return false;
@@ -198,12 +198,18 @@ function isCompactDarkWordmarkOperation(operation: StitchOperation): boolean {
   const area = Math.max(0, bounds.width * bounds.height);
   const maxDim = Math.max(bounds.width, bounds.height);
   const minDim = Math.max(0.01, Math.min(bounds.width, bounds.height));
+  const compactLetter = wordmarkDetected
+    && area <= 300
+    && maxDim <= 24
+    && minDim <= 20;
   return luminance <= 45
     && saturation < 0.2
-    && area <= 5500
-    && maxDim <= 105
-    && minDim <= 55
-    && maxDim / minDim >= 1.35;
+    && (compactLetter || (
+      area <= 5500
+      && maxDim <= 105
+      && minDim <= 55
+      && maxDim / minDim >= 1.35
+    ));
 }
 
 function shouldEnablePatchModernPreview(
@@ -421,7 +427,8 @@ export async function runModernPipelineSafely(
     if (isLogoFlat) {
       for (const operation of stitchPlan.operations) {
         if (operation.type !== 'fill' && operation.type !== 'satin') continue;
-        const denseLogoOperation = isCompactSaturatedLogoOperation(operation) || isCompactDarkWordmarkOperation(operation);
+        const denseLogoOperation = isCompactSaturatedLogoOperation(operation)
+          || isCompactDarkWordmarkOperation(operation, logoPrep?.summary.wordmarkDetected);
         if (!denseLogoOperation && operation.type !== 'fill') continue;
         operation.type = 'fill';
         operation.stitchSettings = {
