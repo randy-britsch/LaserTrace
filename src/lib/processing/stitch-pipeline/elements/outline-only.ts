@@ -30,7 +30,8 @@ export class OutlineOnlyElement implements StitchElement {
       if (stitches.length > 0) {
         const prev = stitches[stitches.length - 1];
         const jumpDist = Math.sqrt((start.x - prev.x) ** 2 + (start.y - prev.y) ** 2);
-        if (jumpDist > 7) {
+        const trimGapMm = settings.artworkStyle === 'cartoon_render' ? 10 : 7;
+        if (jumpDist > trimGapMm * Math.max(1, settings.stitchScaleCompensation ?? 1)) {
           stitches.push({ x: start.x, y: start.y, cmd: TRIM });
         }
         stitches.push({ x: start.x, y: start.y, cmd: JUMP });
