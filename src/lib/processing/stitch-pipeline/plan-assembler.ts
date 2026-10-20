@@ -12,7 +12,7 @@ const TOPSTITCH_LIGHT_NEUTRAL_SATURATION_MAX = 0.35;
 const DARK_DETAIL_LUMINANCE = 35;
 const SATURATED_DETAIL_LUMINANCE_MAX = 115;
 const SATURATED_DETAIL_SATURATION_MIN = 0.45;
-const FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX = 0.5;
+const FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX = 2.5;
 const EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX = 2.25;
 const ROUTE_BEAM_WIDTH = 8;
 
@@ -339,7 +339,7 @@ export function assemblePlan(
     const defaultTrimGap = preserveSequence
       ? Infinity
       : settings.flatOutlinedIllustration
-      ? 6 * stitchScale
+      ? 10 * stitchScale
       : settings.artworkStyle === 'cartoon_render' ? 12 * stitchScale : 3;
     const configuredTrimGap = settings.trimJumpDistanceMm;
     const trimGap = typeof configuredTrimGap === 'number' && Number.isFinite(configuredTrimGap) && configuredTrimGap >= 0

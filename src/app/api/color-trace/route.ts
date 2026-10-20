@@ -17,7 +17,6 @@ import {
 } from '@/lib/color-trace-cleanup';
 import {
   collapseDominantNeutralLogoAliases,
-  isCompactCartoonSourceOutlinePath,
   preserveBlackRegionSeparationWhileMergingAliases,
   reconcileRecoveredDetailsWithCounters,
   shouldDiscardBroadSourceInkComponent,
@@ -3523,6 +3522,56 @@ export async function POST(request: NextRequest) {
       });
     };
 
+    // A filled Potrace contour loses its inner contour when it is split into
+    // separate embroidery paths. Trace the actual ink center instead: narrow
+    // source strokes such as brows and petal dividers then remain single runs.
+    const traceFlatIllustrationInkCenterlines = async (colorIndex: number): Promise<string[]> => {
+      const mask = Buffer.alloc(w * h, 255);
+      for (let i = 0; i < w * h; i++) {
+        if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+        const r = pixels[i * 3];
+        const g = pixels[i * 3 + 1];
+        const b = pixels[i * 3 + 2];
+        const maxChannel = Math.max(r, g, b);
+        const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+        const saturation = maxChannel > 0 ? (maxChannel - Math.min(r, g, b)) / maxChannel : 0;
+        if (luminance <= CARTOON_RENDER_SOURCE_INK_LUMINANCE
+          && saturation <= CARTOON_RENDER_SOURCE_INK_SATURATION_MAX) mask[i] = 0;
+      }
+      if (!mask.includes(0)) return [];
+
+      const scale = Math.min(1, 500 / Math.max(w, h));
+      const traceWidth = Math.max(1, Math.round(w * scale));
+      const traceHeight = Math.max(1, Math.round(h * scale));
+      const png = await sharp(mask, { raw: { width: w, height: h, channels: 1 } })
+        .resize(traceWidth, traceHeight, { kernel: 'nearest' })
+        .png()
+        .toBuffer();
+      const traced = await vectorize(png, traceWidth, traceHeight, {
+        ...DEFAULT_SETTINGS,
+        centerLine: true,
+        threshold: 128,
+        minFeatureSize: 2,
+        pathSimplification: 1,
+      });
+      const sourceScaleX = w / traceWidth;
+      const sourceScaleY = h / traceHeight;
+      const minimumLength = Math.max(8, Math.min(traceWidth, traceHeight) * 0.018);
+      return (traced.svg.match(/<path[^>]*\/?\s*>/g) ?? []).flatMap(path => {
+        const data = extractPathD(path);
+        if (!data) return [];
+        const points = flattenPath(data).flat();
+        if (points.length < 2) return [];
+        const length = points.slice(1).reduce((sum, point, index) => (
+          sum + Math.hypot(point.x - points[index].x, point.y - points[index].y)
+        ), 0);
+        if (length < minimumLength) return [];
+        const scaledData = `M ${points.map(point => `${(point.x * sourceScaleX).toFixed(2)} ${(point.y * sourceScaleY).toFixed(2)}`).join(' L ')}`;
+        const outline = `<path d="${scaledData}" fill="none" stroke="${threadColors[colorIndex]}" stroke-width="2"/>`;
+        return [markCartoonRenderPath(markDetailLinePath(markStitchRolePath(outline, EMBROIDERY_STITCH_ROLE.sourceOutline)))];
+      });
+    };
+
     const traceSourceLowerDarkGarmentPaths = async (colorIndex: number): Promise<string[]> => {
       const candidate = new Uint8Array(w * h);
       const minImageDim = Math.min(w, h);
@@ -4623,7 +4672,7 @@ export async function POST(request: NextRequest) {
         const shouldRecoverSourceDarkInk = useSourceDetailTrace
           && isBlackIdx[c]
           && (!useFlatGraphicTrace || hasNativeTransparency || isFlatOutlinedIllustration);
-        const sourceDarkInkPaths = shouldRecoverSourceDarkInk
+        const sourceDarkInkPaths = shouldRecoverSourceDarkInk && !isFlatOutlinedIllustration
           ? reconcileRecoveredDetailsWithCounters(
             paths,
             (await traceSourceDarkInkPaths(c)).flatMap(splitPathElementSubpaths),
@@ -4887,13 +4936,7 @@ export async function POST(request: NextRequest) {
     if (useCartoonRenderTrace && isFlatOutlinedIllustration) {
       const blackIndex = isBlackIdx.findIndex(Boolean);
       if (blackIndex >= 0) {
-        const compactSourceOutlines = (await traceSourceDarkInkPaths(blackIndex, false))
-          .flatMap(splitPathElementSubpaths)
-          .filter(path => isCompactCartoonSourceOutlinePath(path, w, h))
-          .map(path => markCartoonRenderPath(markDetailLinePath(markStitchRolePath(
-            colorizePath(path, threadColors[blackIndex], EMBROIDERY_FILL_MODE.solid),
-            EMBROIDERY_STITCH_ROLE.sourceOutline,
-          ))));
+        const compactSourceOutlines = await traceFlatIllustrationInkCenterlines(blackIndex);
         if (compactSourceOutlines.length > 0) {
           pathGroups.push({
             colorIndex: blackIndex,

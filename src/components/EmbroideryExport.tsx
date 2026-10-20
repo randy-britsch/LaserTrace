@@ -57,6 +57,7 @@ import type { EmbroideryPreset } from '@/lib/embroidery-presets';
 
 const PES_NATIVE_LIKE_MAX_JUMP_MM = 120;
 const CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM = 6;
+const OUTLINED_ILLUSTRATION_TRIM_JUMP_DISTANCE_MM = 10;
 
 interface EmbroideryExportProps {
   svgContent: string | null;
@@ -3056,7 +3057,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               blocks: [...artworkPlan.blocks, ...letteringPlan.blocks],
             }
           : artworkPlan;
-        const bytes = writePesV6(encode(combinedPlan, { maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM }), {
+        const bytes = writePesV6(encode(combinedPlan, {
+          maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM,
+          trimJumpDistance: modernArtworkSvg.includes('data-trace-profile="flat-outlined-illustration"')
+            ? OUTLINED_ILLUSTRATION_TRIM_JUMP_DISTANCE_MM
+            : CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM,
+        }), {
           designName: 'LaserTrace embroidery',
           category: 'Illustration and lettering',
           author: 'LaserTrace',
