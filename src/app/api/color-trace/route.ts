@@ -1816,6 +1816,85 @@ function consolidateSingleHueLogoPalette(colors: string[]): string[] {
   return [...representatives, ...entries.filter(entry => entry.stats.luminance >= 220).map(entry => entry.hex)];
 }
 
+
+function inferCompactSingleHueLogoPalette(
+  colors: string[],
+  pixels: Uint8Array,
+  alphaMask: Uint8Array,
+): string[] | null {
+  if (colors.length < 7 || !colors.some(hex => {
+    const [r, g, b] = hexToRgb(hex);
+    return getColorStats(r, g, b).luminance >= 220;
+  })) return null;
+
+  const entries = colors.map(hex => {
+    const rgb = hexToRgb(hex);
+    return { hex, rgb, stats: getColorStats(...rgb) };
+  });
+  const support = new Array(entries.length).fill(0);
+  let inkPixels = 0;
+  for (let i = 0; i < alphaMask.length; i++) {
+    if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+    const r = pixels[i * 3];
+    const g = pixels[i * 3 + 1];
+    const b = pixels[i * 3 + 2];
+    if (getColorStats(r, g, b).luminance >= 220) continue;
+    inkPixels++;
+    let nearest = 0;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (let j = 0; j < entries.length; j++) {
+      const [cr, cg, cb] = entries[j].rgb;
+      const distance = colorDistanceSq(r, g, b, cr, cg, cb);
+      if (distance < bestDistance) {
+        nearest = j;
+        bestDistance = distance;
+      }
+    }
+    support[nearest]++;
+  }
+  if (inkPixels === 0) return null;
+
+  const chromaticIndices = entries.flatMap((entry, index) =>
+    entry.stats.luminance < 210 && entry.stats.saturation >= 0.2 && entry.stats.hue !== null
+      ? [index]
+      : [],
+  );
+  if (chromaticIndices.length < 6) return null;
+  const dominant = chromaticIndices.reduce((best, index) => support[index] > support[best] ? index : best);
+  const dominantHue = entries[dominant].stats.hue!;
+  const sameHue = chromaticIndices.filter(index => hueDistance(entries[index].stats.hue!, dominantHue) <= 25);
+  const sameHueSupport = sameHue.reduce((total, index) => total + support[index], 0);
+  if (sameHue.length < 6 || sameHueSupport / inkPixels < 0.65) return null;
+
+  const neutralDarkSupport = entries.reduce((total, entry, index) =>
+    total + (entry.stats.luminance < 100 && !sameHue.includes(index) ? support[index] : 0), 0);
+  if (neutralDarkSupport / inkPixels > 0.08) return null;
+
+  const sorted = sameHue.sort((a, b) => entries[a].stats.luminance - entries[b].stats.luminance);
+  const gaps = sorted.slice(1).map((index, position) => (
+    entries[index].stats.luminance - entries[sorted[position]].stats.luminance
+  )).sort((a, b) => b - a);
+  if (gaps.length < 2 || gaps[1] < 15) return null;
+  const darkest = entries[sorted[0]].stats.luminance;
+  const lightest = entries[sorted[sorted.length - 1]].stats.luminance;
+  const tonalRange = lightest - darkest;
+  if (tonalRange < 90) return null;
+  const darkLimit = darkest + tonalRange * 0.35;
+  const lightLimit = lightest - tonalRange * 0.12;
+  const bands = [
+    sorted.filter(index => entries[index].stats.luminance <= darkLimit),
+    sorted.filter(index => entries[index].stats.luminance > darkLimit && entries[index].stats.luminance < lightLimit),
+    sorted.filter(index => entries[index].stats.luminance >= lightLimit),
+  ];
+  if (bands.some(band => band.length === 0)) return null;
+  return bands.map((band, bandIndex) => {
+    const representative = bandIndex === 1
+      ? band[Math.floor((band.length - 1) / 2)]
+      : band.reduce((best, index) => support[index] > support[best] ? index : best);
+    return entries[representative].hex;
+  });
+}
+
 function collapseSingleHueLogoAssignment(
   assignment: Uint8Array,
   threadColors: string[],
@@ -2743,16 +2822,22 @@ export async function POST(request: NextRequest) {
           ? CARTOON_RENDER_MAX_COLORS
           : preserveLogoDetailColors ? 13 : 12,
       });
-    const consolidatedLogoColors = preserveLogoDetailColors
+    const hasUserProvidedColors = !!(providedColors && providedColors.length >= 1);
+    const compactLogoColors = preserveLogoDetailColors && !hasUserProvidedColors
+      ? inferCompactSingleHueLogoPalette(rawDetectedColors, pixels, alphaMask)
+      : null;
+    const consolidatedLogoColors = compactLogoColors ?? (preserveLogoDetailColors
       ? consolidateSingleHueLogoPalette(rawDetectedColors)
-      : rawDetectedColors;
+      : rawDetectedColors);
     const addedWhiteHighlightColor = preserveLogoDetailColors
       && !consolidatedLogoColors.some(hex => hexToRgb(hex).every(channel => channel > 240));
     const detectedColors = addedWhiteHighlightColor
       ? [...consolidatedLogoColors, '#ffffff']
       : consolidatedLogoColors;
-    const usingProvidedColors = !!(providedColors && providedColors.length >= 1);
-    const threadColors = usingProvidedColors ? providedColors : detectedColors;
+    // A compact source-derived palette must keep its assignments through tracing,
+    // just like an explicit user palette; alias cleanup would fragment its fills.
+    const usingProvidedColors = hasUserProvidedColors || compactLogoColors !== null;
+    const threadColors = hasUserProvidedColors ? providedColors : detectedColors;
     const palette = threadColors.map(hexToRgb);
     const assignmentDebugStages: AssignmentDebugStage[] | undefined = body.debugAssignmentStages ? [] : undefined;
     const captureAssignmentStage = (stage: string, currentAssignment: Uint8Array) => {
