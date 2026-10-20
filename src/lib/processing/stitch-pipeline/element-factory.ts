@@ -1384,7 +1384,7 @@ function createFillElement(
   const element = createElementForStitchType(stitchType, polylines, color, fillOptions);
   const isDarkSolidFill = fillOptions.solidFill && hexLuminance(color) < 50;
   if (!isSolidFillPlan(stitchType)) return element;
-  if (isFlatOutlinedIllustration) return new FlatOutlinedIllustrationFillDensityElement(element);
+  if (isFlatOutlinedIllustration) return new FlatOutlinedIllustrationFillDensityElement(element, fillOptions.sparseFill === true);
   if (isDarkSolidFill && preserveAutoFillRowSpacing) return new DirectSvgDarkSolidFillElement(element);
   if (isGeneratedCartoon && isDarkSolidFill) return new DarkSolidCartoonFillElement(element);
   if (isGeneratedCartoon) return new CartoonRenderFillDensityElement(element);
@@ -1479,6 +1479,9 @@ export function createElements(
     const isSolidFillMode = isEmbroiderySolidFillMode(path.fillMode);
     const isSparseFillMode = isEmbroiderySparseFillMode(path.fillMode);
     const effectiveSparseFillMode = isSparseFillMode;
+    // Paths are still in source canvas units here. Convert the intended mm
+    // spacing to those units before the final fit to the hoop scales them down.
+    const sparseFillScale = Math.max(1, settings.stitchScaleCompensation ?? 1);
     const fillOptions: FillStitchOptions = {
       solidFill: isSolidFillMode
         || (isFillRegionRole && !effectiveSparseFillMode)
@@ -1501,9 +1504,9 @@ export function createElements(
           : CARTOON_RENDER_SOLID_FILL_ANGLE_DEG
         : undefined,
       sparseRowSpacing: isGeneratedCartoon && effectiveSparseFillMode
-        ? isFillRegionRole && isLargeCartoonSparseFillRegion(polylines, settings.stitchScaleCompensation ?? 1)
+        ? (isFillRegionRole && isLargeCartoonSparseFillRegion(polylines, sparseFillScale)
           ? CARTOON_RENDER_LARGE_SPARSE_ROW_SPACING
-          : CARTOON_RENDER_SPARSE_ROW_SPACING
+          : CARTOON_RENDER_SPARSE_ROW_SPACING) * sparseFillScale
         : undefined,
       suppressOutline: isGeneratedCartoon && effectiveSparseFillMode,
       // Cartoon_render emits inner contours that represent real holes in the
@@ -1998,7 +2001,7 @@ class FlatOutlinedIllustrationFillDensityElement implements StitchElement {
   polylines: Point[][];
   color: string;
 
-  constructor(private inner: StitchElement) {
+  constructor(private inner: StitchElement, private sparseFill: boolean) {
     this.type = inner.type;
     this.polylines = inner.polylines;
     this.color = inner.color;
@@ -2008,7 +2011,9 @@ class FlatOutlinedIllustrationFillDensityElement implements StitchElement {
     const scale = settings.stitchScaleCompensation ?? 1;
     return this.inner.digitize({
       ...settings,
-      rowSpacing: Math.max(settings.rowSpacing, FLAT_OUTLINED_ILLUSTRATION_ROW_SPACING_MIN * scale),
+      rowSpacing: this.sparseFill
+        ? Math.max(settings.rowSpacing, FLAT_OUTLINED_ILLUSTRATION_ROW_SPACING_MIN * scale)
+        : Math.min(settings.rowSpacing, CARTOON_RENDER_LARGE_FILL_ROW_SPACING_MAX * scale),
       fillStitchLength: Math.max(settings.fillStitchLength, FLAT_OUTLINED_ILLUSTRATION_STITCH_LENGTH_MIN * scale),
     });
   }
