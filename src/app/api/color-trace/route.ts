@@ -282,6 +282,7 @@ async function traceMaskPathsWithPotrace(
   dimensions: { width: number; height: number },
   options: TraceMaskPathOptions,
   deps: { sharp: SharpModule; potrace: PotraceModule },
+  sourceRegionOverride?: TraceMaskSourceRegion,
 ): Promise<string[]> {
   const maskPng = await deps.sharp(mask, { raw: { width: dimensions.width, height: dimensions.height, channels: 1 } })
     .png()
@@ -303,6 +304,9 @@ async function traceMaskPathsWithPotrace(
   });
 
   const paths = svg.match(/<path[^>]*\/?\s*>/g) || [];
+  if (sourceRegionOverride) {
+    return paths.map(pathElement => markSourceRegionPath(pathElement, sourceRegionOverride.id, sourceRegionOverride.role));
+  }
   const sourceRegions = inferTraceMaskSourceRegions(mask, dimensions, color);
   if (sourceRegions.length === 1) {
     const [sourceRegion] = sourceRegions;
@@ -786,8 +790,35 @@ function inferTraceMaskSourceRegions(
   color: string,
 ): TraceMaskSourceRegion[] {
   const normalizedColor = color.toLowerCase().replace(/[^0-9a-f]/g, '');
-  return collectForegroundComponents(mask, dimensions).map((component) => {
-    const role = classifyTraceMaskSourceRegion(component, dimensions, color);
+  const components = collectForegroundComponents(mask, dimensions);
+  const rgb = parseTraceHex(color);
+  const luminance = rgb ? 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] : Infinity;
+  const alignedGlyphs = new Set<number>();
+  if (luminance < 70) {
+    const alignmentTolerance = Math.max(3, dimensions.height * 0.008);
+    const candidates = components.filter(component => {
+      const width = component.maxX - component.minX + 1;
+      const height = component.maxY - component.minY + 1;
+      return component.area >= Math.max(128, dimensions.width * dimensions.height * 0.0005)
+        && height >= Math.max(10, dimensions.height * 0.025)
+        && width <= height * 2.5;
+    });
+    for (const component of candidates) {
+      const row = candidates.filter(other =>
+        Math.abs(other.minY - component.minY) <= alignmentTolerance
+        && Math.abs(other.maxY - component.maxY) <= alignmentTolerance,
+      );
+      // Repeated shapes with a shared cap height and baseline are lettering.
+      // Serif glyphs can be thin but still need their full filled silhouette.
+      if (row.length >= 3) {
+        for (const glyph of row) alignedGlyphs.add(glyph.seedIndex);
+      }
+    }
+  }
+  return components.map((component) => {
+    const role = alignedGlyphs.has(component.seedIndex)
+      ? EMBROIDERY_SOURCE_REGION_ROLE.fill
+      : classifyTraceMaskSourceRegion(component, dimensions, color);
     const boundsArea = (component.maxX - component.minX + 1) * (component.maxY - component.minY + 1);
     return {
       id: `src-${role}-${normalizedColor}-${component.minY}-${component.minX}-${component.area}`,
@@ -1709,6 +1740,42 @@ function collapseMonochromeLogoAliasColors(
   if (total === 0) return false;
   if (chromaticTotal / total > 0.08) return false;
   return collapseDominantNeutralLogoAliases(assignment, paletteStats, isWhiteIdx);
+}
+
+function collapseTransparentLogoFringeColors(
+  assignment: Uint8Array,
+  paletteStats: readonly ColorStats[],
+  alphaMask: Uint8Array,
+): void {
+  const counts = new Array(paletteStats.length).fill(0);
+  const translucentCounts = new Array(paletteStats.length).fill(0);
+  for (let i = 0; i < assignment.length; i++) {
+    const color = assignment[i];
+    if (color === 255) continue;
+    counts[color]++;
+    if (alphaMask[i] < 250) translucentCounts[color]++;
+  }
+
+  const remap = new Map<number, number>();
+  for (let candidate = 0; candidate < paletteStats.length; candidate++) {
+    if (counts[candidate] < 16 || translucentCounts[candidate] / counts[candidate] < 0.8) continue;
+    const fringe = paletteStats[candidate];
+    if (fringe.hue === null || fringe.saturation < 0.2) continue;
+    const core = paletteStats
+      .map((stats, index) => ({ stats, index }))
+      .filter(({ stats, index }) => index !== candidate
+        && counts[index] > counts[candidate] * 50
+        && stats.hue !== null
+        && hueDistance(stats.hue, fringe.hue!) <= 15
+        && stats.luminance < fringe.luminance - 20
+        && stats.saturation > fringe.saturation + 0.2)
+      .sort((a, b) => counts[b.index] - counts[a.index])[0];
+    if (core) remap.set(candidate, core.index);
+  }
+  if (remap.size === 0) return;
+  for (let i = 0; i < assignment.length; i++) {
+    assignment[i] = remap.get(assignment[i]) ?? assignment[i];
+  }
 }
 
 function collapseSameHueLogoAliasColors(
@@ -3352,6 +3419,9 @@ export async function POST(request: NextRequest) {
       collapseFlatLogoNeutralFringeIntoChromaticForeground(assignment, w, h, paletteStats, isWhiteIdx);
       collapseMonochromeLogoAliasColors(assignment, paletteStats, isWhiteIdx);
       collapseSameHueLogoAliasColors(assignment, w, h, palette, paletteStats, isWhiteIdx, pixels);
+      if (hasNativeTransparency) {
+        collapseTransparentLogoFringeColors(assignment, paletteStats, alphaMask);
+      }
       collapseSingleHueLogoAssignment(assignment, threadColors);
     }
     if (useCartoonRenderTrace) {
@@ -4632,8 +4702,27 @@ export async function POST(request: NextRequest) {
         && (paletteStats[c]?.luminance ?? Infinity) < 70
         && outlineRegions.length > 0
         && sourceRegions.length <= 64;
+      const separateWordmarkFills = useFlatGraphicTrace
+        && preserveLogoDetailColors
+        && isBlackIdx[c]
+        && sourceRegions.length >= 3
+        && sourceRegions.length <= 64
+        && sourceRegions.every(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill);
       let paths: string[];
-      if (convertOutlineComponents) {
+      if (separateWordmarkFills) {
+        // Each letter needs its own stitch object. One compound path lets the
+        // fill planner sew visible travel lines between unrelated glyphs.
+        paths = (await Promise.all(sourceRegions.map(region =>
+          traceMaskPathsWithPotrace(
+            createForegroundComponentMask(mask, { width: w, height: h }, region.seedIndex),
+            threadColors[c],
+            { width: w, height: h },
+            { turdSize, alphaMax, optTolerance },
+            { sharp, potrace },
+            region,
+          ),
+        ))).flat();
+      } else if (convertOutlineComponents) {
         const remainingMask = Buffer.from(mask);
         const outlineMask = Buffer.alloc(mask.length, 255);
         const outlineVisited = new Uint8Array(mask.length);
