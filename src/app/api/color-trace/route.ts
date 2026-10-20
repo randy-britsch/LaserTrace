@@ -120,16 +120,12 @@ const CARTOON_RENDER_WHITE_EXPANSION_PASSES = 4;
 // doesn't touch the image edge (so we don't reclassify the background).
 const CARTOON_RENDER_WHITE_RESCUE_LUMINANCE = 218;
 const CARTOON_RENDER_WHITE_RESCUE_SATURATION_MAX = 0.3;
-const CARTOON_RENDER_WHITE_RESCUE_MIN_PIXELS = 200;
+const CARTOON_RENDER_WHITE_RESCUE_MIN_PIXELS = 40;
 const CARTOON_RENDER_DARK_MAX_HOLE_PIXELS = 220;
 const CARTOON_RENDER_DARK_ISLAND_MAX_PIXELS = 5000;
-// White islands inside dark regions need a much smaller threshold than
-// generic cool/light islands. Real white features like eye sclera (esp.
-// squinted-eye slits ringed by black eyelashes), teeth, and glove
-// highlights are typically 1000+ pixels at trace resolution. Anything
-// below this is likely speckle/noise that should be absorbed for clean
-// stitching.
-const CARTOON_RENDER_WHITE_DARK_ISLAND_MAX_PIXELS = 400;
+// Preserve small enclosed whites such as eye sclera and teeth while still
+// absorbing isolated speckle in dark regions.
+const CARTOON_RENDER_WHITE_DARK_ISLAND_MAX_PIXELS = 32;
 const CARTOON_RENDER_DARK_ISLAND_MIN_BOUNDARY_RATIO = 0.52;
 const SHADED_TRACE_SMOOTH_RADIUS = 7;
 const CARTOON_RENDER_TRACE_SMOOTH_RADIUS = 3;
@@ -2829,7 +2825,37 @@ export async function POST(request: NextRequest) {
     const consolidatedLogoColors = compactLogoColors ?? (preserveLogoDetailColors
       ? consolidateSingleHueLogoPalette(rawDetectedColors)
       : rawDetectedColors);
-    const addedWhiteHighlightColor = preserveLogoDetailColors
+    const sourceWhiteFeatureAssignment = new Uint8Array(w * h);
+    if (useCartoonPalette) {
+      for (let i = 0; i < w * h; i++) {
+        if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+        const r = pixels[i * 3];
+        const g = pixels[i * 3 + 1];
+        const b = pixels[i * 3 + 2];
+        const maxChannel = Math.max(r, g, b);
+        const minChannel = Math.min(r, g, b);
+        const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+        const saturation = maxChannel > 0 ? (maxChannel - minChannel) / maxChannel : 0;
+        if (luminance >= CARTOON_RENDER_WHITE_RESCUE_LUMINANCE
+          && saturation <= CARTOON_RENDER_WHITE_RESCUE_SATURATION_MAX) {
+          sourceWhiteFeatureAssignment[i] = 1;
+        }
+      }
+    }
+    const hasIsolatedWhiteFeature = useCartoonPalette && collectInternalFeatureBounds(
+      sourceWhiteFeatureAssignment,
+      w,
+      h,
+      color => color === 1,
+      CARTOON_RENDER_WHITE_RESCUE_MIN_PIXELS,
+    ).some(bounds => {
+      const featureWidth = bounds.maxX - bounds.minX + 1;
+      const featureHeight = bounds.maxY - bounds.minY + 1;
+      return featureWidth >= 4
+        && featureHeight >= 4
+        && featureWidth * featureHeight <= w * h * 0.02;
+    });
+    const addedWhiteHighlightColor = (preserveLogoDetailColors || hasIsolatedWhiteFeature)
       && !consolidatedLogoColors.some(hex => hexToRgb(hex).every(channel => channel > 240));
     const detectedColors = addedWhiteHighlightColor
       ? [...consolidatedLogoColors, '#ffffff']
@@ -3328,22 +3354,6 @@ export async function POST(request: NextRequest) {
           );
     captureAssignmentStage('trace-assignment', traceAssignment);
 
-    const sourceWhiteFeatureAssignment = new Uint8Array(w * h);
-    if (useCartoonRenderTrace) {
-      for (let i = 0; i < w * h; i++) {
-        if (alphaMask[i] < ALPHA_THRESHOLD) continue;
-        const r = pixels[i * 3];
-        const g = pixels[i * 3 + 1];
-        const b = pixels[i * 3 + 2];
-        const maxChannel = Math.max(r, g, b);
-        const minChannel = Math.min(r, g, b);
-        const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
-        const saturation = maxChannel > 0 ? (maxChannel - minChannel) / maxChannel : 0;
-        if (luminance >= CARTOON_RENDER_WHITE_RESCUE_LUMINANCE && saturation <= CARTOON_RENDER_WHITE_RESCUE_SATURATION_MAX) {
-          sourceWhiteFeatureAssignment[i] = 1;
-        }
-      }
-    }
     const protectedWhiteFeatureBounds = useCartoonRenderTrace && !isFlatOutlinedIllustration
       ? collectInternalFeatureBounds(
         traceAssignment,

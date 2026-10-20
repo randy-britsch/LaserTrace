@@ -712,6 +712,12 @@ function isCompactCartoonColoredSourceDetail(
   if (isCartoonLightNeutralThread(color) || isNearBlackCartoonInk(color)) return false;
   if (polylines.length > 3) return false;
 
+  // A traced color path may combine large fill regions with small source
+  // details. Shared provenance does not make every region a detail.
+  const hasFillRegion = path.sourceRegionIds?.some(id => id.startsWith('src-fill-')) === true;
+  const hasDetailRegion = path.sourceRegionIds?.some(id => id.startsWith('src-detail-')) === true;
+  const mixedFillAndDetail = hasFillRegion && hasDetailRegion;
+
   const safeScale = Math.max(1, scale);
   let totalArea = 0;
   let maxDim = 0;
@@ -723,8 +729,12 @@ function isCompactCartoonColoredSourceDetail(
   }
 
   return maxDim > 0
-    && maxDim <= CARTOON_COLORED_SOURCE_DETAIL_MAX_DIM
-    && totalArea <= CARTOON_COLORED_SOURCE_DETAIL_MAX_BBOX_AREA;
+    && maxDim <= (mixedFillAndDetail
+      ? CARTOON_PROTECTED_SOURCE_DETAIL_MAX_DIM
+      : CARTOON_COLORED_SOURCE_DETAIL_MAX_DIM)
+    && totalArea <= (mixedFillAndDetail
+      ? CARTOON_PROTECTED_SOURCE_DETAIL_MAX_BBOX_AREA
+      : CARTOON_COLORED_SOURCE_DETAIL_MAX_BBOX_AREA);
 }
 
 function isLargeCartoonSparseFillRegion(
