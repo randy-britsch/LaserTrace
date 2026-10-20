@@ -105,6 +105,9 @@ export default function PreviewPanel({
     : embroideryStitchPlan
       ? 'legacy'
       : 'none';
+  const showWhiteThreadContrast = renderedSource === 'source-faithful-line-art'
+    && isNearWhiteHexColor(fabricColor)
+    && Boolean(embroideryModernPreview?.svg.includes('stroke="#ffffff"'));
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -218,7 +221,7 @@ export default function PreviewPanel({
               </p>
             </div>
           ) : embroideryModernPreview ? (
-            <div className="w-full" data-testid="embroidery-modern-preview" data-preview-source={renderedSource}>
+            <div className={`w-full ${showWhiteThreadContrast ? 'white-thread-preview-contrast' : ''}`} data-testid="embroidery-modern-preview" data-preview-source={renderedSource}>
               <div
                 className={`max-w-full max-h-[400px] overflow-auto animate-scale-in mx-auto flex items-center justify-center [&_svg]:max-h-[400px] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto ${renderedSource === 'source-faithful-line-art' ? 'bg-white' : ''}`}
                 data-testid="embroidery-modern-preview-canvas"
@@ -231,6 +234,11 @@ export default function PreviewPanel({
                     ? 'Line-art stitch preview — PES export uses this same no-trim source-ink plan.'
                   : 'Modern logo stitch preview — machine export uses this logo trace.'}
               </p>
+              {showWhiteThreadContrast && (
+                <p className="text-[10px] text-text-muted text-center mt-1">
+                  White stitches are shown in warm ivory for visibility; export uses your selected thread colors.
+                </p>
+              )}
             </div>
           ) : embroideryPreview && !embroideryStitchPlan ? (
             <div className="w-full" data-testid="embroidery-text-svg-preview" data-preview-source={renderedSource}>
@@ -331,6 +339,16 @@ function isLightHexColor(color?: string): boolean {
   const g = Number.parseInt(match[1].slice(2, 4), 16);
   const b = Number.parseInt(match[1].slice(4, 6), 16);
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) >= 190;
+}
+
+function isNearWhiteHexColor(color?: string): boolean {
+  const match = /^#([0-9a-f]{6})$/i.exec(color ?? '');
+  if (!match) return false;
+  const r = Number.parseInt(match[1].slice(0, 2), 16);
+  const g = Number.parseInt(match[1].slice(2, 4), 16);
+  const b = Number.parseInt(match[1].slice(4, 6), 16);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) >= 225
+    && Math.max(r, g, b) - Math.min(r, g, b) <= 35;
 }
 
 function PreviewSourceMetadata({ source }: { source: EmbroideryPreviewSource }) {

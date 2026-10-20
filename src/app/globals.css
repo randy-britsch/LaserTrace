@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* Preview-only contrast for white thread on white or near-white fabric. */
+.white-thread-preview-contrast svg .emb-running[stroke="#ffffff"] {
+  stroke: #c8c1b6;
+}
+
 :root {
   --background: #fafaf8;
   --foreground: #1a1a18;
