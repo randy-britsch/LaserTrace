@@ -13,6 +13,7 @@ const DARK_DETAIL_LUMINANCE = 35;
 const SATURATED_DETAIL_LUMINANCE_MAX = 115;
 const SATURATED_DETAIL_SATURATION_MIN = 0.45;
 const FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX = 2.5;
+const CARTOON_RENDER_SHORT_TRAVEL_MAX = 0.75;
 const EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX = 2.25;
 const ROUTE_BEAM_WIDTH = 8;
 
@@ -376,20 +377,25 @@ export function assemblePlan(
       e => e.color.toLowerCase() === colorKey,
     )?.color ?? colorKey;
 
-    const blockStitches = settings.flatOutlinedIllustration
-      ? merged.map((stitch, index) => {
-        const previous = merged[index - 1];
-        const connectorMax = FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX * stitchScale;
-        if (
-          stitch.cmd === JUMP
-          && previous?.cmd === STITCH
-          && Math.hypot(stitch.x - previous.x, stitch.y - previous.y) <= connectorMax
-        ) {
-          return { ...stitch, cmd: STITCH };
+    const connectorMax = settings.flatOutlinedIllustration
+      ? FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX
+      : settings.artworkStyle === 'cartoon_render'
+        ? CARTOON_RENDER_SHORT_TRAVEL_MAX
+        : 0;
+    const blockStitches: Stitch[] = [];
+    for (const stitch of merged) {
+      const previous = blockStitches[blockStitches.length - 1];
+      if (connectorMax > 0 && stitch.cmd === JUMP && previous?.cmd === STITCH) {
+        const gap = Math.hypot(stitch.x - previous.x, stitch.y - previous.y);
+        if (gap <= connectorMax * stitchScale) {
+          // A zero-distance jump has no travel. Sew other sub-millimeter gaps
+          // directly so the machine does not stop and restart at every span.
+          if (gap > 0.05 * stitchScale) blockStitches.push({ ...stitch, cmd: STITCH });
+          continue;
         }
-        return stitch;
-      })
-      : merged;
+      }
+      blockStitches.push(stitch);
+    }
     blocks.push({ stitches: blockStitches, color: originalColor, renderLayer });
   }
 

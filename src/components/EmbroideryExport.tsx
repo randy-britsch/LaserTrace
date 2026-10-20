@@ -56,7 +56,7 @@ import { STITCH_TYPE_OPTIONS, LETTERING_STYLE_OPTIONS, EMBROIDERY_PRESETS, apply
 import type { EmbroideryPreset } from '@/lib/embroidery-presets';
 
 const PES_NATIVE_LIKE_MAX_JUMP_MM = 120;
-const CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM = 6;
+const CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM = 10;
 const OUTLINED_ILLUSTRATION_TRIM_JUMP_DISTANCE_MM = 10;
 
 interface EmbroideryExportProps {
