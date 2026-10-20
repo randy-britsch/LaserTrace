@@ -260,6 +260,7 @@ interface TraceMaskPathOptions {
 
 interface TraceMaskComponent {
   area: number;
+  perimeter: number;
   minX: number;
   minY: number;
   maxX: number;
@@ -873,6 +874,12 @@ function classifyTraceMaskSourceRegion(
   if (component.touchesEdge && large && luminance > 210) return EMBROIDERY_SOURCE_REGION_ROLE.background;
   if (component.area < Math.max(128, totalPixels * 0.0005)) return EMBROIDERY_SOURCE_REGION_ROLE.detail;
   if (luminance < 70) {
+    // Hollow glyphs have low bounding-box fill ratios even when their strokes
+    // are broad solid regions. Keep those regions filled instead of tracing
+    // them as single running-stitch centerlines.
+    const estimatedStrokeWidth = (2 * component.area) / Math.max(1, component.perimeter);
+    const broadStrokeThreshold = Math.max(8, Math.min(dimensions.width, dimensions.height) * 0.035);
+    if (estimatedStrokeWidth >= broadStrokeThreshold) return EMBROIDERY_SOURCE_REGION_ROLE.fill;
     const boundsArea = (component.maxX - component.minX + 1) * (component.maxY - component.minY + 1);
     const fillRatio = component.area / Math.max(1, boundsArea);
     const width = component.maxX - component.minX + 1;
@@ -1170,6 +1177,7 @@ function collectForegroundComponent(
   const queue = [start];
   visited[start] = 1;
   let area = 0;
+  let perimeter = 0;
   let minX = dimensions.width;
   let minY = dimensions.height;
   let maxX = 0;
@@ -1194,13 +1202,17 @@ function collectForegroundComponent(
       pixelY < dimensions.height - 1 ? pixel + dimensions.width : -1,
     ];
     for (const neighbor of neighbors) {
-      if (neighbor < 0 || visited[neighbor] || mask[neighbor] !== 0) continue;
+      if (neighbor < 0 || mask[neighbor] !== 0) {
+        perimeter++;
+        continue;
+      }
+      if (visited[neighbor]) continue;
       visited[neighbor] = 1;
       queue.push(neighbor);
     }
   }
 
-  return { area, minX, minY, maxX, maxY, touchesEdge, seedIndex: start };
+  return { area, perimeter, minX, minY, maxX, maxY, touchesEdge, seedIndex: start };
 }
 
 function getColorStats(r: number, g: number, b: number): ColorStats {
@@ -1319,6 +1331,51 @@ function sourcePixelStats(pixels: Uint8Array, index: number): ColorStats {
     pixels[index * 3 + 1],
     pixels[index * 3 + 2],
   );
+}
+
+function restoreFlatLogoAccentColor(
+  colors: string[],
+  pixels: Uint8Array,
+  alphaMask: Uint8Array,
+): string[] {
+  const accentIndices = colors.flatMap((hex, index) => {
+    const stats = getColorStats(...hexToRgb(hex));
+    return stats.hue !== null && stats.saturation >= 0.25 && stats.luminance < 225
+      ? [index]
+      : [];
+  });
+  if (accentIndices.length !== 1) return colors;
+
+  const accentIndex = accentIndices[0];
+  const target = getColorStats(...hexToRgb(colors[accentIndex]));
+  const counts = new Map<number, number>();
+  let matchingPixels = 0;
+  for (let i = 0; i < alphaMask.length; i++) {
+    if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+    const r = pixels[i * 3];
+    const g = pixels[i * 3 + 1];
+    const b = pixels[i * 3 + 2];
+    const stats = getColorStats(r, g, b);
+    if (stats.hue === null || hueDistance(stats.hue, target.hue!) > 15
+      || stats.saturation < 0.5 || stats.luminance < 45 || stats.luminance > 225) continue;
+    const rgb = (r << 16) | (g << 8) | b;
+    counts.set(rgb, (counts.get(rgb) ?? 0) + 1);
+    matchingPixels++;
+  }
+
+  let mostCommon = 0;
+  let support = 0;
+  for (const [rgb, count] of counts) {
+    if (count > support) {
+      mostCommon = rgb;
+      support = count;
+    }
+  }
+  // A recurring exact source color identifies a flat accent. Gradients and
+  // shaded art have no strong mode, so keep their quantized palette colors.
+  if (support < Math.max(24, matchingPixels * 0.15)) return colors;
+  const restored = `#${mostCommon.toString(16).padStart(6, '0')}`;
+  return colors.map((hex, index) => index === accentIndex ? restored : hex);
 }
 
 function buildSaturatedLogoSourceHueMask(
@@ -1462,6 +1519,8 @@ function collapseFlatWordmarkAliasColors(
   threadColors: string[],
   isBlackIdx: readonly boolean[],
   isWhiteIdx: readonly boolean[],
+  sourcePixels: Uint8Array,
+  alphaMask: Uint8Array,
 ): void {
   const blackIndex = largestColorIndex(assignment, isBlackIdx);
   if (blackIndex === null) return;
@@ -1512,9 +1571,9 @@ function collapseFlatWordmarkAliasColors(
   if (targetHue === null) return;
   if (accentIndices.some(candidate => candidate.stats.hue === null || hueDistance(candidate.stats.hue, targetHue) > 32)) return;
 
-  if (target.stats.hue !== null && target.stats.hue >= 185 && target.stats.hue <= 225 && target.stats.luminance > 85) {
-    threadColors[target.index] = '#0a55a3';
-  }
+  threadColors[target.index] = restoreFlatLogoAccentColor(
+    [threadColors[target.index]], sourcePixels, alphaMask,
+  )[0];
 
   for (let i = 0; i < assignment.length; i++) {
     const color = assignment[i];
@@ -2823,9 +2882,12 @@ export async function POST(request: NextRequest) {
     const compactLogoColors = preserveLogoDetailColors && !hasUserProvidedColors
       ? inferCompactSingleHueLogoPalette(rawDetectedColors, pixels, alphaMask)
       : null;
-    const consolidatedLogoColors = compactLogoColors ?? (preserveLogoDetailColors
+    const baseLogoColors = compactLogoColors ?? (preserveLogoDetailColors
       ? consolidateSingleHueLogoPalette(rawDetectedColors)
       : rawDetectedColors);
+    const consolidatedLogoColors = preserveLogoDetailColors && !hasUserProvidedColors
+      ? restoreFlatLogoAccentColor(baseLogoColors, pixels, alphaMask)
+      : baseLogoColors;
     const sourceWhiteFeatureAssignment = new Uint8Array(w * h);
     if (useCartoonPalette) {
       for (let i = 0; i < w * h; i++) {
@@ -3286,7 +3348,7 @@ export async function POST(request: NextRequest) {
       );
     }
     if (useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors) {
-      collapseFlatWordmarkAliasColors(assignment, w, h, paletteStats, threadColors, isBlackIdx, isWhiteIdx);
+      collapseFlatWordmarkAliasColors(assignment, w, h, paletteStats, threadColors, isBlackIdx, isWhiteIdx, pixels, alphaMask);
       collapseFlatLogoNeutralFringeIntoChromaticForeground(assignment, w, h, paletteStats, isWhiteIdx);
       collapseMonochromeLogoAliasColors(assignment, paletteStats, isWhiteIdx);
       collapseSameHueLogoAliasColors(assignment, w, h, palette, paletteStats, isWhiteIdx, pixels);
@@ -4412,9 +4474,9 @@ export async function POST(request: NextRequest) {
         ? buildSaturatedLogoSourceHueMask(pixels, alphaMask, traceAssignment, w, h, c, paletteStats[c])
         : null;
       if (sourceHueLogoMask) {
-        for (let i = 0; i < mask.length; i++) {
-          if (sourceHueLogoMask[i] === 0) mask[i] = 0;
-        }
+        // The source hue is more reliable than palette assignment at the
+        // boundary of a small accent; unioning both leaves stray color marks.
+        mask.set(sourceHueLogoMask);
       }
 
       // Clear outer 2px border to eliminate edge artifacts (spurious vertical/horizontal lines)
