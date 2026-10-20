@@ -25,6 +25,8 @@ const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const NEAR_WHITE_LUMINANCE = 245;
 const CARTOON_RENDER_SOLID_ROW_SPACING_MAX = 0.34;
 const CARTOON_RENDER_SOLID_STITCH_LENGTH_MAX = 2.4;
+const CARTOON_RENDER_LARGE_FILL_ROW_SPACING_MAX = 0.55;
+const CARTOON_RENDER_LARGE_FILL_STITCH_LENGTH_MAX = 3.2;
 const FLAT_OUTLINED_ILLUSTRATION_ROW_SPACING_MIN = 1.05;
 const FLAT_OUTLINED_ILLUSTRATION_STITCH_LENGTH_MIN = 3.2;
 const CARTOON_RENDER_SOLID_MIN_POLYGON_AREA = 8;
@@ -170,12 +172,13 @@ const CARTOON_SOURCE_DETAIL_STITCH_LENGTH_MAX = 0.8;
 const CARTOON_SOURCE_DETAIL_OUTLINE_RUNNING_LENGTH_MAX = 0.8;
 const CARTOON_COLORED_SOURCE_DETAIL_MAX_DIM = 82;
 const CARTOON_COLORED_SOURCE_DETAIL_MAX_BBOX_AREA = 5600;
-const CARTOON_COLORED_SOURCE_DETAIL_ROW_SPACING_MAX = 0.22;
-const CARTOON_COLORED_SOURCE_DETAIL_STITCH_LENGTH_MAX = 1.0;
-const CARTOON_COLORED_SOURCE_DETAIL_OUTLINE_RUNNING_LENGTH_MAX = 1.0;
+const CARTOON_COLORED_SOURCE_DETAIL_ROW_SPACING_MAX = 0.4;
+const CARTOON_COLORED_SOURCE_DETAIL_STITCH_LENGTH_MAX = 2.2;
+const CARTOON_COLORED_SOURCE_DETAIL_OUTLINE_RUNNING_LENGTH_MAX = 1.5;
 const CARTOON_SOURCE_OUTLINE_RUNNING_LENGTH_MAX = 1.6;
 const CARTOON_SOURCE_OUTLINE_LARGE_RUNNING_LENGTH_MAX = 2.2;
 const CARTOON_DETAIL_MIN_POINT_SPACING = 0.3;
+const CARTOON_SOURCE_OUTLINE_MIN_POINT_SPACING = 0.6;
 
 class TextFillElement implements StitchElement {
   type = 'fill-stitch';
@@ -393,7 +396,7 @@ class CartoonSourceOutlineElement implements StitchElement {
     const scale = Math.max(1, settings.stitchScaleCompensation ?? 1);
     const polylines = simplifyTinyStepPolylines(
       simplifyFinalOutlinePolylines(this.polylines),
-      CARTOON_DETAIL_MIN_POINT_SPACING * scale,
+      CARTOON_SOURCE_OUTLINE_MIN_POINT_SPACING * scale,
     );
     const hasLargeContour = polylines.some(polyline => {
       const bounds = polylineBounds(polyline);
@@ -405,7 +408,7 @@ class CartoonSourceOutlineElement implements StitchElement {
     return filterTinyStepStitches(new RunningStitchElement(polylines, this.color).digitize({
       ...settings,
       runningStitchLength: Math.min(settings.runningStitchLength, runningLengthMax * scale),
-    }), CARTOON_DETAIL_MIN_POINT_SPACING * scale);
+    }), CARTOON_SOURCE_OUTLINE_MIN_POINT_SPACING * scale);
   }
 }
 
@@ -1441,7 +1444,11 @@ export function createElements(
     }
     const isFillRegionRole = isEmbroideryFillRegionRole(path.stitchRole);
     const hasExplicitStitchRole = path.stitchRole !== undefined;
-    const isSourceOutlineRole = isEmbroiderySourceOutlineRole(path.stitchRole) || path.sourceRegionRole === 'outline';
+    // A traced component can originate from an outline-shaped source region
+    // while explicitly representing a filled garment or shadow. Keep the
+    // requested fill in that case instead of converting it to linework.
+    const isSourceOutlineRole = isEmbroiderySourceOutlineRole(path.stitchRole)
+      || (!isFillRegionRole && path.sourceRegionRole === 'outline');
     const isDetailLineRole = isEmbroideryLineworkRole(path.stitchRole) || path.detailMode === 'line' || isSourceOutlineRole;
     if (isGeneratedCartoon && isDetailLineRole && !isSourceOutlineRole && isNearBlackCartoonInk(color)) {
       color = regionalCartoonLineworkColor(path, polylines, cartoonLineworkRegions, palette, color);
@@ -1502,6 +1509,7 @@ export function createElements(
     };
 
     if (isSourceOutlineRole && path.sourceOutlineWidth !== undefined) {
+      const finalOutlineWidth = path.sourceOutlineWidth / Math.max(1, settings.stitchScaleCompensation ?? 1);
       const hasClosedOutline = polylines.some(polyline => (
         polyline.length > 2
         && Math.hypot(
@@ -1522,7 +1530,9 @@ export function createElements(
           ));
         });
       elements.push(new LayeredElement(
-        new SatinColumnElement(polylines, color, path.sourceOutlineWidth),
+        isGeneratedCartoon && finalOutlineWidth <= 0.85
+          ? new CartoonSourceOutlineElement(polylines, color)
+          : new SatinColumnElement(polylines, color, path.sourceOutlineWidth),
         hasClosedOutline
           ? CLOSED_SOURCE_OUTLINE_RENDER_LAYER
           : isForegroundFeatureOutline
@@ -1959,10 +1969,16 @@ class CartoonRenderFillDensityElement implements StitchElement {
 
   digitize(settings: EmbroiderySettings) {
     const scale = settings.stitchScaleCompensation ?? 1;
+    const isLargeRegion = this.polylines.some(polyline => {
+      const bounds = polylineBounds(polyline);
+      return bounds
+        && Math.max(bounds.width, bounds.height) / scale >= 12
+        && bounds.area / (scale * scale) >= 70;
+    });
     return this.inner.digitize({
       ...settings,
-      rowSpacing: Math.min(settings.rowSpacing, CARTOON_RENDER_SOLID_ROW_SPACING_MAX * scale),
-      fillStitchLength: Math.min(settings.fillStitchLength, CARTOON_RENDER_SOLID_STITCH_LENGTH_MAX * scale),
+      rowSpacing: Math.min(settings.rowSpacing, (isLargeRegion ? CARTOON_RENDER_LARGE_FILL_ROW_SPACING_MAX : CARTOON_RENDER_SOLID_ROW_SPACING_MAX) * scale),
+      fillStitchLength: Math.min(settings.fillStitchLength, (isLargeRegion ? CARTOON_RENDER_LARGE_FILL_STITCH_LENGTH_MAX : CARTOON_RENDER_SOLID_STITCH_LENGTH_MAX) * scale),
     });
   }
 }
