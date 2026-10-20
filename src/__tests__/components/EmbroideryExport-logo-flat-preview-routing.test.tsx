@@ -209,7 +209,7 @@ function normalizeUrl(input: RequestInfo | URL): string {
 }
 
 function installFetchMock(pipeline: TestPipeline, traceSvg = SVG_CONTENT) {
-  const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+  const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = normalizeUrl(input);
     if (url.endsWith('/api/color-trace') || url.endsWith('/api/convert')) {
       return makeJsonResponse({ success: true, svg: traceSvg, detectedColors: ['#111111'] });
@@ -235,7 +235,6 @@ function blobToBytes(blob: Blob): Promise<Uint8Array> {
 }
 
 async function driveToCoordinates() {
-  fireEvent.click(screen.getByRole('button', { name: 'Analyze for Embroidery' }));
   await waitFor(() => expect(screen.getByText(/Recommended pipeline:/)).toBeInTheDocument());
 
   fireEvent.click(screen.getByText('Prepare Embroidery Objects'));
@@ -355,7 +354,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
       <EmbroideryExport
         svgContent={COMPACT_DIRECT_LOGO_SVG}
         defaultOpen
-        logoFlatBetaVerdict="unknown"
+        logoFlatBetaVerdict="beta-ready"
         onModernPreviewChange={onModernPreviewChange}
       />,
     );
@@ -367,6 +366,20 @@ describe('EmbroideryExport logo-flat preview routing', () => {
       colorCount: 2,
       svg: expect.stringContaining('coordinate-preview'),
     });
+  });
+
+  it('routes compact direct SVG logos to the modern preview when the beta verdict is unknown', async () => {
+    const fetchMock = installFetchMock('logo-fill');
+    render(
+      <EmbroideryExport
+        svgContent={COMPACT_DIRECT_LOGO_SVG}
+        defaultOpen
+        logoFlatBetaVerdict="unknown"
+      />,
+    );
+
+    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(true);
   });
 
   it('pins color tracing to logo mode after auto analysis recommends logo-fill', async () => {
@@ -490,7 +503,6 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
 
     await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
-    expect(fetchMock).not.toHaveBeenCalled();
     expect(exportedBlob).not.toBeNull();
     const exportedBytes = await blobToBytes(exportedBlob!);
     expect(String.fromCharCode(...exportedBytes)).toBe('modern-pes-bytes');
@@ -646,7 +658,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(onModernPreviewChange.mock.calls.at(-1)?.[0]?.svg).toContain('coordinate-preview');
   });
 
-  it('routes the logo-flat preview to modern output even when the decision matrix is not beta-ready', async () => {
+  it('keeps the logo-flat preview on the legacy output when the decision matrix is not beta-ready', async () => {
     const fetchMock = installFetchMock('logo-fill');
     const onColorSvgChange = jest.fn();
     const onStitchPlanChange = jest.fn();
@@ -657,8 +669,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
 
     fireEvent.click(screen.getByLabelText('Enable modern pipeline export'));
 
-    // The logo-flat path is now driven by the analyzer/modern artifact, not the old beta gate.
-    expect(previewSource()).toBe('modern-logo-flat');
+    expect(previewSource()).toBe('legacy');
   });
 
   it('uses dense fill spacing for logo-fill coordinate generation', async () => {

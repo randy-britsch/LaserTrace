@@ -26,7 +26,7 @@ export interface EmbroideryObject {
   };
   geometry: {
     pathData?: string;
-    points?: Array<{ x: number; y: number }>;
+    points?: Array<{ x: number; y: number; jump?: boolean }>;
     bounds: {
       x: number;
       y: number;

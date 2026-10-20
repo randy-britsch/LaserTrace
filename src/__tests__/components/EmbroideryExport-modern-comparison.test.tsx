@@ -239,7 +239,6 @@ function normalizeUrl(input: RequestInfo | URL): string {
 }
 
 async function driveToCoordinateSummary() {
-  fireEvent.click(screen.getByRole('button', { name: 'Analyze for Embroidery' }));
   await waitFor(() => expect(screen.getByText(/Recommended pipeline:/)).toBeInTheDocument());
 
   fireEvent.click(screen.getByText('Prepare Embroidery Objects'));

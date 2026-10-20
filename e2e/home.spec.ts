@@ -19,4 +19,13 @@ test.describe('Home page', () => {
     await expect(page.getByText(/Download SVG.*LightBurn/)).toBeVisible();
     await expect(page.getByText(/For embroidery: export an Ink\/Stitch SVG/)).toBeVisible();
   });
+
+  test('converts the Mountain Badge sample as a flat logo', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /Mountain Badge/ }).click();
+
+    await expect(page.getByTestId('embroidery-preview-stats')).toContainText('stitches', { timeout: 45000 });
+    await expect(page.getByTestId('embroidery-blocked-preview')).toHaveCount(0);
+    await expect(page.getByText('Detected type: logo')).toBeVisible();
+  });
 });

@@ -130,7 +130,7 @@ describe('generate-stitch-coordinates fill routing', () => {
     };
 
     const coords = generateStitchCoordinates(plan);
-    expect(coords.warnings.some((warning) => warning.includes('satin generated from bounds approximation'))).toBe(true);
+    expect(coords.warnings.some((warning) => warning.includes('satin bounds approximation skipped'))).toBe(true);
     expect(coords.commands.some((command) => command.sourceOperationId === 'run-1' && command.type === 'stitch')).toBe(true);
   });
 });

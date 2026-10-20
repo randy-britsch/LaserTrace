@@ -24,7 +24,7 @@ function makeAnalyze(recommendedPipeline: string, detectedType: string) {
 }
 
 function mockFetchRouter(analyze: ReturnType<typeof makeAnalyze>) {
-  return jest.fn(async (url: string) => {
+  return jest.fn(async (url: string, _init?: RequestInit) => {
     if (url.endsWith('/analyze')) {
       return { json: async () => analyze } as Response;
     }

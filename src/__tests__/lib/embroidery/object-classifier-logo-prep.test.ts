@@ -50,6 +50,23 @@ function classifyLogo(object: EmbroideryObject) {
 }
 
 describe('logo prep after object classification', () => {
+  it('preserves explicit source outlines through logo classification and prep', () => {
+    const classified = classifyLogo(makeObject({
+      source: { kind: 'svg-path', sourceId: 'mountain-outline', sourceRegionRole: 'outline' },
+      geometry: {
+        pathData: 'M 0 0 L 20 0 L 20 12 L 0 12 Z',
+        bounds: { x: 0, y: 0, width: 20, height: 12 },
+        areaMm2: 240,
+        minWidthMm: 12,
+        maxWidthMm: 20,
+      },
+    }));
+    const prepared = prepareLogoObjects([classified]);
+
+    expect(classified.role).toBe('running');
+    expect(prepared.objects[0].role).toBe('running');
+  });
+
   it('promotes fillable logo svg paths after logo classification marks them review', () => {
     const classified = classifyLogo(makeObject());
     const prepared = prepareLogoObjects([classified, makeDesignExtent()]);

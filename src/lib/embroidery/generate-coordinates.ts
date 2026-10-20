@@ -230,10 +230,39 @@ export function generateStitchCoordinates(
     }
 
     if (op.type === 'satin') {
-      const pts = generateSatinPoints(op, cfg, warnings);
+      const usesPathAwareSatinFill = Boolean(op.geometry.pathData) && (cfg.pathAwareFill || cfg.logoFlatFill);
+      let pts: Point2D[];
+      if (usesPathAwareSatinFill) {
+        const warningStart = warnings.length;
+        pts = generateFillPoints(
+          op,
+          cfg,
+          warnings,
+          generatedFillStitches,
+          designAreaMm2,
+          hasLaterOverlayFill(op, plan.operations.slice(operationIndex + 1), designAreaMm2),
+        );
+        const usedBoundsFallback = warnings.slice(warningStart).some(warning => (
+          warning.includes(`Operation ${op.id}: fill generated from bounds approximation.`)
+        ));
+        if (usedBoundsFallback) {
+          pts = [];
+          warnings.push(`Operation ${op.id}: satin path skipped because path-aware fill fell back to bounds.`);
+        }
+        generatedFillStitches += pts.length;
+      } else {
+        pts = generateSatinPoints(op, cfg, warnings);
+      }
+      const needsJump = pts.length > 0
+        && !pts[0].jump
+        && Math.hypot(pts[0].x - currentX, pts[0].y - currentY) > 0.001;
+      enforceCoordinateLimit(
+        commands.length + pts.length + (needsJump ? 1 : 0) + pts.filter(point => point.jump).length,
+        cfg.maxCoordinateCommands,
+        op.id,
+      );
       if (pts.length > 0) {
         const first = pts[0];
-        const needsJump = Math.hypot(first.x - currentX, first.y - currentY) > 0.001;
         if (needsJump) {
           commands.push({
             type: 'jump',
@@ -248,6 +277,18 @@ export function generateStitchCoordinates(
         }
       }
       for (const p of pts) {
+        if (p.jump) {
+          commands.push({
+            type: 'jump',
+            x: p.x,
+            y: p.y,
+            colorHex: op.colorHex,
+            sourceOperationId: op.id,
+            sourceObjectId: op.objectId,
+          });
+          currentX = p.x;
+          currentY = p.y;
+        }
         commands.push({
           type: 'stitch',
           x: p.x,
@@ -559,7 +600,8 @@ function generateSatinPoints(
   if (!b) return [];
 
   if (operation.geometry.pathData) {
-    warnings.push(`Operation ${operation.id}: satin generated from bounds approximation.`);
+    warnings.push(`Operation ${operation.id}: satin bounds approximation skipped because path geometry has no satin rails.`);
+    return [];
   }
 
   const minorWidth = Math.min(b.width, b.height);

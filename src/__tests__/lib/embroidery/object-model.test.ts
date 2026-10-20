@@ -70,6 +70,25 @@ describe('embroidery object adapter + classifier', () => {
     expect(objects[0].color.hex).toBe('#ffffff');
   });
 
+  it('uses the stroke color for unfilled SVG centerlines', () => {
+    const svg = '<svg viewBox="0 0 100 100"><path d="M 10 10 L 90 10 M 10 20 L 90 20" fill="none" stroke="#24384a" data-source-region-role="outline"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+    });
+
+    expect(objects).toHaveLength(1);
+    expect(objects[0].source.kind).toBe('centerline');
+    expect(objects[0].color.hex).toBe('#24384a');
+    expect(objects[0].geometry.points).toEqual([
+      { x: 10, y: 10, jump: true },
+      { x: 90, y: 10 },
+      { x: 10, y: 20, jump: true },
+      { x: 90, y: 20 },
+    ]);
+  });
+
   it('preserves source aspect ratio when fitting a wide logo into a square hoop', () => {
     const svg = '<svg viewBox="0 0 200 100"><path id="wordmark" d="M 20 30 L 180 30 L 180 70 L 20 70 Z" fill="#000000"/></svg>';
     const objects = adaptSvgToEmbroideryObjects({

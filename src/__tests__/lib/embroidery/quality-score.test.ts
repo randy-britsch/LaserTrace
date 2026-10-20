@@ -90,10 +90,6 @@ describe('scoreEmbroideryQuality', () => {
       modernSuccess: true,
       exportDebug: undefined,
       patchPrep: {
-        estimatedColorCount: 80,
-        dominantColorCount: 12,
-        hasGradients: true,
-        connectedComponentCount: 40,
         objectCount: 10,
         reviewCount: 8,
         reviewRatio: 0.8,
@@ -141,10 +137,6 @@ describe('scoreEmbroideryQuality', () => {
       },
       modernWarnings: ['review-heavy'],
       patchPrep: {
-        estimatedColorCount: 36,
-        dominantColorCount: 6,
-        hasGradients: true,
-        connectedComponentCount: 24,
         objectCount: 8,
         reviewCount: 5,
         reviewRatio: 0.625,
@@ -182,7 +174,6 @@ describe('scoreEmbroideryQuality', () => {
         },
         exportDebug: {
           succeeded: true,
-          fileBytes: 4096,
           warningCount: 0,
         },
       },

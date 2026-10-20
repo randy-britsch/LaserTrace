@@ -227,7 +227,7 @@ export default function PreviewPanel({
                   ? 'Cartoon trace preview — legacy export remains unchanged.'
                   : renderedSource === 'source-faithful-line-art'
                     ? 'Line-art stitch preview — PES export uses this same no-trim source-ink plan.'
-                  : 'Modern logo-flat preview (beta) — legacy export remains unchanged.'}
+                  : 'Modern logo stitch preview — machine export uses this logo trace.'}
               </p>
             </div>
           ) : embroideryPreview && !embroideryStitchPlan ? (

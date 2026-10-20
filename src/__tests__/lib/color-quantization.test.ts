@@ -168,6 +168,14 @@ describe('classifyPixelToPalette', () => {
     expect(classifyPixelToPalette(238, 238, 236, knucklesPalette)).toBe(whiteIdx);
   });
 
+  it('matches a pale tinted fill before applying the neutral-white override', () => {
+    const palette = ['#e8f0e9', '#ffffff'].map(hexToRgb);
+    const classify = createPaletteClassifier(palette);
+
+    expect(classify(232, 240, 233)).toBe(0);
+    expect(classify(255, 255, 255)).toBe(1);
+  });
+
   it('uses hue to keep dark tan muzzle pixels in the orange family', () => {
     expect(classifyPixelToPalette(45, 40, 37, knucklesPalette)).toBe(orangeIdx);
   });
@@ -842,6 +850,23 @@ describe('extractDominantColors', () => {
     const [r, g] = hexToRgb(result[0]);
     expect(r).toBeGreaterThan(150);
     expect(g).toBeLessThan(100);
+  });
+
+  it('retains a distinct pale tint alongside white', () => {
+    const pixels = new Uint8Array(200 * 3);
+    for (let i = 0; i < 100; i++) {
+      pixels.set([232, 240, 233], i * 3);
+      pixels.set([255, 255, 255], (i + 100) * 3);
+    }
+
+    const result = extractDominantColors(pixels, 200, undefined, {
+      preserveCharacterDetails: true,
+      preserveLogoAccents: true,
+      preferBrightBaseColors: true,
+    });
+
+    expect(result).toContain('#e8f0e9');
+    expect(result).toContain('#ffffff');
   });
 
   it('separates chromatic and achromatic pixels', () => {

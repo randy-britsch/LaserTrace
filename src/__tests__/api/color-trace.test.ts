@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { POST } from '@/app/api/color-trace/route';
 import {
@@ -8,6 +9,7 @@ import {
   reconcileRecoveredDetailsWithCounters,
   shouldDiscardBroadSourceInkComponent,
 } from '@/lib/color-trace-helpers';
+import { flattenPath } from '@/lib/processing/svg-path';
 
 jest.mock('potrace', () => ({
   trace: jest.fn((_input, _options, callback) => {
@@ -386,6 +388,40 @@ async function createSameHueRedLogoImageDataUrl(): Promise<string> {
   return `data:image/png;base64,${buffer.toString('base64')}`;
 }
 
+async function createWarmColorLogoImageDataUrl(
+  petalColor: [number, number, number, number] = [195, 148, 121, 255],
+): Promise<string> {
+  const width = 160;
+  const height = 80;
+  const pixels = Buffer.alloc(width * height * 4, 255);
+
+  const fillRect = (
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+    color: [number, number, number, number],
+  ) => {
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = color[0];
+        pixels[i + 1] = color[1];
+        pixels[i + 2] = color[2];
+        pixels[i + 3] = color[3];
+      }
+    }
+  };
+
+  fillRect(20, 10, 140, 70, petalColor);
+  fillRect(60, 25, 100, 55, [240, 189, 82, 255]);
+
+  const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+  return `data:image/png;base64,${buffer.toString('base64')}`;
+}
+
 async function createTwoHueAliasLogoImageDataUrl(): Promise<string> {
   const width = 180;
   const height = 96;
@@ -419,6 +455,16 @@ async function createTwoHueAliasLogoImageDataUrl(): Promise<string> {
   const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } })
     .png()
     .toBuffer();
+  return `data:image/png;base64,${buffer.toString('base64')}`;
+}
+
+async function createTwoShadeGreenLogoImageDataUrl(): Promise<string> {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80">'
+    + '<rect width="160" height="80" fill="#ffffff"/>'
+    + '<rect x="20" y="16" width="60" height="48" fill="#426c53"/>'
+    + '<rect x="80" y="16" width="60" height="48" fill="#6d9c8c"/>'
+    + '</svg>';
+  const buffer = await sharp(Buffer.from(svg)).png().toBuffer();
   return `data:image/png;base64,${buffer.toString('base64')}`;
 }
 
@@ -710,6 +756,213 @@ describe('POST /api/color-trace', () => {
     expect(data.traceMode).toBe('flat_graphic');
     expect(redColors).toHaveLength(1);
     expect(data.svg.match(new RegExp(`data-thread-color="${redColors[0]}"`, 'g'))).toHaveLength(1);
+  });
+
+  it('preserves substantial distinct fills within one hue family', async () => {
+    const imageData = await createTwoShadeGreenLogoImageDataUrl();
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.detectedColors).toEqual(expect.arrayContaining(['#426c53', '#6d9c8c']));
+  });
+
+  it('retains the Mountain Badge greens and pale tinted sky', async () => {
+    const image = await readFile('public/samples/mountain-badge.png');
+    const potraceTrace = jest.requireMock('potrace').trace as jest.Mock;
+    potraceTrace.mockClear();
+    const response = await POST(buildRequest({
+      imageData: `data:image/png;base64,${image.toString('base64')}`,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.detectedColors).toEqual(expect.arrayContaining(['#426c53', '#6d9c8c', '#e8f0e9']));
+    const navyGroup = getThreadGroup(data.svg, '#24384a');
+    expect(navyGroup).toContain('data-source-region-role="outline"');
+    expect(navyGroup).not.toContain('data-source-region-role="fill"');
+    const navyOutlineCenterlines = navyGroup.match(/<path[^>]*src-outline-divider-[^>]*>/g) ?? [];
+    expect(navyOutlineCenterlines.length).toBeGreaterThan(0);
+    expect(navyOutlineCenterlines.every(path => path.includes('fill="none"') && path.includes('stroke="#24384a"'))).toBe(true);
+    const navyOutlinePoints = navyOutlineCenterlines.flatMap(path => {
+      const pathData = path.match(/\sd="([^"]+)"/)?.[1] ?? '';
+      return [...pathData.matchAll(/(?:M|L)\s*([\d.]+)\s+([\d.]+)/g)]
+        .map(([, x, y]) => ({ x: Number(x), y: Number(y) }));
+    });
+    const hasCircleArc = (minAngle: number, maxAngle: number) => navyOutlinePoints.some(point => {
+      const radius = Math.hypot(point.x - 250, point.y - 250);
+      const angle = Math.atan2(point.y - 250, point.x - 250) * 180 / Math.PI;
+      return radius >= 200 && radius <= 225 && angle >= minAngle && angle <= maxAngle;
+    });
+    expect(hasCircleArc(135, 165)).toBe(true);
+    expect(hasCircleArc(15, 45)).toBe(true);
+    const canonicalCircle = navyOutlineCenterlines.find(path => path.includes('src-outline-divider-24384a-circle'));
+    expect(canonicalCircle).toBeDefined();
+    expect(canonicalCircle).toMatch(/data-source-outline-width="[\d.]+"/);
+    const measuredOutlineWidths = navyOutlineCenterlines.map(path => Number(path.match(/data-source-outline-width="([\d.]+)"/)?.[1]));
+    const sortedOutlineWidths = [...measuredOutlineWidths].sort((a, b) => a - b);
+    const medianOutlineWidth = sortedOutlineWidths[Math.floor(sortedOutlineWidths.length / 2)];
+    const circleOutlineWidth = Number(canonicalCircle?.match(/data-source-outline-width="([\d.]+)"/)?.[1]);
+    expect(Math.abs(circleOutlineWidth - medianOutlineWidth)).toBeLessThanOrEqual(0.5);
+    expect(Math.max(...measuredOutlineWidths)).toBeLessThanOrEqual(medianOutlineWidth * 1.25 + 0.5);
+    expect(navyOutlineCenterlines.some(path => (
+      !path.includes('src-outline-divider-24384a-circle')
+      && /data-source-outline-width="[\d.]+"/.test(path)
+    ))).toBe(true);
+    const canonicalCircleData = canonicalCircle?.match(/\sd="([^"]+)"/)?.[1] ?? '';
+    expect(canonicalCircleData.match(/\bA\b/g)).toHaveLength(2);
+    const canonicalCirclePoints = flattenPath(canonicalCircleData)[0] ?? [];
+    const circleCenterX = (Math.min(...canonicalCirclePoints.map(point => point.x)) + Math.max(...canonicalCirclePoints.map(point => point.x))) / 2;
+    const circleCenterY = (Math.min(...canonicalCirclePoints.map(point => point.y)) + Math.max(...canonicalCirclePoints.map(point => point.y))) / 2;
+    const circleRadii = canonicalCirclePoints.map(point => Math.hypot(point.x - circleCenterX, point.y - circleCenterY));
+    expect(canonicalCirclePoints.length).toBeGreaterThan(8);
+    expect(Math.max(...circleRadii) - Math.min(...circleRadii)).toBeLessThan(0.5);
+    const residualCircleBins = new Set<number>();
+    for (const path of navyOutlineCenterlines) {
+      if (path === canonicalCircle) continue;
+      const pathData = path.match(/\sd="([^"]+)"/)?.[1] ?? '';
+      for (const polyline of flattenPath(pathData)) {
+        for (const point of polyline) {
+          const radius = Math.hypot(point.x - 250, point.y - 250);
+          const angle = (Math.atan2(point.y - 250, point.x - 250) + Math.PI * 2) % (Math.PI * 2);
+          if (radius >= 200 && radius <= 225) residualCircleBins.add(Math.floor(angle / (Math.PI * 2) * 72));
+        }
+      }
+    }
+    expect(residualCircleBins.size).toBeLessThan(20);
+
+    const traceCalls = potraceTrace.mock.calls as Array<[Buffer, { color: string }] >;
+    const traceColorClaimsSun = async (color: string) => {
+      for (const [maskPng, options] of traceCalls) {
+        if (options.color.toLowerCase() !== color) continue;
+        const { data: mask, info } = await sharp(maskPng).raw().toBuffer({ resolveWithObject: true });
+        const sunIndex = (145 * info.width + 350) * info.channels;
+        if (mask[sunIndex] === 0) return true;
+      }
+      return false;
+    };
+
+    expect(await traceColorClaimsSun('#edb84c')).toBe(true);
+    expect(await traceColorClaimsSun('#d7835f')).toBe(false);
+  });
+
+  it('keeps measured source widths on dark outlines in cartoon traces', async () => {
+    const image = await readFile('public/samples/mountain-badge.png');
+    const response = await POST(buildRequest({
+      imageData: `data:image/png;base64,${image.toString('base64')}`,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'cartoon_render',
+      perceptionCategoryHint: 'cartoon',
+    }));
+    const data = await response.json();
+    const navyGroup = getThreadGroup(data.svg, '#24384a');
+    const sourceOutlinePaths = navyGroup.match(/<path[^>]*data-stitch-role="source-outline"[^>]*>/g) ?? [];
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(sourceOutlinePaths.length).toBeGreaterThan(0);
+    expect(sourceOutlinePaths.some(path => /data-source-outline-width="[\d.]+"/.test(path))).toBe(true);
+  });
+
+  it('preserves distinct warm colors in a flat logo', async () => {
+    const imageData = await createWarmColorLogoImageDataUrl();
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.traceMode).toBe('flat_graphic');
+    expect(data.detectedColors).toEqual(expect.arrayContaining(['#c39479', '#f0bd52']));
+  });
+
+  it('preserves Wildflower outline and fill regions for stitch planning', async () => {
+    const sample = await readFile('public/samples/wildflower.png');
+    const imageData = `data:image/png;base64,${sample.toString('base64')}`;
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.detectedColors).toEqual(expect.arrayContaining(['#e98679', '#f0bd52']));
+    expect(data.detectedColors).not.toContain('#a06b49');
+    expect(data.detectedColors).not.toContain('#c39479');
+    const petalGroup = getThreadGroup(data.svg, '#e98679');
+    const petalRegionIds = petalGroup.match(/data-source-region-ids="([^"]+)"/)?.[1].split(/\s+/) ?? [];
+    expect(petalRegionIds).toHaveLength(6);
+    const burgundyGroup = getThreadGroup(data.svg, '#6b3544');
+    const burgundyOutline = burgundyGroup.match(/<path[^>]*data-source-region-role="outline"[^>]*>/g) ?? [];
+    const petalDividers = burgundyOutline.filter((path: string) => path.includes('src-outline-divider-'));
+    expect(petalDividers).toHaveLength(6);
+    expect(petalDividers.every(path => path.includes('data-detail-mode="line"'))).toBe(true);
+    expect(petalDividers.every(path => path.includes('fill="none"'))).toBe(true);
+    expect(petalDividers.every(path => /data-source-outline-width="[\d.]+"/.test(path))).toBe(true);
+    const dividerPaths = data.svg.match(/<path[^>]*src-outline-divider-[^>]*>/g) ?? [];
+    expect(dividerPaths.every((path: string) => !path.includes('transform="translate('))).toBe(true);
+    expect(dividerPaths.every((path: string) => Number(path.match(/\sd="M ([\d.]+)/)?.[1]) > 100)).toBe(true);
+    expect(burgundyOutline.some(path => path.includes('src-outline-6b3544-'))).toBe(true);
+
+    const pathDataForRole = (markup: string, role: 'fill' | 'outline') => (
+      markup.match(new RegExp(`<path[^>]*data-source-region-role="${role}"[^>]*>`))?.[0]
+        .match(/\bd="([^"]*)"/)?.[1] ?? ''
+    );
+    const petalPath = pathDataForRole(getThreadGroup(data.svg, '#e98679'), 'fill');
+    const centerPath = pathDataForRole(getThreadGroup(data.svg, '#f0bd52'), 'fill');
+    const leafPath = pathDataForRole(getThreadGroup(data.svg, '#80ad79'), 'fill');
+    const foliage = getThreadGroup(data.svg, '#263b32');
+    expect(petalPath).not.toBe('');
+    expect(centerPath).not.toBe('');
+    expect(leafPath).not.toBe('');
+    expect(foliage).toContain('data-source-region-role="fill"');
+    expect(foliage).not.toContain('src-outline-centerline-');
+    expect(petalPath).toMatch(/^M/);
+  });
+
+  it('marks the Sailboat hull color as a fill region for stitch planning', async () => {
+    const sample = await readFile('public/samples/sailboat.png');
+    const imageData = `data:image/png;base64,${sample.toString('base64')}`;
+    const response = await POST(buildRequest({
+      imageData,
+      hoopWidth: 100,
+      hoopHeight: 100,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.detectedColors).toContain('#25394b');
+    const navyGroup = getThreadGroup(data.svg, '#25394b');
+    expect(navyGroup).toMatch(/data-source-region-role="fill"/);
+    const outlineCenterlines = navyGroup.match(/<path[^>]*src-outline-divider-[^>]*>/g) ?? [];
+    expect(outlineCenterlines.some(path => path.includes('src-outline-divider-25394b-circle'))).toBe(false);
+    const sunRingCenterlined = outlineCenterlines.some(path => {
+      const pathData = path.match(/\sd="([^"]*)"/)?.[1] ?? '';
+      const points = [...pathData.matchAll(/(?:M|L)\s*([\d.]+)\s+([\d.]+)/g)]
+        .map(([, x, y]) => ({ x: Number(x), y: Number(y) }));
+      return points.some(point => point.x >= 315 && point.x <= 410 && point.y >= 60 && point.y <= 160);
+    });
+    expect(sunRingCenterlined).toBe(true);
   });
 
   it('collapses saturated logo anti-alias shades within each hue family', async () => {

@@ -3,9 +3,9 @@
  */
 
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import EmbroideryExport, { detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, renderRasterLineArtPreviewSvg, resizeImageForApi, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg } from '@/components/EmbroideryExport';
+import EmbroideryExport, { detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg } from '@/components/EmbroideryExport';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
@@ -26,6 +26,12 @@ const readPesMock = readPes as jest.MockedFunction<typeof readPes>;
 const readDstMock = readDst as jest.MockedFunction<typeof readDst>;
 
 describe('authored embroidery lettering routing', () => {
+  it('recognizes only source-outline paths with measured widths', () => {
+    expect(hasMeasuredSourceOutlineWidths('<path d="M0 0 L10 0" data-stitch-role="source-outline" data-source-outline-width="4.5"/>')).toBe(true);
+    expect(hasMeasuredSourceOutlineWidths('<path d="M0 0 L10 0" data-stitch-role="source-outline"/>')).toBe(false);
+    expect(hasMeasuredSourceOutlineWidths('<path d="M0 0 L10 0" data-source-outline-width="4.5"/>')).toBe(false);
+  });
+
   it('uses the source-faithful export for cartoon artwork but keeps logo exports modern', () => {
     expect(shouldUseSourceFaithfulIllustrationExport(null, {
       ...DEFAULT_EMBROIDERY_SETTINGS,
@@ -356,7 +362,7 @@ describe('EmbroideryExport', () => {
   });
 
   it('keeps OCR idle while using convert tracing for raster fine line art auto-preview', async () => {
-    const fetchMock = jest.fn((url: string) => {
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => {
       if (url === '/api/embroidery/analyze') {
         return Promise.resolve({
           ok: true,
@@ -396,6 +402,7 @@ describe('EmbroideryExport', () => {
 
     render(
       <EmbroideryExport
+        svgContent={null}
         imageData="data:image/png;base64,abc"
         defaultOpen
       />,
@@ -631,6 +638,80 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Ink/Stitch handoff SVG generated with 1 paths.')).toBeInTheDocument();
   });
 
+  it('exports image-backed PES through the width-aware plan when the trace has measured outlines', async () => {
+    let downloadedFilename: string | null = null;
+    const originalCreateElement = document.createElement.bind(document);
+    jest.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const element = originalCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        Object.defineProperty(element, 'click', {
+          configurable: true,
+          value: jest.fn(() => {
+            downloadedFilename = (element as HTMLAnchorElement).download;
+          }),
+        });
+      }
+      return element;
+    });
+
+    const tracedSvg = '<svg viewBox="0 0 100 100"><g data-thread-color="#24384a">'
+      + '<path d="M10 10 L90 10" fill="none" stroke="#24384a" data-stitch-role="source-outline" '
+      + 'data-source-region-role="outline" data-source-outline-width="4"/></g></svg>';
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => {
+      if (url === '/api/embroidery/analyze') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            analysis: {
+              detectedType: 'illustration',
+              recommendedPipeline: 'manual-review',
+              classificationReason: 'over-detailed-transparent-render',
+              stitchability: {
+                score: 3,
+                recommendedMinWidthMm: 205,
+                warnings: ['Manual review recommended.'],
+              },
+            },
+          }),
+        });
+      }
+      if (url === '/api/color-trace') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({ success: true, svg: tracedSvg, detectedColors: ['#24384a'] }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: jest.fn().mockResolvedValue({ success: true }) });
+    });
+    Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        fileName="mountain-badge"
+        defaultOpen
+        initialPlan={MINIMAL_STITCH_PLAN}
+      />,
+    );
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/embroidery/analyze', expect.any(Object)));
+    fetchMock.mockClear();
+    digitizeWithEngineMock.mockClear();
+    fireEvent.click(screen.getByLabelText('Download PES file'));
+
+    await waitFor(() => expect(digitizeWithEngineMock).toHaveBeenCalled());
+    expect(digitizeWithEngineMock).toHaveBeenCalledWith(
+      expect.stringContaining('data-source-outline-width="4"'),
+      expect.objectContaining({ artworkStyle: 'cartoon_render', stitchType: 'auto_fill' }),
+      { fitToHoop: false },
+    );
+    expect(fetchMock).toHaveBeenCalledWith('/api/color-trace', expect.any(Object));
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/embroidery/compare', expect.any(Object));
+    expect(downloadedFilename).toMatch(/^mountain-badge-\d{8}-\d{6}\.pes$/);
+  });
+
   it('routes direct download through modern logo export for transparent illustration fallback', async () => {
     let downloadedFilename: string | null = null;
     const originalCreateElement = document.createElement.bind(document);
@@ -647,7 +728,7 @@ describe('EmbroideryExport', () => {
       return element;
     });
 
-    const fetchMock = jest.fn((url: string) => {
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => {
       if (url === '/api/embroidery/analyze') {
         return Promise.resolve({
           ok: true,
@@ -749,7 +830,7 @@ describe('EmbroideryExport', () => {
       <path d="M 0 20 L 330 20 L 330 195 L 0 195 Z" fill="#013ea5"/>
       <path d="M 95 50 L 235 50 L 235 165 L 95 165 Z" fill="#fdfdfe"/>
     </svg>`;
-    const fetchMock = jest.fn((url: string) => {
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => {
       if (url === '/api/embroidery/compare') {
         return Promise.resolve({
           ok: true,
@@ -815,7 +896,7 @@ describe('EmbroideryExport', () => {
       return element;
     });
 
-    const fetchMock = jest.fn((url: string) => {
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => {
       if (url === '/api/embroidery/analyze') {
         return Promise.resolve({
           ok: true,
@@ -905,7 +986,7 @@ describe('EmbroideryExport', () => {
       return element;
     });
 
-    const fetchMock = jest.fn((url: string) => {
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => {
       if (url === '/api/embroidery/analyze') {
         return Promise.resolve({
           ok: true,
@@ -995,7 +1076,7 @@ describe('EmbroideryExport', () => {
       return element;
     });
 
-    const fetchMock = jest.fn((url: string) => {
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => {
       if (url === '/api/embroidery/analyze') {
         return Promise.resolve({
           ok: true,
@@ -1087,7 +1168,7 @@ describe('EmbroideryExport', () => {
       svg.replace('</svg>', `${paths}</svg>`)
     ));
 
-    const fetchMock = jest.fn((url: string) => {
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => {
       if (url === '/api/embroidery/analyze') {
         return Promise.resolve({
           ok: true,
@@ -1308,7 +1389,7 @@ describe('EmbroideryExport', () => {
   });
 
   it('White on White uses balanced line tracing instead of color-traced fills', async () => {
-    const fetchMock = jest.fn((url: string) => Promise.resolve({
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => Promise.resolve({
       json: jest.fn().mockResolvedValue(
         url === '/api/convert'
           ? {
@@ -1361,8 +1442,71 @@ describe('EmbroideryExport', () => {
     expect(threadInputs[0]).toHaveValue('#ffffff');
   });
 
+  it('keeps preset retracing active after aborting an in-flight image trace', async () => {
+    const processingStates: boolean[] = [];
+    let resolveReplacementTrace: (() => void) | undefined;
+    const fetchMock = jest.fn((url: string, init?: RequestInit) => {
+      if (url === '/api/embroidery/analyze') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            success: true,
+            analysis: {
+              detectedType: 'line-art',
+              recommendedPipeline: 'line-running',
+              classificationReason: 'antialiased-monochrome-line-art',
+              stitchability: { score: 90, recommendedMinWidthMm: 75, warnings: [] },
+            },
+          }),
+        });
+      }
+      if (url === '/api/convert') {
+        const traceCount = fetchMock.mock.calls.filter(([requestUrl]) => requestUrl === url).length;
+        if (traceCount === 1) {
+          return new Promise((_, reject) => {
+            const signal = init?.signal;
+            const rejectOnAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+            if (signal?.aborted) rejectOnAbort();
+            else signal?.addEventListener('abort', rejectOnAbort, { once: true });
+          });
+        }
+        return new Promise((resolve) => {
+          resolveReplacementTrace = () => resolve({
+            ok: true,
+            json: async () => ({ success: true, result: { svg: SVG_CONTENT } }),
+          });
+        });
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+    Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
+
+    render(
+      <EmbroideryExport
+        svgContent={null}
+        imageData="data:image/png;base64,abc"
+        defaultOpen
+        onProcessingChange={(processing) => processingStates.push(processing)}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([url]) => url === '/api/convert')).toHaveLength(1);
+    }, { timeout: 6000 });
+    fireEvent.click(screen.getByRole('button', { name: 'White on White' }));
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([url]) => url === '/api/convert')).toHaveLength(2);
+      expect(resolveReplacementTrace).toBeDefined();
+    }, { timeout: 6000 });
+    expect(processingStates.at(-1)).toBe(true);
+
+    await act(async () => resolveReplacementTrace?.());
+    await waitFor(() => expect(processingStates.at(-1)).toBe(false));
+  });
+
   it('reverts auto-detected auto_fill to outline_light_fill when selecting line art', async () => {
-    const fetchMock = jest.fn((url: string) => Promise.resolve({
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => Promise.resolve({
       ok: true,
       json: jest.fn().mockResolvedValue(
         url === '/api/convert'
@@ -1406,7 +1550,7 @@ describe('EmbroideryExport', () => {
   });
 
   it('keeps user-chosen fill type when selecting line art', async () => {
-    const fetchMock = jest.fn((url: string) => Promise.resolve({
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => Promise.resolve({
       ok: true,
       json: jest.fn().mockResolvedValue(
         url === '/api/convert'
@@ -1457,7 +1601,7 @@ describe('EmbroideryExport', () => {
   });
 
   it('uses centerline tracing for line-art satin_column', async () => {
-    const fetchMock = jest.fn((url: string) => Promise.resolve({
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => Promise.resolve({
       ok: true,
       json: jest.fn().mockResolvedValue(
         url === '/api/convert'
@@ -1509,7 +1653,7 @@ describe('EmbroideryExport', () => {
   });
 
   it('passes cartoon-render and logo artwork styles through to color tracing', async () => {
-    const fetchMock = jest.fn(() => Promise.resolve({
+    const fetchMock = jest.fn((_url?: string, _init?: RequestInit) => Promise.resolve({
       ok: true,
       json: jest.fn().mockResolvedValue({
         success: true,
@@ -1639,7 +1783,7 @@ describe('EmbroideryExport', () => {
     // Return the same SVG for BOTH endpoints — that's the regression precondition:
     // the pre-preset trace and the post-preset trace yield identical strings, so
     // tracedBaseSvg state doesn't change after the preset re-trace.
-    const fetchMock = jest.fn((url: string) => Promise.resolve({
+    const fetchMock = jest.fn((url: string, _init?: RequestInit) => Promise.resolve({
       ok: true,
       json: jest.fn().mockResolvedValue(
         url === '/api/convert'
@@ -1672,7 +1816,7 @@ describe('EmbroideryExport', () => {
 
     // Force digitize to return null so onColorSvgChange receives the raw
     // colorSvg state (otherwise the parent would see stitchPlanToSvg output).
-    digitizeMock.mockReturnValue(null);
+    digitizeMock.mockReturnValue(null as unknown as StitchPlan);
 
     const colorSvgHistory: (string | null)[] = [];
     const onColorSvgChange = jest.fn((svg: string | null) => {

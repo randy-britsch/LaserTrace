@@ -32,7 +32,7 @@ export function classifyEmbroideryObject(
   options: EmbroideryObjectClassificationOptions = {},
 ): EmbroideryObject {
   const mode = options.mode ?? 'generic';
-  const isClosed = object.geometry.pathData ? /[zZ]\s*$/.test(object.geometry.pathData.trim()) : false;
+  const isClosed = object.geometry.pathData ? /[zZ]\\s*$/.test(object.geometry.pathData.trim()) : false;
   const metrics = computeShapeMetrics({
     bounds: object.geometry.bounds,
     areaMm2: object.geometry.areaMm2,
@@ -51,6 +51,8 @@ export function classifyEmbroideryObject(
 
   if (isTextOverlay) {
     role = metrics.isClosed ? 'fill' : 'running';
+  } else if (object.source.sourceRegionRole === 'outline' && (!isClosed || isCenterline)) {
+    role = 'running';
   } else if (mode === 'logo-fill') {
     if (metrics.isTiny) {
       role = 'ignore';

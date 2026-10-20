@@ -21,20 +21,20 @@ describe('GcodeExport', () => {
   });
 
   it('should render the collapsible header', () => {
-    render(<GcodeExport svgContent={null} />);
+    render(<GcodeExport svgContent={null} originalImage={null} />);
 
     expect(screen.getByText('G-code Export (GRBL)')).toBeInTheDocument();
   });
 
   it('should be collapsed by default', () => {
-    render(<GcodeExport svgContent={null} />);
+    render(<GcodeExport svgContent={null} originalImage={null} />);
 
     // Settings inputs should not be visible
     expect(screen.queryByText('Feed Rate (mm/min)')).not.toBeInTheDocument();
   });
 
   it('should expand when header is clicked', () => {
-    render(<GcodeExport svgContent="<svg></svg>" />);
+    render(<GcodeExport svgContent="<svg></svg>" originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
 
@@ -56,7 +56,7 @@ describe('GcodeExport', () => {
   });
 
   it('should show Generate button when expanded', () => {
-    render(<GcodeExport svgContent="<svg></svg>" />);
+    render(<GcodeExport svgContent="<svg></svg>" originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
 
@@ -64,7 +64,7 @@ describe('GcodeExport', () => {
   });
 
   it('should disable Generate button when no SVG content', () => {
-    render(<GcodeExport svgContent={null} />);
+    render(<GcodeExport svgContent={null} originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
 
@@ -80,7 +80,7 @@ describe('GcodeExport', () => {
       }),
     });
 
-    render(<GcodeExport svgContent="<svg><path d='M0 0'/></svg>" />);
+    render(<GcodeExport svgContent="<svg><path d='M0 0'/></svg>" originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
     fireEvent.click(screen.getByText('Generate G-code'));
@@ -101,7 +101,7 @@ describe('GcodeExport', () => {
       }),
     });
 
-    render(<GcodeExport svgContent="<svg></svg>" />);
+    render(<GcodeExport svgContent="<svg></svg>" originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
     fireEvent.click(screen.getByText('Generate G-code'));
@@ -118,7 +118,7 @@ describe('GcodeExport', () => {
       }),
     });
 
-    render(<GcodeExport svgContent="<svg></svg>" />);
+    render(<GcodeExport svgContent="<svg></svg>" originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
     fireEvent.click(screen.getByText('Generate G-code'));
@@ -128,7 +128,7 @@ describe('GcodeExport', () => {
   });
 
   it('should allow changing feed rate', () => {
-    render(<GcodeExport svgContent="<svg></svg>" />);
+    render(<GcodeExport svgContent="<svg></svg>" originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
 
@@ -140,7 +140,7 @@ describe('GcodeExport', () => {
   });
 
   it('should allow changing travel speed', () => {
-    render(<GcodeExport svgContent="<svg></svg>" />);
+    render(<GcodeExport svgContent="<svg></svg>" originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
 
@@ -152,7 +152,7 @@ describe('GcodeExport', () => {
   });
 
   it('should allow changing laser power max', () => {
-    render(<GcodeExport svgContent="<svg></svg>" />);
+    render(<GcodeExport svgContent="<svg></svg>" originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
 
@@ -185,7 +185,7 @@ describe('GcodeExport', () => {
       json: () => Promise.resolve({ success: true, gcode: 'G21\nG90' }),
     });
 
-    render(<GcodeExport svgContent="<svg></svg>" />);
+    render(<GcodeExport svgContent="<svg></svg>" originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
     fireEvent.click(screen.getByText('Generate G-code'));
@@ -203,7 +203,7 @@ describe('GcodeExport', () => {
       json: () => Promise.resolve({ success: true, gcode: longGcode }),
     });
 
-    render(<GcodeExport svgContent="<svg></svg>" />);
+    render(<GcodeExport svgContent="<svg></svg>" originalImage={null} />);
 
     fireEvent.click(screen.getByText('G-code Export (GRBL)'));
     fireEvent.click(screen.getByText('Generate G-code'));

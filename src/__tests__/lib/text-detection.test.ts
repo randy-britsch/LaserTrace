@@ -61,7 +61,7 @@ describe('text-detection', () => {
 
   describe('estimateFontSize', () => {
     it('estimates font size from bbox height', () => {
-      const size = estimateFontSize({ x: 0, y: 0, width: 100, height: 20 });
+      const size = estimateFontSize({ width: 100, height: 20 });
       expect(size).toBeGreaterThan(14);
       expect(size).toBeLessThan(25);
     });

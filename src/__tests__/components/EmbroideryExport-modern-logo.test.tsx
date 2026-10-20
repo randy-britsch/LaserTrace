@@ -226,7 +226,6 @@ function normalizeUrl(input: RequestInfo | URL): string {
 }
 
 async function driveToStitchPlanSummary() {
-  fireEvent.click(screen.getByRole('button', { name: 'Analyze for Embroidery' }));
   await waitFor(() => expect(screen.getByText(/Recommended pipeline:/)).toBeInTheDocument());
 
   fireEvent.click(screen.getByText('Prepare Embroidery Objects'));
@@ -473,7 +472,6 @@ describe('EmbroideryExport modern logo export gating', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze for Embroidery' }));
     await waitFor(() => expect(screen.getByText(/Recommended pipeline:/)).toBeInTheDocument());
 
     fireEvent.click(screen.getByText('Prepare Embroidery Objects'));

@@ -135,6 +135,77 @@ describe('plan-order line-art integration', () => {
     expect(ordered.map((object) => object.id)).toEqual(['large-fill', 'small-fill']);
   });
 
+  it('routes same-color source outlines to nearby contour starts in logo mode', () => {
+    const objects = [
+      makeObject({
+        id: 'first',
+        order: 0,
+        source: { kind: 'centerline', sourceId: 'first', sourceRegionRole: 'outline' },
+        geometry: {
+          points: [{ x: 0, y: 0, jump: true }, { x: 10, y: 0 }],
+          bounds: { x: 0, y: 0, width: 10, height: 0 },
+          areaMm2: 0,
+          minWidthMm: 0,
+          maxWidthMm: 10,
+        },
+      }),
+      makeObject({
+        id: 'far',
+        order: 1,
+        source: { kind: 'centerline', sourceId: 'far', sourceRegionRole: 'outline' },
+        geometry: {
+          points: [{ x: 40, y: 0, jump: true }, { x: 30, y: 0 }],
+          bounds: { x: 30, y: 0, width: 10, height: 0 },
+          areaMm2: 0,
+          minWidthMm: 0,
+          maxWidthMm: 10,
+        },
+      }),
+      makeObject({
+        id: 'near',
+        order: 2,
+        source: { kind: 'centerline', sourceId: 'near', sourceRegionRole: 'outline' },
+        geometry: {
+          points: [{ x: 12, y: 0, jump: true }, { x: 20, y: 0 }],
+          bounds: { x: 12, y: 0, width: 8, height: 0 },
+          areaMm2: 0,
+          minWidthMm: 0,
+          maxWidthMm: 8,
+        },
+      }),
+    ];
+
+    const ordered = sortEmbroideryObjectsForPlanning(objects, false, { mode: 'logo-fill' });
+
+    expect(ordered.map((object) => object.id)).toEqual(['first', 'near', 'far']);
+    expect(ordered[2].geometry.points).toEqual([{ x: 30, y: 0, jump: true }, { x: 40, y: 0 }]);
+  });
+
+  it('chooses a lower-travel seed instead of the first traced outline', () => {
+    const outline = (id: string, start: number, end: number, order: number) => makeObject({
+      id,
+      order,
+      source: { kind: 'centerline', sourceId: id, sourceRegionRole: 'outline' },
+      geometry: {
+        points: [{ x: start, y: 0, jump: true }, { x: end, y: 0 }],
+        bounds: { x: Math.min(start, end), y: 0, width: Math.abs(end - start), height: 0 },
+        areaMm2: 0,
+        minWidthMm: 0,
+        maxWidthMm: Math.abs(end - start),
+      },
+    });
+    const objects = [
+      outline('far', 100, 110, 0),
+      outline('near-a', 0, 10, 1),
+      outline('near-b', 12, 20, 2),
+      outline('near-c', 22, 30, 3),
+    ];
+
+    const ordered = sortEmbroideryObjectsForPlanning(objects, false, { mode: 'logo-fill' });
+
+    expect(ordered.map((object) => object.id)).toEqual(['near-a', 'near-b', 'near-c', 'far']);
+  });
+
   it('stitches compact light logo details after surrounding logo fills', () => {
     const objects = [
       makeObject({

@@ -1,7 +1,10 @@
 import { generateStitchCoordinates } from '@/lib/embroidery/generate-coordinates';
 import type { StitchPlan } from '@/lib/embroidery/stitch-plan';
 
-function planWithSatin(bounds: { x: number; y: number; width: number; height: number }): StitchPlan {
+function planWithSatin(
+  bounds: { x: number; y: number; width: number; height: number },
+  pathData?: string,
+): StitchPlan {
   return {
     id: 'plan-satin',
     sourceObjectIds: ['obj-1'],
@@ -16,7 +19,7 @@ function planWithSatin(bounds: { x: number; y: number; width: number; height: nu
         objectId: 'obj-1',
         colorHex: '#111111',
         geometry: {
-          pathData: 'M 0 0 L 20 0 L 20 10 L 0 10 Z',
+          ...(pathData ? { pathData } : {}),
           bounds,
         },
         stitchSettings: {},
@@ -70,9 +73,27 @@ describe('generate-stitch-coordinates satin routing', () => {
     expect(coords.warnings.some((warning) => warning.includes('satin is too narrow'))).toBe(true);
   });
 
-  it('retains pathData bounds-only approximation warning for satin', () => {
-    const coords = generateStitchCoordinates(planWithSatin({ x: 0, y: 0, width: 20, height: 4 }));
-    expect(coords.warnings.some((warning) => warning.includes('satin generated from bounds approximation'))).toBe(true);
+  it('skips path-backed satin when path-aware fill is disabled', () => {
+    const coords = generateStitchCoordinates(
+      planWithSatin({ x: 0, y: 0, width: 20, height: 4 }, 'M 0 0 L 20 0 L 20 4 L 0 4 Z'),
+    );
+
+    expect(coords.commands.some(command => command.sourceOperationId === 'sat-1' && command.type === 'stitch')).toBe(false);
+    expect(coords.warnings.some(warning => warning.includes('satin bounds approximation skipped'))).toBe(true);
+  });
+
+  it('clips path-backed satin fallback stitches to the source path', () => {
+    const coords = generateStitchCoordinates(
+      planWithSatin({ x: 0, y: 0, width: 20, height: 10 }, 'M 0 0 L 20 0 L 0 10 Z'),
+      { pathAwareFill: true, defaultFillSpacingMm: 1, fillEdgeMarginMm: 0 },
+    );
+    const stitches = coords.commands.filter(
+      command => command.type === 'stitch' && command.sourceOperationId === 'sat-1',
+    );
+
+    expect(stitches.length).toBeGreaterThan(0);
+    expect(stitches.every(command => command.x / 20 + command.y / 10 <= 1.001)).toBe(true);
+    expect(coords.warnings.some(warning => warning.includes('satin path skipped'))).toBe(false);
   });
 
   it('does not change fill/running behavior', () => {

@@ -33,6 +33,8 @@ function makePrepSummary(overrides: Partial<LogoObjectPrepResult['summary']> = {
       promotedSatinCount: 1,
       suppressedRunningCount: 1,
       reviewCount: 2,
+      wordmarkDetected: false,
+      preservedWordmarkLetterCount: 0,
       ...overrides,
     },
     warnings: [],

@@ -169,6 +169,35 @@ describe('renderFabricStitches', () => {
     expect(ctx.stroke).toHaveBeenCalled();
   });
 
+  it('preserves saturated gold against light fabric', () => {
+    const plan: StitchPlan = {
+      blocks: [{
+        color: '#f0bd52',
+        stitches: [
+          { x: 0, y: 0, cmd: STITCH },
+          { x: 5, y: 0, cmd: STITCH },
+          { x: 10, y: 0, cmd: STITCH },
+        ],
+      }],
+      width: 10,
+      height: 10,
+      stitchCount: 3,
+      colorChanges: 0,
+    };
+    const ctx = mockCtx();
+    const strokes: string[] = [];
+    (ctx.stroke as jest.Mock).mockImplementation(() => {
+      strokes.push(ctx.strokeStyle as string);
+    });
+
+    const result = renderFabricStitches(ctx, plan, layout, '#ede8df');
+
+    expect(result.hasLowContrast).toBe(true);
+    expect(strokes).toContain('#f0bd52');
+    expect(strokes).toContain('rgba(255, 235, 128, 0.12)');
+    expect(strokes).not.toContain('rgba(235, 225, 200, 0.5)');
+  });
+
   it('uses stronger shadow strokes for white-on-white (low contrast)', () => {
     const plan: StitchPlan = {
       blocks: [{

@@ -152,6 +152,39 @@ describe('plan-stitches', () => {
     expect(plan.operations.some((op) => op.type === 'trim')).toBe(true);
   });
 
+  it('uses actual travel rather than bounding-box centers for same-color source outlines', () => {
+    const plan = createStitchPlan([
+      obj({
+        id: 'outline-a',
+        role: 'running',
+        source: { kind: 'centerline', sourceRegionRole: 'outline' },
+        color: { hex: '#24384a' },
+        geometry: {
+          points: [{ x: 0, y: 0, jump: true }, { x: 20, y: 0 }],
+          bounds: { x: 0, y: 0, width: 100, height: 10 },
+          areaMm2: 0,
+          minWidthMm: 0,
+          maxWidthMm: 100,
+        },
+      }),
+      obj({
+        id: 'outline-b',
+        role: 'running',
+        source: { kind: 'centerline', sourceRegionRole: 'outline' },
+        color: { hex: '#24384a' },
+        geometry: {
+          points: [{ x: 21, y: 0, jump: true }, { x: 21, y: 1 }],
+          bounds: { x: 21, y: 0, width: 100, height: 10 },
+          areaMm2: 0,
+          minWidthMm: 0,
+          maxWidthMm: 100,
+        },
+      }),
+    ], { trimDistanceMm: 8, groupByColor: false, classificationMode: 'logo-fill' });
+
+    expect(plan.operations.some((operation) => operation.type === 'trim')).toBe(false);
+  });
+
   it('orders objects by color then role then size', () => {
     const ordered = sortEmbroideryObjectsForPlanning([
       obj({ id: 'r2', role: 'running', color: { hex: '#222222' }, geometry: { pathData: 'M 0 0 L 2 0', bounds: { x: 0, y: 0, width: 2, height: 1 }, areaMm2: 2, minWidthMm: 1, maxWidthMm: 2 } }),

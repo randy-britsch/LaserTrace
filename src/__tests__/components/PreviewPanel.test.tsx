@@ -6,7 +6,7 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
-const mockStitchPreview = jest.fn(() =>
+const mockStitchPreview = jest.fn((_props: unknown) =>
   React.createElement('canvas', { 'aria-label': 'Embroidery preview with thread texture' }),
 );
 
@@ -197,7 +197,7 @@ describe('PreviewPanel', () => {
         originalImage="data:image/png;base64,abc"
         svgContent={svg}
         isProcessing={false}
-        stats={{ pathCount: 3, nodeCount: 15, width: 100, height: 100, processingTimeMs: 42 }}
+        stats={{ svg, pathCount: 3, nodeCount: 15, width: 100, height: 100, processingTimeMs: 42 }}
       />,
     );
 
@@ -212,7 +212,7 @@ describe('PreviewPanel', () => {
         originalImage="data:image/png;base64,abc"
         svgContent="<svg></svg>"
         isProcessing={false}
-        stats={{ pathCount: 12, nodeCount: 456, width: 200, height: 150, processingTimeMs: 99 }}
+        stats={{ svg: '<svg></svg>', pathCount: 12, nodeCount: 456, width: 200, height: 150, processingTimeMs: 99 }}
       />,
     );
 
@@ -228,6 +228,7 @@ describe('PreviewPanel', () => {
         svgContent="<svg></svg>"
         isProcessing={false}
         stats={{
+          svg: '<svg></svg>',
           pathCount: 12,
           nodeCount: 456,
           width: 160,

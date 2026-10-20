@@ -103,7 +103,10 @@ export function createStitchPlan(
             warnings: [],
           });
         }
-      } else if (shouldTrim(previousSewable, object, trimDistanceMm)) {
+      } else if (
+        shouldTrim(previousSewable, object, trimDistanceMm)
+        && !isSameColorSourceOutlineTransition(previousSewable, object)
+      ) {
         operations.push({
           id: `op-${operationIndex++}`,
           type: 'trim',
@@ -328,6 +331,17 @@ function isLineArtRunningTransition(
   if (previous.role !== 'running' || next.role !== 'running') return false;
   if (classificationMode === 'line-running') return true;
   return previous.recovery?.recoveredAs === 'line-art-running' && next.recovery?.recoveredAs === 'line-art-running';
+}
+
+function isSameColorSourceOutlineTransition(
+  previous: EmbroideryObject,
+  next: EmbroideryObject,
+): boolean {
+  return previous.role === 'running'
+    && next.role === 'running'
+    && previous.source.sourceRegionRole === 'outline'
+    && next.source.sourceRegionRole === 'outline'
+    && previous.color.hex.toLowerCase() === next.color.hex.toLowerCase();
 }
 
 export function distanceBetweenBounds(

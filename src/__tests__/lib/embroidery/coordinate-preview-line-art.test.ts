@@ -27,6 +27,9 @@ function makeCoordinatePlan(): StitchCoordinatePlan {
       threadChanges: 1,
       lineArt: {
         recoveredRunningObjectCount: 2,
+        removedShortFragmentCount: 0,
+        mergedFragmentCount: 0,
+        runningObjectCountAfterCleanup: 2,
         suppressedTrimCount: 1,
         jumpWithoutTrimCount: 1,
         actualTrimCount: 1,

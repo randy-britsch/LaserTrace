@@ -146,7 +146,12 @@ export function createPaletteClassifier(
   return (r: number, g: number, b: number) => {
     const pixelStats = getColorStats(r, g, b);
     const whiteLumThreshold = options.whiteLuminanceThreshold ?? 225;
-    if (whiteIdx !== -1 && pixelStats.luminance >= whiteLumThreshold && pixelStats.saturation < 0.12) {
+    if (
+      whiteIdx !== -1
+      && pixelStats.luminance >= whiteLumThreshold
+      && pixelStats.saturation < 0.12
+      && pixelStats.chroma < 8
+    ) {
       return whiteIdx;
     }
 
@@ -1277,16 +1282,20 @@ export function extractDominantColors(
     const mn = Math.min(r, g, b);
     const saturation = mx > 0 ? (mx - mn) / mx : 0;
     const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+    const isDistinctLightTint = luminance >= 215 && mx - mn >= 8;
 
     if (
-      (r > 230 && g > 230 && b > 230)
-      || (options.preserveCharacterDetails && luminance > 215 && saturation < 0.16)
+      !isDistinctLightTint
+      && (
+        (r > 230 && g > 230 && b > 230)
+        || (options.preserveCharacterDetails && luminance > 215 && saturation < 0.16)
+      )
     ) {
       whiteCount++;
       continue;
     }
 
-    if (saturation > 0.15) {
+    if (saturation > 0.15 || isDistinctLightTint) {
       chromaticPixels.push([r, g, b]);
     } else {
       achromaticPixels.push([r, g, b]);
@@ -1295,14 +1304,13 @@ export function extractDominantColors(
 
   if (chromaticPixels.length === 0 && achromaticPixels.length === 0) return ['#111827'];
 
+  const opaquePixels = chromaticPixels.length + achromaticPixels.length + whiteCount;
   const achroPalette = achromaticPixels.length >= 2
     ? medianCut(achromaticPixels, 2)
     : achromaticPixels.length === 1 ? [achromaticPixels[0]] : [];
   const chromaPalette = chromaticPixels.length >= 2
     ? medianCut(chromaticPixels, 3)
     : chromaticPixels.length === 1 ? [chromaticPixels[0]] : [];
-
-  const opaquePixels = chromaticPixels.length + achromaticPixels.length + whiteCount;
   const detailPalette = options.preserveCharacterDetails
     ? getCharacterDetailColorCandidates(chromaticPixels, achromaticPixels, opaquePixels)
     : [];

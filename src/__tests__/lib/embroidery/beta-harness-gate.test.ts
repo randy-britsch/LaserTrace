@@ -318,8 +318,13 @@ describe('diagnoseLogoFlatPreview (operator-facing status)', () => {
     expect(d.actionNeeded).toBeNull();
   });
 
-  it('reports unknown when the logo-flat verdict is unavailable', () => {
+  it('uses an available modern preview when the logo-flat verdict is unavailable', () => {
     const d = diagnoseLogoFlatPreview({ ...base, logoFlatVerdict: 'unknown' });
+    expect(d.status).toBe('modern-logo-flat');
+  });
+
+  it('reports unknown when the verdict and modern preview are unavailable', () => {
+    const d = diagnoseLogoFlatPreview({ ...base, logoFlatVerdict: 'unknown', modernPreviewAvailable: false });
     expect(d.status).toBe('unknown');
   });
 

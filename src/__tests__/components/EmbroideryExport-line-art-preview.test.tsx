@@ -248,7 +248,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
   });
 
   it('shows a compact line-art cleanup summary when line-art debug counts exist', async () => {
-    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = normalizeUrl(input);
       if (url.endsWith('/api/color-trace') || url.endsWith('/api/convert')) return makeJsonResponse({ success: true, svg: SVG_CONTENT, detectedColors: ['#111111'] });
       if (url.endsWith('/api/embroidery/analyze')) return makeJsonResponse(makeAnalyzeResponse('line-running'));
@@ -275,7 +275,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
   });
 
   it('does not show the line-art cleanup block for non-line-art coordinate summaries', async () => {
-    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = normalizeUrl(input);
       if (url.endsWith('/api/color-trace') || url.endsWith('/api/convert')) return makeJsonResponse({ success: true, svg: SVG_CONTENT, detectedColors: ['#111111'] });
       if (url.endsWith('/api/embroidery/analyze')) return makeJsonResponse(makeAnalyzeResponse('logo-fill'));
@@ -297,7 +297,31 @@ describe('EmbroideryExport line-art preview clarity', () => {
   it('uses centerline tracing for anti-aliased monochrome line art preview', async () => {
     const onModernPreviewChange = jest.fn();
     const onColorSvgChange = jest.fn();
-    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const resizedCanvasSizes: number[][] = [];
+    const canvasContext = { clearRect: jest.fn(), drawImage: jest.fn() };
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      writable: true,
+      value: jest.fn(() => canvasContext),
+    });
+    Object.defineProperty(HTMLCanvasElement.prototype, 'toDataURL', {
+      writable: true,
+      value: jest.fn(function (this: HTMLCanvasElement) {
+        resizedCanvasSizes.push([this.width, this.height]);
+        return 'data:image/png;base64,resized';
+      }),
+    });
+    jest.spyOn(window, 'Image').mockImplementation(() => {
+      const image = {
+        width: 2400,
+        height: 3000,
+        onload: null as ((event: Event) => void) | null,
+      } as unknown as HTMLImageElement;
+      Object.defineProperty(image, 'src', {
+        set: () => image.onload?.(new Event('load')),
+      });
+      return image;
+    });
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = normalizeUrl(input);
       if (url.endsWith('/api/color-trace')) return makeJsonResponse({ success: true, svg: SVG_CONTENT, detectedColors: ['#111111'] });
       if (url.endsWith('/api/convert')) {
@@ -328,6 +352,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
       expect(body.settings.centerLine).toBe(true);
       expect(body.settings.lineArtFillOverlays).toBe(false);
       expect(body.settings.lineArtStrictOutline).toBe(false);
+      expect(resizedCanvasSizes).toContainEqual([280, 350]);
     });
 
     expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/color-trace'))).toBe(false);
@@ -351,7 +376,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
 
   it('keeps source-faithful line-art preview active across settings changes', async () => {
     const onModernPreviewChange = jest.fn();
-    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = normalizeUrl(input);
       if (url.endsWith('/api/color-trace')) return makeJsonResponse({ success: true, svg: SVG_CONTENT, detectedColors: ['#111111'] });
       if (url.endsWith('/api/convert')) {
@@ -388,7 +413,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
       exportedBlob = blob instanceof Blob ? blob : null;
       return 'blob:mock-url';
     });
-    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = normalizeUrl(input);
       if (url.endsWith('/api/color-trace')) return makeJsonResponse({ success: true, svg: SVG_CONTENT, detectedColors: ['#111111'] });
       if (url.endsWith('/api/convert')) {

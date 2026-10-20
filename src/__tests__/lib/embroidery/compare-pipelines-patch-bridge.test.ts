@@ -17,7 +17,6 @@ function makePatchPrep(candidateFillCount: number): PatchPrepDebug {
     tinyIgnoredCount: 0,
     reviewDetailCount: 0,
     regularization: {
-      inputReviewCount: 7,
       closedRegionCount: 3,
       candidateFillCount,
       keptReviewCount: 4,

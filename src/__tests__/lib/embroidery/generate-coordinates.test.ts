@@ -147,7 +147,7 @@ describe('generate-stitch-coordinates', () => {
     expect(coords.warnings.some((w) => w.toLowerCase().includes('fill generated from bounds approximation'))).toBe(true);
   });
 
-  it('generates approximate satin commands from bounds', () => {
+  it('generates satin commands from bounds-only geometry', () => {
     const plan = basePlan([
       {
         id: 'satin-1',
@@ -155,7 +155,6 @@ describe('generate-stitch-coordinates', () => {
         objectId: 'a',
         colorHex: '#111111',
         geometry: {
-          pathData: 'M 0 0 L 30 0 L 30 4 L 0 4 Z',
           bounds: { x: 0, y: 0, width: 30, height: 4 },
         },
         stitchSettings: {},
@@ -167,7 +166,7 @@ describe('generate-stitch-coordinates', () => {
     const coords = generateStitchCoordinates(plan);
     const stitches = coords.commands.filter((c) => c.type === 'stitch');
     expect(stitches.length).toBeGreaterThan(0);
-    expect(coords.warnings.some((w) => w.toLowerCase().includes('satin generated from bounds approximation'))).toBe(true);
+    expect(coords.warnings.some((w) => w.toLowerCase().includes('satin bounds approximation skipped'))).toBe(false);
   });
 
   it('aggregates summary counts', () => {

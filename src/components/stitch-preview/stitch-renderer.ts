@@ -77,7 +77,7 @@ export function renderFabricStitches(
     }
 
     drawBlock(ctx, block, layout, threadW, {
-      lowContrast: blockLowContrast,
+      lowContrast: blockLowContrast && threadSat < 0.08,
       softenWhitePreview,
     });
   }
@@ -101,10 +101,10 @@ function drawBlock(
     ? Math.max(0.95, Math.min(3.6, rowGap * 1.12))
     : lineWidth;
 
-  const shadowShade = softenWhitePreview ? -22 : lowContrast ? -70 : -45;
-  const shadowAlpha = softenWhitePreview ? 0.22 : lowContrast ? 0.6 : 0.45;
-  const grooveShade = softenWhitePreview ? -14 : lowContrast ? -55 : -32;
-  const grooveAlpha = softenWhitePreview ? 0.2 : lowContrast ? 0.55 : 0.45;
+  const shadowShade = softenWhitePreview ? -22 : lowContrast ? -70 : -20;
+  const shadowAlpha = softenWhitePreview ? 0.22 : lowContrast ? 0.6 : 0.24;
+  const grooveShade = softenWhitePreview ? -14 : lowContrast ? -55 : -12;
+  const grooveAlpha = softenWhitePreview ? 0.2 : lowContrast ? 0.55 : 0.18;
 
   const shadow = rgba(shadeHex(block.color, shadowShade), shadowAlpha);
   const lowlight = rgba(shadeHex(block.color, grooveShade), grooveAlpha);
@@ -112,7 +112,7 @@ function drawBlock(
     ? 'rgba(255, 255, 255, 0.82)'
     : lowContrast
     ? 'rgba(235, 225, 200, 0.5)'
-    : rgba(shadeHex(block.color, 36), 0.72);
+    : rgba(shadeHex(block.color, 18), 0.12);
   const highlightW = Math.max(0.45, threadW * (softenWhitePreview ? 0.42 : lowContrast ? 0.35 : 0.28));
   const grooveW = Math.max(0.35, threadW * (softenWhitePreview ? 0.18 : lowContrast ? 0.28 : 0.2));
 

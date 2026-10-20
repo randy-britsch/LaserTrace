@@ -21,9 +21,16 @@ import type { ConversionSettings, LaserSetupInputs, RefinedRecommendation } from
 import { generateLayerRecommendations, generateRecommendation } from '@/lib/laser-recommender';
 import { resolveSvgUpload } from '@/lib/svg-upload';
 
+const EMBROIDERY_SAMPLE_IMAGES: Array<{ src: string; label: string; artworkHint?: 'logo' }> = [
+  { src: '/samples/wildflower.png', label: 'Wildflower' },
+  { src: '/samples/mountain-badge.png', label: 'Mountain Badge', artworkHint: 'logo' },
+  { src: '/samples/sailboat.png', label: 'Sailboat' },
+];
+
 export default function Home() {
   const [originalImage, setOriginalImage] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>('');
+  const [sampleArtworkHint, setSampleArtworkHint] = useState<'logo' | null>(null);
   const [settings, setSettings] = useState<ConversionSettings>(DEFAULT_SETTINGS);
   const [svgContent, setSvgContent] = useState<string | null>(null);
   const [stats, setStats] = useState<ConversionResult | null>(null);
@@ -72,7 +79,7 @@ export default function Home() {
 
   const embroideryExportPanel = workflowMode === 'embroidery' ? (
     <div className="mt-4">
-      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen startWithText={textOnlyEmbroidery} initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={handleEmbroideryStitchPlanChange} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={handleEmbroideryModernPreviewChange} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} />
+      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen startWithText={textOnlyEmbroidery} initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={handleEmbroideryStitchPlanChange} onProcessingChange={setEmbroideryProcessing} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={handleEmbroideryModernPreviewChange} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} sampleArtworkHint={sampleArtworkHint} />
     </div>
   ) : null;
   const showTextOnlyEditorFirst = workflowMode === 'embroidery' && textOnlyEmbroidery;
@@ -157,7 +164,7 @@ export default function Home() {
     e.target.value = '';
   }, []);
 
-  const handleImageSelected = useCallback((imageData: string, file: File) => {
+  const handleImageSelected = useCallback((imageData: string, file: File, artworkHint?: 'logo') => {
     const isSvg = file.type === 'image/svg+xml'
       || file.name.toLowerCase().endsWith('.svg')
       || imageData.startsWith('data:image/svg+xml')
@@ -168,6 +175,7 @@ export default function Home() {
 
     setOriginalImage(resolvedSvg.warning ? null : (resolvedSvg.rasterImageData ?? (resolvedSvg.svgText ? null : imageData)));
     setFileName(file.name.replace(/\.[^.]+$/, ''));
+    setSampleArtworkHint(artworkHint ?? null);
     setSvgContent(resolvedSvg.svgText);
     setUploadWarning(resolvedSvg.warning);
     setStats(null);
@@ -240,6 +248,7 @@ export default function Home() {
   const handleReset = () => {
     setOriginalImage(null);
     setFileName('');
+    setSampleArtworkHint(null);
     setSvgContent(null);
     setStats(null);
     setError(null);
@@ -439,11 +448,7 @@ export default function Home() {
             <div className="mt-4 text-center animate-fade-up delay-1">
               <p className="text-xs text-text-muted mb-2">Or try a sample image:</p>
               <div className="flex flex-wrap justify-center gap-3">
-                {[
-                  { src: '/samples/wildflower.png', label: 'Wildflower' },
-                  { src: '/samples/mountain-badge.png', label: 'Mountain Badge' },
-                  { src: '/samples/sailboat.png', label: 'Sailboat' },
-                ].map((sample) => (
+                {EMBROIDERY_SAMPLE_IMAGES.map((sample) => (
                   <button
                     key={sample.label}
                     onClick={async () => {
@@ -453,7 +458,7 @@ export default function Home() {
                       reader.onload = () => {
                         const dataUrl = reader.result as string;
                         const file = new File([blob], sample.label.toLowerCase().replace(/ /g, '-') + '.png', { type: 'image/png' });
-                        handleImageSelected(dataUrl, file);
+                        handleImageSelected(dataUrl, file, sample.artworkHint);
                       };
                       reader.readAsDataURL(blob);
                     }}

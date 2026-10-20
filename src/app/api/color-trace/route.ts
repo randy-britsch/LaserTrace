@@ -46,6 +46,7 @@ import {
 } from '@/lib/color-quantization';
 import {
   addEmbroiderySvgAttribute,
+  EMBROIDERY_DETAIL_MODE,
   EMBROIDERY_FILL_MODE,
   EMBROIDERY_SOURCE_REGION_ROLE,
   EMBROIDERY_STITCH_ROLE,
@@ -62,7 +63,38 @@ import {
   type EmbroiderySvgSourceRegionRole,
 } from '@/lib/embroidery-svg-contract';
 import { distance, flattenPath, type Point } from '@/lib/processing/svg-path';
+import { vectorize } from '@/lib/processing/vectorize';
+import { DEFAULT_SETTINGS } from '@/lib/types';
 import { resolveArtworkStyle, logPerceptionHeuristicDiscrepancy, type PerceptionCategoryHint } from './perception-classify';
+
+interface ColorStats {
+  chroma: number;
+  hue: number | null;
+  luminance: number;
+  saturation: number;
+}
+
+interface Bounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+interface SubpathSummary {
+  area: number;
+  aspectRatio: number;
+  bounds: Bounds;
+  bboxArea: number;
+  fillRatio: number;
+  maxDim: number;
+  perimeter: number;
+}
+
+interface DetailOverlayCandidate {
+  path: string;
+  score: number;
+}
 
 export const maxDuration = 30;
 
@@ -177,6 +209,19 @@ function addPathAttribute(pathElement: string, name: string, value: string): str
 
 function colorizePath(pathElement: string, color: string, fillMode?: 'sparse' | 'solid'): string {
   let next = pathElement;
+  if (
+    hasStitchRole(pathElement, EMBROIDERY_STITCH_ROLE.sourceOutline)
+    && pathElement.includes(`${EMBROIDERY_SVG_ATTR.detailMode}="${EMBROIDERY_DETAIL_MODE.line}"`)
+  ) {
+    next = next.includes('fill=')
+      ? next.replace(/fill="[^"]*"/, 'fill="none"')
+      : next.replace('<path', '<path fill="none"');
+    next = next.includes('stroke=')
+      ? next.replace(/stroke="[^"]*"/, `stroke="${color}"`)
+      : next.replace('<path', `<path stroke="${color}"`);
+    return next;
+  }
+
   if (next.includes('fill=')) {
     next = next.replace(/fill="[^"]*"/, `fill="${color}"`);
   } else {
@@ -224,11 +269,14 @@ interface TraceMaskComponent {
   maxX: number;
   maxY: number;
   touchesEdge: boolean;
+  seedIndex: number;
 }
 
 interface TraceMaskSourceRegion {
   id: string;
   role: EmbroiderySvgSourceRegionRole;
+  fillRatio: number;
+  seedIndex: number;
 }
 
 async function traceMaskPathsWithPotrace(
@@ -265,14 +313,473 @@ async function traceMaskPathsWithPotrace(
   }
   if (sourceRegions.length > 1) {
     const sharedRole = commonSourceRegionRole(sourceRegions);
-    return paths.map(pathElement => markSourceRegionGroupPath(pathElement, sourceRegions.map(region => region.id), sharedRole));
+    const groupedPaths = paths.map(pathElement => markSourceRegionGroupPath(pathElement, sourceRegions.map(region => region.id), sharedRole));
+    const rgb = parseTraceHex(color);
+    const luminance = rgb ? 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] : Infinity;
+    const fillRegions = sourceRegions.filter(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill);
+    if (sharedRole !== EMBROIDERY_SOURCE_REGION_ROLE.outline || luminance >= 70 || fillRegions.length === 0) {
+      return groupedPaths;
+    }
+
+    const fillPaths = await Promise.all(fillRegions.map(async (region) => {
+      const componentMask = createForegroundComponentMask(mask, dimensions, region.seedIndex);
+      return traceMaskPathsWithPotrace(componentMask, color, dimensions, options, deps);
+    }));
+    return [...groupedPaths, ...fillPaths.flat()];
   }
   return paths;
+}
+
+interface CircularOutlineFit {
+  centerX: number;
+  centerY: number;
+  radius: number;
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[middle - 1] + sorted[middle]) / 2
+    : sorted[middle];
+}
+
+function detectCircularOutlineFit(
+  mask: Buffer,
+  dimensions: { width: number; height: number },
+): CircularOutlineFit | null {
+  let minX = dimensions.width;
+  let minY = dimensions.height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let index = 0; index < mask.length; index++) {
+    if (mask[index] !== 0) continue;
+    const x = index % dimensions.width;
+    const y = (index - x) / dimensions.width;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+
+  const boundsWidth = maxX - minX;
+  const boundsHeight = maxY - minY;
+  const outerRadius = Math.min(boundsWidth, boundsHeight) / 2;
+  if (
+    maxX < minX || maxY < minY || outerRadius < 24
+    || Math.abs(boundsWidth - boundsHeight) / Math.max(boundsWidth, boundsHeight) > 0.025
+  ) return null;
+
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  const radialBins = Array.from({ length: 72 }, () => [] as number[]);
+  for (let index = 0; index < mask.length; index++) {
+    if (mask[index] !== 0) continue;
+    const x = index % dimensions.width;
+    const y = (index - x) / dimensions.width;
+    const deltaX = x - centerX;
+    const deltaY = y - centerY;
+    const radius = Math.hypot(deltaX, deltaY);
+    if (radius < outerRadius * 0.88 || radius > outerRadius + 1) continue;
+    const angle = (Math.atan2(deltaY, deltaX) + Math.PI * 2) % (Math.PI * 2);
+    const binIndex = Math.min(71, Math.floor(angle / (Math.PI * 2) * 72));
+    radialBins[binIndex].push(radius);
+  }
+
+  const binRadii = radialBins.filter(bin => bin.length >= 3).map(median);
+  if (binRadii.length < 65) return null;
+  const radius = median(binRadii);
+  const medianDeviation = median(binRadii.map(binRadius => Math.abs(binRadius - radius)));
+  if (medianDeviation > Math.max(1.25, radius * 0.006)) return null;
+  return { centerX, centerY, radius };
+}
+
+function splitCircularOutlineSegments(
+  polyline: Array<{ x: number; y: number }>,
+  circle: CircularOutlineFit,
+): Array<Array<{ x: number; y: number }>> {
+  const tolerance = Math.max(2.5, circle.radius * 0.015);
+  const circularEdges = polyline.slice(1).map((end, index) => {
+    const start = polyline[index];
+    const startRadius = Math.hypot(start.x - circle.centerX, start.y - circle.centerY);
+    const endRadius = Math.hypot(end.x - circle.centerX, end.y - circle.centerY);
+    const segmentLength = Math.hypot(end.x - start.x, end.y - start.y);
+    return Math.abs(startRadius - circle.radius) <= tolerance
+      && Math.abs(endRadius - circle.radius) <= tolerance
+      && Math.abs(startRadius - endRadius) <= Math.max(0.75, segmentLength * 0.35);
+  });
+  const isCircularArcRun = (startEdge: number, endEdge: number): boolean => {
+    const run = polyline.slice(startEdge, endEdge + 2);
+    let runLength = 0;
+    let signedTurn = 0;
+    let positiveTurns = 0;
+    let negativeTurns = 0;
+    for (let index = 1; index < run.length; index++) {
+      runLength += Math.hypot(run[index].x - run[index - 1].x, run[index].y - run[index - 1].y);
+      if (index < 2) continue;
+      const previousAngle = Math.atan2(
+        run[index - 1].y - run[index - 2].y,
+        run[index - 1].x - run[index - 2].x,
+      );
+      const currentAngle = Math.atan2(
+        run[index].y - run[index - 1].y,
+        run[index].x - run[index - 1].x,
+      );
+      let turn = currentAngle - previousAngle;
+      if (turn > Math.PI) turn -= Math.PI * 2;
+      if (turn < -Math.PI) turn += Math.PI * 2;
+      signedTurn += turn;
+      if (turn > 0.005) positiveTurns++;
+      if (turn < -0.005) negativeTurns++;
+    }
+    const dominantTurns = Math.max(positiveTurns, negativeTurns);
+    const turnCount = positiveTurns + negativeTurns;
+    const expectedTurn = runLength / circle.radius;
+    return runLength >= 12
+      && Math.abs(signedTurn) >= Math.max(0.06, expectedTurn * 0.4)
+      && Math.abs(signedTurn) <= expectedTurn * 2
+      && dominantTurns / Math.max(1, turnCount) >= 0.7;
+  };
+  const segments: Array<Array<{ x: number; y: number }>> = [];
+  let current: Array<{ x: number; y: number }> = [];
+  const appendEdge = (edgeIndex: number) => {
+    const start = polyline[edgeIndex];
+    const end = polyline[edgeIndex + 1];
+    if (current.length === 0) current.push(start);
+    else if (current[current.length - 1] !== start) current.push(start);
+    current.push(end);
+  };
+  let edgeIndex = 0;
+  while (edgeIndex < circularEdges.length) {
+    if (!circularEdges[edgeIndex]) {
+      appendEdge(edgeIndex);
+      edgeIndex++;
+      continue;
+    }
+    const runStart = edgeIndex;
+    while (edgeIndex < circularEdges.length && circularEdges[edgeIndex]) edgeIndex++;
+    const runEnd = edgeIndex - 1;
+    if (isCircularArcRun(runStart, runEnd)) {
+      if (current.length >= 2) segments.push(current);
+      current = [];
+      continue;
+    }
+    for (let runEdge = runStart; runEdge <= runEnd; runEdge++) appendEdge(runEdge);
+  }
+  if (current.length >= 2) segments.push(current);
+  return segments;
+}
+
+function estimateSourceOutlineWidth(
+  points: readonly { x: number; y: number }[],
+  sourceAssignment: Uint8Array,
+  dimensions: { width: number; height: number },
+  outlineColorIndex: number,
+): number | null {
+  if (points.length < 2) return null;
+
+  const maxHalfWidth = Math.max(4, Math.min(64, Math.round(Math.min(dimensions.width, dimensions.height) * 0.08)));
+  const sampleStride = Math.max(1, Math.floor(points.length / 32));
+  const widths: number[] = [];
+  for (let pointIndex = 0; pointIndex < points.length; pointIndex += sampleStride) {
+    const point = points[pointIndex];
+    const previous = points[Math.max(0, pointIndex - 1)];
+    const next = points[Math.min(points.length - 1, pointIndex + 1)];
+    const tangentX = next.x - previous.x;
+    const tangentY = next.y - previous.y;
+    const tangentLength = Math.hypot(tangentX, tangentY);
+    if (tangentLength < 0.001) continue;
+
+    const normalX = -tangentY / tangentLength;
+    const normalY = tangentX / tangentLength;
+    const halfWidth = (direction: number): number => {
+      let extent = 0;
+      for (let offset = 0.5; offset <= maxHalfWidth; offset += 0.5) {
+        const x = Math.round(point.x + normalX * direction * offset);
+        const y = Math.round(point.y + normalY * direction * offset);
+        if (
+          x < 0 || x >= dimensions.width || y < 0 || y >= dimensions.height
+          || sourceAssignment[y * dimensions.width + x] !== outlineColorIndex
+        ) break;
+        extent = offset + 0.5;
+      }
+      return extent;
+    };
+
+    const width = halfWidth(-1) + halfWidth(1);
+    if (width >= 3 && width < maxHalfWidth * 1.8) widths.push(width);
+  }
+
+  if (widths.length === 0) return null;
+  widths.sort((a, b) => a - b);
+  const middle = Math.floor(widths.length / 2);
+  const medianWidth = widths.length % 2 === 0
+    ? (widths[middle - 1] + widths[middle]) / 2
+    : widths[middle];
+  return Math.round(medianWidth * 2) / 2;
+}
+
+function withSourceOutlineWidth(path: string, width: number | null): string {
+  if (width === null) return path;
+  const widthValue = width.toFixed(1);
+  const visibleStroke = /\sstroke-width="[^"]*"/.test(path)
+    ? path.replace(/\sstroke-width="[^"]*"/, ` stroke-width="${widthValue}"`)
+    : path.replace(/<path\b/, `<path stroke-width="${widthValue}"`);
+  const widthAttribute = new RegExp(`\\s${EMBROIDERY_SVG_ATTR.sourceOutlineWidth}="[^"]*"`);
+  return widthAttribute.test(visibleStroke)
+    ? visibleStroke.replace(widthAttribute, ` ${EMBROIDERY_SVG_ATTR.sourceOutlineWidth}="${widthValue}"`)
+    : addEmbroiderySvgAttribute(visibleStroke, EMBROIDERY_SVG_ATTR.sourceOutlineWidth, widthValue);
+}
+
+function createCircularOutlinePath(circle: CircularOutlineFit, color: string, sourceWidth: number | null): string {
+  const radius = circle.radius.toFixed(3);
+  const centerY = circle.centerY.toFixed(3);
+  const leftX = (circle.centerX - circle.radius).toFixed(3);
+  const rightX = (circle.centerX + circle.radius).toFixed(3);
+  const path = `<path d="M ${leftX} ${centerY} A ${radius} ${radius} 0 1 0 ${rightX} ${centerY} A ${radius} ${radius} 0 1 0 ${leftX} ${centerY} Z" fill="none" stroke="${color}" stroke-width="1"/>`;
+  const withRegion = markSourceRegionPath(
+    path,
+    `src-outline-divider-${color.slice(1)}-circle`,
+    EMBROIDERY_SOURCE_REGION_ROLE.outline,
+  );
+  const withDetailMode = addEmbroiderySvgAttribute(withRegion, EMBROIDERY_SVG_ATTR.detailMode, EMBROIDERY_DETAIL_MODE.line);
+  const withStitchRole = markStitchRolePath(withDetailMode, EMBROIDERY_STITCH_ROLE.sourceOutline);
+  return withSourceOutlineWidth(withStitchRole, sourceWidth);
+}
+
+async function traceOutlineCenterlinePaths(
+  mask: Buffer,
+  dimensions: { width: number; height: number },
+  color: string,
+  sourceAssignment: Uint8Array,
+  outlineColorIndex: number,
+  fillColorIndices: ReadonlySet<number>,
+  allowDifferentBoundaryColors = false,
+  includeSourceOutlinePixels = false,
+): Promise<string[]> {
+  const circularOutline = includeSourceOutlinePixels
+    ? detectCircularOutlineFit(mask, dimensions)
+    : null;
+  const circleSamples = circularOutline
+    ? Array.from({ length: 96 }, (_, index) => {
+      const angle = (index / 96) * Math.PI * 2;
+      return {
+        x: circularOutline.centerX + Math.cos(angle) * circularOutline.radius,
+        y: circularOutline.centerY + Math.sin(angle) * circularOutline.radius,
+      };
+    })
+    : [];
+  const circularOutlineWidth = circularOutline
+    ? estimateSourceOutlineWidth(circleSamples, sourceAssignment, dimensions, outlineColorIndex)
+    : null;
+  const estimatedSourceWidths: number[] = circularOutlineWidth === null ? [] : [circularOutlineWidth];
+  const dividerMask = Buffer.alloc(mask.length, 255);
+  const sampleRadius = Math.max(3, Math.round(Math.min(dimensions.width, dimensions.height) * 0.018));
+  const directions = Array.from({ length: 16 }, (_, index) => {
+    const angle = index * Math.PI / 8;
+    return [Math.cos(angle), Math.sin(angle)] as const;
+  });
+  for (let y = sampleRadius; y < dimensions.height - sampleRadius; y++) {
+    for (let x = sampleRadius; x < dimensions.width - sampleRadius; x++) {
+      const index = y * dimensions.width + x;
+      if (mask[index] !== 0) continue;
+      if (circularOutline) {
+        const radius = Math.hypot(x - circularOutline.centerX, y - circularOutline.centerY);
+        if (Math.abs(radius - circularOutline.radius) <= Math.max(3, circularOutline.radius * 0.05)) continue;
+      }
+      if (includeSourceOutlinePixels && sourceAssignment[index] === outlineColorIndex) {
+        dividerMask[index] = 0;
+        continue;
+      }
+      for (const [dx, dy] of directions) {
+        const leftX = Math.round(x + dx * sampleRadius);
+        const leftY = Math.round(y + dy * sampleRadius);
+        const rightX = Math.round(x - dx * sampleRadius);
+        const rightY = Math.round(y - dy * sampleRadius);
+        const leftColor = sourceAssignment[leftY * dimensions.width + leftX];
+        const rightColor = sourceAssignment[rightY * dimensions.width + rightX];
+        const leftIsFill = fillColorIndices.has(leftColor);
+        const rightIsFill = fillColorIndices.has(rightColor);
+        if (
+          (leftIsFill && rightColor === leftColor)
+          || (allowDifferentBoundaryColors && leftIsFill && rightIsFill)
+          || (allowDifferentBoundaryColors && (
+            (leftIsFill && rightColor === 255)
+            || (rightIsFill && leftColor === 255)
+          ))
+        ) {
+          dividerMask[index] = 0;
+          break;
+        }
+      }
+    }
+  }
+
+  const visited = new Uint8Array(dividerMask.length);
+  const minComponentArea = Math.max(12, Math.round(dimensions.width * dimensions.height * 0.0004));
+  for (let start = 0; start < dividerMask.length; start++) {
+    if (visited[start] || dividerMask[start] !== 0) continue;
+    const component = [start];
+    visited[start] = 1;
+    for (let cursor = 0; cursor < component.length; cursor++) {
+      const index = component[cursor];
+      const x = index % dimensions.width;
+      const y = (index - x) / dimensions.width;
+      for (let offsetY = -1; offsetY <= 1; offsetY++) {
+        for (let offsetX = -1; offsetX <= 1; offsetX++) {
+          const nextX = x + offsetX;
+          const nextY = y + offsetY;
+          const nextIndex = nextY * dimensions.width + nextX;
+          if (
+            nextX < 0 || nextX >= dimensions.width || nextY < 0 || nextY >= dimensions.height
+            || visited[nextIndex] || dividerMask[nextIndex] !== 0
+          ) continue;
+          visited[nextIndex] = 1;
+          component.push(nextIndex);
+        }
+      }
+    }
+    if (component.length < minComponentArea) {
+      for (const index of component) dividerMask[index] = 255;
+    }
+  }
+
+  let minX = dimensions.width;
+  let minY = dimensions.height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let index = 0; index < dividerMask.length; index++) {
+    if (dividerMask[index] !== 0) continue;
+    const x = index % dimensions.width;
+    const y = (index - x) / dimensions.width;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  if (maxX < minX || maxY < minY) return [];
+  const padding = 2;
+  const left = Math.max(0, minX - padding);
+  const top = Math.max(0, minY - padding);
+  const right = Math.min(dimensions.width - 1, maxX + padding);
+  const bottom = Math.min(dimensions.height - 1, maxY + padding);
+  const width = right - left + 1;
+  const height = bottom - top + 1;
+  if (width * height > 1_000_000) return [];
+
+  const croppedMask = Buffer.alloc(width * height, 255);
+  for (let y = top; y <= bottom; y++) {
+    const sourceStart = y * dimensions.width + left;
+    const targetStart = (y - top) * width;
+    dividerMask.copy(croppedMask, targetStart, sourceStart, sourceStart + width);
+  }
+
+  const centerlineScale = allowDifferentBoundaryColors && width * height > 40_000 ? 0.75 : 1;
+  const centerlineWidth = Math.max(1, Math.round(width * centerlineScale));
+  const centerlineHeight = Math.max(1, Math.round(height * centerlineScale));
+  const scaleX = centerlineWidth / width;
+  const scaleY = centerlineHeight / height;
+  const image = await sharp(croppedMask, { raw: { width, height, channels: 1 } })
+    .resize(centerlineWidth, centerlineHeight, { kernel: 'nearest' })
+    .png()
+    .toBuffer();
+  const result = await vectorize(image, centerlineWidth, centerlineHeight, {
+    ...DEFAULT_SETTINGS,
+    centerLine: true,
+    threshold: 128,
+    minFeatureSize: 2,
+    pathSimplification: 1,
+  });
+  const normalizedColor = color.toLowerCase();
+  const paths = result.svg.match(/<path[^>]*\/?\s*>/g) ?? [];
+  const centerlinePaths = paths.flatMap((path, index) => {
+    const pathData = path.match(/\sd="([^"]*)"/)?.[1] ?? '';
+    const polylines = flattenPath(pathData).map(polyline => polyline.map(point => ({
+      x: point.x / scaleX + left,
+      y: point.y / scaleY + top,
+    })));
+    return polylines.flatMap((polyline, polylineIndex) => {
+      const segments = circularOutline
+        ? splitCircularOutlineSegments(polyline, circularOutline)
+        : [polyline];
+      return segments.flatMap((segment, segmentIndex) => {
+      let sampleCount = 0;
+      let outlineSamples = 0;
+      let totalLength = 0;
+      for (let pointIndex = 1; pointIndex < segment.length; pointIndex++) {
+        const start = segment[pointIndex - 1];
+        const end = segment[pointIndex];
+        const dx = end.x - start.x;
+        const dy = end.y - start.y;
+        const length = Math.hypot(dx, dy);
+        if (length < 0.001) continue;
+        totalLength += length;
+        const sampleSteps = Math.max(1, Math.ceil(length / 3));
+        for (let step = 0; step < sampleSteps; step++) {
+          const ratio = (step + 0.5) / sampleSteps;
+          const x = start.x + dx * ratio;
+          const y = start.y + dy * ratio;
+          sampleCount++;
+          const centerX = Math.round(x);
+          const centerY = Math.round(y);
+          if (
+            centerX >= 0 && centerX < dimensions.width && centerY >= 0 && centerY < dimensions.height
+            && dividerMask[centerY * dimensions.width + centerX] === 0
+            && sourceAssignment[centerY * dimensions.width + centerX] === outlineColorIndex
+          ) outlineSamples++;
+        }
+      }
+      if (totalLength < 8 || outlineSamples / Math.max(1, sampleCount) < 0.6) return [];
+
+      const polylineData = `M ${segment.map(point => `${point.x} ${point.y}`).join(' L ')}`;
+      const translated = path
+        .replace(/\sd="[^"]*"/, ` d="${polylineData}"`)
+        .replace(/\sfill="[^"]*"/, ' fill="none"')
+      .replace('stroke="#000000"', `stroke="${normalizedColor}"`);
+      const sourceWidth = estimateSourceOutlineWidth(segment, sourceAssignment, dimensions, outlineColorIndex);
+      if (sourceWidth !== null) estimatedSourceWidths.push(sourceWidth);
+      const withSourceWidth = withSourceOutlineWidth(translated, sourceWidth);
+      const withRegion = markSourceRegionPath(
+        withSourceWidth,
+        `src-outline-divider-${normalizedColor.slice(1)}-${index}-${polylineIndex}-${segmentIndex}`,
+        EMBROIDERY_SOURCE_REGION_ROLE.outline,
+      );
+      const withDetailMode = addEmbroiderySvgAttribute(withRegion, EMBROIDERY_SVG_ATTR.detailMode, EMBROIDERY_DETAIL_MODE.line);
+      return [markStitchRolePath(withDetailMode, EMBROIDERY_STITCH_ROLE.sourceOutline)];
+      });
+    });
+  });
+  estimatedSourceWidths.sort((a, b) => a - b);
+  const middleWidth = Math.floor(estimatedSourceWidths.length / 2);
+  const referenceSourceWidth = estimatedSourceWidths.length === 0
+    ? null
+    : estimatedSourceWidths.length % 2 === 0
+      ? (estimatedSourceWidths[middleWidth - 1] + estimatedSourceWidths[middleWidth]) / 2
+      : estimatedSourceWidths[middleWidth];
+  const normalizeSourceWidth = (width: number | null): number | null => {
+    if (referenceSourceWidth === null) return width;
+    const sourceWidth = width ?? referenceSourceWidth;
+    return Math.round(Math.max(referenceSourceWidth * 0.75, Math.min(sourceWidth, referenceSourceWidth * 1.25)) * 2) / 2;
+  };
+  const normalizedCenterlinePaths = centerlinePaths.map(path => {
+    const width = Number(path.match(/data-source-outline-width="([\d.]+)"/)?.[1]);
+    return withSourceOutlineWidth(path, normalizeSourceWidth(Number.isFinite(width) ? width : null));
+  });
+  return circularOutline
+    ? [...normalizedCenterlinePaths, createCircularOutlinePath(
+      circularOutline,
+      normalizedColor,
+      referenceSourceWidth ?? normalizeSourceWidth(circularOutlineWidth),
+    )]
+    : normalizedCenterlinePaths;
 }
 
 function commonSourceRegionRole(sourceRegions: readonly TraceMaskSourceRegion[]): EmbroiderySvgSourceRegionRole | undefined {
   const [firstRegion] = sourceRegions;
   if (!firstRegion) return undefined;
+  if (sourceRegions.some(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.outline)) {
+    return EMBROIDERY_SOURCE_REGION_ROLE.outline;
+  }
   return sourceRegions.every(region => region.role === firstRegion.role) ? firstRegion.role : undefined;
 }
 
@@ -284,59 +791,36 @@ function inferTraceMaskSourceRegions(
   const normalizedColor = color.toLowerCase().replace(/[^0-9a-f]/g, '');
   return collectForegroundComponents(mask, dimensions).map((component) => {
     const role = classifyTraceMaskSourceRegion(component, dimensions, color);
+    const boundsArea = (component.maxX - component.minX + 1) * (component.maxY - component.minY + 1);
     return {
       id: `src-${role}-${normalizedColor}-${component.minY}-${component.minX}-${component.area}`,
       role,
+      fillRatio: component.area / Math.max(1, boundsArea),
+      seedIndex: component.seedIndex,
     };
   });
 }
 
-function collectForegroundComponents(mask: Buffer, dimensions: { width: number; height: number }): TraceMaskComponent[] {
-  const pixelCount = dimensions.width * dimensions.height;
-  const visited = new Uint8Array(pixelCount);
-  const components: TraceMaskComponent[] = [];
-
-  for (let start = 0; start < pixelCount; start++) {
-    if (visited[start] || mask[start] !== 0) continue;
-    const nextComponent = collectForegroundComponent(mask, visited, dimensions, start);
-    if (nextComponent.area < 8) continue;
-    components.push(nextComponent);
-  }
-
-  return components;
-}
-
-function collectForegroundComponent(
+function createForegroundComponentMask(
   mask: Buffer,
-  visited: Uint8Array,
   dimensions: { width: number; height: number },
-  start: number,
-): TraceMaskComponent {
-  const queue = [start];
-  visited[start] = 1;
-  let area = 0;
-  let minX = dimensions.width;
-  let minY = dimensions.height;
-  let maxX = 0;
-  let maxY = 0;
-  let touchesEdge = false;
+  seedIndex: number,
+): Buffer {
+  const componentMask = Buffer.alloc(mask.length, 255);
+  const visited = new Uint8Array(mask.length);
+  const queue = [seedIndex];
+  visited[seedIndex] = 1;
 
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const pixel = queue[cursor];
-    const pixelX = pixel % dimensions.width;
-    const pixelY = Math.floor(pixel / dimensions.width);
-    area++;
-    minX = Math.min(minX, pixelX);
-    minY = Math.min(minY, pixelY);
-    maxX = Math.max(maxX, pixelX);
-    maxY = Math.max(maxY, pixelY);
-    touchesEdge ||= pixelX === 0 || pixelY === 0 || pixelX === dimensions.width - 1 || pixelY === dimensions.height - 1;
-
+    const x = pixel % dimensions.width;
+    const y = Math.floor(pixel / dimensions.width);
+    componentMask[pixel] = 0;
     const neighbors = [
-      pixelX > 0 ? pixel - 1 : -1,
-      pixelX < dimensions.width - 1 ? pixel + 1 : -1,
-      pixelY > 0 ? pixel - dimensions.width : -1,
-      pixelY < dimensions.height - 1 ? pixel + dimensions.width : -1,
+      x > 0 ? pixel - 1 : -1,
+      x < dimensions.width - 1 ? pixel + 1 : -1,
+      y > 0 ? pixel - dimensions.width : -1,
+      y < dimensions.height - 1 ? pixel + dimensions.width : -1,
     ];
     for (const neighbor of neighbors) {
       if (neighbor < 0 || visited[neighbor] || mask[neighbor] !== 0) continue;
@@ -345,7 +829,39 @@ function collectForegroundComponent(
     }
   }
 
-  return { area, minX, minY, maxX, maxY, touchesEdge };
+  return componentMask;
+}
+
+function moveForegroundComponentToMasks(
+  sourceMask: Buffer,
+  dimensions: { width: number; height: number },
+  seedIndex: number,
+  visited: Uint8Array,
+  componentMask: Buffer,
+  remainingMask: Buffer,
+): void {
+  const queue = [seedIndex];
+  visited[seedIndex] = 1;
+
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const pixel = queue[cursor];
+    const x = pixel % dimensions.width;
+    const y = Math.floor(pixel / dimensions.width);
+    componentMask[pixel] = 0;
+    remainingMask[pixel] = 255;
+
+    const neighbors = [
+      x > 0 ? pixel - 1 : -1,
+      x < dimensions.width - 1 ? pixel + 1 : -1,
+      y > 0 ? pixel - dimensions.width : -1,
+      y < dimensions.height - 1 ? pixel + dimensions.width : -1,
+    ];
+    for (const neighbor of neighbors) {
+      if (neighbor < 0 || visited[neighbor] || sourceMask[neighbor] !== 0) continue;
+      visited[neighbor] = 1;
+      queue.push(neighbor);
+    }
+  }
 }
 
 function classifyTraceMaskSourceRegion(
@@ -360,7 +876,16 @@ function classifyTraceMaskSourceRegion(
   const large = component.area > totalPixels * 0.08;
   if (component.touchesEdge && large && luminance > 210) return EMBROIDERY_SOURCE_REGION_ROLE.background;
   if (component.area < Math.max(128, totalPixels * 0.0005)) return EMBROIDERY_SOURCE_REGION_ROLE.detail;
-  if (luminance < 70) return EMBROIDERY_SOURCE_REGION_ROLE.outline;
+  if (luminance < 70) {
+    const boundsArea = (component.maxX - component.minX + 1) * (component.maxY - component.minY + 1);
+    const fillRatio = component.area / Math.max(1, boundsArea);
+    const width = component.maxX - component.minX + 1;
+    const height = component.maxY - component.minY + 1;
+    const aspectRatio = Math.max(width, height) / Math.max(1, Math.min(width, height));
+    return fillRatio >= 0.2 && (large || aspectRatio >= 1.6)
+      ? EMBROIDERY_SOURCE_REGION_ROLE.fill
+      : EMBROIDERY_SOURCE_REGION_ROLE.outline;
+  }
   if (luminance > 220) return EMBROIDERY_SOURCE_REGION_ROLE.highlight;
   return EMBROIDERY_SOURCE_REGION_ROLE.fill;
 }
@@ -600,7 +1125,6 @@ function expandWhiteComponents(
 
   for (let pass = 0; pass < passes; pass++) {
     const next = new Uint8Array(assignment);
-
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const idx = y * width + x;
@@ -622,37 +1146,65 @@ function expandWhiteComponents(
       }
     }
 
-    assignment.set(next);
+    for (let i = 0; i < assignment.length; i++) assignment[i] = next[i];
   }
 }
 
-interface ColorStats {
-  chroma: number;
-  hue: number | null;
-  luminance: number;
-  saturation: number;
+function collectForegroundComponents(mask: Buffer, dimensions: { width: number; height: number }): TraceMaskComponent[] {
+  const pixelCount = dimensions.width * dimensions.height;
+  const visited = new Uint8Array(pixelCount);
+  const components: TraceMaskComponent[] = [];
+
+  for (let start = 0; start < pixelCount; start++) {
+    if (visited[start] || mask[start] !== 0) continue;
+    const nextComponent = collectForegroundComponent(mask, visited, dimensions, start);
+    if (nextComponent.area < 8) continue;
+    components.push(nextComponent);
+  }
+
+  return components;
 }
 
-interface DetailOverlayCandidate {
-  path: string;
-  score: number;
-}
+function collectForegroundComponent(
+  mask: Buffer,
+  visited: Uint8Array,
+  dimensions: { width: number; height: number },
+  start: number,
+): TraceMaskComponent {
+  const queue = [start];
+  visited[start] = 1;
+  let area = 0;
+  let minX = dimensions.width;
+  let minY = dimensions.height;
+  let maxX = 0;
+  let maxY = 0;
+  let touchesEdge = false;
 
-interface Bounds {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-}
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const pixel = queue[cursor];
+    const pixelX = pixel % dimensions.width;
+    const pixelY = Math.floor(pixel / dimensions.width);
+    area++;
+    minX = Math.min(minX, pixelX);
+    minY = Math.min(minY, pixelY);
+    maxX = Math.max(maxX, pixelX);
+    maxY = Math.max(maxY, pixelY);
+    touchesEdge ||= pixelX === 0 || pixelY === 0 || pixelX === dimensions.width - 1 || pixelY === dimensions.height - 1;
 
-interface SubpathSummary {
-  area: number;
-  aspectRatio: number;
-  bounds: Bounds;
-  bboxArea: number;
-  fillRatio: number;
-  maxDim: number;
-  perimeter: number;
+    const neighbors = [
+      pixelX > 0 ? pixel - 1 : -1,
+      pixelX < dimensions.width - 1 ? pixel + 1 : -1,
+      pixelY > 0 ? pixel - dimensions.width : -1,
+      pixelY < dimensions.height - 1 ? pixel + dimensions.width : -1,
+    ];
+    for (const neighbor of neighbors) {
+      if (neighbor < 0 || visited[neighbor] || mask[neighbor] !== 0) continue;
+      visited[neighbor] = 1;
+      queue.push(neighbor);
+    }
+  }
+
+  return { area, minX, minY, maxX, maxY, touchesEdge, seedIndex: start };
 }
 
 function getColorStats(r: number, g: number, b: number): ColorStats {
@@ -791,14 +1343,26 @@ function buildSaturatedLogoSourceHueMask(
   let assignedPixels = 0;
 
   for (let i = 0; i < width * height; i++) {
-    if (assignment[i] === colorIndex) assignedPixels++;
+    const assignedColor = assignment[i];
+    if (assignedColor === colorIndex) assignedPixels++;
     if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+    if (assignedColor !== colorIndex) {
+      const x = i % width;
+      const y = Math.floor(i / width);
+      const touchesTarget =
+        (x > 0 && assignment[i - 1] === colorIndex)
+        || (x < width - 1 && assignment[i + 1] === colorIndex)
+        || (y > 0 && assignment[i - width] === colorIndex)
+        || (y < height - 1 && assignment[i + width] === colorIndex);
+      if (assignedColor !== 255 || !touchesTarget) continue;
+    }
     const stats = sourcePixelStats(pixels, i);
     if (
       stats.hue === null
       || hueDistance(stats.hue, target.hue) > 32
       || stats.saturation < 0.12
       || stats.luminance > 245
+      || (assignedColor === 255 && stats.luminance < target.luminance * 0.72)
     ) {
       continue;
     }
@@ -1040,13 +1604,10 @@ function dropOpaqueFlatLogoWhiteFabricPixels(
   ));
   if (!hasChromaticForeground) return;
 
-  const isAssignedWhite = (index: number) => {
-    const color = assignment[index];
-    return color !== 255 && isWhiteIdx[color];
-  };
   const edgeQueue: number[] = [];
   const enqueueEdgeWhite = (index: number) => {
-    if (!isAssignedWhite(index)) return;
+    const color = assignment[index];
+    if (color === 255 || !isWhiteIdx[color]) return;
     assignment[index] = 255;
     edgeQueue.push(index);
   };
@@ -1075,43 +1636,6 @@ function dropOpaqueFlatLogoWhiteFabricPixels(
       }
     }
   }
-
-  let subjectPixels = 0;
-  for (let i = 0; i < assignment.length; i++) {
-    const color = assignment[i];
-    if (color === 255) continue;
-    subjectPixels++;
-  }
-
-  const visitedWhite = new Uint8Array(assignment.length);
-  for (let i = 0; i < assignment.length; i++) {
-    if (visitedWhite[i] || !isAssignedWhite(i)) continue;
-
-    const component = [i];
-    visitedWhite[i] = 1;
-    for (let cursor = 0; cursor < component.length; cursor++) {
-      const index = component[cursor];
-      const x = index % width;
-      const y = Math.floor(index / width);
-      for (let dy = -1; dy <= 1; dy++) {
-        const nextY = y + dy;
-        if (nextY < 0 || nextY >= height) continue;
-        for (let dx = -1; dx <= 1; dx++) {
-          if (dx === 0 && dy === 0) continue;
-          const nextX = x + dx;
-          if (nextX < 0 || nextX >= width) continue;
-          const nextIndex = nextY * width + nextX;
-          if (visitedWhite[nextIndex] || !isAssignedWhite(nextIndex)) continue;
-          visitedWhite[nextIndex] = 1;
-          component.push(nextIndex);
-        }
-      }
-    }
-
-    if (component.length / Math.max(1, subjectPixels) < 0.12) {
-      for (const index of component) assignment[index] = 255;
-    }
-  }
 }
 
 function collapseMonochromeLogoAliasColors(
@@ -1134,28 +1658,58 @@ function collapseMonochromeLogoAliasColors(
 
 function collapseSameHueLogoAliasColors(
   assignment: Uint8Array,
+  width: number,
+  height: number,
+  palette: readonly number[][],
   paletteStats: readonly ColorStats[],
   isWhiteIdx: readonly boolean[],
+  sourcePixels: Uint8Array,
 ): void {
   const counts = new Array(paletteStats.length).fill(0);
+  const sourceSupportCounts = new Array(paletteStats.length).fill(0);
   let total = 0;
-  for (const color of assignment) {
-    if (color === 255) continue;
-    counts[color]++;
-    total++;
+  const saturatedIndices: number[] = [];
+  for (let color = 0; color < paletteStats.length; color++) {
+    const stats = paletteStats[color];
+    if (
+      !isWhiteIdx[color]
+      && stats.hue !== null
+      && stats.saturation >= 0.28
+      && stats.chroma >= 28
+      && stats.luminance >= 20
+      && stats.luminance <= 230
+    ) {
+      saturatedIndices.push(color);
+    }
+  }
+
+  for (let i = 0; i < assignment.length; i++) {
+    const color = assignment[i];
+    if (color !== 255) {
+      counts[color]++;
+      total++;
+    }
+
+    const pixelIndex = i * 3;
+    const r = sourcePixels[pixelIndex];
+    const g = sourcePixels[pixelIndex + 1];
+    const b = sourcePixels[pixelIndex + 2];
+    for (const candidate of saturatedIndices) {
+      const [cr, cg, cb] = palette[candidate];
+      const dr = r - cr;
+      const dg = g - cg;
+      const db = b - cb;
+      if (dr * dr + dg * dg + db * db <= 12 * 12 * 3) {
+        sourceSupportCounts[candidate]++;
+      }
+    }
   }
   if (total === 0) return;
 
   const saturated = paletteStats
     .map((stats, index) => ({ stats, index, count: counts[index] }))
     .filter(({ stats, index, count }) => {
-      return count > 0
-        && !isWhiteIdx[index]
-        && stats.hue !== null
-        && stats.saturation >= 0.28
-        && stats.chroma >= 28
-        && stats.luminance >= 20
-        && stats.luminance <= 230;
+      return count > 0 && saturatedIndices.includes(index);
     });
   if (saturated.length < 2) return;
 
@@ -1163,6 +1717,8 @@ function collapseSameHueLogoAliasColors(
     if (a.count !== b.count) return b.count - a.count;
     return b.stats.saturation - a.stats.saturation;
   });
+  const maxAliasHueDistance = 20;
+  const minSourceSupportCount = Math.max(28, Math.round(total * 0.0018));
   const consumed = new Set<number>();
   const minClusterCount = Math.max(8, Math.round(total * 0.004));
 
@@ -1172,12 +1728,15 @@ function collapseSameHueLogoAliasColors(
     const sameHue = saturated.filter(candidate => {
       return !consumed.has(candidate.index)
         && candidate.stats.hue !== null
-        && hueDistance(candidate.stats.hue, seed.stats.hue!) <= 28;
+          && hueDistance(candidate.stats.hue, seed.stats.hue!) <= maxAliasHueDistance;
     });
     const sameHueCount = sameHue.reduce((sum, candidate) => sum + candidate.count, 0);
     if (sameHue.length < 2 || sameHueCount < minClusterCount) continue;
 
     const target = sameHue.reduce((best, candidate) => {
+      if (sourceSupportCounts[candidate.index] !== sourceSupportCounts[best.index]) {
+        return sourceSupportCounts[candidate.index] > sourceSupportCounts[best.index] ? candidate : best;
+      }
       if (candidate.count !== best.count) return candidate.count > best.count ? candidate : best;
       if (candidate.stats.saturation !== best.stats.saturation) {
         return candidate.stats.saturation > best.stats.saturation ? candidate : best;
@@ -1187,13 +1746,27 @@ function collapseSameHueLogoAliasColors(
     const targetHue = target.stats.hue;
     if (targetHue === null || target.count / sameHueCount < 0.34) continue;
 
-    const aliasIndices = new Set(
-      sameHue
-        .filter(candidate => candidate.index !== target.index
-          && candidate.stats.hue !== null
-          && hueDistance(candidate.stats.hue, targetHue) <= 28)
-        .map(candidate => candidate.index),
-    );
+    const targetBounds = boundsForColor(assignment, width, height, target.index);
+    const targetArea = targetBounds
+      ? (targetBounds.maxX - targetBounds.minX + 1) * (targetBounds.maxY - targetBounds.minY + 1)
+      : 0;
+    const aliasIndices = new Set(sameHue.flatMap(candidate => {
+      if (candidate.index === target.index || candidate.stats.hue === null) return [];
+      if (hueDistance(candidate.stats.hue, targetHue) > maxAliasHueDistance) return [];
+      if (sourceSupportCounts[candidate.index] >= minSourceSupportCount) return [];
+
+      const candidateBounds = boundsForColor(assignment, width, height, candidate.index);
+      const candidateArea = candidateBounds
+        ? (candidateBounds.maxX - candidateBounds.minX + 1) * (candidateBounds.maxY - candidateBounds.minY + 1)
+        : 0;
+      const overlapArea = targetBounds && candidateBounds
+        ? boundsOverlapArea(targetBounds, candidateBounds)
+        : 0;
+      const overlapRatio = overlapArea / Math.max(1, Math.min(targetArea, candidateArea));
+      return candidate.count < target.count * 0.5 || overlapRatio >= 0.75
+        ? [candidate.index]
+        : [];
+    }));
     if (aliasIndices.size === 0) continue;
 
     for (const candidate of sameHue) consumed.add(candidate.index);
@@ -1201,6 +1774,86 @@ function collapseSameHueLogoAliasColors(
       const color = assignment[i];
       if (color !== 255 && aliasIndices.has(color)) assignment[i] = target.index;
     }
+  }
+}
+
+function consolidateSingleHueLogoPalette(colors: string[]): string[] {
+  const entries = colors.map(hex => {
+    const [r, g, b] = hexToRgb(hex);
+    return { hex, stats: getColorStats(r, g, b) };
+  });
+  const ink = entries.filter(entry => entry.stats.luminance < 220);
+  if (
+    ink.length < 6
+    || ink.some(entry => entry.stats.hue === null || entry.stats.saturation < 0.2)
+  ) {
+    return colors;
+  }
+
+  const referenceHue = ink[0].stats.hue!;
+  if (ink.some(entry => hueDistance(entry.stats.hue!, referenceHue) > 25)) return colors;
+
+  const sorted = [...ink].sort((a, b) => a.stats.luminance - b.stats.luminance);
+  const gaps = sorted.slice(1).map((entry, index) => ({
+    after: index,
+    size: entry.stats.luminance - sorted[index].stats.luminance,
+  })).sort((a, b) => b.size - a.size);
+  if (gaps.length < 2 || gaps[1].size < 18) return colors;
+
+  const [firstCut, secondCut] = gaps.slice(0, 2).map(gap => gap.after + 1).sort((a, b) => a - b);
+  const bands = [
+    sorted.slice(0, firstCut),
+    sorted.slice(firstCut, secondCut),
+    sorted.slice(secondCut),
+  ];
+  const representatives = bands.map(band => {
+    const middle = (band[0].stats.luminance + band[band.length - 1].stats.luminance) / 2;
+    return [...band].sort((a, b) => (
+      Math.abs(a.stats.luminance - middle) - Math.abs(b.stats.luminance - middle)
+      || b.stats.saturation - a.stats.saturation
+    ))[0].hex;
+  });
+  return [...representatives, ...entries.filter(entry => entry.stats.luminance >= 220).map(entry => entry.hex)];
+}
+
+function collapseSingleHueLogoAssignment(
+  assignment: Uint8Array,
+  threadColors: string[],
+): void {
+  const used = new Set<number>();
+  for (const index of assignment) {
+    if (index !== 255) used.add(index);
+  }
+  const activeIndices = [...used].sort((a, b) => a - b);
+  const activeColors = activeIndices.map(index => threadColors[index]);
+  const consolidated = consolidateSingleHueLogoPalette(activeColors);
+  if (consolidated.length >= activeColors.length) return;
+
+  const representatives = consolidated
+    .map(hex => threadColors.findIndex(color => color.toLowerCase() === hex.toLowerCase()))
+    .filter(index => index >= 0);
+  const remap = new Map<number, number>();
+  for (const index of activeIndices) {
+    const [r, g, b] = hexToRgb(threadColors[index]);
+    const stats = getColorStats(r, g, b);
+    if (stats.luminance >= 220) continue;
+    const candidates = representatives.filter(candidate => {
+      const [cr, cg, cb] = hexToRgb(threadColors[candidate]);
+      return getColorStats(cr, cg, cb).luminance < 220;
+    });
+    if (candidates.length === 0) continue;
+    const target = candidates.reduce((best, candidate) => {
+      const [br, bg, bb] = hexToRgb(threadColors[best]);
+      const [cr, cg, cb] = hexToRgb(threadColors[candidate]);
+      return colorDistanceSq(r, g, b, cr, cg, cb) < colorDistanceSq(r, g, b, br, bg, bb)
+        ? candidate
+        : best;
+    });
+    remap.set(index, target);
+  }
+  for (let i = 0; i < assignment.length; i++) {
+    const target = remap.get(assignment[i]);
+    if (target !== undefined) assignment[i] = target;
   }
 }
 
@@ -2074,7 +2727,7 @@ export async function POST(request: NextRequest) {
       !useLineArtPalette
       && (effectiveStyle === 'cartoon_render'
         || autoCharacterRenderSource);
-    const detectedColors = useLineArtPalette
+    const rawDetectedColors = useLineArtPalette
       ? ['#000000']
       : extractDominantColors(pixels, w * h, alphaMask, {
         mergeThreshold: preserveLogoDetailColors
@@ -2086,8 +2739,18 @@ export async function POST(request: NextRequest) {
         preserveLogoAccents: preserveLogoDetailColors,
         preferBrightBaseColors: useCartoonPalette || preserveLogoDetailColors,
         whiteMinRatio: useCartoonPalette || preserveLogoDetailColors ? CARTOON_RENDER_WHITE_MIN_RATIO : PHOTO_WHITE_MIN_RATIO,
-        maxColors: useCartoonPalette ? CARTOON_RENDER_MAX_COLORS : 12,
+        maxColors: useCartoonPalette
+          ? CARTOON_RENDER_MAX_COLORS
+          : preserveLogoDetailColors ? 13 : 12,
       });
+    const consolidatedLogoColors = preserveLogoDetailColors
+      ? consolidateSingleHueLogoPalette(rawDetectedColors)
+      : rawDetectedColors;
+    const addedWhiteHighlightColor = preserveLogoDetailColors
+      && !consolidatedLogoColors.some(hex => hexToRgb(hex).every(channel => channel > 240));
+    const detectedColors = addedWhiteHighlightColor
+      ? [...consolidatedLogoColors, '#ffffff']
+      : consolidatedLogoColors;
     const usingProvidedColors = !!(providedColors && providedColors.length >= 1);
     const threadColors = usingProvidedColors ? providedColors : detectedColors;
     const palette = threadColors.map(hexToRgb);
@@ -2514,7 +3177,8 @@ export async function POST(request: NextRequest) {
       collapseFlatWordmarkAliasColors(assignment, w, h, paletteStats, threadColors, isBlackIdx, isWhiteIdx);
       collapseFlatLogoNeutralFringeIntoChromaticForeground(assignment, w, h, paletteStats, isWhiteIdx);
       collapseMonochromeLogoAliasColors(assignment, paletteStats, isWhiteIdx);
-      collapseSameHueLogoAliasColors(assignment, paletteStats, isWhiteIdx);
+      collapseSameHueLogoAliasColors(assignment, w, h, palette, paletteStats, isWhiteIdx, pixels);
+      collapseSingleHueLogoAssignment(assignment, threadColors);
     }
     if (useCartoonRenderTrace) {
       const isDarkCartoonTargetIdx = palette.map((_, index) => isBlackIdx[index] || isMutedDarkCartoonIdx[index]);
@@ -2753,8 +3417,10 @@ export async function POST(request: NextRequest) {
       if (!mask.includes(0)) return [];
 
       removeSmallMaskComponents(mask, w, h, Math.max(10, Math.round(w * h * 0.000015)));
-      fillSmallMaskHoles(mask, w, h, CARTOON_RENDER_DARK_MAX_HOLE_PIXELS, { preserveElongatedHoles: true });
-      dilateBlackMask(mask, w, h, 2);
+      if (useCartoonRenderTrace) {
+        fillSmallMaskHoles(mask, w, h, CARTOON_RENDER_DARK_MAX_HOLE_PIXELS, { preserveElongatedHoles: true });
+        dilateBlackMask(mask, w, h, 2);
+      }
       return traceMaskPaths(mask, threadColors[colorIndex], {
         turdSize: CARTOON_RENDER_DETAIL_TURD_SIZE,
         alphaMax: 0.65,
@@ -3600,7 +4266,9 @@ export async function POST(request: NextRequest) {
         ? buildSaturatedLogoSourceHueMask(pixels, alphaMask, traceAssignment, w, h, c, paletteStats[c])
         : null;
       if (sourceHueLogoMask) {
-        mask.set(sourceHueLogoMask);
+        for (let i = 0; i < mask.length; i++) {
+          if (sourceHueLogoMask[i] === 0) mask[i] = 0;
+        }
       }
 
       // Clear outer 2px border to eliminate edge artifacts (spurious vertical/horizontal lines)
@@ -3735,10 +4403,83 @@ export async function POST(request: NextRequest) {
       const alphaMax = isMonochromeLogoInk ? 0.95 : useCartoonRenderTrace && !isCartoonRenderDetailColor ? 0.85 : 0.7;
       const optTolerance = isMonochromeLogoInk ? 0.28 : useCartoonRenderTrace && !isCartoonRenderDetailColor ? 0.2 : 0.1;
 
-      // Extract <path> elements from Potrace output
-      const paths = await traceMaskPaths(mask, threadColors[c], { turdSize, alphaMax, optTolerance });
+      const isSaturatedDarkCartoonOutlineColor = useCartoonRenderTrace
+        && !isBlackIdx[c]
+        && (paletteStats[c]?.luminance ?? Infinity) < 70
+        && (paletteStats[c]?.saturation ?? 0) >= 0.22;
+      const sourceRegions = (useFlatGraphicTrace && preserveLogoDetailColors) || isSaturatedDarkCartoonOutlineColor
+        ? inferTraceMaskSourceRegions(mask, { width: w, height: h }, threadColors[c])
+        : [];
+      const fillColorIndices = new Set<number>();
+      const outlineBoundaryColorIndices = new Set<number>();
+      for (let fillColorIndex = 0; fillColorIndex < paletteStats.length; fillColorIndex++) {
+        if (fillColorIndex === c) continue;
+        const stats = paletteStats[fillColorIndex];
+        if (stats && stats.luminance > 70) outlineBoundaryColorIndices.add(fillColorIndex);
+        if (stats && stats.luminance > 70 && stats.luminance <= 220) fillColorIndices.add(fillColorIndex);
+      }
+      const outlineRegions = sourceRegions.filter(region => (
+        region.role === EMBROIDERY_SOURCE_REGION_ROLE.outline
+        && region.fillRatio <= 0.7
+      ));
+      const convertOutlineComponents = ((useFlatGraphicTrace && preserveLogoDetailColors) || isSaturatedDarkCartoonOutlineColor)
+        && (paletteStats[c]?.luminance ?? Infinity) < 70
+        && outlineRegions.length > 0
+        && sourceRegions.length <= 64;
+      let paths: string[];
+      if (convertOutlineComponents) {
+        const remainingMask = Buffer.from(mask);
+        const outlineMask = Buffer.alloc(mask.length, 255);
+        const outlineVisited = new Uint8Array(mask.length);
+        for (const region of outlineRegions) {
+          moveForegroundComponentToMasks(
+            mask,
+            { width: w, height: h },
+            region.seedIndex,
+            outlineVisited,
+            outlineMask,
+            remainingMask,
+          );
+        }
+        const centerlinePaths = await traceOutlineCenterlinePaths(
+          outlineMask,
+          { width: w, height: h },
+          threadColors[c],
+          traceAssignment,
+          c,
+          outlineBoundaryColorIndices,
+          true,
+          true,
+        );
+        if (centerlinePaths.length > 0) {
+          const remainingPaths = remainingMask.includes(0)
+            ? await traceMaskPaths(remainingMask, threadColors[c], { turdSize, alphaMax, optTolerance })
+            : [];
+          paths = [...remainingPaths, ...centerlinePaths];
+        } else {
+          paths = await traceMaskPaths(mask, threadColors[c], { turdSize, alphaMax, optTolerance });
+        }
+      } else {
+        // Extract <path> elements from Potrace output
+        paths = await traceMaskPaths(mask, threadColors[c], { turdSize, alphaMax, optTolerance });
+      }
       if (paths.length > 0) {
         activeColorIndices.push(c);
+        const sourceOutlineCenterlines = !convertOutlineComponents
+          && !isSaturatedDarkCartoonOutlineColor
+          && sourceRegions.length > 0
+          && sourceRegions.length <= 64
+          && (paletteStats[c]?.saturation ?? 0) >= 0.22
+          && sourceRegions.every(region => region.fillRatio <= 0.7)
+          ? await traceOutlineCenterlinePaths(
+            mask,
+            { width: w, height: h },
+            threadColors[c],
+            traceAssignment,
+            c,
+            fillColorIndices,
+          )
+          : [];
         const fillMode = traceMode === 'flat_graphic' || (
           useCartoonRenderTrace
           && (isWhiteIdx[c] || isBlackIdx[c])
@@ -3758,14 +4499,16 @@ export async function POST(request: NextRequest) {
             const sourceRegionIds = readPathAttribute(path, EMBROIDERY_SVG_ATTR.sourceRegionIds)
               ?.split(/\s+/)
               .filter(Boolean) ?? [];
+            const sourceRegionRole = readSourceRegionRole(path);
             const isFlatLogoFillPath = useFlatGraphicTrace
               && preserveLogoDetailColors
               && !isFlatOutlinedIllustration
               && !usingProvidedColors
               && isBlackIdx[c]
               && (
-                readSourceRegionRole(path) !== EMBROIDERY_SOURCE_REGION_ROLE.outline
-                || sourceRegionIds.length >= 3
+                sourceRegionRole === EMBROIDERY_SOURCE_REGION_ROLE.fill
+                || (sourceRegionIds.length >= 3
+                  && sourceRegionIds.every(id => id.startsWith('src-outline-')))
               );
             const pathFillMode = useCartoonRenderTrace && isBlackIdx[c]
               ? isThinCartoonBlackOutlinePath(path, w, h) ? undefined : EMBROIDERY_FILL_MODE.solid
@@ -3778,12 +4521,16 @@ export async function POST(request: NextRequest) {
               : colored;
             return useCartoonRenderTrace ? markCartoonRenderPath(rolePath) : rolePath;
           });
+        coloredPaths.push(...sourceOutlineCenterlines);
         const useSourceDetailTrace = useCartoonRenderTrace || preserveLogoDetailColors;
         const markSourceDetailPath = (path: string, protectedDetail = false): string => {
           const rolePath = markStitchRolePath(path, protectedDetail ? EMBROIDERY_STITCH_ROLE.tinyDetail : EMBROIDERY_STITCH_ROLE.sourceDetail);
           return useCartoonRenderTrace ? markCartoonRenderPath(rolePath) : markContractSourceDetailPath(rolePath);
         };
-        const sourceDarkInkPaths = useSourceDetailTrace && isBlackIdx[c]
+        const shouldRecoverSourceDarkInk = useSourceDetailTrace
+          && isBlackIdx[c]
+          && (!useFlatGraphicTrace || hasNativeTransparency || isFlatOutlinedIllustration);
+        const sourceDarkInkPaths = shouldRecoverSourceDarkInk
           ? reconcileRecoveredDetailsWithCounters(
             paths,
             (await traceSourceDarkInkPaths(c)).flatMap(splitPathElementSubpaths),
@@ -3798,7 +4545,20 @@ export async function POST(request: NextRequest) {
             if (!shouldUseLineMode) return markSourceDetailPath(colored, protectedSolidMark);
             if (isBroadProtectedFeatureSourceOutline(path, protectedSourceOutlineBounds, w, h)) return [];
 
-            return markCartoonRenderPath(markDetailLinePath(markStitchRolePath(colored, EMBROIDERY_STITCH_ROLE.sourceOutline)));
+            const pathData = extractPathD(path);
+            const sourceWidth = pathData
+              ? estimateSourceOutlineWidth(
+                flattenPath(pathData).flat(),
+                traceAssignment,
+                { width: w, height: h },
+                c,
+              )
+              : null;
+            const markedOutline = markStitchRolePath(
+              withSourceOutlineWidth(colored, sourceWidth),
+              EMBROIDERY_STITCH_ROLE.sourceOutline,
+            );
+            return markCartoonRenderPath(markDetailLinePath(markedOutline));
           })
           : [];
         const protectedFeatureCompactDarkFillPaths = useCartoonRenderTrace && isBlackIdx[c]

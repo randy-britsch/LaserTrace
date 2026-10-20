@@ -62,6 +62,7 @@ interface EmbroideryExportProps {
   svgContent: string | null;
   imageData?: string | null;
   fileName?: string;
+  sampleArtworkHint?: 'logo' | null;
   defaultOpen?: boolean;
   startWithText?: boolean;
   initialPlan?: StitchPlan | null;
@@ -377,6 +378,14 @@ export function shouldUseSourceFaithfulIllustrationExport(
     || (!analysis && settings.artworkStyle === 'cartoon_render');
 }
 
+export function hasMeasuredSourceOutlineWidths(svg: string | null | undefined): boolean {
+  if (!svg) return false;
+  return [...svg.matchAll(/<path\b[^>]*>/g)].some(([path]) => (
+    path.includes('data-stitch-role="source-outline"')
+    && /data-source-outline-width="[\d.]+"/.test(path)
+  ));
+}
+
 function legacyStitchPlanToCoordinatePlan(plan: StitchPlan): StitchCoordinatePlan {
   const commands: StitchCoordinatePlan['commands'] = [];
   const threadPalette = [...new Set(plan.blocks.map((block) => block.color.toLowerCase()))]
@@ -540,6 +549,7 @@ const MONOCHROME_LINE_ART_TRACE_SETTINGS: ConversionSettings = {
 };
 
 const MAX_API_DIMENSION = 1400;
+const EMBROIDERY_CENTERLINE_TRACE_MAX_DIMENSION = 350;
 const EMBROIDERY_PREVIEW_TRACE_MAX_DIMENSION = 220;
 
 export function resizeImageForApi(base64: string, maxDimension = MAX_API_DIMENSION): Promise<string> {
@@ -797,7 +807,7 @@ export function renderRasterLineArtPreviewSvg(
   });
 }
 
-export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', sampleArtworkHint = null, defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
@@ -805,6 +815,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const [exportMode, setExportMode] = useState<'direct' | 'handoff'>('direct');
   const [mergedSvg, setMergedSvg] = useState<{ for: string; textKey: string; version: number; svg: string } | null>(null);
   const [isColorTracing, _setIsColorTracing] = useState(false);
+  const colorTraceRunId = useRef(0);
   const [traceError, setTraceError] = useState<string | null>(null);
   const [showPaletteSelector, setShowPaletteSelector] = useState(false);
   const [showAnimated, setShowAnimated] = useState(false);
@@ -1287,16 +1298,24 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         }
 
         if (cancelled) return;
-        setAnalysis(data.analysis);
+        const resolvedAnalysis = sampleArtworkHint === 'logo'
+          ? {
+              ...data.analysis,
+              detectedType: 'logo' as const,
+              recommendedPipeline: 'logo-fill' as const,
+              classificationReason: 'built-in-sample-logo-hint',
+            }
+          : data.analysis;
+        setAnalysis(resolvedAnalysis);
         setAnalysisError(null);
 
         if (
-          (data.analysis.recommendedPipeline === 'logo-fill'
-            || data.analysis.recommendedPipeline === 'patch-simplified'
-            || data.analysis.recommendedPipeline === 'line-running')
+          (resolvedAnalysis.recommendedPipeline === 'logo-fill'
+            || resolvedAnalysis.recommendedPipeline === 'patch-simplified'
+            || resolvedAnalysis.recommendedPipeline === 'line-running')
           && !userEditedStitchType.current
         ) {
-          applyPipelineRecommendation(data.analysis.recommendedPipeline);
+          applyPipelineRecommendation(resolvedAnalysis.recommendedPipeline);
         }
       } catch (error) {
         if (!cancelled) {
@@ -1843,8 +1862,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     if (settings.artworkStyle === 'auto' && !analysis && !analysisError) return;
     const abortController = new AbortController();
     const signal = abortController.signal;
+    const traceRunId = ++colorTraceRunId.current;
     let timedOut = false;
     const timeoutId = window.setTimeout(() => {
+      if (traceRunId !== colorTraceRunId.current) return;
       timedOut = true;
       abortController.abort();
       setTraceError('Embroidery preview trace timed out. Using the current source preview so you can keep editing.');
@@ -1870,7 +1891,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       }
       if (signal.aborted) return;
 
-      const resizedImage = await resizeImageForApi(imageData);
+      const resizedImage = await resizeImageForApi(
+        imageData,
+        useCenterline ? EMBROIDERY_CENTERLINE_TRACE_MAX_DIMENSION : MAX_API_DIMENSION,
+      );
       if (signal.aborted) return;
 
       if (autoDetectedForImage.current !== imageData) {
@@ -2025,7 +2049,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
 	      } finally {
 	        window.clearTimeout(timeoutId);
-	        setIsColorTracing(false);
+               if (traceRunId === colorTraceRunId.current) setIsColorTracing(false);
 	      }
 	    })();
 
@@ -2034,7 +2058,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 	      abortController.abort();
 	      // Ensure processing flag is cleared when the effect is cleaned up
 	      // (e.g. React StrictMode double-mount, dep changes, or unmount).
-	      setIsColorTracing(false);
+         setIsColorTracing(false);
 	    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, settings.artworkStyle, settings.perceptionCategoryHint, analysis?.recommendedPipeline, analysis?.detectedType, analysis?.classificationReason, analysisChoice, analysisError, isOpen, textMaskKey]);
@@ -2313,7 +2337,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           detectedType: analysis.detectedType,
         })
       : null;
-    const allowAutomaticLogoFlatPreview = useModernLogoPathPreview || logoFlatBetaVerdict === 'beta-ready';
+    const allowAutomaticLogoFlatPreview = logoFlatBetaVerdict === 'beta-ready' || logoFlatBetaVerdict === 'unknown';
     const canBuildPreviewFromImage = useModernLogoPathPreview && Boolean(imageData);
 
     if (
@@ -2504,7 +2528,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         })
       : null;
     const diagnosis = diagnoseLogoFlatPreview({
-      hasAnalysis: analysis !== null,
+      hasAnalysis: analysis !== null || useModernLogoPathPreview,
       // The experimental modern toggle is the operator's opt-in in the main UI.
       optedIn: true,
       // Placeholder family when there is no analysis yet; diagnose returns early in
@@ -2513,17 +2537,6 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       logoFlatVerdict: logoFlatBetaVerdict,
       modernPreviewAvailable: !showTextOverlay && modernLogoFlatPreview !== null,
     });
-    if (useModernLogoPathPreview && modernLogoFlatPreview) {
-      return {
-        diagnosis: {
-          ...diagnosis,
-          status: 'modern-logo-flat' as const,
-          reason: 'Preview uses the same modern logo-fill path as machine export for flat/logo character artwork.',
-          actionNeeded: null,
-        },
-        detectedFamily,
-      };
-    }
     return { diagnosis, detectedFamily };
   }, [analysis, analysisChoice, logoFlatBetaVerdict, modernLogoFlatPreview, showTextOverlay, useModernLogoPathPreview]);
 
@@ -2915,6 +2928,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       if (
         !authoredEmbroideryLettering
         && autoModernPreviewExport
+        && !(directFormat === 'pes' && Boolean(imageData))
         && autoModernPreviewFingerprint === autoModernPreviewFingerprintInput
         && autoModernPreviewExport.format === directFormat
       ) {
@@ -2978,11 +2992,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
       if (!modernArtworkSvg) return false;
 
+      const useMeasuredSourceOutlinePlan = directFormat === 'pes'
+        && hasMeasuredSourceOutlineWidths(modernArtworkSvg);
+
       // Cartoon/illustration artwork is already color-traced into embroidery
       // regions. Keep those source colors and outline semantics when writing
       // PES instead of sending them through the logo classifier, which can
       // turn fine dark details into a very large solid block.
-      if (useSourceFaithfulIllustrationExport && directFormat === 'pes') {
+      if (useSourceFaithfulIllustrationExport && directFormat === 'pes' || useMeasuredSourceOutlinePlan) {
         const artworkPlan = fitPlanToHoopCanvas(
           digitizeWithEngine(
             modernArtworkSvg,
@@ -3279,7 +3296,16 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
           <div className="rounded-lg border border-border-subtle bg-background p-3">
             {analysisError && (
-              <p className="mt-2 text-xs text-red-600 dark:text-red-400">{analysisError}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-300 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/30">
+                <p className="text-xs text-red-700 dark:text-red-300">{analysisError}</p>
+                <button
+                  onClick={handleAnalyzeForEmbroidery}
+                  disabled={!imageData || isAnalyzing}
+                  className="text-xs font-semibold text-red-800 underline underline-offset-2 hover:text-red-950 disabled:opacity-60 dark:text-red-200 dark:hover:text-white"
+                >
+                  {isAnalyzing ? 'Analyzing...' : 'Retry analysis'}
+                </button>
+              </div>
             )}
 
             {imageData && (

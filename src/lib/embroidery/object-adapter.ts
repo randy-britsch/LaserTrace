@@ -75,6 +75,24 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
       bounds,
       isClosed,
     });
+    const centerlinePoints = path.sourceKind === 'centerline'
+      ? flattenPath(path.d).flatMap((polyline, polylineIndex) => polyline.map((point, pointIndex) => {
+        const x = globalPathTransform
+          ? globalPathTransform.a * point.x + globalPathTransform.c * point.y + globalPathTransform.e
+          : point.x;
+        const y = globalPathTransform
+          ? globalPathTransform.b * point.x + globalPathTransform.d * point.y + globalPathTransform.f
+          : point.y;
+        return {
+          x: roundTo(offsetX + x * scale, 3),
+          y: roundTo(offsetY + y * scale, 3),
+          ...(pointIndex === 0 && (
+            polylineIndex > 0
+            || path.sourceRegionRole === EMBROIDERY_SOURCE_REGION_ROLE.outline
+          ) ? { jump: true } : {}),
+        };
+      }))
+      : undefined;
 
     const baseObject: EmbroideryObject = {
       id: `obj-${index + 1}`,
@@ -91,7 +109,7 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
       },
       geometry: {
         pathData: path.d,
-        points: path.points?.map((point) => ({
+        points: centerlinePoints ?? path.points?.map((point) => ({
           x: roundTo(offsetX + point.x * scale, 3),
           y: roundTo(offsetY + point.y * scale, 3),
         })),
@@ -173,7 +191,7 @@ function extractPathSources(svg: string): PathSource[] {
 
       sources.push({
         d: pathData,
-        color: normalizeColor(fill ?? stroke ?? groupColor),
+        color: resolvePathColor(fill, stroke, groupColor),
         id: textId ?? readPathSourceId(pathAttrs),
         sourceRegionId: readSourceRegionId(pathAttrs),
         sourceRegionIds: readSourceRegionIds(pathAttrs),
@@ -201,7 +219,7 @@ function extractPathSources(svg: string): PathSource[] {
       : 'svg-path';
     sources.push({
       d: pathData,
-      color: normalizeColor(fill ?? stroke ?? '#111827'),
+      color: resolvePathColor(fill, stroke, '#111827'),
       id: textId ?? readPathSourceId(attrs),
       sourceRegionId: readSourceRegionId(attrs),
       sourceRegionIds: readSourceRegionIds(attrs),
@@ -412,6 +430,16 @@ function normalizeColor(color: string): string {
     return `#${shortHex[1]}${shortHex[1]}${shortHex[2]}${shortHex[2]}${shortHex[3]}${shortHex[3]}`;
   }
   return HEX_COLOR_RE.test(value) ? value : '#111827';
+}
+
+function resolvePathColor(fill: string | null, stroke: string | null, fallback: string): string {
+  const fillColor = fill?.trim();
+  if (fillColor && fillColor.toLowerCase() !== 'none') return normalizeColor(fillColor);
+
+  const strokeColor = stroke?.trim();
+  if (strokeColor && strokeColor.toLowerCase() !== 'none') return normalizeColor(strokeColor);
+
+  return normalizeColor(fallback);
 }
 
 function roleStrokeColor(role: EmbroideryObject['role']): string {

@@ -697,7 +697,7 @@ function segmentsToSerpentinePoints(
       for (const [pointIndex, point] of sampled.entries()) {
         const rounded = roundPoint(point);
         const connectorMax = previous
-          ? Math.max(1.2, Math.abs(previous.y - rounded.y) * 1.5)
+          ? Math.min(maxStitchLengthMm, Math.max(1.2, Math.abs(previous.y - rounded.y) * 1.5))
           : 0;
         if (
           pointIndex === 0

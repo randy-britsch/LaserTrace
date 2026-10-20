@@ -331,11 +331,17 @@ export function diagnoseLogoFlatPreview(args: {
 
   // Detected family is logo-flat (the only beta conversion path) from here down.
   if (logoFlatVerdict === 'unknown') {
-    return {
-      status: 'unknown',
-      reason: 'Logo-flat beta verdict is unavailable.',
-      actionNeeded: 'Beta verdict unavailable — confirm the governance artifacts / verdict endpoint.',
-    };
+    return modernPreviewAvailable
+      ? {
+          status: 'modern-logo-flat',
+          reason: 'Modern logo-flat preview is available while the beta verdict is unavailable.',
+          actionNeeded: null,
+        }
+      : {
+          status: 'unknown',
+          reason: 'Logo-flat beta verdict is unavailable.',
+          actionNeeded: 'Beta verdict unavailable — confirm the governance artifacts / verdict endpoint.',
+        };
   }
 
   if (logoFlatVerdict !== 'beta-ready') {

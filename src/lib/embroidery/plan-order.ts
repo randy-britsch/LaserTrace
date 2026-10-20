@@ -15,6 +15,9 @@ const ROLE_PRIORITY: Record<EmbroideryObject['role'], number> = {
   review: 4,
   ignore: 5,
 };
+const SOURCE_OUTLINE_MAX_ROUTE_SEEDS = 64;
+const SOURCE_OUTLINE_TRIM_DISTANCE_MM = 3;
+const SOURCE_OUTLINE_MAX_JUMP_SEGMENT_MM = 12.1;
 
 export function orderEmbroideryObjects(
   objects: EmbroideryObject[],
@@ -57,7 +60,7 @@ export function sortEmbroideryObjectsForPlanning(
 }
 
 function sortWithinGroup(objects: EmbroideryObject[], options: PlanOrderOptions): EmbroideryObject[] {
-  const generic = objects.slice().sort((a, b) => {
+  const sorted = objects.slice().sort((a, b) => {
     const roleDelta = ROLE_PRIORITY[a.role] - ROLE_PRIORITY[b.role];
     if (roleDelta !== 0) return roleDelta;
 
@@ -71,6 +74,9 @@ function sortWithinGroup(objects: EmbroideryObject[], options: PlanOrderOptions)
 
     return a.id.localeCompare(b.id);
   });
+  const generic = options.mode === 'logo-fill'
+    ? orderSourceOutlineObjectsByTravel(sorted)
+    : sorted;
 
   if (!shouldUseLineArtOrdering(generic, options.mode)) {
     return generic;
@@ -96,6 +102,127 @@ function sortWithinGroup(objects: EmbroideryObject[], options: PlanOrderOptions)
   });
 
   return merged;
+}
+
+function orderSourceOutlineObjectsByTravel(objects: EmbroideryObject[]): EmbroideryObject[] {
+  const ordered = objects.slice();
+  const indexesByColor = new Map<string, number[]>();
+
+  objects.forEach((object, index) => {
+    if (object.role !== 'running' || object.source.sourceRegionRole !== 'outline') return;
+    const color = object.color.hex.toLowerCase();
+    const indexes = indexesByColor.get(color) ?? [];
+    indexes.push(index);
+    indexesByColor.set(color, indexes);
+  });
+
+  for (const indexes of indexesByColor.values()) {
+    if (indexes.length < 2) continue;
+    const sourceOutlines = indexes.map(index => ordered[index]);
+    const seedStride = Math.max(1, Math.ceil(sourceOutlines.length / SOURCE_OUTLINE_MAX_ROUTE_SEEDS));
+    let routed = sourceOutlines;
+    let bestScore: [number, number, number] | null = null;
+
+    for (let seedIndex = 0; seedIndex < sourceOutlines.length; seedIndex += seedStride) {
+      const candidate = routeSourceOutlinesFromSeed(sourceOutlines, seedIndex);
+      const score = scoreSourceOutlineRoute(candidate);
+      if (!bestScore || compareSourceOutlineScores(score, bestScore) < 0) {
+        routed = candidate;
+        bestScore = score;
+      }
+    }
+
+    indexes.forEach((index, routedIndex) => {
+      ordered[index] = routed[routedIndex];
+    });
+  }
+
+  return ordered;
+}
+
+function routeSourceOutlinesFromSeed(objects: EmbroideryObject[], seedIndex: number): EmbroideryObject[] {
+  const remaining = objects.slice();
+  const first = remaining.splice(seedIndex, 1)[0];
+  if (!first) return objects.slice();
+  const routed = [first];
+
+  while (remaining.length > 0) {
+    const currentPoints = routed[routed.length - 1].geometry.points;
+    const currentEnd = currentPoints?.[currentPoints.length - 1];
+    if (!currentEnd) return objects.slice();
+
+    let closestIndex = -1;
+    let closestDistance = Number.POSITIVE_INFINITY;
+    let reverseClosest = false;
+    remaining.forEach((candidate, candidateIndex) => {
+      const points = candidate.geometry.points;
+      if (!points || points.length < 2) return;
+      const start = points[0];
+      const end = points[points.length - 1];
+      const startTravel = Math.hypot(start.x - currentEnd.x, start.y - currentEnd.y);
+      const canReverse = points.filter(point => point.jump).length <= 1;
+      const endTravel = canReverse
+        ? Math.hypot(end.x - currentEnd.x, end.y - currentEnd.y)
+        : Number.POSITIVE_INFINITY;
+      const travel = Math.min(startTravel, endTravel);
+      if (travel < closestDistance) {
+        closestDistance = travel;
+        closestIndex = candidateIndex;
+        reverseClosest = endTravel < startTravel;
+      }
+    });
+    if (closestIndex < 0) return objects.slice();
+
+    const next = remaining.splice(closestIndex, 1)[0];
+    routed.push(reverseClosest ? reverseSourceOutline(next) : next);
+  }
+
+  return routed;
+}
+
+function scoreSourceOutlineRoute(objects: EmbroideryObject[]): [number, number, number] {
+  let trimTransitions = 0;
+  let jumpSegments = 0;
+  let travelDistance = 0;
+
+  for (let index = 1; index < objects.length; index++) {
+    const previousPoints = objects[index - 1].geometry.points;
+    const nextPoints = objects[index].geometry.points;
+    const previousEnd = previousPoints?.[previousPoints.length - 1];
+    const nextStart = nextPoints?.[0];
+    if (!previousEnd || !nextStart) continue;
+
+    const travel = Math.hypot(nextStart.x - previousEnd.x, nextStart.y - previousEnd.y);
+    if (travel >= SOURCE_OUTLINE_TRIM_DISTANCE_MM) trimTransitions++;
+    jumpSegments += Math.max(1, Math.ceil(travel / SOURCE_OUTLINE_MAX_JUMP_SEGMENT_MM));
+    travelDistance += travel;
+  }
+
+  return [trimTransitions, jumpSegments, travelDistance];
+}
+
+function compareSourceOutlineScores(
+  left: [number, number, number],
+  right: [number, number, number],
+): number {
+  for (let index = 0; index < left.length; index++) {
+    if (left[index] !== right[index]) return left[index] - right[index];
+  }
+  return 0;
+}
+
+function reverseSourceOutline(object: EmbroideryObject): EmbroideryObject {
+  const points = object.geometry.points;
+  if (!points || points.length < 2) return object;
+  const reversed: NonNullable<EmbroideryObject['geometry']['points']> = points.slice().reverse().map(({ x, y }) => ({ x, y }));
+  if (points.some(point => point.jump)) reversed[0] = { ...reversed[0], jump: true };
+  return {
+    ...object,
+    geometry: {
+      ...object.geometry,
+      points: reversed,
+    },
+  };
 }
 
 function shouldUseLineArtOrdering(

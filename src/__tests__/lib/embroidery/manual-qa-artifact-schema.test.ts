@@ -34,10 +34,10 @@ function makeArtifact() {
         trimCount: { coordinate: 3 },
         colorChanges: { coordinate: 2 },
         fileSize: { modernExportBytes: 900 },
-        previewQuality: 'mixed',
-        exportTrustworthy: 'mixed',
+        previewQuality: 'mixed' as const,
+        exportTrustworthy: 'mixed' as const,
         quality: {
-          overallQuality: 'promising',
+          overallQuality: 'promising' as const,
           coverageScore: 0.9,
           safetyScore: 1,
           confidenceScore: 0.9,

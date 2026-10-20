@@ -233,6 +233,10 @@ export function prepareLogoObjects(
       return object;
     }
 
+    if (object.source.sourceRegionRole === 'outline' && (!isExplicitlyClosed(object) || object.source.kind === 'centerline')) {
+      return { ...object, role: 'running' as const };
+    }
+
     if (role === 'ignore') {
       return object;
     }
