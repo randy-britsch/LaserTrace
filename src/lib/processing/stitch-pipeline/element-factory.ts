@@ -1561,6 +1561,13 @@ export function createElements(
       && path.stitchRole === undefined
       && path.paintType === 'fill'
     ) {
+      if (isGeneratedCartoon && hexLuminance(color) < 60) {
+        // Raster traces can represent an outline as a filled ink footprint
+        // beneath a light interior. Sewing that footprint after light fills
+        // paints white features (such as claws) dark. Keep the contour instead.
+        topLayerBlackOutlines.push(new CartoonSourceOutlineElement(polylines, color));
+        continue;
+      }
       elements.push(createFillElement(
         settings.stitchType,
         polylines,
