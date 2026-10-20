@@ -135,7 +135,6 @@ const SHADED_TRACE_SMOOTH_RADIUS = 7;
 const CARTOON_RENDER_TRACE_SMOOTH_RADIUS = 3;
 const FLAT_COLOR_TRACE_SMOOTH_RADIUS = 3;
 const FLAT_GRAPHIC_TRACE_SMOOTH_RADIUS = 1;
-const LOGO_MIN_TRACE_DIMENSION = 675;
 // Tuned against SodaShop Minnie commercial PES while preserving mid-size
 // cartoon features (gray shoe sole detail, eye sclera, hand creases). 25
 // killed shoe gray plates and left black outline blobs. 12 keeps speckle
@@ -1889,7 +1888,9 @@ function inferCompactSingleHueLogoPalette(
   if (bands.some(band => band.length === 0)) return null;
   return bands.map((band, bandIndex) => {
     const representative = bandIndex === 1
-      ? band[Math.floor((band.length - 1) / 2)]
+      ? band.reduce((best, index) => (
+        entries[index].stats.saturation > entries[best].stats.saturation ? index : best
+      ))
       : band.reduce((best, index) => support[index] > support[best] ? index : best);
     return entries[representative].hex;
   });
@@ -2659,10 +2660,9 @@ export async function POST(request: NextRequest) {
     const hasAlpha = meta.channels === 4 || meta.hasAlpha;
     const maxDim = 1400;
     const sourceMaxDim = Math.max(origW, origH);
-    const logoScaleFactor = requestedStyle === 'logo' && !hasAlpha && sourceMaxDim < LOGO_MIN_TRACE_DIMENSION
-      ? LOGO_MIN_TRACE_DIMENSION / sourceMaxDim
-      : 1;
-    const scaleFactor = Math.min(maxDim / sourceMaxDim, Math.max(1, logoScaleFactor));
+    // Upscaling a small raster logo magnifies JPEG blocks into separate trace
+    // regions and multiplies stitch commands without recovering detail.
+    const scaleFactor = Math.min(maxDim / sourceMaxDim, 1);
     const w = Math.round(origW * scaleFactor);
     const h = Math.round(origH * scaleFactor);
 
