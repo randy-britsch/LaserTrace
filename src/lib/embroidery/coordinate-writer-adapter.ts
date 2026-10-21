@@ -173,6 +173,8 @@ export function writeDebugEmbroideryFile(input: WriterInput, format: DebugEmbroi
           designName: 'LaserTrace embroidery',
           category: 'Lettering and artwork',
           author: 'LaserTrace',
+          hoopWidthMm: input.widthMm,
+          hoopHeightMm: input.heightMm,
         }),
         mimeType: 'application/octet-stream',
         extension: 'pes',

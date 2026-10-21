@@ -3073,6 +3073,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           designName: 'LaserTrace embroidery',
           category: 'Illustration and lettering',
           author: 'LaserTrace',
+          hoopWidthMm: settings.hoopWidth,
+          hoopHeightMm: settings.hoopHeight,
         });
         const exportFilename = uniqueMachineFilename(directFormat);
         downloadBytes(bytes, 'application/octet-stream', exportFilename);
@@ -3132,6 +3134,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           designName: 'LaserTrace embroidery',
           category: 'Lettering and artwork',
           author: 'LaserTrace',
+          hoopWidthMm: settings.hoopWidth,
+          hoopHeightMm: settings.hoopHeight,
         });
       }
       const exportFilename = uniqueMachineFilename(directFormat);
@@ -3200,6 +3204,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             designName: 'LaserTrace embroidery',
             category: 'Lettering and artwork',
             author: 'LaserTrace',
+            hoopWidthMm: settings.hoopWidth,
+            hoopHeightMm: settings.hoopHeight,
           });
           ext = 'pes';
           mimeType = 'application/octet-stream';
@@ -3264,8 +3270,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       return;
     }
     const encoded = encodeForMachine(planForEncoding);
-    const exportFilename = writeMachineFile(encoded);
-    setDebugExportFilename(exportFilename);
+    try {
+      const exportFilename = writeMachineFile(encoded);
+      setDebugExportFilename(exportFilename);
+    } catch (error) {
+      setDebugExportError(error instanceof Error ? error.message : 'Could not export the machine file.');
+    }
   };
 
   const textEditorPanel = (

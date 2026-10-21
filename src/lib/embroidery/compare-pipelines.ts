@@ -263,6 +263,8 @@ function countByCommand(stitches: Array<{ cmd: number }>, cmd: number): number {
 function writeLegacyBytes(
   format: EmbroideryComparisonFormat,
   encoded: ReturnType<typeof encode>,
+  widthMm: number,
+  heightMm: number,
 ): Uint8Array {
   switch (format) {
     case 'dst':
@@ -278,6 +280,8 @@ function writeLegacyBytes(
         designName: 'LaserTrace embroidery',
         category: 'Lettering and artwork',
         author: 'LaserTrace',
+        hoopWidthMm: widthMm,
+        hoopHeightMm: heightMm,
       });
     default:
       throw new Error(`Unsupported legacy format: ${format}`);
@@ -309,7 +313,7 @@ export async function runLegacyPipelineSafely(
 
     const stitchPlan = digitizeWithEngine(request.svg, settings);
     const encoded = encode(stitchPlan);
-    const bytes = writeLegacyBytes(request.format, encoded);
+    const bytes = writeLegacyBytes(request.format, encoded, widthMm, heightMm);
 
     return {
       pipeline: 'legacy',

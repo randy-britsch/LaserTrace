@@ -1,5 +1,5 @@
 /**
- * PES Binary Writer (v1 truncated format)
+ * PES Binary Writer
  *
  * Writes Brother/Baby Lock PES embroidery files.
  * Based on the pystitch PesWriter + PecWriter.
@@ -115,7 +115,7 @@ export function writePes(pattern: EncodedPattern): Uint8Array {
   return buf.toUint8Array();
 }
 
-// ─── PES v6 (truncated) Writer ──────────────────────────────────────────────
+// ─── PES v6 Writer ──────────────────────────────────────────────────────────
 
 /**
  * Per-thread metadata for PES v6 thread chart entries.
@@ -132,13 +132,8 @@ export interface PesThreadInfo {
 }
 
 /**
- * Options for writing a PES v6 truncated file.
- *
- * "Truncated" v6 means: full v6 header (with design metadata + thread
- * chart) + PEC block + minimal v6 addendum, but no CEmbOne/CSewSeg
- * vector blocks. This is the smallest delta from v1 that surfaces the
- * design name + thread label strings to compatible readers, while
- * keeping the PEC stitch data byte-for-byte identical.
+ * Options for writing a complete PES v6 file with design records, a PEC
+ * stitch block, machine thumbnail, and thread chart.
  */
 export interface PesV6Options {
   designName?: string;
@@ -148,15 +143,18 @@ export interface PesV6Options {
   comments?: string;
   /** One entry per `pattern.colors` color, in order. Missing entries get defaults. */
   threads?: PesThreadInfo[];
+  /** Physical embroidery field selected by the user. Defaults to the smallest field that contains the stitches. */
+  hoopWidthMm?: number;
+  hoopHeightMm?: number;
 }
 
 /**
- * Write an encoded pattern to PES v6 truncated format.
+ * Write an encoded pattern to PES v6 with CEmbOne/CSewSeg design records.
  *
  * Compatible readers will surface the embedded design name and per-thread
- * brand/code/description strings. The PEC stitch block produced is byte
- * identical to `writePes` for the same pattern, so visual output is
- * unchanged — this only adds metadata.
+ * brand/code/description strings. The PEC stitch block remains the source of
+ * machine stitches; the design records and graphics make the file readable by
+ * machines that reject the shortened PES wrapper.
  */
 export function writePesV6(
   pattern: EncodedPattern,
@@ -171,13 +169,26 @@ export function writePesV6(
   const pecOffsetPos = buf.position;
   buf.writeUint32LE(0);
 
-  // PES v6 header (distinct_block_objects = 0 for truncated)
-  writePesHeaderV6(buf, pattern, options);
+  const bounds = computeBounds(pattern);
+  const hoop = resolvePesHoop(bounds, options);
+  const hasStitches = pattern.stitches.some(stitch => stitch.cmd === STITCH);
+  writePesHeaderV6(buf, pattern, options, hoop, hasStitches ? 1 : 0);
 
-  // 5 zero bytes + 2 + 2 (matches pyembroidery write_truncated_version_6)
-  buf.writeBytes(new Uint8Array(5));
-  buf.writeUint16LE(0x0000);
-  buf.writeUint16LE(0x0000);
+  let colorLog: Array<[number, number]> = [];
+  if (hasStitches) {
+    buf.writeUint16LE(0xFFFF);
+    buf.writeUint16LE(0);
+    colorLog = writePesDesignBlocks(buf, pattern, bounds);
+    buf.writeUint32LE(0);
+    buf.writeUint32LE(0);
+    for (let i = 0; i < colorLog.length; i++) {
+      buf.writeUint32LE(i);
+      buf.writeUint32LE(0);
+    }
+  } else {
+    buf.writeUint16LE(0);
+    buf.writeUint16LE(0);
+  }
 
   // Patch PEC offset to point here
   const pecStart = buf.position;
@@ -186,10 +197,17 @@ export function writePesV6(
   // PEC block (identical to v1)
   writePec(buf, pattern);
 
-  // PES addendum — truncated path uses placeholder ([0xFF], [])
-  // 1 byte 0xFF + 127 bytes 0x20 fill = 128 bytes total
-  buf.writeUint8(0xFF);
-  buf.writeBytes(new Uint8Array(127).fill(0x20));
+  // The addendum carries the PEC palette indices and true RGB thread values.
+  const pecIndices = findNearestPecColors(pattern.colors);
+  const colorInfo = [Math.max(0, pecIndices.length - 1), ...pecIndices];
+  buf.writeBytes(Uint8Array.from(colorInfo));
+  buf.writeBytes(new Uint8Array(Math.max(0, 128 - colorInfo.length)).fill(0x20));
+  for (let i = 0; i < pattern.colors.length; i++) buf.writeBytes(new Uint8Array(0x90));
+  for (const hex of pattern.colors) {
+    buf.writeUint8(parseInt(hex.slice(5, 7), 16));
+    buf.writeUint8(parseInt(hex.slice(3, 5), 16));
+    buf.writeUint8(parseInt(hex.slice(1, 3), 16));
+  }
 
   // Trailing 0x0000 (v6-only; not present in v5/v4)
   buf.writeUint16LE(0x0000);
@@ -201,6 +219,8 @@ function writePesHeaderV6(
   buf: GrowableBuffer,
   pattern: EncodedPattern,
   options: PesV6Options,
+  hoop: { width: number; height: number },
+  distinctBlockObjects: number,
 ): void {
   // Hoop selector
   buf.writeUint16LE(0x01);
@@ -215,17 +235,17 @@ function writePesHeaderV6(
   writePesString8(buf, options.keywords);
   writePesString8(buf, options.comments);
 
-  // Page / hoop layout fields (defaults from pyembroidery)
+  // Page / hoop layout fields. These must describe the actual sewing field.
   buf.writeUint16LE(0);       // OptimizeHoopChange = false
   buf.writeUint16LE(0);       // Design Page Is Custom = false
-  buf.writeUint16LE(0x64);    // Hoop Width  (100 mm)
-  buf.writeUint16LE(0x64);    // Hoop Height (100 mm)
+  buf.writeUint16LE(hoop.width);
+  buf.writeUint16LE(hoop.height);
   buf.writeUint16LE(0);       // Use Existing Design Area = false
-  buf.writeUint16LE(0xC8);    // designWidth  (200)
-  buf.writeUint16LE(0xC8);    // designHeight (200)
-  buf.writeUint16LE(0x64);    // designPageSectionWidth
-  buf.writeUint16LE(0x64);    // designPageSectionHeight
-  buf.writeUint16LE(0x64);    // p6
+  buf.writeUint16LE(Math.max(200, hoop.width));
+  buf.writeUint16LE(Math.max(200, hoop.height));
+  buf.writeUint16LE(hoop.width);
+  buf.writeUint16LE(hoop.height);
+  buf.writeUint16LE(hoop.width);
   buf.writeUint16LE(0x07);    // designPageBackgroundColor
   buf.writeUint16LE(0x13);    // designPageForegroundColor
   buf.writeUint16LE(0x01);    // ShowGrid
@@ -260,8 +280,137 @@ function writePesHeaderV6(
     writePesThread(buf, hex, info, i + 1);
   }
 
-  // distinct_block_objects = 0 for truncated path
+  buf.writeUint16LE(distinctBlockObjects);
+}
+
+const PES_HOOPS: ReadonlyArray<readonly [number, number]> = [
+  [40, 60], [50, 50], [60, 40], [80, 80], [100, 100],
+  [100, 170], [130, 130], [130, 180], [180, 130], [160, 260],
+  [260, 160], [200, 200], [200, 300], [300, 200],
+];
+
+function resolvePesHoop(
+  bounds: ReturnType<typeof computeBounds>,
+  options: PesV6Options,
+): { width: number; height: number } {
+  const requiredWidth = Math.max(0, bounds.maxX / 10);
+  const requiredHeight = Math.max(0, bounds.maxY / 10);
+  if (bounds.minX < -0.5 || bounds.minY < -0.5) {
+    throw new Error('PES stitches extend outside the upper-left edge of the hoop. Recenter the design before export.');
+  }
+
+  let width = options.hoopWidthMm;
+  let height = options.hoopHeightMm;
+  if (width === undefined && height === undefined) {
+    const fitting = PES_HOOPS
+      .filter(([w, h]) => w + 0.05 >= requiredWidth && h + 0.05 >= requiredHeight)
+      .sort((a, b) => a[0] * a[1] - b[0] * b[1])[0];
+    width = fitting?.[0] ?? Math.ceil(requiredWidth);
+    height = fitting?.[1] ?? Math.ceil(requiredHeight);
+  }
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width === undefined || height === undefined
+    || width <= 0 || height <= 0 || width > 65535 || height > 65535) {
+    throw new Error('PES hoop dimensions must be positive and finite.');
+  }
+  if (requiredWidth > width + 0.05 || requiredHeight > height + 0.05) {
+    throw new Error(`Design extends to ${requiredWidth.toFixed(1)} × ${requiredHeight.toFixed(1)} mm, outside the selected ${width} × ${height} mm hoop.`);
+  }
+  return { width: Math.ceil(width), height: Math.ceil(height) };
+}
+
+function writePesString16(buf: GrowableBuffer, value: string): void {
+  const bytes = encodeUtf8(value);
+  buf.writeUint16LE(bytes.length);
+  buf.writeBytes(bytes);
+}
+
+/** Full PES design records corresponding to the PEC stitch stream. */
+function writePesDesignBlocks(
+  buf: GrowableBuffer,
+  pattern: EncodedPattern,
+  bounds: ReturnType<typeof computeBounds>,
+): Array<[number, number]> {
+  const width = Math.round(bounds.maxX - bounds.minX);
+  const height = Math.round(bounds.maxY - bounds.minY);
+  writePesString16(buf, 'CEmbOne');
+  for (let i = 0; i < 8; i++) buf.writeUint16LE(0);
+  buf.writeFloat32LE(1);
+  buf.writeFloat32LE(0);
+  buf.writeFloat32LE(0);
+  buf.writeFloat32LE(1);
+  buf.writeFloat32LE(1000 - width / 2);
+  buf.writeFloat32LE(1000 + height / 2);
+  buf.writeUint16LE(1);
   buf.writeUint16LE(0);
+  buf.writeUint16LE(0);
+  buf.writeUint16LE(width);
+  buf.writeUint16LE(height);
+  buf.writeBytes(new Uint8Array(8));
+  const sectionCountPosition = buf.position;
+  buf.writeUint16LE(0);
+  buf.writeUint16LE(0xFFFF);
+  buf.writeUint16LE(0);
+  writePesString16(buf, 'CSewSeg');
+
+  let colorIndex = 0;
+  let stitchedX = 0;
+  let stitchedY = 0;
+  let sectionCount = 0;
+  let previousColor = -1;
+  const colorLog: Array<[number, number]> = [];
+  let group: typeof pattern.stitches = [];
+  let groupCommand = -1;
+
+  const flush = () => {
+    if (group.length === 0) return;
+    if (sectionCount >= 65535) throw new Error('PES design contains too many sew segments.');
+    if (sectionCount > 0) buf.writeUint16LE(0x8003);
+    const color = Math.min(colorIndex, Math.max(0, pattern.colors.length - 1));
+    if (color !== previousColor) {
+      colorLog.push([sectionCount, color]);
+      previousColor = color;
+    }
+    const points = groupCommand === JUMP
+      ? [{ x: stitchedX, y: stitchedY }, group[group.length - 1]]
+      : group;
+    if (points.length > 65535) throw new Error('PES sew segment contains too many points.');
+    buf.writeUint16LE(groupCommand === JUMP ? 1 : 0);
+    buf.writeUint16LE(color);
+    buf.writeUint16LE(points.length);
+    for (const point of points) {
+      buf.writeUint16LE(Math.round(point.x * 10 - bounds.minX));
+      buf.writeUint16LE(Math.round(point.y * 10 - bounds.maxY));
+    }
+    sectionCount++;
+    group = [];
+  };
+
+  for (const stitch of pattern.stitches) {
+    if (stitch.cmd === STITCH || stitch.cmd === JUMP) {
+      if (stitch.cmd !== groupCommand) flush();
+      groupCommand = stitch.cmd;
+      group.push(stitch);
+      if (stitch.cmd === STITCH) {
+        stitchedX = stitch.x;
+        stitchedY = stitch.y;
+      }
+    } else {
+      flush();
+      groupCommand = -1;
+      if (stitch.cmd === COLOR_CHANGE) colorIndex++;
+      if (stitch.cmd === END) break;
+    }
+  }
+  flush();
+  buf.writeUint16LE(colorLog.length);
+  for (const [section, color] of colorLog) {
+    buf.writeUint16LE(section);
+    buf.writeUint16LE(color);
+  }
+  buf.writeUint16LE(0);
+  buf.writeUint16LE(0);
+  buf.patchUint16LE(sectionCountPosition, sectionCount);
+  return colorLog;
 }
 
 function writePesThread(
@@ -390,9 +539,9 @@ function writePecBlock(buf: GrowableBuffer, pattern: EncodedPattern): void {
   buf.writeBytes(new Uint8Array([0x31, 0xFF, 0xF0]));
   buf.writeUint16LE(Math.round(width));
   buf.writeUint16LE(Math.round(height));
-  // Design center offsets (half-width/height + 350 standard needle offset)
-  buf.writeUint16LE(Math.round(width / 2) + 0x9C);
-  buf.writeUint16LE(Math.round(height / 2) + 0x9C);
+  // PEC layout constants used by Brother's reader (not design dimensions).
+  buf.writeUint16LE(0x1E0);
+  buf.writeUint16LE(0x1B0);
 
   // Encode stitches
   pecEncode(buf, pattern);
@@ -402,15 +551,59 @@ function writePecBlock(buf: GrowableBuffer, pattern: EncodedPattern): void {
   buf.patchUint24LE(blockStartPos + 2, blockLength);
 }
 
-function writePecGraphics(buf: GrowableBuffer, _pattern: EncodedPattern): void {
-  // Write a blank 48x38 1-bit icon (6 bytes per row × 38 rows = 228 bytes)
-  const blankIcon = new Uint8Array(228).fill(0);
-  buf.writeBytes(blankIcon);
+function writePecGraphics(buf: GrowableBuffer, pattern: EncodedPattern): void {
+  const bounds = computeBounds(pattern);
+  const overview = new Uint8Array(228);
+  const perColor = pattern.colors.map(() => new Uint8Array(228));
+  const scale = Math.min(
+    42 / Math.max(1, bounds.maxX - bounds.minX),
+    32 / Math.max(1, bounds.maxY - bounds.minY),
+  );
+  const centerX = (bounds.minX + bounds.maxX) / 2;
+  const centerY = (bounds.minY + bounds.maxY) / 2;
+  const toPixel = (stitch: { x: number; y: number }) => ({
+    x: Math.floor(24 + (stitch.x * 10 - centerX) * scale),
+    y: Math.floor(19 + (stitch.y * 10 - centerY) * scale),
+  });
+  const mark = (graphic: Uint8Array, x: number, y: number) => {
+    if (x >= 0 && x < 48 && y >= 0 && y < 38) {
+      graphic[y * 6 + Math.floor(x / 8)] |= 1 << (x % 8);
+    }
+  };
+  const line = (graphic: Uint8Array, from: { x: number; y: number }, to: { x: number; y: number }) => {
+    const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y), 1);
+    for (let i = 0; i <= steps; i++) {
+      mark(graphic,
+        Math.round(from.x + (to.x - from.x) * i / steps),
+        Math.round(from.y + (to.y - from.y) * i / steps));
+    }
+  };
 
-  // Per-color icons (also blank)
-  for (let i = 0; i < _pattern.colors.length; i++) {
-    buf.writeBytes(new Uint8Array(228).fill(0));
+  let colorIndex = 0;
+  let previous: { x: number; y: number } | null = null;
+  for (const stitch of pattern.stitches) {
+    if (stitch.cmd === COLOR_CHANGE) {
+      colorIndex++;
+      previous = null;
+      continue;
+    }
+    if (stitch.cmd !== STITCH) {
+      previous = null;
+      continue;
+    }
+    const point = toPixel(stitch);
+    const graphic = perColor[colorIndex];
+    if (previous) {
+      line(overview, previous, point);
+      if (graphic) line(graphic, previous, point);
+    } else {
+      mark(overview, point.x, point.y);
+      if (graphic) mark(graphic, point.x, point.y);
+    }
+    previous = point;
   }
+  buf.writeBytes(overview);
+  for (const graphic of perColor) buf.writeBytes(graphic);
 }
 
 function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
@@ -814,6 +1007,11 @@ class GrowableBuffer {
     this.data[offset] = value & 0xFF;
     this.data[offset + 1] = (value >> 8) & 0xFF;
     this.data[offset + 2] = (value >> 16) & 0xFF;
+  }
+
+  patchUint16LE(offset: number, value: number): void {
+    this.data[offset] = value & 0xFF;
+    this.data[offset + 1] = (value >> 8) & 0xFF;
   }
 
   toUint8Array(): Uint8Array {
