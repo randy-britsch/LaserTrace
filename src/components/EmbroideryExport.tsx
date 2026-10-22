@@ -6,6 +6,7 @@ import { JUMP, STITCH, stitchPlanToSvg, TRIM, type StitchPlan } from '@/lib/proc
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
 import { encode } from '@/lib/processing/stitch-encoder';
 import { writePesV6 } from '@/lib/processing/pes-writer';
+import { repackagePesForPe770 } from '@/lib/processing/pes-compatibility';
 import { writeDst } from '@/lib/processing/dst-writer';
 import { writeJef } from '@/lib/processing/jef-writer';
 import { writeVp3 } from '@/lib/processing/vp3-writer';
@@ -2872,7 +2873,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setLastResult(result);
   };
 
-  const downloadMachineFile = async () => {
+  const downloadMachineFile = async (machineProfile: 'default' | 'brother-pe770' = 'default') => {
     if ((showTextOverlay || textOnlyDesignActive) && !textArtworkReady) return;
     if (!stitchPlan && !imageData) return;
     if (manualReviewExportReason) return;
@@ -2886,6 +2887,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     setDebugExportFilename(null);
 
     const directFormat = machineExportFormat(settings.targetFormat);
+    const machineHoopWidthMm = machineProfile === 'brother-pe770' ? 130 : settings.hoopWidth;
+    const machineHoopHeightMm = machineProfile === 'brother-pe770' ? 180 : settings.hoopHeight;
 
     let exportAnalysis = analysis;
     if (!exportAnalysis && imageData) {
@@ -2940,7 +2943,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       ));
 
     const downloadBytes = (bytes: Uint8Array, mimeType: string, filename: string) => {
-      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
+      const output = machineProfile === 'brother-pe770' && filename.toLowerCase().endsWith('.pes')
+        ? repackagePesForPe770(bytes)
+        : bytes;
+      const blob = new Blob([output.buffer as ArrayBuffer], { type: mimeType });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -2953,6 +2959,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     };
 
     const uniqueMachineFilename = (extension: string): string => {
+      if (machineProfile === 'brother-pe770' && extension === 'pes') {
+        const shortName = safeFileName(fileName).replace(/[^a-z0-9]/gi, '').slice(0, 6).toUpperCase() || 'DESIGN';
+        return `${shortName}77.PES`;
+      }
       const timestamp = new Date().toISOString()
         .replace(/[-:]/g, '')
         .replace(/\.\d{3}Z$/, '')
@@ -3045,14 +3055,14 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             },
             { fitToHoop: false },
           ),
-          settings.hoopWidth,
-          settings.hoopHeight,
+          machineHoopWidthMm,
+          machineHoopHeightMm,
         );
         const letteringPlan = authoredLetteringSplit?.letteringSvg
           ? fitPlanToHoopCanvas(
             digitizeWithEngine(authoredLetteringSplit.letteringSvg, settings, { fitToHoop: false }),
-            settings.hoopWidth,
-            settings.hoopHeight,
+            machineHoopWidthMm,
+            machineHoopHeightMm,
           )
           : null;
         const combinedPlan: StitchPlan = letteringPlan
@@ -3073,8 +3083,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           designName: 'LaserTrace embroidery',
           category: 'Illustration and lettering',
           author: 'LaserTrace',
-          hoopWidthMm: settings.hoopWidth,
-          hoopHeightMm: settings.hoopHeight,
+          hoopWidthMm: machineHoopWidthMm,
+          hoopHeightMm: machineHoopHeightMm,
         });
         const exportFilename = uniqueMachineFilename(directFormat);
         downloadBytes(bytes, 'application/octet-stream', exportFilename);
@@ -3093,8 +3103,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           svg: modernArtworkSvg,
           format: directFormat,
           options: {
-            widthMm: settings.hoopWidth,
-            heightMm: settings.hoopHeight,
+            widthMm: machineHoopWidthMm,
+            heightMm: machineHoopHeightMm,
             includePreviewSvg: false,
             classificationMode: 'logo-fill',
             pathAwareFill: true,
@@ -3120,8 +3130,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         const artworkPlan = readPes(bytes);
         const letteringPlan = fitPlanToHoopCanvas(
           digitizeWithEngine(authoredLetteringSplit.letteringSvg, settings, { fitToHoop: false }),
-          settings.hoopWidth,
-          settings.hoopHeight,
+          machineHoopWidthMm,
+          machineHoopHeightMm,
         );
         const combinedPlan: StitchPlan = {
           width: Math.max(artworkPlan.width, letteringPlan.width),
@@ -3134,8 +3144,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           designName: 'LaserTrace embroidery',
           category: 'Lettering and artwork',
           author: 'LaserTrace',
-          hoopWidthMm: settings.hoopWidth,
-          hoopHeightMm: settings.hoopHeight,
+          hoopWidthMm: machineHoopWidthMm,
+          hoopHeightMm: machineHoopHeightMm,
         });
       }
       const exportFilename = uniqueMachineFilename(directFormat);
@@ -3204,8 +3214,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             designName: 'LaserTrace embroidery',
             category: 'Lettering and artwork',
             author: 'LaserTrace',
-            hoopWidthMm: settings.hoopWidth,
-            hoopHeightMm: settings.hoopHeight,
+            hoopWidthMm: machineHoopWidthMm,
+            hoopHeightMm: machineHoopHeightMm,
           });
           ext = 'pes';
           mimeType = 'application/octet-stream';
@@ -4298,14 +4308,26 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
           <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
             {effectiveExportMode === 'direct' ? (
-              <button
-                onClick={downloadMachineFile}
-                disabled={(!stitchPlan && !imageData) || (Boolean(stitchPlan) && stitchPlan!.stitchCount <= 0 && !imageData) || isColorTracing || Boolean(manualReviewExportReason) || !textArtworkReady}
-                className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
-                aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
-              >
-                {isColorTracing ? 'Preparing export...' : `Download .${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat : 'pes'}`}
-              </button>
+              <>
+                <button
+                  onClick={() => void downloadMachineFile()}
+                  disabled={(!stitchPlan && !imageData) || (Boolean(stitchPlan) && stitchPlan!.stitchCount <= 0 && !imageData) || isColorTracing || Boolean(manualReviewExportReason) || !textArtworkReady}
+                  className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
+                  aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
+                >
+                  {isColorTracing ? 'Preparing export...' : `Download .${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat : 'pes'}`}
+                </button>
+                {machineExportFormat(settings.targetFormat) === 'pes' && (
+                  <button
+                    onClick={() => void downloadMachineFile('brother-pe770')}
+                    disabled={(!stitchPlan && !imageData) || (Boolean(stitchPlan) && stitchPlan!.stitchCount <= 0 && !imageData) || isColorTracing || Boolean(manualReviewExportReason) || !textArtworkReady}
+                    className="btn-lift px-4 py-2 text-sm font-semibold text-foreground border border-border-subtle bg-background hover:opacity-80 disabled:opacity-50 rounded-lg"
+                    aria-label="Download PES for Brother PE770 5 by 7 inch hoop"
+                  >
+                    Download PE770 (5 × 7 in)
+                  </button>
+                )}
+              </>
             ) : (
               <button
                 onClick={downloadInkstitchSvg}
