@@ -115,60 +115,6 @@ export function writePes(pattern: EncodedPattern): Uint8Array {
   return buf.toUint8Array();
 }
 
-/**
- * Write a complete PES v1 file for older Brother 130 × 180 mm machines.
- * The PEC palette stores the stitch colors; v1 has no RGB thread chart.
- */
-export function writePesV1Full(pattern: EncodedPattern): Uint8Array {
-  const bounds = computeBounds(pattern);
-  resolvePesHoop(bounds, { hoopWidthMm: 130, hoopHeightMm: 180 });
-  const buf = new GrowableBuffer();
-  buf.writeString('#PES0001');
-  const pecOffsetPos = buf.position;
-  buf.writeUint32LE(0);
-
-  const hasStitches = pattern.stitches.some(stitch => stitch.cmd === STITCH);
-  buf.writeUint16LE(1); // scale to fit
-  buf.writeUint16LE(1); // 130 × 180 mm hoop selector
-  buf.writeUint16LE(hasStitches ? 1 : 0);
-  buf.writeUint16LE(hasStitches ? 0xFFFF : 0);
-  buf.writeUint16LE(0);
-  if (hasStitches) {
-    const colorCodes = findNearestPecColors(pattern.colors).map(index => index - 1);
-    writePesDesignBlocks(buf, pattern, bounds, colorCodes);
-  }
-
-  buf.patchUint32LE(pecOffsetPos, buf.position);
-  writePec(buf, pattern);
-  return buf.toUint8Array();
-}
-
-/** Translate a stitch sequence into a physical hoop without changing stitch lengths. */
-export function centerPesPatternInHoop(
-  pattern: EncodedPattern,
-  hoopWidthMm: number,
-  hoopHeightMm: number,
-): EncodedPattern {
-  const bounds = computeBounds(pattern);
-  const designWidth = (bounds.maxX - bounds.minX) / 10;
-  const designHeight = (bounds.maxY - bounds.minY) / 10;
-  if (designWidth > hoopWidthMm + 0.05 || designHeight > hoopHeightMm + 0.05) {
-    throw new Error(`Design ${designWidth.toFixed(1)} × ${designHeight.toFixed(1)} mm does not fit the ${hoopWidthMm} × ${hoopHeightMm} mm hoop.`);
-  }
-  const offsetX = (hoopWidthMm - designWidth) / 2 - bounds.minX / 10;
-  const offsetY = (hoopHeightMm - designHeight) / 2 - bounds.minY / 10;
-  return {
-    ...pattern,
-    stitches: pattern.stitches.map(stitch => ({
-      ...stitch,
-      x: stitch.x + offsetX,
-      y: stitch.y + offsetY,
-    })),
-    width: designWidth,
-    height: designHeight,
-  };
-}
-
 // ─── PES v6 Writer ──────────────────────────────────────────────────────────
 
 /**
@@ -383,7 +329,6 @@ function writePesDesignBlocks(
   buf: GrowableBuffer,
   pattern: EncodedPattern,
   bounds: ReturnType<typeof computeBounds>,
-  colorCodes?: readonly number[],
 ): Array<[number, number]> {
   const width = Math.round(bounds.maxX - bounds.minX);
   const height = Math.round(bounds.maxY - bounds.minY);
@@ -420,8 +365,7 @@ function writePesDesignBlocks(
     if (group.length === 0) return;
     if (sectionCount >= 65535) throw new Error('PES design contains too many sew segments.');
     if (sectionCount > 0) buf.writeUint16LE(0x8003);
-    const color = colorCodes?.[colorIndex]
-      ?? Math.min(colorIndex, Math.max(0, pattern.colors.length - 1));
+    const color = Math.min(colorIndex, Math.max(0, pattern.colors.length - 1));
     if (color !== previousColor) {
       colorLog.push([sectionCount, color]);
       previousColor = color;
