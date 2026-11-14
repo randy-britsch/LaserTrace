@@ -15,6 +15,7 @@ interface StitchPreviewProps {
   showJumps?: boolean;
   showDots?: boolean;
   hideHeader?: boolean;
+  viewMode?: 'thread' | 'paths';
 }
 
 export default function StitchPreview({
@@ -25,9 +26,10 @@ export default function StitchPreview({
   showJumps,
   showDots,
   hideHeader = false,
+  viewMode = 'thread',
 }: StitchPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const isFabricMode = !!fabricColor;
+  const isFabricMode = !!fabricColor && viewMode === 'thread';
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -47,13 +49,18 @@ export default function StitchPreview({
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
       renderFabricStitches(ctx, plan, layout, fabricColor);
     } else {
-      ctx.fillStyle = '#e8e8e8';
+      ctx.fillStyle = viewMode === 'paths' ? '#ffffff' : '#e8e8e8';
       ctx.fillRect(0, 0, dw, dh);
 
       const layout = fitPlanToCanvas(plan, dw, dh, pad);
-      renderStitches(ctx, plan, layout, { showJumps: jumps, showDots: dots });
+      renderStitches(ctx, plan, viewMode === 'paths'
+        ? { ...layout, lineWidth: 0.85 }
+        : layout, {
+        showJumps: viewMode === 'paths' ? false : jumps,
+        showDots: viewMode === 'paths' ? false : dots,
+      });
     }
-  }, [plan, fabricColor, isFabricMode, padding, showJumps, showDots, height]);
+  }, [plan, fabricColor, isFabricMode, padding, showJumps, showDots, height, viewMode]);
 
   if (!plan || plan.blocks.length === 0) return null;
 
@@ -75,7 +82,7 @@ export default function StitchPreview({
         ref={canvasRef}
         className={`w-full ${isFabricMode ? 'animate-scale-in' : 'rounded-lg border border-border-subtle bg-white'}`}
         style={{ height }}
-        aria-label={isFabricMode ? 'Embroidery preview with thread texture' : 'Stitch preview canvas'}
+        aria-label={viewMode === 'paths' ? 'PES stitch paths preview' : isFabricMode ? 'Embroidery preview with thread texture' : 'Stitch preview canvas'}
       />
     </div>
   );

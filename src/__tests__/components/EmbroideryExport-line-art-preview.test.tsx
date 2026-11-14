@@ -428,6 +428,7 @@ describe('EmbroideryExport line-art preview clarity', () => {
 
     render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" fileName="slc-temple" defaultOpen />);
 
+    expect(screen.getByText(/review the stitch sequence and test-sew under supervision/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Automatically convert eligible satin regions' }));
     await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));

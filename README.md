@@ -248,6 +248,107 @@ Output uses G90 (absolute positioning), G21 (mm units), M4/M5 (laser control). C
 
 Running stitch works best for outlines and sketch art. Auto-fill works best for closed filled shapes, especially when the trace output mode is set to **Filled / Silhouette**.
 
+For satin traced lines, clearance checks may retain narrow details as running
+stitches to avoid crowding nearby contours. A contour's own detail region does
+not override its approved satin width; nearby detail regions can still affect
+it. Outlined lettering may remain running-stitch outlines rather than becoming
+filled satin letters. Review small openings and junctions in the stitch preview:
+these geometric checks do not establish sewability.
+
+An internal `fillOutlinedLetterMask` research helper can reconstruct filled
+glyph areas from an explicitly isolated, binary mask of closed outline
+strokes while preserving nested counters. It rejects clipped, open, or
+ambiguous outlines rather than guessing; it is not connected to image tracing
+or exports. Reconstructed shapes still need centerline generation, clearance
+checks, routing, and professional review.
+The internal `auditPolylineCoverage` helper samples source paths against
+retained centerlines and reports distances above a caller-selected tolerance.
+It is a bounded research diagnostic: sampling is approximate and comparing
+centerlines does not prove stitch coverage, detail retention, or sewability.
+
+The internal `digitizeExperimentalSatinTrial` API tests a running-stitch
+fallback for traced satin fragments that produced no satin stitches. It reports
+each attempted fragment by SVG path and subpath index, rejects short or
+geometrically divergent candidates, disables direct bridges, and reports the
+experimental whole-plan trim-lock check. For open paths of at most 256 points,
+the fallback also tries a simplified centerline and a longest-chord candidate
+and reports the chosen strategy; closed or larger paths are not simplified.
+Both source-to-stitch and
+stitch-to-source sampled distances must pass. Its plan is analysis-only, may still
+contain unrepresented fragments, and is not connected to the export UI. The
+0.2 mm sampled centerline tolerance and 0.5 mm lock boundary are experiment
+criteria, not physical safety thresholds; neither a successful fallback nor a
+passed lock check proves stitch coverage, fabric suitability, or sewability.
+The trial checks the plan before any later inset or PES quantization, so those
+changes require separate validation.
+
+### PES stitch diagnostics
+
+Run `npm run audit:pes -- path/to/design.pes` to report the file hash, decoded
+stitch and command counts, stitch-length distribution, repeated exact segments,
+continuous sewing runs, their short or missing boundary segments, concentrated
+50-stitch windows, and the busiest fixed
+1 mm grid cells. Counts include intentional locks and
+repeated stitches; grid cells do not capture all nearby penetrations or segment
+overlaps. This diagnostic is not a sewability or machine-compatibility
+certification. Inspect the stitch sequence and perform a supervised test sew-out.
+Run boundaries include jumps, trims, and color changes; a segment under 0.5 mm
+is a diagnostic marker, not a universal safety threshold or a lock-stitch test.
+
+Normal PES exports of plain v1 line-art running stitches now use limited-retrace
+routing, a 0.6 mm trim gap, corner-preserving samples, and `lockTrimmedRuns`.
+The preview and download use the same routed stitch plan. The encoder adds tie
+stitches around trims and rejects runs that lack a sufficiently long segment
+to orient a requested lock. This routing has passed file-level checks on the
+Lindon fixture but has not been validated on Karen's Brother PE770 or any
+particular material; review the design and test-sew before use. Other stitch
+types and machine formats keep their existing routing.
+The running-stitch router also has an internal `experimental-cycle-aware`
+strategy for research; it is not connected to exports. It reduces unnecessary
+cycle retracing in the Lindon fixture, but output detail and physical sewing
+behavior remain unvalidated.
+The `experimentalPreferCorners` digitizer option can replace nearby regular
+samples with selected corners, but may still skip closely spaced corners.
+The internal `experimentalComponentRouting` option connects graph components
+using short sewn links and keeps longer links as jumps. Its
+`experimentalMaxSewnGapMm` limit defaults to 3 mm and is measured before hoop
+fitting; links can add visible thread outside the artwork. This independently
+implemented research mode is not identical to Ink/Stitch, preserves neither
+Ink/Stitch's exact stitch settings nor all of its routing choices, and is not
+connected to the UI. It rejects invalid limits and overly large component
+comparisons rather than silently changing the route. Inspect and validate
+the output before any supervised sew-out. Disconnected components are
+routed separately after short links are added, avoiding repeated long-gap
+travel. Isolated runs shorter than 0.5 mm after fitting retain their source
+geometry in this experimental mode, but may be too short to secure and can
+collapse at format precision. The experimental `lockTrimmedRuns` encoder
+rejects runs without a sufficiently long boundary segment; retaining the
+geometry does not make those runs sewable. The default global tie stitches
+may extend beyond a shorter segment and are not an alternative to that check.
+The Lindon regression compares decoded stitches both with the original PES and
+with its fitted source polylines. Its raster tolerance and coverage floors are
+regression checks, not proof that every feature or machine operation is safe.
+Run `node scripts/export-lindon-test-sew.cjs /path/to/new-file.pes` to reproduce
+the PES limited-retrace test candidate with file-level diagnostic gates.
+For controlled research only, run
+`node scripts/export-experimental-lindon.cjs /path/to/new-file.pes` to produce
+the fixture-specific Lindon test file. The script refuses to overwrite files
+and checks diagnostic gates. It does not validate machine cutting behavior or
+replace professional review and a supervised sew-out.
+
+For research comparisons, `node scripts/compare-autorouting.cjs /path/to/new-output-directory`
+converts six synthetic running-stitch fixtures with the v1 baseline, the internal
+experimental router, and Ink/Stitch Auto-Route. It requires `xvfb-run` and
+Ink/Stitch (default `/opt/inkstitch/bin/inkstitch`, configurable with
+`INKSTITCH_BIN`). The output directory must not already exist. Optionally append
+paths to the supplied Lindon SVG and its Ink/Stitch Auto-Route PES to include
+that pair in the report. LaserTrace analysis files have tie-on, tie-off and
+per-trim locking explicitly disabled; a separate check records whether the
+experimental trim-lock policy accepts each design. The generated JSON records settings, hashes, decoded
+commands, trim-lock acceptance and approximate raster proximity; the PES
+files are analysis artifacts and are not recommended for sewing. These
+conversions do not replace inspection or supervised, matched-material sew-outs.
+
 ### Embroidery Settings
 
 | Parameter | Default | Description |

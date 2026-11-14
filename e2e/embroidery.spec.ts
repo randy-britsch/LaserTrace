@@ -85,6 +85,17 @@ test.describe('Embroidery export', () => {
     await expect(page.getByText('Pull Comp. (mm)')).toBeVisible();
   });
 
+  test('offers satin coverage for all traced lines or detected thin lines', async ({ page }) => {
+    await switchToEmbroidery(page);
+
+    await page.getByLabel('Embroidery stitch plan').selectOption('satin_traced_lines');
+    const coverage = page.getByLabel('Satin line coverage');
+    await expect(coverage).toHaveValue('all');
+    await expect(coverage.locator('option')).toHaveCount(2);
+    await coverage.selectOption('thin');
+    await expect(coverage).toHaveValue('thin');
+  });
+
   test('adds and removes thread colors', async ({ page }) => {
     await switchToEmbroidery(page);
 

@@ -60,6 +60,27 @@ describe('preprocessImage', () => {
   });
 
   describe('binary thresholding', () => {
+    it('keeps bright yellow ink in a centerline mask on white', async () => {
+      const pixels = Buffer.alloc(40 * 20 * 3, 255);
+      for (let y = 8; y <= 11; y++) for (let x = 5; x < 35; x++) {
+        const offset = (y * 40 + x) * 3;
+        pixels[offset] = 255;
+        pixels[offset + 1] = 230;
+        pixels[offset + 2] = 0;
+      }
+      const image = await sharp(pixels, { raw: { width: 40, height: 20, channels: 3 } }).png().toBuffer();
+      const result = await preprocessImage(image, {
+        ...baseSettings,
+        centerLine: true,
+        threshold: 128,
+        smoothing: 0,
+      });
+      const { data: mask, info } = await sharp(result.buffer).raw().toBuffer({ resolveWithObject: true });
+
+      expect(mask[0]).toBe(255);
+      expect(mask[(9 * 40 + 20) * info.channels]).toBe(0);
+    });
+
     it('should produce only black and white pixels', async () => {
       const img = await createGradientImage(50, 50);
       const settings: ConversionSettings = {

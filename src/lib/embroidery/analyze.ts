@@ -72,6 +72,7 @@ export function classifyEmbroideryMetrics(
     && metrics.edgeDensity >= 0.03
     && !metrics.hasGradients;
   const antialiasedMonochromeLineArt = isAntialiasedMonochromeLineArt(metrics);
+  const thinChromaticLineArt = isThinChromaticLineArt(metrics);
   const opaqueMonochromeWordmarkLogo = isOpaqueMonochromeWordmarkLogo(metrics);
 
   if (hasBakedCheckerboardBackground(metrics)) {
@@ -92,12 +93,14 @@ export function classifyEmbroideryMetrics(
     };
   }
 
-  if (lineArtSignal || antialiasedMonochromeLineArt) {
+  if (lineArtSignal || antialiasedMonochromeLineArt || thinChromaticLineArt) {
     return {
       detectedType: 'line-art',
       recommendedPipeline: 'line-running',
-      confidence: antialiasedMonochromeLineArt ? 0.84 : 0.9,
-      classificationReason: antialiasedMonochromeLineArt ? 'antialiased-monochrome-line-art' : 'line-art-signals',
+      confidence: antialiasedMonochromeLineArt ? 0.84 : thinChromaticLineArt ? 0.82 : 0.9,
+      classificationReason: antialiasedMonochromeLineArt
+        ? 'antialiased-monochrome-line-art'
+        : thinChromaticLineArt ? 'thin-chromatic-line-art' : 'line-art-signals',
     };
   }
 
@@ -250,6 +253,15 @@ export function classifyEmbroideryMetrics(
     confidence: 0.66,
     classificationReason: 'logo-fallback',
   };
+}
+
+function isThinChromaticLineArt(metrics: EmbroideryImageMetrics): boolean {
+  return !metrics.hasTransparentBackground
+    && (metrics.nearWhiteRatio ?? 0) >= 0.7
+    && (metrics.chromaticForegroundRatio ?? 0) >= 0.015
+    && (metrics.chromaticForegroundRatio ?? 1) <= 0.25
+    && (metrics.chromaticSolidInteriorRatio ?? 1) <= 0.08
+    && metrics.edgeDensity >= 0.03;
 }
 
 function isOpaqueWhiteBackgroundLogo(
@@ -627,11 +639,13 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
 
   const gray = new Uint8Array(pixelCount);
   const darkMask = new Uint8Array(pixelCount);
+  const chromaticMask = new Uint8Array(pixelCount);
 
   let transparentCount = 0;
   let validPixels = 0;
   let nearWhiteCount = 0;
   let lowSatCount = 0;
+  let chromaticForegroundCount = 0;
 
   const quantizedColorCounts = new Map<number, number>();
   const coarseColorCounts = new Map<number, number>();
@@ -660,6 +674,10 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
     const maxChannel = Math.max(r, g, b);
     const minChannel = Math.min(r, g, b);
     const saturation = maxChannel > 0 ? (maxChannel - minChannel) / maxChannel : 0;
+    if (maxChannel - minChannel >= 80 && minChannel <= 180) {
+      chromaticMask[i] = 1;
+      chromaticForegroundCount++;
+    }
     if (saturation < 0.12) {
       lowSatCount++;
     }
@@ -689,6 +707,23 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
   }
 
   const edgeDensity = computeEdgeDensity(gray, sampleWidth, sampleHeight);
+  let chromaticSolidInteriorCount = 0;
+  for (let y = 1; y < sampleHeight - 1; y++) {
+    for (let x = 1; x < sampleWidth - 1; x++) {
+      const index = y * sampleWidth + x;
+      if (!chromaticMask[index]) continue;
+      let surrounded = true;
+      for (let dy = -1; dy <= 1 && surrounded; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!chromaticMask[index + dy * sampleWidth + dx]) {
+            surrounded = false;
+            break;
+          }
+        }
+      }
+      if (surrounded) chromaticSolidInteriorCount++;
+    }
+  }
   const connectedComponentCount = countConnectedComponents(darkMask, sampleWidth, sampleHeight);
   const tinyDetailScore = computeTinyDetailScore(darkMask, sampleWidth, sampleHeight);
   const bakedCheckerboardScore = computeBakedCheckerboardScore(gray, sampleWidth, sampleHeight);
@@ -708,7 +743,14 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
   const nearWhiteRatio = validPixels > 0 ? nearWhiteCount / validPixels : 0;
   const hasTransparentBackground = hasAlpha && pixelCount > 0 && transparentCount / pixelCount >= 0.08;
 
-  const hasGradients = estimatedColorCount > 24 && !isMostlyMonochrome;
+  const chromaticForegroundRatio = chromaticForegroundCount / Math.max(1, pixelCount);
+  const chromaticSolidInteriorRatio = chromaticSolidInteriorCount / Math.max(1, chromaticForegroundCount);
+  const thinChromaticInk = nearWhiteRatio >= 0.7
+    && chromaticForegroundRatio >= 0.015
+    && chromaticForegroundRatio <= 0.25
+    && chromaticSolidInteriorRatio <= 0.08
+    && edgeDensity >= 0.03;
+  const hasGradients = estimatedColorCount > 24 && !isMostlyMonochrome && !thinChromaticInk;
   const gradientScore = computeGradientScore(coarseShares);
   const aspectRatio = width / Math.max(height, 1);
   const textOrMarkLikeShapeCount = connectedComponentCount <= 24 ? connectedComponentCount : 0;
@@ -732,6 +774,8 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
     textOrMarkLikeShapeCount,
     aspectRatio: roundTo(aspectRatio, 4),
     nearWhiteRatio: roundTo(nearWhiteRatio, 4),
+    chromaticForegroundRatio: roundTo(chromaticForegroundRatio, 4),
+    chromaticSolidInteriorRatio: roundTo(chromaticSolidInteriorRatio, 4),
     bakedCheckerboardScore: roundTo(bakedCheckerboardScore, 4),
   };
 }
@@ -827,7 +871,7 @@ function buildWarnings(
   if (metrics.hasGradients) {
     warnings.push('Image contains gradients; thread colors will be simplified into larger stitchable regions.');
   }
-  if (metrics.estimatedColorCount > 24) {
+  if (metrics.estimatedColorCount > 24 && !isThinChromaticLineArt(metrics)) {
     warnings.push('High color count detected; reducing thread colors is recommended for cleaner stitching.');
   }
   if (metrics.edgeDensity > 0.2) {

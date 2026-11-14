@@ -8,10 +8,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import sharp from 'sharp';
 import { analyzeAndEnhanceImage, preprocessImage, vectorize, optimizeSvg } from '@/lib/processing';
+import { dominantLineColor } from '@/lib/processing/line-color';
 import { EMBROIDERY_FILL_MODE, EMBROIDERY_SVG_ATTR } from '@/lib/embroidery-svg-contract';
 import type { ConversionSettings } from '@/lib/types';
+import type { ConversionWorkProgress } from '@/lib/processing/conversion-progress';
 
-export const maxDuration = 30; // Allow up to 30s for large images
+export const maxDuration = 300;
 
 // Limit request body size (10 MB)
 const MAX_BODY_SIZE = 10 * 1024 * 1024;
@@ -26,19 +28,64 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = await request.json();
-    const { imageData, settings } = body as {
+    const body = await request.json() as {
       imageData: string;
       settings: ConversionSettings;
     };
-
-    if (!imageData) {
+    if (!body.imageData) {
       return NextResponse.json(
         { success: false, error: 'No image data provided' },
         { status: 400 },
       );
     }
 
+    if (request.headers.get('accept')?.includes('application/x-ndjson')) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (event: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+          try {
+            const result = await convertImage(body, progress => send({ type: 'progress', progress }));
+            send({ type: 'result', success: true, result });
+          } catch (error) {
+            console.error('Conversion error:', error);
+            const message = error instanceof Error ? error.message : 'Unknown error';
+            send({ type: 'error', error: `Conversion failed: ${message}` });
+          } finally {
+            controller.close();
+          }
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no',
+        },
+      });
+    }
+    return NextResponse.json({ success: true, result: await convertImage(body) });
+  } catch (error) {
+    console.error('Conversion error:', error);
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    return NextResponse.json(
+      { success: false, error: `Conversion failed: ${message}` },
+      { status: 500 },
+    );
+  }
+}
+
+async function convertImage(
+  body: { imageData: string; settings: ConversionSettings },
+  onProgress?: (progress: ConversionWorkProgress) => void,
+) {
+    const { imageData, settings } = body;
+    const report = (stage: ConversionWorkProgress['stage'], completed: number, total: number, detail: string) => {
+      const before = { prepare: 0, analyze: 1, preprocess: 2, vectorize: 3, optimize: 10 }[stage];
+      const weight = stage === 'vectorize' ? 7 : 1;
+      onProgress?.({ stage, completed, total, detail, overallCompleted: before + weight * completed / Math.max(1, total), overallTotal: 11 });
+    };
+    report('prepare', 0, 1, 'Preparing image');
     // Validate settings ranges
     const validatedSettings = validateSettings(settings);
 
@@ -76,18 +123,24 @@ export async function POST(request: NextRequest) {
         maskedBuffer = await sharp(imageBuffer).composite(composites).toBuffer();
       }
     }
+    report('prepare', 1, 1, 'Image prepared');
+    report('analyze', 0, 1, 'Analyzing image');
 
     // Step 1: Analyze quality and upscale low-resolution sources when useful
     const { buffer: enhancedImage, quality } = await analyzeAndEnhanceImage(
       maskedBuffer,
       validatedSettings.traceType,
     );
+    report('analyze', 1, 1, 'Image analyzed');
+    report('preprocess', 0, 1, 'Preprocessing pixels');
 
     // Step 2: Preprocess
     const { buffer: preprocessed, width, height } = await preprocessImage(
       enhancedImage,
       validatedSettings,
     );
+    report('preprocess', 1, 1, 'Pixels preprocessed');
+    report('vectorize', 0, 1, 'Tracing centerlines');
 
     // Step 3: Vectorize
     const { svg: rawSvg, pathCount, nodeCount } = await vectorize(
@@ -95,19 +148,27 @@ export async function POST(request: NextRequest) {
       width,
       height,
       validatedSettings,
+      onProgress ? progress => onProgress({
+        ...progress,
+        overallCompleted: 3 + (progress.workCompleted ?? 0),
+        overallTotal: 11,
+      }) : undefined,
     );
+    report('vectorize', 1, 1, 'Centerlines traced');
+    report('optimize', 0, 1, 'Optimizing traced paths');
+    const inkColor = validatedSettings.centerLine ? await dominantLineColor(maskedBuffer) : null;
+    const coloredSvg = inkColor ? rawSvg.replaceAll('stroke="#000000"', `stroke="${inkColor}"`) : rawSvg;
 
     // Step 4: Optimize
-    let optimizedSvg = optimizeSvg(rawSvg, width, height, validatedSettings);
+    let optimizedSvg = optimizeSvg(coloredSvg, width, height, validatedSettings);
     if (validatedSettings.lineArtFillOverlays) {
       optimizedSvg = await appendLineArtFillOverlays(optimizedSvg, maskedBuffer, width, height);
     }
+    report('optimize', 1, 1, 'Trace complete');
 
     const processingTimeMs = Date.now() - startTime;
 
-    return NextResponse.json({
-      success: true,
-      result: {
+    return {
         svg: optimizedSvg,
         pathCount,
         nodeCount,
@@ -115,16 +176,7 @@ export async function POST(request: NextRequest) {
         height,
         processingTimeMs,
         quality,
-      },
-    });
-  } catch (error) {
-    console.error('Conversion error:', error);
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    return NextResponse.json(
-      { success: false, error: `Conversion failed: ${message}` },
-      { status: 500 },
-    );
-  }
+    };
 }
 
 function validateSettings(settings: ConversionSettings): ConversionSettings {

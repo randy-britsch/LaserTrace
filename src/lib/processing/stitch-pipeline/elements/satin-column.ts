@@ -2,10 +2,15 @@ import type { Point } from '../../svg-path';
 import { distance } from '../../svg-path';
 import { STITCH, JUMP } from '../types';
 import type { Stitch, StitchElement, EmbroiderySettings } from '../types';
+import type { TracedSatinDetailRegion } from '../traced-satin-clearance';
 
 const MAX_CENTER_UNDERLAY_STITCH_LENGTH = 3;
 const MAX_SOURCE_OUTLINE_SATIN_SPACING = 0.45;
 const MIN_SOURCE_OUTLINE_LENGTH_TO_WIDTH_RATIO = 1.5;
+
+// Approximate the narrow column and dense stitch advance in the Laie Hawaii Temple PES.
+export const REFERENCE_SATIN_LINE_WIDTH_MM = 1.2;
+export const REFERENCE_SATIN_LINE_SPACING_MM = 0.35;
 
 function computePathLength(points: Point[]): number {
   let len = 0;
@@ -163,6 +168,7 @@ export class SatinColumnElement implements StitchElement {
     public polylines: Point[][],
     public color: string,
     public columnWidth?: number,
+    public detailRegions?: TracedSatinDetailRegion[],
   ) {}
 
   digitizeVariants(settings: EmbroiderySettings): Stitch[][] {
@@ -172,8 +178,9 @@ export class SatinColumnElement implements StitchElement {
     const paths = isClosed
       ? buildClosedPathOrientations(path)
       : [path, path.slice().reverse()];
+    const detailRegions = this.detailRegions?.filter(region => region.owner !== path);
     return paths.map(orientedPath => (
-      new SatinColumnElement([orientedPath], this.color, this.columnWidth).digitize(settings)
+      new SatinColumnElement([orientedPath], this.color, this.columnWidth, detailRegions).digitize(settings)
     ));
   }
 
@@ -196,6 +203,18 @@ export class SatinColumnElement implements StitchElement {
         )
         : sourcePath;
       const pathLength = computePathLength(cleanedPath);
+      const sourceBounds = sourcePath.reduce((bounds, point) => ({
+        minX: Math.min(bounds.minX, point.x),
+        maxX: Math.max(bounds.maxX, point.x),
+        minY: Math.min(bounds.minY, point.y),
+        maxY: Math.max(bounds.maxY, point.y),
+      }), { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
+      const sourceWidth = sourceBounds.maxX - sourceBounds.minX;
+      const sourceHeight = sourceBounds.maxY - sourceBounds.minY;
+      const compactDetailPath = sourceWidth <= 22
+        && sourceHeight <= 26
+        && sourceHeight >= sourceWidth * 0.25
+        && pathLength <= 130;
       if (
         this.columnWidth !== undefined
         && !isClosed
@@ -263,10 +282,26 @@ export class SatinColumnElement implements StitchElement {
       let numPairs = Math.max(2, Math.round(totalLen / zigzagSpacing));
       if (isClosed && numPairs % 2 !== 0) numPairs++;
       const tangentWindow = Math.min(0.05, zigzagSpacing / (2 * Math.max(totalLen, zigzagSpacing)));
+      const detailStride = Math.max(2, Math.round(1 / zigzagSpacing));
+      let previousWasDetail = false;
 
       for (let i = 0; i <= numPairs; i++) {
         const t = 1 - i / numPairs;
         if (this.columnWidth !== undefined) {
+          const center = interpolateAlongPath(centerPoints, t);
+          const isDetail = compactDetailPath && (this.detailRegions?.some(region => (
+            region.owner !== sourcePath
+            && center.x >= region.minX && center.x <= region.maxX
+            && center.y >= region.minY && center.y <= region.maxY
+          )) ?? false);
+          if (isDetail) {
+            if (!previousWasDetail || i % detailStride === 0 || i === numPairs) {
+              stitches.push({ x: center.x, y: center.y, cmd: STITCH });
+            }
+            previousWasDetail = true;
+            continue;
+          }
+          previousWasDetail = false;
           const side = i % 2 === 0 ? 1 : -1;
           const point = interpolateOffsetAlongPath(
             centerPoints,

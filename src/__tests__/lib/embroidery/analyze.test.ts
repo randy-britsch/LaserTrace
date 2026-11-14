@@ -163,6 +163,31 @@ describe('embroidery analyzer classifier', () => {
     expect(result.recommendedPipeline).toBe('line-running');
   });
 
+  it('routes thin colored outlines to line-running without treating filled logos as line art', () => {
+    const outline = classifyEmbroideryMetrics(makeMetrics({
+      hasGradients: true,
+      estimatedColorCount: 25,
+      isMostlyMonochrome: false,
+      nearWhiteRatio: 0.82,
+      chromaticForegroundRatio: 0.13,
+      chromaticSolidInteriorRatio: 0.001,
+      edgeDensity: 0.12,
+    }));
+    const filledLogo = classifyEmbroideryMetrics(makeMetrics({
+      hasGradients: true,
+      estimatedColorCount: 25,
+      isMostlyMonochrome: false,
+      nearWhiteRatio: 0.87,
+      chromaticForegroundRatio: 0.08,
+      chromaticSolidInteriorRatio: 0.91,
+      edgeDensity: 0.12,
+    }));
+
+    expect(outline.classificationReason).toBe('thin-chromatic-line-art');
+    expect(outline.recommendedPipeline).toBe('line-running');
+    expect(filledLogo.recommendedPipeline).not.toBe('line-running');
+  });
+
   it('classifies anti-aliased monochrome architecture line art as line-running', () => {
     const result = classifyEmbroideryMetrics(makeMetrics({
       width: 1016,

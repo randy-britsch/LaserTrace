@@ -26,7 +26,7 @@ export async function preprocessImage(
   // instead of black (which would be traced as dark content)
   let pipeline = sharp(imageBuffer)
     .flatten({ background: { r: 255, g: 255, b: 255 } })
-    .grayscale()
+    .toColourspace(settings.centerLine ? 'srgb' : 'b-w')
     .removeAlpha();
 
   // Step 2: Contrast enhancement for multi-layer modes
@@ -54,7 +54,21 @@ export async function preprocessImage(
     .toBuffer({ resolveWithObject: true });
 
   const { width, height } = info;
-  const pixels = new Uint8Array(rawData);
+  const pixels = new Uint8Array(width * height);
+  if (settings.centerLine && info.channels >= 3) {
+    for (let i = 0; i < pixels.length; i++) {
+      const r = rawData[i * info.channels];
+      const g = rawData[i * info.channels + 1];
+      const b = rawData[i * info.channels + 2];
+      const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      // Keep bright colored outlines visible when the line-art mask is
+      // thresholded. A grayscale-only mask loses yellow ink on white.
+      pixels[i] = Math.max(0, Math.round(Math.min(luminance, 255 - 2 * chroma)));
+    }
+  } else {
+    pixels.set(rawData.subarray(0, pixels.length));
+  }
 
   // Step 4: Edge detection (optional – full Canny with hysteresis)
   if (settings.edgeDetection) {

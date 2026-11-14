@@ -14,6 +14,7 @@
     "test:embroidery-doc-contracts": "node scripts/verify-embroidery-contract-docs.cjs",
     "test:region-acceptance-gates": "node scripts/verify-region-acceptance-gates.cjs",
     "verify:pes-image-quality": "npx tsx scripts/verify-pes-image-quality.mts",
+    "audit:pes": "node scripts/audit-pes.cjs",
     "test:embroidery-guards": "npm run test:embroidery-doc-contracts && npm run test:embroidery-contracts && npm run test:region-acceptance-gates",
     "test:coverage": "jest --coverage",
     "test:e2e": "playwright test",

@@ -436,6 +436,29 @@ describe('vectorize', () => {
       expect(result.svg).toContain('fill="none"');
     }, 30000);
 
+    it('traces bright colored outlines that are lighter than the grayscale threshold', async () => {
+      const pixels = Buffer.alloc(80 * 40 * 3, 255);
+      for (let y = 17; y <= 22; y++) {
+        for (let x = 10; x < 70; x++) {
+          const offset = (y * 80 + x) * 3;
+          pixels[offset] = 255;
+          pixels[offset + 1] = 230;
+          pixels[offset + 2] = 0;
+        }
+      }
+      const img = await sharp(pixels, { raw: { width: 80, height: 40, channels: 3 } }).png().toBuffer();
+      const result = await vectorize(img, 80, 40, {
+        ...baseSettings,
+        mode: 'line',
+        centerLine: true,
+        threshold: 128,
+        minFeatureSize: 1,
+      });
+
+      expect(result.pathCount).toBe(1);
+      expect(result.svg).toContain('fill="none"');
+    }, 30000);
+
     it('handles RGBA input without misinterpreting alpha as gray', async () => {
       const pixels = Buffer.alloc(80 * 40 * 4);
       for (let y = 0; y < 40; y++) {

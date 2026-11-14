@@ -353,8 +353,11 @@ function writePesDesignBlocks(
   writePesString16(buf, 'CSewSeg');
 
   let colorIndex = 0;
-  let stitchedX = 0;
-  let stitchedY = 0;
+  // The first jump in a PES design record begins at the design center.
+  // Starting at the raw pattern origin can put this point outside CEmbOne's
+  // width and height when the artwork is offset within the hoop.
+  let stitchedX = (bounds.minX + bounds.maxX) / 20;
+  let stitchedY = (bounds.minY + bounds.maxY) / 20;
   let sectionCount = 0;
   let previousColor = -1;
   const colorLog: Array<[number, number]> = [];
@@ -378,8 +381,13 @@ function writePesDesignBlocks(
     buf.writeUint16LE(color);
     buf.writeUint16LE(points.length);
     for (const point of points) {
-      buf.writeUint16LE(Math.round(point.x * 10 - bounds.minX));
-      buf.writeUint16LE(Math.round(point.y * 10 - bounds.maxY));
+      const x = Math.round(point.x * 10 - bounds.minX);
+      const y = Math.round(point.y * 10 - bounds.maxY);
+      if (x < 0 || x > width || y < -height || y > 0) {
+        throw new Error('PES sew segment extends outside its design bounds.');
+      }
+      buf.writeUint16LE(x);
+      buf.writeUint16LE(y);
     }
     sectionCount++;
     group = [];
@@ -487,8 +495,8 @@ function writePec(buf: GrowableBuffer, pattern: EncodedPattern): void {
 }
 
 function writePecHeader(buf: GrowableBuffer, pattern: EncodedPattern): void {
-  // Label: 20 bytes total ("LA:" + 16-char name + "\r")
-  const name = 'LaserTrace'.padEnd(16, ' ').slice(0, 16);
+  // Brother's PEC label reserves 16 bytes, but names use at most 8 characters.
+  const name = 'LaserTrace'.slice(0, 8).padEnd(16, ' ');
   buf.writeString(`LA:${name}\r`);
 
   // 12 bytes padding
@@ -551,56 +559,55 @@ function writePecBlock(buf: GrowableBuffer, pattern: EncodedPattern): void {
   buf.patchUint24LE(blockStartPos + 2, blockLength);
 }
 
+function createPecGraphic(): Uint8Array {
+  // Brother's 48 × 38 preview bitmap includes a fixed frame around the design.
+  const graphic = new Uint8Array(6 * 38);
+  const horizontal = [0xF0, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
+  graphic.set(horizontal, 6);
+  graphic[12] = 0x08;
+  graphic[17] = 0x10;
+  graphic[18] = 0x04;
+  graphic[23] = 0x20;
+  for (let row = 4; row <= 33; row++) {
+    graphic[row * 6] = 0x02;
+    graphic[row * 6 + 5] = 0x40;
+  }
+  graphic[34 * 6] = 0x04;
+  graphic[34 * 6 + 5] = 0x20;
+  graphic[35 * 6] = 0x08;
+  graphic[35 * 6 + 5] = 0x10;
+  graphic.set(horizontal, 36 * 6);
+  return graphic;
+}
+
 function writePecGraphics(buf: GrowableBuffer, pattern: EncodedPattern): void {
   const bounds = computeBounds(pattern);
-  const overview = new Uint8Array(228);
-  const perColor = pattern.colors.map(() => new Uint8Array(228));
-  const scale = Math.min(
-    42 / Math.max(1, bounds.maxX - bounds.minX),
-    32 / Math.max(1, bounds.maxY - bounds.minY),
-  );
+  const width = Math.max(1, bounds.maxX - bounds.minX);
+  const height = Math.max(1, bounds.maxY - bounds.minY);
   const centerX = (bounds.minX + bounds.maxX) / 2;
   const centerY = (bounds.minY + bounds.maxY) / 2;
-  const toPixel = (stitch: { x: number; y: number }) => ({
-    x: Math.floor(24 + (stitch.x * 10 - centerX) * scale),
-    y: Math.floor(19 + (stitch.y * 10 - centerY) * scale),
-  });
-  const mark = (graphic: Uint8Array, x: number, y: number) => {
+  const overview = createPecGraphic();
+  const perColor = pattern.colors.map(() => createPecGraphic());
+
+  const mark = (graphic: Uint8Array, stitch: { x: number; y: number }, buffer: number) => {
+    const scale = Math.min((48 - buffer) / width, (38 - buffer) / height);
+    const x = Math.floor(24 + (stitch.x * 10 - centerX) * scale);
+    const y = Math.floor(19 + (stitch.y * 10 - centerY) * scale);
     if (x >= 0 && x < 48 && y >= 0 && y < 38) {
       graphic[y * 6 + Math.floor(x / 8)] |= 1 << (x % 8);
     }
   };
-  const line = (graphic: Uint8Array, from: { x: number; y: number }, to: { x: number; y: number }) => {
-    const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y), 1);
-    for (let i = 0; i <= steps; i++) {
-      mark(graphic,
-        Math.round(from.x + (to.x - from.x) * i / steps),
-        Math.round(from.y + (to.y - from.y) * i / steps));
-    }
-  };
 
   let colorIndex = 0;
-  let previous: { x: number; y: number } | null = null;
   for (const stitch of pattern.stitches) {
     if (stitch.cmd === COLOR_CHANGE) {
       colorIndex++;
-      previous = null;
       continue;
     }
-    if (stitch.cmd !== STITCH) {
-      previous = null;
-      continue;
-    }
-    const point = toPixel(stitch);
+    if (stitch.cmd !== STITCH) continue;
+    mark(overview, stitch, 4);
     const graphic = perColor[colorIndex];
-    if (previous) {
-      line(overview, previous, point);
-      if (graphic) line(graphic, previous, point);
-    } else {
-      mark(overview, point.x, point.y);
-      if (graphic) mark(graphic, point.x, point.y);
-    }
-    previous = point;
+    if (graphic) mark(graphic, stitch, 5);
   }
   buf.writeBytes(overview);
   for (const graphic of perColor) buf.writeBytes(graphic);
@@ -609,10 +616,15 @@ function writePecGraphics(buf: GrowableBuffer, pattern: EncodedPattern): void {
 function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
   let colorTwo = true;
   let jumping = true;
-  let init = true;
   let needsTrim = false;
   let xx = 0;
   let yy = 0;
+
+  const flushTrim = () => {
+    if (!needsTrim) return;
+    writePecTrimJump(buf, 0, 0);
+    needsTrim = false;
+  };
 
   for (const stitch of pattern.stitches) {
     // Convert mm to 1/10mm
@@ -625,34 +637,36 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
 
     switch (stitch.cmd) {
       case STITCH:
+        if (needsTrim) {
+          flushTrim();
+          jumping = true;
+        }
         if (jumping) {
           if (dx !== 0 && dy !== 0) {
             writePecStitch(buf, 0, 0);
           }
           jumping = false;
         }
-        init = false;
         needsTrim = false;
         writePecStitch(buf, dx, dy);
         break;
       case JUMP:
         jumping = true;
-        if (init) {
-          writePecJump(buf, dx, dy);
-        } else if (needsTrim) {
-          writePecTrimJump(buf, 0, 0);
-          writePecJump(buf, dx, dy);
-          needsTrim = false;
+        if (needsTrim) {
+          // Carry the trim on the travel move itself. A zero-length trim jump
+          // followed by another jump creates an extra machine command.
+          writePecTrimJump(buf, dx, dy);
         } else {
           writePecJump(buf, dx, dy);
         }
+        needsTrim = false;
         break;
       case COLOR_CHANGE:
         if (jumping) {
           writePecStitch(buf, 0, 0);
         }
         jumping = false;
-        needsTrim = false;
+        flushTrim();
         buf.writeUint8(0xFE);
         buf.writeUint8(0xB0);
         buf.writeUint8(colorTwo ? 0x02 : 0x01);
@@ -662,6 +676,7 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
         needsTrim = true;
         break;
       case END:
+        flushTrim();
         buf.writeUint8(0xFF);
         break;
     }
@@ -933,7 +948,7 @@ function computeBounds(pattern: EncodedPattern): { minX: number; minY: number; m
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
 
   for (const s of pattern.stitches) {
-    if (s.cmd !== STITCH) continue;
+    if (s.cmd !== STITCH && s.cmd !== JUMP) continue;
     const x = s.x * 10; // mm to 1/10mm
     const y = s.y * 10;
     if (x < minX) minX = x;

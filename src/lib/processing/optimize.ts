@@ -119,7 +119,10 @@ function cleanPath(pathElement: string, settings: ConversionSettings): string | 
   if (settings.mode === 'fill') {
     return `    <path d="${d}" fill="#000000" stroke="none"/>`;
   }
-  return `    <path d="${d}" fill="none" stroke="#000000" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const sourceStroke = settings.centerLine
+    ? pathElement.match(/\bstroke="(#[0-9a-fA-F]{6})"/)?.[1] ?? '#000000'
+    : '#000000';
+  return `    <path d="${d}" fill="none" stroke="${sourceStroke}" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>`;
 }
 
 // ─── SVG Document Builder ───────────────────────────────────────────────────

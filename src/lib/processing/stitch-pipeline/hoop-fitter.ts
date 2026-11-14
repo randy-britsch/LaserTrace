@@ -1,8 +1,10 @@
 import type { StitchBlock } from './types';
 
+type BoundingBox = { minX: number; minY: number; maxX: number; maxY: number };
+
 export function computeBoundingBox(
   blocks: StitchBlock[],
-): { minX: number; minY: number; maxX: number; maxY: number } | null {
+): BoundingBox | null {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   let hasValid = false;
 
@@ -18,6 +20,20 @@ export function computeBoundingBox(
   }
 
   return hasValid ? { minX, minY, maxX, maxY } : null;
+}
+
+export function computeHoopScale(
+  bbox: BoundingBox,
+  hoopWidth: number,
+  hoopHeight: number,
+  margin = 0,
+): number {
+  const designW = bbox.maxX - bbox.minX || 1;
+  const designH = bbox.maxY - bbox.minY || 1;
+  const safeHoopW = Math.max(10, Math.min(400, hoopWidth));
+  const safeHoopH = Math.max(10, Math.min(400, hoopHeight));
+  const safeMargin = Math.max(0, Math.min(margin, (Math.min(safeHoopW, safeHoopH) - 10) / 2));
+  return Math.min((safeHoopW - safeMargin * 2) / designW, (safeHoopH - safeMargin * 2) / designH, 1);
 }
 
 export function fitToHoop(
@@ -49,11 +65,7 @@ export function fitToHoop(
   const designH = bbox.maxY - bbox.minY || 1;
   const safeHoopW = Math.max(10, Math.min(400, hoopWidth));
   const safeHoopH = Math.max(10, Math.min(400, hoopHeight));
-  const safeMargin = Math.max(0, Math.min(margin, (Math.min(safeHoopW, safeHoopH) - 10) / 2));
-  const availableW = safeHoopW - safeMargin * 2;
-  const availableH = safeHoopH - safeMargin * 2;
-
-  const scale = Math.min(availableW / designW, availableH / designH, 1);
+  const scale = computeHoopScale(bbox, hoopWidth, hoopHeight, margin);
   const finalW = designW * scale;
   const finalH = designH * scale;
 

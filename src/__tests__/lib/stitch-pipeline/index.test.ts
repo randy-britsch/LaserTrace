@@ -77,6 +77,55 @@ const settings: EmbroiderySettings = {
 // digitize — integration tests
 // ---------------------------------------------------------------------------
 describe('digitize (integration)', () => {
+  it.each(['running_stitch', 'auto_fill'] as const)(
+    'does not change %s density when only the SVG page size changes',
+    stitchType => {
+      const artwork = stitchType === 'running_stitch'
+        ? '<path d="M 10 10 L 50 10 L 50 30" fill="none" stroke="#111111"/>'
+        : '<path d="M 10 10 L 50 10 L 50 30 L 10 30 Z" fill="#111111"/>';
+      const svg = (size: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}mm" height="${size}mm" viewBox="0 0 ${size} ${size}">${artwork}</svg>`;
+      const options = { ...settings, stitchType, runningStitchLength: 2.5 };
+      expect(digitize(svg(200), options)).toEqual(digitize(svg(100), options));
+    },
+  );
+
+  it('compensates running-stitch spacing when the artwork itself is shrunk', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="500mm" height="200mm" viewBox="0 0 500 200"><path d="M 0 10 L 200 10" fill="none" stroke="#111111"/></svg>';
+    const plan = digitize(svg, { ...settings, runningStitchLength: 2.5 });
+    const stitches = plan.blocks.flatMap(block => block.stitches.filter(stitch => stitch.cmd === STITCH));
+    expect(plan.width).toBeCloseTo(100);
+    expect(stitches).toHaveLength(41);
+    for (let index = 1; index < stitches.length; index++) {
+      expect(stitches[index].x - stitches[index - 1].x).toBeCloseTo(2.5);
+    }
+  });
+
+  it('preserves capped solid-fill density when the artwork is shrunk', () => {
+    const svg = (scale: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${100 * scale}mm" height="${50 * scale}mm" viewBox="0 0 ${100 * scale} ${50 * scale}"><path d="M 0 0 L ${100 * scale} 0 L ${100 * scale} ${50 * scale} L 0 ${50 * scale} Z" fill="#76a5bd"/></svg>`;
+    const fillSettings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      artworkStyle: 'cartoon_render', stitchType: 'auto_fill',
+      hoopWidth: 100, hoopHeight: 100, rowSpacing: 1, fillStitchLength: 3,
+      satinBorder: false, threadColors: ['#76a5bd'],
+    };
+    const alreadyFitted = digitize(svg(1), fillSettings);
+    const shrunk = digitize(svg(2), fillSettings);
+    expect(alreadyFitted.stitchCount).toBeGreaterThan(1000);
+    expect(shrunk.stitchCount).toBe(alreadyFitted.stitchCount);
+    expect(shrunk.width).toBeCloseTo(alreadyFitted.width);
+    expect(shrunk.height).toBeCloseTo(alreadyFitted.height);
+  });
+
+  it('does not compensate spacing when hoop fitting is disabled', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="500mm" height="200mm" viewBox="0 0 500 200"><path d="M 0 10 L 200 10" fill="none" stroke="#111111"/></svg>';
+    const plan = digitize(svg, { ...settings, runningStitchLength: 2.5 }, { fitToHoop: false });
+    const stitches = plan.blocks.flatMap(block => block.stitches.filter(stitch => stitch.cmd === STITCH));
+    expect(stitches).toHaveLength(81);
+    for (let index = 1; index < stitches.length; index++) {
+      expect(stitches[index].x - stitches[index - 1].x).toBeCloseTo(2.5);
+    }
+  });
+
   it('produces a valid StitchPlan from a simple stroked path', () => {
     const plan = digitize(SIMPLE_SVG, settings);
 

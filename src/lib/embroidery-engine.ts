@@ -7,14 +7,11 @@
  */
 
 import { digitize } from './processing/stitch';
-import type { StitchPlan } from './processing/stitch';
+import type { DigitizeOptions, StitchPlan } from './processing/stitch';
 import type { EmbroiderySettings } from './types';
 import { resolveEngine, svgToStitchPlanV2 } from './embroidery-v2';
 
-export interface DigitizeWithEngineOptions {
-  /** Preserve the source SVG canvas so positioned lettering stays positioned. */
-  fitToHoop?: boolean;
-}
+export type DigitizeWithEngineOptions = DigitizeOptions;
 
 export function digitizeWithEngine(
   svgContent: string,
@@ -22,6 +19,9 @@ export function digitizeWithEngine(
   options: DigitizeWithEngineOptions = {},
 ): StitchPlan {
   const engine = settings.automaticSatinConversion ? 'v1' : resolveEngine(settings.engine);
+  if (options.experimentalRunningStitch && engine !== 'v1') {
+    throw new Error('Experimental running-stitch routing requires the v1 embroidery engine.');
+  }
   if (engine === 'perception') {
     // The perception pipeline starts from raw image bytes, not SVG, so it
     // cannot be wired through this SVG-in dispatcher. The route that calls

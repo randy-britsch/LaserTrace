@@ -12,6 +12,15 @@ function isFinitePoint(p: Point): boolean {
   return Number.isFinite(p.x) && Number.isFinite(p.y);
 }
 
+export interface RunningStitchDigitizeOptions {
+  experimentalCycleAware?: boolean;
+  experimentalLimitedRetrace?: boolean;
+  experimentalPreferCorners?: boolean;
+  minimumCornerAngleDegrees?: number;
+  experimentalComponentRouting?: boolean;
+  experimentalMaxSewnGapMm?: number;
+}
+
 export class RunningStitchElement implements StitchElement {
   type = 'running-stitch';
   routeRunsIndependently = true;
@@ -19,10 +28,26 @@ export class RunningStitchElement implements StitchElement {
 
   constructor(public polylines: Point[][], public color: string) {}
 
-  digitize(settings: EmbroiderySettings): Stitch[] {
+  digitize(settings: EmbroiderySettings, options: RunningStitchDigitizeOptions = {}): Stitch[] {
+    const cornerAngle = options.minimumCornerAngleDegrees ?? 15;
+    if (options.experimentalPreferCorners && (!Number.isFinite(cornerAngle) || cornerAngle < 0 || cornerAngle > 180)) {
+      throw new Error('Corner preservation requires an angle between 0 and 180 degrees.');
+    }
+    const cornerCosine = options.experimentalPreferCorners ? Math.cos(cornerAngle * Math.PI / 180) : MAX_STRAIGHT_VERTEX_COSINE;
     const stitches: Stitch[] = [];
+    const regularSamples = new WeakSet<Stitch>();
+    const tinyRunSamples = new WeakSet<Stitch>();
     const len = Math.max(MIN_SAFE_STITCH_LENGTH_MM, settings.runningStitchLength);
-    const routedPolylines = autorouteRunningStitchPolylines(this.polylines);
+    if (options.experimentalMaxSewnGapMm !== undefined && !options.experimentalComponentRouting) {
+      throw new Error('A sewn-gap limit requires experimental component routing.');
+    }
+    const routedPolylines = autorouteRunningStitchPolylines(this.polylines, {
+      strategy: options.experimentalLimitedRetrace ? 'experimental-limited-retrace'
+        : options.experimentalCycleAware ? 'experimental-cycle-aware' : 'legacy',
+      experimentalComponentRouting: options.experimentalComponentRouting
+        ? { maxSewnGapMm: options.experimentalMaxSewnGapMm ?? 3 }
+        : undefined,
+    });
 
     for (let pi = 0; pi < routedPolylines.length; pi++) {
       const pl = routedPolylines[pi];
@@ -51,6 +76,17 @@ export class RunningStitchElement implements StitchElement {
       }
 
       if (totalLen < 0.001) continue;
+
+      const scale = Math.max(1, settings.stitchScaleCompensation ?? 1);
+      if (options.experimentalComponentRouting && totalLen < MIN_SAFE_STITCH_LENGTH_MM * scale) {
+        for (const point of pl.slice(1)) {
+          if (!isFinitePoint(point) || distance(stitches[stitches.length - 1], point) <= 1e-8) continue;
+          const sample = { x: point.x, y: point.y, cmd: STITCH };
+          stitches.push(sample);
+          tinyRunSamples.add(sample);
+        }
+        continue;
+      }
 
       // Ink/Stitch even distribution: divide total by ceil(total/stitchLength)
       const desiredStitches = Math.ceil(totalLen / len);
@@ -81,7 +117,9 @@ export class RunningStitchElement implements StitchElement {
             const x = prev.x + dx * offset;
             const y = prev.y + dy * offset;
             if (Number.isFinite(x) && Number.isFinite(y)) {
-              stitches.push({ x, y, cmd: STITCH });
+              const sample = { x, y, cmd: STITCH };
+              stitches.push(sample);
+              if (options.experimentalPreferCorners) regularSamples.add(sample);
             }
           }
           nextThreshold += evenLen;
@@ -96,10 +134,12 @@ export class RunningStitchElement implements StitchElement {
           ? ((curr.x - prev.x) * (next.x - curr.x) + (curr.y - prev.y) * (next.y - curr.y))
             / (incomingLength * outgoingLength)
           : 1;
-        const isMeaningfulCorner = outgoingLength > 0 && directionCosine < MAX_STRAIGHT_VERTEX_COSINE;
+        const isMeaningfulCorner = outgoingLength > 0 && directionCosine < cornerCosine;
         if (isMeaningfulCorner) {
           const previousStitch = stitches[stitches.length - 1];
-          if (!previousStitch || distance(previousStitch, curr) >= MIN_SAFE_CHORD_LENGTH_MM) {
+          if (!previousStitch || (options.experimentalPreferCorners
+            ? distance(previousStitch, curr) > 1e-8
+            : distance(previousStitch, curr) >= MIN_SAFE_CHORD_LENGTH_MM)) {
             stitches.push({ x: curr.x, y: curr.y, cmd: STITCH });
           }
         }
@@ -109,16 +149,35 @@ export class RunningStitchElement implements StitchElement {
       const last = pl[pl.length - 1];
       if (isFinitePoint(last)) {
         const prevStitch = stitches[stitches.length - 1];
-        if (!prevStitch || distance(prevStitch, last) >= MIN_SAFE_STITCH_LENGTH_MM) {
+        if (!prevStitch || (options.experimentalPreferCorners
+          ? distance(prevStitch, last) > 1e-8
+          : distance(prevStitch, last) >= MIN_SAFE_STITCH_LENGTH_MM)) {
           stitches.push({ x: last.x, y: last.y, cmd: STITCH });
         }
       }
     }
 
-    return stitches
-      .filter(s => Number.isFinite(s.x) && Number.isFinite(s.y))
+    const finite = stitches.filter(s => Number.isFinite(s.x) && Number.isFinite(s.y));
+    if (options.experimentalPreferCorners) {
+      const result: Stitch[] = [];
+      for (const stitch of finite) {
+        const previous = result[result.length - 1];
+        if (stitch.cmd !== STITCH || previous?.cmd !== STITCH || tinyRunSamples.has(stitch)
+          || distance(previous, stitch) >= MIN_SAFE_CHORD_LENGTH_MM) {
+          result.push(stitch);
+        } else if (!regularSamples.has(stitch)) {
+          const before = result[result.length - 2];
+          if (regularSamples.has(previous) && (!before || before.cmd !== STITCH || distance(before, stitch) >= MIN_SAFE_CHORD_LENGTH_MM)) {
+            result[result.length - 1] = stitch;
+          }
+        }
+      }
+      return result;
+    }
+
+    return finite
       .filter((stitch, index, allStitches) => {
-        if (stitch.cmd !== STITCH || index === 0) return true;
+        if (stitch.cmd !== STITCH || index === 0 || tinyRunSamples.has(stitch)) return true;
         const previous = allStitches[index - 1];
         if (previous.cmd !== STITCH) return true;
         return distance(previous, stitch) >= MIN_SAFE_CHORD_LENGTH_MM;

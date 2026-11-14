@@ -12,10 +12,10 @@ import {
 } from './svg-parser';
 import { createElements, normalizePalette, hexLuminance } from './element-factory';
 import { assemblePlan, computePlanStats } from './plan-assembler';
-import { fitToHoop } from './hoop-fitter';
+import { computeBoundingBox, computeHoopScale, fitToHoop } from './hoop-fitter';
 import { SatinColumnElement } from './elements/satin-column';
 import { BeanStitchElement } from './elements/bean-stitch';
-import { RunningStitchElement } from './elements/running-stitch';
+import { RunningStitchElement, type RunningStitchDigitizeOptions } from './elements/running-stitch';
 import { distance, flattenPath, pointsEqual, type Point } from '../svg-path';
 import {
   EMBROIDERY_STITCH_ROLE,
@@ -24,6 +24,9 @@ import {
 } from '../../embroidery-svg-contract';
 import { classifySatins } from '../../embroidery-v2/satin-classifier';
 import { svgToDesignIR } from '../../embroidery-v2/svg-to-ir';
+import type { ExperimentalSatinFragment, ExperimentalSatinPathOutcome } from './experimental-satin-fallback';
+import { ExperimentalRailSatinElement, firstFittedRailSatinCrossing, joinContiguousRailSections, validateFittedRailSatin, type ExperimentalRailReplacement, type ProtectedOpening } from './experimental-rail-satin';
+import { auditPolylineCoverage } from '../experimental-polyline-coverage';
 
 const EDGE_BORDER_REFERENCE_COLOR = '__lasertrace_edge_border_reference__';
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -51,6 +54,20 @@ interface GridSegment {
 export interface DigitizeOptions {
   /** Keep SVG coordinates in their physical canvas instead of centering the design to the hoop. */
   fitToHoop?: boolean;
+  /** Research-only settings for plain v1 line-art running stitches. */
+  experimentalRunningStitch?: RunningStitchDigitizeOptions;
+  /** Research only: report skipped satin fragments and disable direct bridges. */
+  experimentalSatinFallback?: (fragments: ExperimentalSatinFragment[]) => void;
+  /** Research only: report the planned stitch disposition of each traced subpath. */
+  experimentalSatinAudit?: (outcomes: ExperimentalSatinPathOutcome[]) => void;
+  /** Research only: replace selected complete SVG paths with authored rail sections. */
+  experimentalRailReplacements?: ExperimentalRailReplacement[];
+  /** Research only: let each paired-rail column enter at either end while retaining underlay-first order. */
+  experimentalRailReverseRouting?: boolean;
+  /** Receives opening polygons in final fitted coordinates for PES verification. */
+  experimentalFittedOpenings?: (openings: ProtectedOpening[]) => void;
+  /** Receives the research rail source-mm to fitted-mm transform for decoded coverage. */
+  experimentalFittedRailTransform?: (transform: { scale: number; offsetX: number; offsetY: number }) => void;
 }
 
 export function digitize(
@@ -58,8 +75,33 @@ export function digitize(
   settings: EmbroiderySettings,
   options: DigitizeOptions = {},
 ): StitchPlan {
+  if (options.experimentalRunningStitch && (settings.artworkStyle !== 'line_art'
+    || settings.stitchType !== 'running_stitch' || settings.outlineOnly || settings.automaticSatinConversion)) {
+    throw new Error('Experimental running-stitch routing only supports plain v1 line-art running stitches.');
+  }
+  if (options.experimentalSatinFallback && (settings.stitchType !== 'satin_traced_lines'
+    || settings.outlineOnly || settings.automaticSatinConversion || options.experimentalRunningStitch)) {
+    throw new Error('Experimental satin fallback requires plain traced satin without experimental running-stitch routing.');
+  }
+  if (options.experimentalRailReplacements && (settings.stitchType !== 'satin_traced_lines'
+    || settings.outlineOnly || settings.automaticSatinConversion)) {
+    throw new Error('Experimental rail satin requires plain traced satin.');
+  }
   const geometry = parseSvgGeometry(svgContent);
   const paths = extractPathsWithColors(svgContent);
+  const replacementIndices = new Set<number>();
+  for (const replacement of options.experimentalRailReplacements ?? []) {
+    if (replacement.sections.length === 0) {
+      throw new Error(`Experimental rail replacement ${replacement.sourcePathIndex} has no sections.`);
+    }
+    for (const pathIndex of [replacement.sourcePathIndex, ...(replacement.coveredSourcePathIndices ?? [])]) {
+      if (!Number.isInteger(pathIndex) || pathIndex < 0
+        || pathIndex >= paths.length || replacementIndices.has(pathIndex)) {
+        throw new Error(`Invalid or duplicate experimental rail replacement path ${pathIndex}.`);
+      }
+      replacementIndices.add(pathIndex);
+    }
+  }
   const hoopMargin = paths.some(path => path.isText) ? TEXT_HOOP_MARGIN_MM : 0;
   const palette = normalizePalette(settings.threadColors);
   if (palette.length === 0) palette.push('#111827');
@@ -69,26 +111,12 @@ export function digitize(
   const offsetX = geometry.offsetX;
   const offsetY = geometry.offsetY;
 
-  // Pre-adjust stitch params so density is correct after fitToHoop shrinks
   const designW = geometry.physicalWidth;
   const designH = geometry.physicalHeight;
-  const hoopScale = Math.min(
-    (settings.hoopWidth - hoopMargin * 2) / designW,
-    (settings.hoopHeight - hoopMargin * 2) / designH,
-    1,
-  );
   const flatOutlinedProfileAttribute = `${EMBROIDERY_SVG_ATTR.traceProfile}="${EMBROIDERY_TRACE_PROFILE.flatOutlinedIllustration}"`;
   const profileSettings: EmbroiderySettings = svgContent.includes(flatOutlinedProfileAttribute)
     ? { ...settings, flatOutlinedIllustration: true }
     : settings;
-  const eff: EmbroiderySettings = hoopScale < 1 ? {
-    ...profileSettings,
-    rowSpacing: profileSettings.rowSpacing / hoopScale,
-    fillStitchLength: profileSettings.fillStitchLength / hoopScale,
-    runningStitchLength: profileSettings.runningStitchLength / hoopScale,
-    pullCompensation: profileSettings.pullCompensation / hoopScale,
-    stitchScaleCompensation: 1 / hoopScale,
-  } : profileSettings;
 
   const polylinesByPath: Point[][][] = paths.map(path => {
     const polylines = flattenPath(path.d);
@@ -105,6 +133,31 @@ export function digitize(
       ? orderSatinPathSubpaths(transformedPolylines)
       : transformedPolylines;
   });
+  for (const replacement of options.experimentalRailReplacements ?? []) {
+    const rails = replacement.sections.flatMap(section => [
+      section.stations.map(station => station.left),
+      section.stations.map(station => station.right),
+      section.stations.map(station => ({
+        x: (station.left.x + station.right.x) / 2,
+        y: (station.left.y + station.right.y) / 2,
+      })),
+    ]);
+    for (const pathIndex of [replacement.sourcePathIndex, ...(replacement.coveredSourcePathIndices ?? [])]) {
+      if (paths[pathIndex].color.toLowerCase() !== paths[replacement.sourcePathIndex].color.toLowerCase()) {
+        throw new Error(`Experimental rail replacement ${pathIndex} has a different source color; path was not replaced.`);
+      }
+      const source = polylinesByPath[pathIndex];
+      if (source.length === 0 || source.some(polyline => polyline.length < 2)
+        || rails.some(rail => rail.length < 2)) {
+        throw new Error(`Experimental rail replacement ${pathIndex} has invalid source geometry.`);
+      }
+      const coverage = auditPolylineCoverage(source, rails, 0.5, 0.25);
+      if (coverage.some(result => result.samplesBeyondTolerance > 0)) {
+        const missing = coverage.reduce((sum, result) => sum + result.samplesBeyondTolerance, 0);
+        throw new Error(`Experimental rail replacement ${pathIndex} leaves ${missing} source samples beyond 0.5 mm; path was not replaced.`);
+      }
+    }
+  }
 
   const scaledPaths = paths.map(path => path.sourceOutlineWidth === undefined
     ? path
@@ -115,41 +168,76 @@ export function digitize(
   const elementInputs = settings.automaticSatinConversion
     ? prepareAutomaticSatinPaths(svgContent, scaledPaths, polylinesByPath, settings.rowSpacing)
     : { paths: scaledPaths, polylinesByPath };
-  const elements = createElements(elementInputs.paths, elementInputs.polylinesByPath, eff, palette);
-  const blocks = assemblePlan(elements, eff);
-  // Silhouette edge border is a FALLBACK in outlineOnly mode. When at least
-  // one non-text path produced its own outline stitches, those paths already
-  // delimit the design — adding a silhouette on top draws a heavy duplicate
-  // outline around the artwork. Only fall back to the silhouette when no
-  // path outlines were produced (e.g. all paths were near-white and skipped).
-  const hasNonTextBlocks = blocks.length > 0;
-  const shouldAddCartoonEdgeBorder = false;
-  const shouldAddEdgeBorder = Boolean(settings.outlineOnly) && !hasNonTextBlocks
-    || shouldAddCartoonEdgeBorder;
-  // Text overlay polylines are excluded from the silhouette — otherwise the
-  // edge border traces a rectangle around the letter group, leaving a visible
-  // box around the rendered text in outlineOnly mode.
-  const nonTextPolylinesByPath = polylinesByPath.filter((_, i) => {
-    const path = paths[i];
-    if (path?.isText) return false;
-    return !shouldAddCartoonEdgeBorder || path?.detailMode !== 'line';
-  });
-  const rawEdgePolylines = shouldAddEdgeBorder
-    ? selectImageEdgePolylines(nonTextPolylinesByPath, geometry, shouldAddCartoonEdgeBorder)
-    : [];
-  // Drop banner-shaped silhouettes from the edge-border. When the color trace
-  // captures cursive script in the source image as its own connected region,
-  // the silhouette algorithm produces a thin wavy banner wrapping the word,
-  // which then gets bean-stitched as a frame around the text. Skip it.
-  const edgePolylines = shouldAddEdgeBorder
-    ? rawEdgePolylines.filter(pl => !isBannerLikePolyline(pl))
-    : [];
-  const borderColor = chooseBorderColor(blocks, paths, palette, shouldAddCartoonEdgeBorder);
-  const edgeBorderBlock = createEdgeBorder(edgePolylines, borderColor, eff);
+  const buildBlocks = (scale: number): { blocks: StitchBlock[]; borderColor: string; fragments: ExperimentalSatinFragment[]; outcomes: ExperimentalSatinPathOutcome[] } => {
+    const eff: EmbroiderySettings = scale < 1 ? {
+      ...profileSettings,
+      rowSpacing: profileSettings.rowSpacing / scale,
+      fillStitchLength: profileSettings.fillStitchLength / scale,
+      runningStitchLength: profileSettings.runningStitchLength / scale,
+      pullCompensation: profileSettings.pullCompensation / scale,
+      stitchScaleCompensation: 1 / scale,
+    } : profileSettings;
+    const fragments: ExperimentalSatinFragment[] = [];
+    const outcomes: ExperimentalSatinPathOutcome[] = [];
+    const elements = createElements(elementInputs.paths, elementInputs.polylinesByPath, eff, palette,
+      options.experimentalSatinFallback ? fragments : undefined, replacementIndices,
+      options.experimentalSatinAudit ? outcomes : undefined);
+    for (const replacement of options.experimentalRailReplacements ?? []) {
+      const color = paths[replacement.sourcePathIndex].color;
+      for (const section of joinContiguousRailSections(replacement.sections)) {
+        elements.push(new ExperimentalRailSatinElement(section, replacement.protectedOpenings, color,
+          options.experimentalRailReverseRouting === true));
+      }
+    }
+    const blocks = assemblePlan(elements, eff, options.experimentalRunningStitch,
+      Boolean(options.experimentalSatinFallback || options.experimentalRailReplacements));
+    // The silhouette is only a fallback when no path produced outline stitches.
+    const shouldAddCartoonEdgeBorder = false;
+    const shouldAddEdgeBorder = Boolean(settings.outlineOnly) && blocks.length === 0;
+    const nonTextPolylinesByPath = polylinesByPath.filter((_, i) => !paths[i]?.isText);
+    const rawEdgePolylines = shouldAddEdgeBorder
+      ? selectImageEdgePolylines(nonTextPolylinesByPath, geometry, shouldAddCartoonEdgeBorder)
+      : [];
+    const edgePolylines = rawEdgePolylines.filter(pl => !isBannerLikePolyline(pl));
+    const borderColor = chooseBorderColor(blocks, paths, palette, shouldAddCartoonEdgeBorder);
+    const edgeBorderBlock = createEdgeBorder(edgePolylines, borderColor, eff);
+    return {
+      blocks: edgeBorderBlock ? [...blocks, { ...edgeBorderBlock, color: EDGE_BORDER_REFERENCE_COLOR }] : blocks,
+      borderColor,
+      fragments,
+      outcomes,
+    };
+  };
+
+  const sourceBounds = computePolylineBounds(polylinesByPath);
+  let hoopScale = options.fitToHoop === false || !sourceBounds ? 1 : computeHoopScale(
+    sourceBounds, settings.hoopWidth, settings.hoopHeight, hoopMargin,
+  );
+  let generated = buildBlocks(hoopScale);
+  if (options.fitToHoop !== false) {
+    let converged = false;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const validBlocks = generated.blocks.filter(block => block.stitches.every(
+        stitch => Number.isFinite(stitch.x) && Number.isFinite(stitch.y),
+      ));
+      const bbox = computeBoundingBox(validBlocks);
+      const actualScale = bbox
+        ? computeHoopScale(bbox, settings.hoopWidth, settings.hoopHeight, hoopMargin)
+        : options.experimentalSatinFallback ? hoopScale : 1;
+      if (Math.abs(actualScale - hoopScale) <= actualScale * 0.0001) {
+        converged = true;
+        break;
+      }
+      hoopScale = actualScale;
+      generated = buildBlocks(hoopScale);
+    }
+    if (!converged) throw new Error('Unable to determine a stable hoop scale for stitch spacing.');
+  }
+  const { blocks, borderColor } = generated;
   const fitted = options.fitToHoop === false
-    ? { blocks, width: designW, height: designH }
+    ? { blocks: blocks.filter(block => block.color !== EDGE_BORDER_REFERENCE_COLOR), width: designW, height: designH }
     : fitToHoop(
-      edgeBorderBlock ? [...blocks, { ...edgeBorderBlock, color: EDGE_BORDER_REFERENCE_COLOR }] : blocks,
+      blocks,
       settings.hoopWidth,
       settings.hoopHeight,
       hoopMargin,
@@ -161,7 +249,40 @@ export function digitize(
     fittedBlocks = appendBorderBlock(fittedBlocks, { ...fittedEdgeBorder, color: borderColor });
   }
 
+  if (options.experimentalRailReplacements?.length) {
+    const bbox = computeBoundingBox(blocks);
+    const fitScale = options.fitToHoop === false || !bbox ? 1
+      : computeHoopScale(bbox, settings.hoopWidth, settings.hoopHeight, hoopMargin);
+    const fitOffsetX = options.fitToHoop === false || !bbox ? 0
+      : (Math.max(10, Math.min(400, settings.hoopWidth)) - fitted.width) / 2 - bbox.minX * fitScale;
+    const fitOffsetY = options.fitToHoop === false || !bbox ? 0
+      : (Math.max(10, Math.min(400, settings.hoopHeight)) - fitted.height) / 2 - bbox.minY * fitScale;
+    const transform = (point: Point): Point => ({
+      x: point.x * fitScale + fitOffsetX,
+      y: point.y * fitScale + fitOffsetY,
+    });
+    options.experimentalFittedRailTransform?.({ scale: fitScale, offsetX: fitOffsetX, offsetY: fitOffsetY });
+    const fittedOpenings: ProtectedOpening[] = [];
+    for (const replacement of options.experimentalRailReplacements) {
+      for (const opening of replacement.protectedOpenings) {
+        fittedOpenings.push({ id: opening.id, polygon: opening.polygon.map(transform) });
+        const crossingBlockIndex = fittedBlocks.findIndex(block =>
+          !validateFittedRailSatin(block.stitches, opening, transform));
+        if (crossingBlockIndex >= 0) {
+          const block = fittedBlocks[crossingBlockIndex];
+          const stitchIndex = firstFittedRailSatinCrossing(block.stitches, opening, transform);
+          const crossing = stitchIndex === undefined ? ''
+            : `, stitches ${stitchIndex - 1}–${stitchIndex} ${JSON.stringify(block.stitches.slice(stitchIndex - 1, stitchIndex + 1))}`;
+          throw new Error(`Experimental rail replacement ${replacement.sourcePathIndex} closes protected opening ${opening.id} after fitting and grid rounding (block ${crossingBlockIndex}${crossing}).`);
+        }
+      }
+    }
+    options.experimentalFittedOpenings?.(fittedOpenings);
+  }
+
   const stats = computePlanStats(fittedBlocks);
+  options.experimentalSatinFallback?.(generated.fragments);
+  options.experimentalSatinAudit?.(generated.outcomes);
 
   return {
     blocks: fittedBlocks,
@@ -170,6 +291,22 @@ export function digitize(
     stitchCount: stats.stitchCount,
     colorChanges: stats.colorChanges,
   };
+}
+
+function computePolylineBounds(polylinesByPath: Point[][][]): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const polylines of polylinesByPath) {
+    for (const polyline of polylines) {
+      for (const point of polyline) {
+        if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+        minX = Math.min(minX, point.x);
+        minY = Math.min(minY, point.y);
+        maxX = Math.max(maxX, point.x);
+        maxY = Math.max(maxY, point.y);
+      }
+    }
+  }
+  return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
 }
 
 function prepareAutomaticSatinPaths(

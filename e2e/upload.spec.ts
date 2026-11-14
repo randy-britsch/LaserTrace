@@ -147,7 +147,7 @@ test.describe('Image upload', () => {
 
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
 
-    await expect(page.getByText('Drop an image here or click to upload')).toBeVisible();
+    await expect(page.getByText('Drop an image here, paste, or click to upload')).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
     // The Convert section heading should not be visible after reset
     await expect(page.getByRole('heading', { name: 'Convert', exact: true, level: 2 })).not.toBeVisible();
@@ -160,7 +160,7 @@ test.describe('Image upload', () => {
     await expect(page.getByRole('button', { name: /Laser Engraving/ })).toBeVisible();
     await page.getByRole('link', { name: 'Reset to upload screen' }).click();
 
-    await expect(page.getByText('Drop an image here or click to upload')).toBeVisible();
+    await expect(page.getByText('Drop an image here, paste, or click to upload')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Trace Image' })).not.toBeVisible();
   });
 });

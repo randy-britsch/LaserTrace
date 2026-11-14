@@ -31,6 +31,31 @@ async function createBase64Image(w = 20, h = 20): Promise<string> {
 }
 
 describe('POST /api/convert', () => {
+  it('streams measured centerline work before the final SVG', async () => {
+    const line = Buffer.from('<svg width="256" height="256"><path d="M20 128H236" stroke="black" stroke-width="3"/></svg>');
+    const image = await sharp({ create: { width: 256, height: 256, channels: 3, background: 'white' } })
+      .composite([{ input: line }]).png().toBuffer();
+    const imageData = `data:image/png;base64,${image.toString('base64')}`;
+    const request = buildRequest({
+      imageData,
+      settings: { centerLine: true, threshold: 128, minFeatureSize: 1, outputWidth: 100, outputHeight: 100 },
+    }, { Accept: 'application/x-ndjson' });
+    const response = await POST(request);
+    expect(response.headers.get('content-type')).toContain('application/x-ndjson');
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toContain('"type":"progress"');
+    let remainder = '';
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      remainder += new TextDecoder().decode(chunk.value);
+    }
+    const events = remainder.trim().split('\n').map(line => JSON.parse(line));
+    expect(events.some(event => event.type === 'progress' && event.progress.detail.startsWith('Thinning pass'))).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: 'result', success: true, result: { svg: expect.stringContaining('<svg') } });
+  });
+
   it('should return 400 when no image data provided', async () => {
     const req = buildRequest({ imageData: '', settings: {} });
     const res = await POST(req);

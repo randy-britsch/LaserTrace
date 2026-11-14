@@ -108,6 +108,64 @@ describe('RunningStitchElement', () => {
     expect(stitches.some(stitch => stitch.x === 5 && stitch.y === 0.8)).toBe(true);
   });
 
+  it('experimentally prefers a corner over a nearby regular sample', () => {
+    const line: Point[] = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 3 }];
+    const element = new RunningStitchElement([line], '#000');
+    const stitches = element.digitize(
+      { ...settings, runningStitchLength: 0.9 },
+      { experimentalPreferCorners: true, minimumCornerAngleDegrees: 30 },
+    );
+    expect(stitches.some(stitch => stitch.x === 1 && stitch.y === 0)).toBe(true);
+    for (let index = 1; index < stitches.length; index++) {
+      expect(Math.hypot(stitches[index].x - stitches[index - 1].x, stitches[index].y - stitches[index - 1].y))
+        .toBeGreaterThanOrEqual(0.45 - 1e-8);
+    }
+    expect(() => element.digitize(settings, {
+      experimentalPreferCorners: true, minimumCornerAngleDegrees: NaN,
+    })).toThrow(/angle/i);
+  });
+
+  it('only sews bounded links when experimental component routing is requested', () => {
+    const lines: Point[][] = [
+      [{ x: 0, y: 0 }, { x: 5, y: 0 }],
+      [{ x: 6, y: 0 }, { x: 10, y: 0 }],
+      [{ x: 30, y: 0 }, { x: 35, y: 0 }],
+    ];
+    const element = new RunningStitchElement(lines, '#000');
+    const ordinary = element.digitize(settings);
+    const experimental = element.digitize(settings, {
+      experimentalComponentRouting: true,
+      experimentalMaxSewnGapMm: 3,
+      experimentalCycleAware: true,
+    });
+    expect(ordinary.filter(stitch => stitch.cmd === JUMP)).toHaveLength(2);
+    expect(experimental.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
+    expect(experimental.some(stitch => stitch.cmd === TRIM)).toBe(true);
+    expect(() => element.digitize(settings, { experimentalMaxSewnGapMm: 3 }))
+      .toThrow(/requires experimental component routing/);
+  });
+
+  it.each([false, true])('preserves tiny source segments in the experimental route (corner preference %s)', preferCorners => {
+    const element = new RunningStitchElement([[{ x: 0, y: 0 }, { x: 0.25, y: 0 }]], '#000');
+    expect(element.digitize(settings).filter(stitch => stitch.cmd === STITCH)).toHaveLength(1);
+    const stitches = element.digitize(settings, {
+      experimentalComponentRouting: true,
+      experimentalPreferCorners: preferCorners,
+    });
+    expect(stitches).toEqual([
+      { x: 0, y: 0, cmd: STITCH },
+      { x: 0.25, y: 0, cmd: STITCH },
+    ]);
+  });
+
+  it('recognizes a tiny experimental run at its final fitted size', () => {
+    const element = new RunningStitchElement([[{ x: 0, y: 0 }, { x: 0.8, y: 0 }]], '#000');
+    const stitches = element.digitize({ ...settings, stitchScaleCompensation: 2 }, {
+      experimentalComponentRouting: true,
+    });
+    expect(stitches.map(stitch => stitch.x)).toEqual([0, 0.8]);
+  });
+
   it('preserves corners of compact closed line-art details', () => {
     const detail: Point[] = [
       { x: 0, y: 0 },

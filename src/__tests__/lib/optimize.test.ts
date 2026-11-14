@@ -62,6 +62,12 @@ describe('optimizeSvg', () => {
   });
 
   describe('path handling', () => {
+    it('preserves ink color for embroidery centerlines while laser paths stay black', () => {
+      const raw = '<svg><path d="M0 0 L10 10" stroke="#ffdc00"/></svg>';
+      expect(optimizeSvg(raw, 20, 20, { ...baseSettings, centerLine: true })).toContain('stroke="#ffdc00"');
+      expect(optimizeSvg(raw, 20, 20, baseSettings)).toContain('stroke="#000000"');
+    });
+
     it('should extract and clean paths from raw SVG', () => {
       const rawSvg = '<svg><path d="M0 0 L50 50 L100 0 Z" fill="red"/></svg>';
       const result = optimizeSvg(rawSvg, 100, 100, baseSettings);

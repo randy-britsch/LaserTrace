@@ -2,7 +2,7 @@ import type { StitchElement, StitchBlock, Stitch } from './types';
 import { STITCH, JUMP, TRIM } from './types';
 import type { EmbroiderySettings } from '../../types';
 import { hexLuminance, hexSaturation } from './element-factory';
-import { RunningStitchElement } from './elements/running-stitch';
+import { RunningStitchElement, type RunningStitchDigitizeOptions } from './elements/running-stitch';
 
 const SMALL_LIGHT_DETAIL_LUMINANCE = 232;
 const SMALL_LIGHT_DETAIL_MAX_DIM = 10;
@@ -254,6 +254,8 @@ function compareBlocksByLayer(a: StitchBlock, b: StitchBlock, settings: Embroide
 export function assemblePlan(
   elements: StitchElement[],
   settings: EmbroiderySettings,
+  experimentalRunningStitch?: RunningStitchDigitizeOptions,
+  disableDirectBridges = false,
 ): StitchBlock[] {
   const elementGroups = new Map<string, {
     colorKey: string;
@@ -323,15 +325,19 @@ export function assemblePlan(
     directBridgeMaxMm,
   } of elementGroups.values()) {
     if (runningPolylines.length > 0) {
-      const stitches = new RunningStitchElement(runningPolylines, color).digitize(settings);
-      for (const run of splitContinuousRuns(stitches)) {
-        objects.push({ stitches: run, reversible: true });
+      const stitches = new RunningStitchElement(runningPolylines, color).digitize(settings, experimentalRunningStitch);
+      if (experimentalRunningStitch?.experimentalComponentRouting && stitches.length > 0) {
+        objects.push({ stitches, reversible: false });
+      } else {
+        for (const run of splitContinuousRuns(stitches)) {
+          objects.push({ stitches: run, reversible: true });
+        }
       }
     }
     const ordered = preserveSequence ? orientPreservedSequence(objects) : reorderNearestNeighbor(objects);
     const merged: Stitch[] = [];
     const stitchScale = Math.max(1, settings.stitchScaleCompensation ?? 1);
-    const directBridgeGap = directBridgeMaxMm
+    const directBridgeGap = disableDirectBridges ? 0 : directBridgeMaxMm
       ?? (preserveSequence
       ? EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX
       : settings.flatOutlinedIllustration
@@ -377,7 +383,7 @@ export function assemblePlan(
       e => e.color.toLowerCase() === colorKey,
     )?.color ?? colorKey;
 
-    const connectorMax = settings.flatOutlinedIllustration
+    const connectorMax = disableDirectBridges ? 0 : settings.flatOutlinedIllustration
       ? FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX
       : settings.artworkStyle === 'cartoon_render'
         ? CARTOON_RENDER_SHORT_TRAVEL_MAX

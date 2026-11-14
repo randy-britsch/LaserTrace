@@ -1,7 +1,9 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import type { ConversionResult, ImageQualityLevel, ImageQualityReport } from '@/lib/types';
 import type { StitchPlan } from '@/lib/processing/stitch';
+import type { EmbroideryTraceProgress } from '@/lib/embroidery/trace-progress';
 import { parseSvgGeometry } from '@/lib/processing/stitch-pipeline/svg-parser';
 import StitchPreview from './StitchPreview';
 
@@ -56,6 +58,7 @@ interface PreviewPanelProps {
   originalImage: string | null;
   svgContent: string | null;
   isProcessing: boolean;
+  traceProgress?: EmbroideryTraceProgress | null;
   stats: ConversionResult | null;
   embroideryPreview?: string | null;
   embroideryStitchPlan?: StitchPlan | null;
@@ -75,6 +78,7 @@ export default function PreviewPanel({
   originalImage,
   svgContent,
   isProcessing,
+  traceProgress,
   stats,
   embroideryPreview,
   embroideryStitchPlan,
@@ -86,6 +90,7 @@ export default function PreviewPanel({
   isTextOnlyEmbroidery = false,
   fabricColor,
 }: PreviewPanelProps) {
+  const [stitchView, setStitchView] = useState<'thread' | 'paths'>('thread');
   const showEmbroideryPreview = isEmbroideryMode || Boolean(embroideryStitchPlan || embroideryPreview || embroideryModernPreview);
   const svgImageUrl = svgContent ? svgToImageDataUrl(buildSourcePreviewSvg(svgContent)) : null;
   const textSvgPreviewNeedsContrast = Boolean(embroideryPreview)
@@ -207,8 +212,13 @@ export default function PreviewPanel({
               </div>
               <div className="text-center">
                 <p className="text-sm font-semibold text-foreground">{isEmbroideryMode ? 'Processing...' : 'Converting...'}</p>
-                <p className="text-xs text-text-muted mt-0.5">{isEmbroideryMode ? 'Detecting colors and tracing embroidery regions' : 'Analyzing image quality and tracing vector paths'}</p>
+                <p className="text-xs text-text-muted mt-0.5">{traceProgress?.detail ?? (isEmbroideryMode ? 'Detecting colors and tracing embroidery regions' : 'Analyzing image quality and tracing vector paths')}</p>
               </div>
+              <ConversionProgress
+                key={traceProgress?.startedAt ?? 'general'}
+                isEmbroideryMode={isEmbroideryMode}
+                traceProgress={traceProgress}
+              />
             </div>
           ) : isBlockedPreview ? (
             <div className="w-full max-w-md rounded-lg border border-amber-300/70 bg-amber-50 px-5 py-4 text-center text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100" data-testid="embroidery-blocked-preview">
@@ -261,9 +271,35 @@ export default function PreviewPanel({
             </div>
           ) : embroideryStitchPlan ? (
             <div className="w-full">
-              <StitchPreview plan={embroideryStitchPlan} fabricColor={fabricColor ?? '#ede8df'} height={400} hideHeader />
+              <div className="mb-2 flex justify-center gap-1" role="group" aria-label="Embroidery preview view">
+                <button
+                  type="button"
+                  onClick={() => setStitchView('thread')}
+                  aria-pressed={stitchView === 'thread'}
+                  className={`rounded px-2 py-1 text-xs ${stitchView === 'thread' ? 'bg-accent text-white' : 'text-text-secondary hover:bg-surface'}`}
+                >
+                  Thread view
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStitchView('paths')}
+                  aria-pressed={stitchView === 'paths'}
+                  className={`rounded px-2 py-1 text-xs ${stitchView === 'paths' ? 'bg-accent text-white' : 'text-text-secondary hover:bg-surface'}`}
+                >
+                  Stitch paths
+                </button>
+              </div>
+              <StitchPreview
+                plan={embroideryStitchPlan}
+                fabricColor={stitchView === 'thread' ? fabricColor ?? '#ede8df' : undefined}
+                height={400}
+                hideHeader
+                viewMode={stitchView}
+              />
               <p className="text-[10px] text-text-muted text-center mt-2 opacity-70">
-                Preview not matching your image? Try changing <strong>Artwork Style</strong> below.
+                {stitchView === 'paths'
+                  ? 'Stitch paths show the needle route that PES viewers display; line thickness does not represent sewn thread.'
+                  : 'Thread view estimates the sewn appearance. Switch to Stitch paths to compare with a PES opened in Inkscape.'}
               </p>
             </div>
           ) : svgContent ? (
@@ -349,6 +385,65 @@ function isNearWhiteHexColor(color?: string): boolean {
   const b = Number.parseInt(match[1].slice(4, 6), 16);
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) >= 225
     && Math.max(r, g, b) - Math.min(r, g, b) <= 35;
+}
+
+function ConversionProgress({
+  isEmbroideryMode,
+  traceProgress,
+}: {
+  isEmbroideryMode: boolean;
+  traceProgress?: EmbroideryTraceProgress | null;
+}) {
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  useEffect(() => {
+    const startedAt = traceProgress?.startedAt ?? Date.now();
+    const interval = window.setInterval(() => {
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [traceProgress?.startedAt]);
+
+  const percent = traceProgress
+    ? Math.max(0, Math.min(100, Math.round((traceProgress.overallCompleted ?? traceProgress.completed) / Math.max(1, traceProgress.overallTotal ?? traceProgress.total) * 100)))
+    : null;
+  const stepPercent = traceProgress
+    ? Math.max(0, Math.min(100, Math.round(traceProgress.completed / Math.max(1, traceProgress.total) * 100)))
+    : null;
+  const elapsedLabel = formatProgressTime(elapsedSeconds);
+
+  return (
+    <div className="w-72 max-w-full space-y-2" data-testid="conversion-progress">
+      {traceProgress && <div
+        role="progressbar"
+        aria-label={isEmbroideryMode ? 'Embroidery preview conversion progress' : 'Conversion progress'}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent ?? 0}
+        aria-valuetext={`${(traceProgress.overallCompleted ?? traceProgress.completed).toFixed(1)} of ${traceProgress.overallTotal ?? traceProgress.total} trace steps complete: ${traceProgress.detail}`}
+        className="relative h-2 overflow-hidden rounded-full bg-accent/15"
+      >
+        <div
+          className="h-full rounded-full bg-accent transition-[width] duration-150 ease-linear"
+          style={{ width: `${percent}%` }}
+        />
+      </div>}
+      {traceProgress && traceProgress.total > 1 && <div className="space-y-1">
+        <div className="h-1 overflow-hidden rounded-full bg-accent/10" role="progressbar" aria-label="Current tracing step progress" aria-valuemin={0} aria-valuemax={traceProgress.total} aria-valuenow={traceProgress.completed}>
+          <div className="h-full rounded-full bg-purple-400 transition-[width] duration-150" style={{ width: `${stepPercent}%` }} />
+        </div>
+        <p className="text-center text-[10px] text-text-muted">{traceProgress.completed} of {traceProgress.total} parts of this step</p>
+      </div>}
+      <p className="text-center text-xs text-text-secondary" aria-live="off">
+        {traceProgress ? `${percent}% of trace steps complete · ${elapsedLabel} elapsed` : `${elapsedLabel} elapsed`}
+      </p>
+    </div>
+  );
+}
+
+function formatProgressTime(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
 function PreviewSourceMetadata({ source }: { source: EmbroideryPreviewSource }) {

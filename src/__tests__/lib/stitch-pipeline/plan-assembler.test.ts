@@ -186,6 +186,24 @@ describe('assemblePlan', () => {
     expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
   });
 
+  it('preserves the experimental component route and its long-gap jumps', () => {
+    const element = new RunningStitchElement([
+      [{ x: 0, y: 0 }, { x: 5, y: 0 }],
+      [{ x: 6, y: 0 }, { x: 10, y: 0 }],
+      [{ x: 30, y: 0 }, { x: 35, y: 0 }],
+    ], '#000000');
+    const options = {
+      experimentalComponentRouting: true,
+      experimentalMaxSewnGapMm: 3,
+      experimentalCycleAware: true,
+    };
+    const routed = element.digitize(settings, options);
+    const blocks = assemblePlan([element], settings, options);
+    expect(blocks[0].stitches).toEqual(routed);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === TRIM)).toBe(true);
+  });
+
   it('sews short gaps between source-outline elements without a jump or trim', () => {
     const first: Stitch[] = [
       { x: 0, y: 0, cmd: STITCH },

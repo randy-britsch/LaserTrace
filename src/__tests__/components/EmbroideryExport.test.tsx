@@ -5,7 +5,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import EmbroideryExport, { detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg } from '@/components/EmbroideryExport';
+import EmbroideryExport, { detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg, usesLimitedRetracePesRouting, usesTracedSatinLines } from '@/components/EmbroideryExport';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
@@ -26,6 +26,16 @@ const readPesMock = readPes as jest.MockedFunction<typeof readPes>;
 const readDstMock = readDst as jest.MockedFunction<typeof readDst>;
 
 describe('authored embroidery lettering routing', () => {
+  it('treats Satin column on raster line art as traced satin', () => {
+    const lineArt = {
+      detectedType: 'line-art',
+      recommendedPipeline: 'line-running',
+      classificationReason: 'antialiased-monochrome-line-art',
+    } as never;
+    expect(usesTracedSatinLines({ ...DEFAULT_EMBROIDERY_SETTINGS, stitchType: 'satin_column' }, lineArt, true)).toBe(true);
+    expect(usesTracedSatinLines({ ...DEFAULT_EMBROIDERY_SETTINGS, stitchType: 'satin_column' }, lineArt, false)).toBe(false);
+    expect(usesTracedSatinLines({ ...DEFAULT_EMBROIDERY_SETTINGS, stitchType: 'satin_traced_lines' }, null, true)).toBe(true);
+  });
   it('recognizes only source-outline paths with measured widths', () => {
     expect(hasMeasuredSourceOutlineWidths('<path d="M0 0 L10 0" data-stitch-role="source-outline" data-source-outline-width="4.5"/>')).toBe(true);
     expect(hasMeasuredSourceOutlineWidths('<path d="M0 0 L10 0" data-stitch-role="source-outline"/>')).toBe(false);
@@ -270,6 +280,35 @@ class ResizeObserverMock {
 (global as unknown as { ResizeObserver: typeof ResizeObserverMock }).ResizeObserver = ResizeObserverMock;
 
 describe('EmbroideryExport', () => {
+  it('routes ordinary PES running line art through limited retracing and locks its exported runs', async () => {
+    const settings = { ...DEFAULT_EMBROIDERY_SETTINGS, artworkStyle: 'line_art' as const, stitchType: 'running_stitch' as const };
+    expect(usesLimitedRetracePesRouting(settings)).toBe(true);
+    expect(usesLimitedRetracePesRouting({ ...settings, targetFormat: 'dst' })).toBe(false);
+    expect(usesLimitedRetracePesRouting({ ...settings, outlineOnly: true })).toBe(false);
+    expect(usesLimitedRetracePesRouting({ ...settings, engine: 'v2' })).toBe(false);
+
+    const onStitchPlanChange = jest.fn();
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen onStitchPlanChange={onStitchPlanChange} />);
+    fireEvent.change(screen.getByLabelText('Artwork style'), { target: { value: 'line_art' } });
+    fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), { target: { value: 'running_stitch' } });
+    await waitFor(() => expect(digitizeWithEngineMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ trimJumpDistanceMm: 0.6, artworkStyle: 'line_art', stitchType: 'running_stitch' }),
+      { experimentalRunningStitch: {
+        experimentalLimitedRetrace: true,
+        experimentalPreferCorners: true,
+        minimumCornerAngleDegrees: 25,
+      } },
+    ));
+
+    const encodeSpy = jest.spyOn(stitchEncoder, 'encode');
+    fireEvent.click(screen.getByLabelText('Download PES file'));
+    await waitFor(() => expect(encodeSpy).toHaveBeenCalledWith(
+      expect.any(Object), expect.objectContaining({ lockTrimmedRuns: true, maxJumpLength: 120 }),
+    ));
+    expect(encodeSpy.mock.calls.at(-1)?.[0]).toBe(onStitchPlanChange.mock.calls.at(-1)?.[0]);
+  });
+
   beforeEach(() => {
     Object.defineProperty(URL, 'createObjectURL', {
       writable: true,
@@ -624,6 +663,22 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Max Stitch (mm)')).toBeInTheDocument();
     expect(screen.getByText('Row Spacing (mm)')).toBeInTheDocument();
     expect(screen.getByText('Pull Comp. (mm)')).toBeInTheDocument();
+  });
+
+  it('offers both traced-line satin coverage choices', () => {
+    render(<EmbroideryExport svgContent={SVG_CONTENT} />);
+
+    fireEvent.click(screen.getByText('Embroidery Export (Ink/Stitch)'));
+    fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), {
+      target: { value: 'satin_traced_lines' },
+    });
+
+    const coverage = screen.getByLabelText('Satin line coverage');
+    expect(coverage).toHaveValue('all');
+    expect(screen.getByRole('option', { name: 'Every traced image line, including lettering' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Only lines detected as thin line art' })).toBeInTheDocument();
+    fireEvent.change(coverage, { target: { value: 'thin' } });
+    expect(coverage).toHaveValue('thin');
   });
 
   it('downloads an Ink/Stitch handoff SVG', () => {
@@ -1600,7 +1655,11 @@ describe('EmbroideryExport', () => {
     expect(requestUrl).toBe('/api/color-trace');
   });
 
-  it('uses centerline tracing for line-art satin_column', async () => {
+  it.each(['satin_column', 'satin_traced_lines'] as const)(
+    'uses centerline tracing and exports the visible plan for %s',
+    async (stitchType) => {
+    const onStitchPlanChange = jest.fn();
+    const onTraceProgressChange = jest.fn();
     const fetchMock = jest.fn((url: string, _init?: RequestInit) => Promise.resolve({
       ok: true,
       json: jest.fn().mockResolvedValue(
@@ -1628,7 +1687,7 @@ describe('EmbroideryExport', () => {
       value: fetchMock,
     });
 
-    render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" defaultOpen />);
+    render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" defaultOpen onStitchPlanChange={onStitchPlanChange} onTraceProgressChange={onTraceProgressChange} />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     fetchMock.mockClear();
@@ -1641,7 +1700,7 @@ describe('EmbroideryExport', () => {
     fetchMock.mockClear();
 
     fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), {
-      target: { value: 'satin_column' },
+      target: { value: stitchType },
     });
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -1650,7 +1709,20 @@ describe('EmbroideryExport', () => {
 
     expect(requestUrl).toBe('/api/convert');
     expect(requestBody.settings.centerLine).toBe(true);
-  });
+    expect(onTraceProgressChange).toHaveBeenCalledWith(expect.objectContaining({ stage: 'prepare', overallCompleted: 0, overallTotal: 11 }));
+    expect(screen.getByLabelText('Satin line coverage')).toHaveValue('all');
+    await waitFor(() => expect(digitizeWithEngineMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ stitchType: 'satin_traced_lines' }),
+    ));
+    const downloadButton = screen.getByLabelText('Download PES file');
+    await waitFor(() => expect(downloadButton).not.toBeDisabled());
+    const visiblePlan = onStitchPlanChange.mock.calls.at(-1)?.[0] as StitchPlan;
+    const encodeSpy = jest.spyOn(stitchEncoder, 'encode');
+    fireEvent.click(downloadButton);
+    await waitFor(() => expect(encodeSpy).toHaveBeenCalledWith(visiblePlan, expect.any(Object)));
+    },
+  );
 
   it('passes cartoon-render and logo artwork styles through to color tracing', async () => {
     const fetchMock = jest.fn((_url?: string, _init?: RequestInit) => Promise.resolve({

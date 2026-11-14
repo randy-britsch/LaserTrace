@@ -76,6 +76,11 @@ export const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; 
     hint: 'Dense zigzag stitch for borders, letters, and narrow shapes.',
   },
   {
+    value: 'satin_traced_lines',
+    label: 'Satin traced lines',
+    hint: 'Sew traced image lines as dense satin columns, with a choice of line coverage.',
+  },
+  {
     value: 'bean_stitch',
     label: 'Bean stitch (triple)',
     hint: 'Triple-run for bold outlines — each stitch is sewn forward, back, and forward.',

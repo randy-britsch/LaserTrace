@@ -15,11 +15,13 @@ import { RunningStitchElement } from './elements/running-stitch';
 import { FillStitchElement, type FillStitchOptions } from './elements/fill-stitch';
 import { FillWithSatinOutlineElement } from './elements/fill-with-satin-outline';
 import { FillWithRunningOutlineElement } from './elements/fill-with-running-outline';
-import { SatinColumnElement } from './elements/satin-column';
+import { REFERENCE_SATIN_LINE_WIDTH_MM, SatinColumnElement } from './elements/satin-column';
 import { BeanStitchElement } from './elements/bean-stitch';
 import { OutlineOnlyElement } from './elements/outline-only';
 import { WhiteworkElement } from './elements/whitework';
 import { AuthoredRunningTextElement, AuthoredSatinTextElement } from './elements/authored-satin-text';
+import { planTracedSatinClearance } from './traced-satin-clearance';
+import { selectExperimentalSatinFallback, type ExperimentalSatinFragment, type ExperimentalSatinPathOutcome } from './experimental-satin-fallback';
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const NEAR_WHITE_LUMINANCE = 245;
@@ -28,6 +30,7 @@ const CARTOON_RENDER_SOLID_STITCH_LENGTH_MAX = 2.4;
 const CARTOON_RENDER_LARGE_FILL_ROW_SPACING_MAX = 0.55;
 const CARTOON_RENDER_LARGE_FILL_STITCH_LENGTH_MAX = 3.2;
 const FLAT_OUTLINED_ILLUSTRATION_ROW_SPACING_MIN = 1.05;
+const FLAT_OUTLINED_SOLID_ROW_SPACING_MAX = 0.7;
 const FLAT_OUTLINED_ILLUSTRATION_STITCH_LENGTH_MIN = 3.2;
 const CARTOON_RENDER_SOLID_MIN_POLYGON_AREA = 8;
 const CARTOON_RENDER_SOLID_MIN_HOLE_AREA = 6;
@@ -1405,8 +1408,14 @@ export function createElements(
   polylinesByPath: Point[][][],
   settings: EmbroiderySettings,
   palette: string[],
+  experimentalSatinFragments?: ExperimentalSatinFragment[],
+  experimentalExcludedPaths?: ReadonlySet<number>,
+  experimentalSatinAudit?: ExperimentalSatinPathOutcome[],
 ): StitchElement[] {
   const elements: StitchElement[] = [];
+  const satinClearance = settings.stitchType === 'satin_traced_lines'
+    ? planTracedSatinClearance(polylinesByPath, REFERENCE_SATIN_LINE_WIDTH_MM)
+    : null;
   const topLayerBlackOutlines: StitchElement[] = [];
   const designBounds = polylineBounds(polylinesByPath.flat(2));
   const isForegroundSourceFillBounds = (regionBounds: ReturnType<typeof polylineBounds>) => (
@@ -1441,6 +1450,7 @@ export function createElements(
   ));
 
   for (let i = 0; i < paths.length; i++) {
+    if (experimentalExcludedPaths?.has(i)) continue;
     const path = paths[i];
     const pathColor = path.color;
     const polylines = polylinesByPath[i];
@@ -1462,6 +1472,51 @@ export function createElements(
     const isDetailLineRole = isEmbroideryLineworkRole(path.stitchRole) || path.detailMode === 'line' || isSourceOutlineRole;
     if (isGeneratedCartoon && isDetailLineRole && !isSourceOutlineRole && isNearBlackCartoonInk(color)) {
       color = regionalCartoonLineworkColor(path, polylines, cartoonLineworkRegions, palette, color);
+    }
+    if (settings.stitchType === 'satin_traced_lines') {
+      const measuredWidthMm = path.sourceOutlineWidth === undefined
+        ? undefined
+        : path.sourceOutlineWidth / Math.max(1, settings.stitchScaleCompensation ?? 1);
+      const isThinLine = measuredWidthMm === undefined
+        ? settings.detectedThinLineArt === true
+        : measuredWidthMm <= 1.5;
+      const groups = new Map<number | null, Point[][]>();
+      for (let polylineIndex = 0; polylineIndex < polylines.length; polylineIndex++) {
+        const width = settings.satinLineScope !== 'thin' || isThinLine
+          ? satinClearance?.widths[i]?.[polylineIndex] ?? null
+          : null;
+        if (experimentalSatinFragments && width !== null && satinClearance) {
+          const selected = selectExperimentalSatinFallback(
+            polylines[polylineIndex], color, width, satinClearance.detailRegions,
+            settings, i, polylineIndex,
+          );
+          elements.push(selected.element);
+          if (selected.fragment) experimentalSatinFragments.push(selected.fragment);
+          experimentalSatinAudit?.push({
+            pathIndex: i,
+            subpathIndex: polylineIndex,
+            status: selected.fragment?.outcome === 'running' ? 'running-fallback'
+              : selected.fragment?.outcome === 'unrepresented' ? 'unrepresented' : 'satin-column',
+            ...(selected.fragment?.reason ? { reason: selected.fragment.reason } : {}),
+          });
+          continue;
+        }
+        experimentalSatinAudit?.push({
+          pathIndex: i,
+          subpathIndex: polylineIndex,
+          status: width === null ? 'running-no-column' : 'satin-column',
+          ...(width === null ? { reason: settings.satinLineScope === 'thin' && !isThinLine ? 'scope' as const : 'clearance' as const } : {}),
+        });
+        const group = groups.get(width) ?? [];
+        group.push(polylines[polylineIndex]);
+        groups.set(width, group);
+      }
+      for (const [width, group] of groups) {
+        elements.push(width === null
+          ? new RunningStitchElement(group, color)
+          : new SatinColumnElement(group, color, width, satinClearance?.detailRegions));
+      }
+      continue;
     }
     const shouldTrimCartoonTravel = isGeneratedCartoon
       && isSolidFillPlan(settings.stitchType)
@@ -1896,7 +1951,7 @@ class SolidFillRowCapElement implements StitchElement {
   digitize(settings: EmbroiderySettings) {
     return this.inner.digitize({
       ...settings,
-      rowSpacing: Math.min(settings.rowSpacing, SOLID_FILL_ROW_SPACING_MAX),
+      rowSpacing: Math.min(settings.rowSpacing, SOLID_FILL_ROW_SPACING_MAX * (settings.stitchScaleCompensation ?? 1)),
     });
   }
 }
@@ -2020,7 +2075,7 @@ class FlatOutlinedIllustrationFillDensityElement implements StitchElement {
       ...settings,
       rowSpacing: this.sparseFill
         ? Math.max(settings.rowSpacing, FLAT_OUTLINED_ILLUSTRATION_ROW_SPACING_MIN * scale)
-        : Math.min(settings.rowSpacing, CARTOON_RENDER_LARGE_FILL_ROW_SPACING_MAX * scale),
+        : Math.min(settings.rowSpacing, FLAT_OUTLINED_SOLID_ROW_SPACING_MAX * scale),
       fillStitchLength: Math.max(settings.fillStitchLength, FLAT_OUTLINED_ILLUSTRATION_STITCH_LENGTH_MIN * scale),
     });
   }

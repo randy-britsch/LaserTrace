@@ -2,8 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { prepareEmbroiderySvg } from '@/lib/embroidery';
+import { EMBROIDERY_STITCH_ROLE, EMBROIDERY_SVG_ATTR, EMBROIDERY_TRACE_PROFILE } from '@/lib/embroidery-svg-contract';
 import { JUMP, STITCH, stitchPlanToSvg, TRIM, type StitchPlan } from '@/lib/processing/stitch';
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
+import { resolveEngine } from '@/lib/embroidery-v2/feature-flag';
+import { addNarrowLineZigzag, connectShortLineArtJumps, insetStitchPlan } from '@/lib/embroidery/narrow-line-zigzag';
+import { digitizeSatinTracedLines } from '@/lib/embroidery/traced-line-satin';
+import {
+  readConversionResponse,
+  type EmbroideryTraceProgress,
+} from '@/lib/embroidery/trace-progress';
 import { encode } from '@/lib/processing/stitch-encoder';
 import { writePesV6 } from '@/lib/processing/pes-writer';
 import { writeDst } from '@/lib/processing/dst-writer';
@@ -58,6 +66,28 @@ import type { EmbroideryPreset } from '@/lib/embroidery-presets';
 const PES_NATIVE_LIKE_MAX_JUMP_MM = 120;
 const CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM = 10;
 const OUTLINED_ILLUSTRATION_TRIM_JUMP_DISTANCE_MM = 10;
+const PES_RUNNING_RETRACE_TRIM_GAP_MM = 0.6;
+
+export function usesLimitedRetracePesRouting(settings: EmbroiderySettings): boolean {
+  return settings.targetFormat === 'pes'
+    && settings.artworkStyle === 'line_art'
+    && settings.stitchType === 'running_stitch'
+    && !settings.outlineOnly
+    && !settings.automaticSatinConversion
+    && resolveEngine(settings.engine) === 'v1';
+}
+
+function digitizeWithNormalPesRouting(svg: string, settings: EmbroiderySettings): StitchPlan {
+  if (!usesLimitedRetracePesRouting(settings)) return digitizeWithEngine(svg, settings);
+  return digitizeWithEngine(svg, {
+    ...settings,
+    trimJumpDistanceMm: PES_RUNNING_RETRACE_TRIM_GAP_MM,
+  }, { experimentalRunningStitch: {
+    experimentalLimitedRetrace: true,
+    experimentalPreferCorners: true,
+    minimumCornerAngleDegrees: 25,
+  } });
+}
 
 interface EmbroideryExportProps {
   svgContent: string | null;
@@ -70,6 +100,7 @@ interface EmbroideryExportProps {
   onColorSvgChange?: (svg: string | null) => void;
   onStitchPlanChange?: (plan: import('@/lib/processing/stitch').StitchPlan | null) => void;
   onProcessingChange?: (processing: boolean) => void;
+  onTraceProgressChange?: (progress: EmbroideryTraceProgress | null) => void;
   onTraceErrorChange?: (error: string | null) => void;
   onFabricColorChange?: (color: string) => void;
   /**
@@ -108,7 +139,7 @@ function omitLightFabricColorFromRasterTrace(svg: string, fabricColor: string): 
   // Dark or saturated matching colors may be intentional artwork, so retain them.
   if (Math.min(...fabric) < 220 || Math.max(...fabric) - Math.min(...fabric) > 36) return svg;
 
-  return svg.replace(/<g\b[^>]*\bdata-thread-color="(#[0-9a-f]{6})"[^>]*>[\s\S]*?<\/g>/gi, (group, color: string) => {
+  return svg.replace(new RegExp(`<g\\b[^>]*\\b${EMBROIDERY_SVG_ATTR.threadColor}="(#[0-9a-f]{6})"[^>]*>[\\s\\S]*?<\\/g>`, 'gi'), (group, color: string) => {
     const thread = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16));
     const matchesFabric = Math.min(...thread) >= 220
       && Math.max(...thread) - Math.min(...thread) <= 36
@@ -399,8 +430,8 @@ export function shouldUseSourceFaithfulIllustrationExport(
 export function hasMeasuredSourceOutlineWidths(svg: string | null | undefined): boolean {
   if (!svg) return false;
   return [...svg.matchAll(/<path\b[^>]*>/g)].some(([path]) => (
-    path.includes('data-stitch-role="source-outline"')
-    && /data-source-outline-width="[\d.]+"/.test(path)
+    path.includes(`${EMBROIDERY_SVG_ATTR.stitchRole}="${EMBROIDERY_STITCH_ROLE.sourceOutline}"`)
+    && new RegExp(`${EMBROIDERY_SVG_ATTR.sourceOutlineWidth}="[0-9.]+"`).test(path)
   ));
 }
 
@@ -568,6 +599,8 @@ const MONOCHROME_LINE_ART_TRACE_SETTINGS: ConversionSettings = {
 
 const MAX_API_DIMENSION = 1400;
 const EMBROIDERY_CENTERLINE_TRACE_MAX_DIMENSION = 350;
+const SATIN_TRACED_LINE_TRACE_MAX_DIMENSION = 500;
+const THIN_CHROMATIC_LINE_TRACE_MAX_DIMENSION = 700;
 const EMBROIDERY_PREVIEW_TRACE_MAX_DIMENSION = 220;
 
 export function resizeImageForApi(base64: string, maxDimension = MAX_API_DIMENSION): Promise<string> {
@@ -682,6 +715,7 @@ const BELOW_CAPTION_MIN_FONT_SIZE_MM = 12;
 const EMBROIDERY_PREVIEW_TRACE_TIMEOUT_MS = 200000;
 
 function shouldUseCenterlineTrace(settings: EmbroiderySettings): boolean {
+  if (settings.stitchType === 'satin_traced_lines') return true;
   if (settings.artworkStyle === 'line_art') {
     return !FILL_ONLY_TYPES.has(settings.stitchType);
   }
@@ -706,6 +740,21 @@ function shouldSkipLineArtPreviewEnhancement(analysis: EmbroideryAnalysis | null
 
 function isAntialiasedMonochromeLineArtAnalysis(analysis: EmbroideryAnalysis | null): boolean {
   return analysis?.classificationReason === 'antialiased-monochrome-line-art';
+}
+
+export function usesTracedSatinLines(
+  settings: EmbroiderySettings,
+  analysis: EmbroideryAnalysis | null,
+  hasRasterImage: boolean,
+): boolean {
+  if (settings.stitchType === 'satin_traced_lines') return true;
+  return settings.stitchType === 'satin_column'
+    && hasRasterImage
+    && (
+      settings.artworkStyle === 'line_art'
+      || analysis?.detectedType === 'line-art'
+      || analysis?.recommendedPipeline === 'line-running'
+    );
 }
 
 export function detectMonochromeLineArt(base64: string): Promise<boolean> {
@@ -826,7 +875,7 @@ export function renderRasterLineArtPreviewSvg(
   });
 }
 
-export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', sampleArtworkHint = null, defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onTraceErrorChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', sampleArtworkHint = null, defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onTraceProgressChange, onTraceErrorChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
@@ -1885,6 +1934,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     const abortController = new AbortController();
     const signal = abortController.signal;
     const traceRunId = ++colorTraceRunId.current;
+    const satinTrace = usesTracedSatinLines(settings, analysis, Boolean(imageData));
+    const traceStartedAt = Date.now();
+    onTraceProgressChange?.(satinTrace ? { startedAt: traceStartedAt, stage: 'prepare', completed: 0, total: 1, detail: 'Waiting for conversion server', overallCompleted: 0, overallTotal: 11 } : null);
     let timedOut = false;
     const timeoutId = window.setTimeout(() => {
       if (traceRunId !== colorTraceRunId.current) return;
@@ -1899,14 +1951,15 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
     (async () => {
       try {
+      const useTracedSatin = usesTracedSatinLines(settings, analysis, Boolean(imageData));
       let useCenterline: boolean;
       if (settings.artworkStyle === 'auto') {
-        useCenterline = shouldUseCenterlineTrace(settings);
+        useCenterline = useTracedSatin || shouldUseCenterlineTrace(settings);
         if (!useCenterline && CENTERLINE_IF_MONOCHROME_TYPES.has(settings.stitchType)) {
           useCenterline = await detectMonochromeLineArt(imageData);
         }
       } else {
-        useCenterline = shouldUseCenterlineTrace(settings);
+        useCenterline = useTracedSatin || shouldUseCenterlineTrace(settings);
       }
       if (isAntialiasedMonochromeLineArtAnalysis(analysis) && settings.stitchType === 'outline_light_fill') {
         useCenterline = false;
@@ -1915,7 +1968,13 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
       const resizedImage = await resizeImageForApi(
         imageData,
-        useCenterline ? EMBROIDERY_CENTERLINE_TRACE_MAX_DIMENSION : MAX_API_DIMENSION,
+        useCenterline
+          ? useTracedSatin
+            ? SATIN_TRACED_LINE_TRACE_MAX_DIMENSION
+            : analysis?.classificationReason === 'thin-chromatic-line-art'
+            ? THIN_CHROMATIC_LINE_TRACE_MAX_DIMENSION
+            : EMBROIDERY_CENTERLINE_TRACE_MAX_DIMENSION
+          : MAX_API_DIMENSION,
       );
       if (signal.aborted) return;
 
@@ -2036,11 +2095,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
           const res = await fetch('/api/convert', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...(satinTrace ? { Accept: 'application/x-ndjson' } : {}) },
             body: JSON.stringify({
               imageData: resizedImage,
               settings: {
                 ...(isAntialiasedMonochromeLineArtAnalysis(analysis)
+                  || analysis?.classificationReason === 'thin-chromatic-line-art'
                   ? MONOCHROME_LINE_ART_TRACE_SETTINGS
                   : CENTERLINE_TRACE_SETTINGS),
                 outputWidth: settings.hoopWidth,
@@ -2055,12 +2115,16 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             if (!signal.aborted) setTraceError(`Tracing failed (${res.status}).`);
             return;
           }
-          const data = await res.json();
+          const result = satinTrace
+            ? await readConversionResponse(res, progress => {
+                if (!signal.aborted && traceRunId === colorTraceRunId.current) {
+                  onTraceProgressChange?.({ ...progress, startedAt: traceStartedAt });
+                }
+              })
+            : (await res.json()).result;
           if (signal.aborted) return;
-          if (data.success && data.result?.svg) {
-            setTracedBaseSvg(data.result.svg);
-          } else if (data.error) {
-            if (!signal.aborted) setTraceError(data.error);
+          if (result?.svg) {
+            setTracedBaseSvg(result.svg);
           }
 	        } catch (error) {
 	          if (!signal.aborted) {
@@ -2073,7 +2137,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
 	      } finally {
 	        window.clearTimeout(timeoutId);
-               if (traceRunId === colorTraceRunId.current) setIsColorTracing(false);
+               if (traceRunId === colorTraceRunId.current) {
+                 setIsColorTracing(false);
+                 onTraceProgressChange?.(null);
+               }
 	      }
 	    })();
 
@@ -2083,6 +2150,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 	      // Ensure processing flag is cleared when the effect is cleaned up
 	      // (e.g. React StrictMode double-mount, dep changes, or unmount).
          setIsColorTracing(false);
+         onTraceProgressChange?.(null);
 	    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, settings.artworkStyle, settings.perceptionCategoryHint, analysis?.recommendedPipeline, analysis?.detectedType, analysis?.classificationReason, analysisChoice, analysisError, isOpen, textMaskKey]);
@@ -2210,6 +2278,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     ?? EMBROIDERY_FORMAT_OPTIONS[0];
   const selectedStitchType = STITCH_TYPE_OPTIONS.find((option) => option.value === settings.stitchType)
     ?? STITCH_TYPE_OPTIONS[0];
+  const useTracedSatin = usesTracedSatinLines(settings, analysis, Boolean(imageData));
   const selectedHoopValue = HOOP_SIZE_PRESETS.some((preset) => (
     preset.width === settings.hoopWidth && preset.height === settings.hoopHeight
   ))
@@ -2236,8 +2305,25 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     // Prefer color-traced SVG for multi-color stitch preview
     const svgForDigitize = embroideryInputSvg;
     if (!svgForDigitize) return null;
-    return digitizeWithEngine(svgForDigitize, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload));
-  }, [embroideryInputSvg, settings, importedPlan, isDirectSvgUpload, showTextOverlay]);
+    const digitizeSettings = effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload);
+    if (useTracedSatin) {
+      return digitizeSatinTracedLines(svgForDigitize, digitizeSettings, analysis);
+    }
+    const narrowLineArt = analysis?.classificationReason === 'thin-chromatic-line-art'
+      && settings.artworkStyle === 'line_art'
+      && settings.stitchType === 'running_stitch'
+      && !showTextOverlay;
+    // The narrow zigzag needs the traced curve, not the ordinary sparse
+    // running-stitch sample; otherwise small lettering turns into chords.
+    const plan = narrowLineArt
+      ? digitizeWithEngine(svgForDigitize, {
+          ...digitizeSettings,
+          runningStitchLength: Math.min(digitizeSettings.runningStitchLength, 1),
+          trimJumpDistanceMm: 7,
+        })
+      : digitizeWithNormalPesRouting(svgForDigitize, digitizeSettings);
+    return narrowLineArt ? connectShortLineArtJumps(addNarrowLineZigzag(insetStitchPlan(plan))) : plan;
+  }, [embroideryInputSvg, settings, importedPlan, isDirectSvgUpload, showTextOverlay, analysis, useTracedSatin]);
 
   // Apply user-edited thread colors to the plan's blocks.
   // When the user hasn't edited colors, skip remapping — the plan blocks already
@@ -2268,7 +2354,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   }), [analysis, colorSvg, svgContent, imageData, settings.automaticSatinConversion, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors, showTextOverlay, textRegionsKey, textOnlyDesignActive]);
 
   useEffect(() => {
-    if (!isAntialiasedMonochromeLineArtAnalysis(analysis) || !imageData || !colorSvg) {
+    if (useTracedSatin || !isAntialiasedMonochromeLineArtAnalysis(analysis) || !imageData || !colorSvg) {
       if (lineArtExportPlan || lineArtExportPreview || lineArtExportFingerprint) {
         setLineArtExportPlan(null);
         setLineArtExportPreview(null);
@@ -2317,7 +2403,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       }
     })();
     return () => { cancelled = true; };
-  }, [analysis, colorSvg, imageData, lineArtExportFingerprint, lineArtExportInputFingerprint, lineArtExportPlan, lineArtExportPreview, resolveTextAwareExportSvg, settings]);
+  }, [analysis, colorSvg, imageData, lineArtExportFingerprint, lineArtExportInputFingerprint, lineArtExportPlan, lineArtExportPreview, resolveTextAwareExportSvg, settings, useTracedSatin]);
 
   // Notify parent when stitch plan changes
   useEffect(() => {
@@ -2327,7 +2413,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const autoModernPreviewInput = colorSvg ?? svgContent;
   const useModernLogoPathPreview = !showTextOverlay
     && (canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings))
-    && !isFlatPatchAnalysis(analysis);
+    && !isFlatPatchAnalysis(analysis)
+    && !hasMeasuredSourceOutlineWidths(autoModernPreviewInput);
   const autoModernPreviewFormat = machineExportFormat(settings.targetFormat);
   const imageDataFingerprint = imageData ? `${imageData.length}:${imageData.slice(0, 96)}` : null;
   const autoModernPreviewFingerprintInput = useMemo(() => JSON.stringify({
@@ -2455,7 +2542,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         const threadChanges = data.modern.metrics.threadChanges;
         const colorChangeCount = data.modern.metrics.colorChangeCount;
         const previewThreadColors = new Set(
-          [...data.modern.previewSvg.matchAll(/data-thread-color="(#[0-9a-f]{6})"/gi)]
+          [...data.modern.previewSvg.matchAll(new RegExp(`${EMBROIDERY_SVG_ATTR.threadColor}="(#[0-9a-f]{6})"`, 'gi'))]
             .map((match) => match[1].toLowerCase()),
         );
         const colorCount = previewThreadColors.size || (typeof threadChanges === 'number'
@@ -2544,10 +2631,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   }, [analysis?.recommendedPipeline, colorSvg, showTextOverlay, stitchPlan, settings.threadColors]);
 
   const sourceFaithfulLineArtPreview = useMemo<EmbroideryModernPreview | null>(() => {
+    if (useTracedSatin) return null;
     if (!isAntialiasedMonochromeLineArtAnalysis(analysis)) return null;
     if (!colorSvg) return null;
     return lineArtExportPreview;
-  }, [analysis, colorSvg, lineArtExportPreview]);
+  }, [analysis, colorSvg, lineArtExportPreview, useTracedSatin]);
 
   // Canonical routing diagnosis: should the visible preview use the modern logo-flat
   // output or stay on the legacy preview, and — when legacy/blocked/unknown — exactly
@@ -2664,7 +2752,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       onColorSvgChange?.(stitchPlanToSvg(importedPlan));
       return;
     }
-    if (settings.automaticSatinConversion && !sourceFaithfulLineArtPreview) {
+    if (useTracedSatin || (settings.automaticSatinConversion && !sourceFaithfulLineArtPreview)) {
       setPreviewSource('legacy');
       onModernPreviewChange?.(null);
       onColorSvgChange?.(stitchPlan ? stitchPlanToSvg(stitchPlan) : embroideryInputSvg ?? null);
@@ -2704,7 +2792,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       onColorSvgChange?.(embroideryInputSvg ?? null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [textOnlyDesignActive, showTextOverlay, textArtworkReady, embroideryInputSvg, stitchPlan, importedPlan, settings.automaticSatinConversion, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
+  }, [textOnlyDesignActive, showTextOverlay, textArtworkReady, embroideryInputSvg, stitchPlan, importedPlan, settings.automaticSatinConversion, useTracedSatin, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
 
   // Notify parent when fabric color changes
   useEffect(() => {
@@ -2910,6 +2998,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         // Fall back to the current settings-based export route.
       }
     }
+    // Export the same satin decision used to build the visible stitch plan.
+    // Analysis can finish during this click, after the preview was digitized.
+    const exportUsesTracedSatin = useTracedSatin;
 
     const exportFamily = exportAnalysis
       ? familyFromAnalysis({
@@ -2924,7 +3015,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       && (analysisChoice === 'override' || exportAnalysis?.recommendedPipeline !== 'manual-review')
       && !isAntialiasedMonochromeLineArtAnalysis(exportAnalysis)
       && isModernLogoExportEligible(exportAnalysis);
-    const shouldUseModernLogoExport = !settings.automaticSatinConversion && !showTextOverlay && (Boolean(imageData && authoredEmbroideryLettering)
+    const shouldUseModernLogoExport = !exportUsesTracedSatin && !settings.automaticSatinConversion && !showTextOverlay && (Boolean(imageData && authoredEmbroideryLettering)
       || (
       modernLogoFlatPreview !== null
       || previewSource === 'modern-logo-flat'
@@ -3066,7 +3157,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           : artworkPlan;
         const bytes = writePesV6(encode(combinedPlan, {
           maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM,
-          trimJumpDistance: modernArtworkSvg.includes('data-trace-profile="flat-outlined-illustration"')
+          trimJumpDistance: modernArtworkSvg.includes(`${EMBROIDERY_SVG_ATTR.traceProfile}="${EMBROIDERY_TRACE_PROFILE.flatOutlinedIllustration}"`)
             ? OUTLINED_ILLUSTRATION_TRIM_JUMP_DISTANCE_MM
             : CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM,
         }), {
@@ -3157,11 +3248,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
     if (!stitchPlan) return;
 
-    const encodeForMachine = (plan: StitchPlan) => encode(
+    const encodeForMachine = (plan: StitchPlan, lockLimitedRetraceRuns = false) => encode(
       plan,
       settings.targetFormat === 'pes'
         ? {
             maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM,
+            ...(lockLimitedRetraceRuns ? { lockTrimmedRuns: true } : {}),
             ...(settings.artworkStyle === 'cartoon_render'
               ? { trimJumpDistance: CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM }
               : {}),
@@ -3218,12 +3310,12 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       return exportFilename;
     };
 
-    if (previewSource === 'source-faithful-line-art' && colorSvg) {
+    if (!exportUsesTracedSatin && previewSource === 'source-faithful-line-art' && colorSvg) {
       try {
         if (lineArtExportPlan && lineArtExportFingerprint === lineArtExportInputFingerprint) {
           const exportFilename = writeMachineFile(encodeForMachine(lineArtExportPlan));
           setDebugExportError(null);
-          setDebugExportWarnings(['Exported line art from the same machine-safe centerline stitch plan shown in the preview.']);
+          setDebugExportWarnings(['Exported line art from the same centerline stitch plan shown in the preview. Review the design and test-sew before use.']);
           setDebugExportFilename(exportFilename);
           return;
         }
@@ -3239,7 +3331,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         });
         const exportFilename = writeMachineFile(encodeForMachine(exportPlan));
         setDebugExportError(null);
-        setDebugExportWarnings(['Exported line art from a machine-safe centerline stitch plan; preview updates to the same plan when generation completes.']);
+        setDebugExportWarnings(['Exported line art from a centerline stitch plan; preview updates to the same plan when generation completes. Review the design and test-sew before use.']);
         setDebugExportFilename(exportFilename);
         return;
       } catch (error) {
@@ -3253,14 +3345,15 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       && textArtworkReady
       && fallbackExportSvg === embroideryInputSvg
       && stitchPlan !== null;
-    const fallbackPlan = useVisibleTextPlan
-      ? stitchPlan
-      : showTextOverlay && fallbackExportSvg
-      ? digitizeWithEngine(
-        fallbackExportSvg,
-        effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload),
-      )
-      : stitchPlan;
+    const fallbackPlan = exportUsesTracedSatin
+      ? showTextOverlay && fallbackExportSvg
+        ? digitizeSatinTracedLines(fallbackExportSvg, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload), exportAnalysis)
+        : stitchPlan
+      : useVisibleTextPlan
+        ? stitchPlan
+        : showTextOverlay && fallbackExportSvg
+          ? digitizeWithNormalPesRouting(fallbackExportSvg, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload))
+          : stitchPlan;
     if (!fallbackPlan) return;
     const planForEncoding = showTextOverlay && userEditedColors && !useVisibleTextPlan
       ? remapStitchPlanThreadColors(fallbackPlan, settings.threadColors)
@@ -3269,9 +3362,21 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       setDebugExportError('Export blocked because this design produced no stitches. Simplify or flatten the source artwork and try again.');
       return;
     }
-    const encoded = encodeForMachine(planForEncoding);
     try {
+      const narrowLineArt = analysis?.classificationReason === 'thin-chromatic-line-art'
+        && settings.artworkStyle === 'line_art'
+        && settings.stitchType === 'running_stitch'
+        && !showTextOverlay;
+      const lockLimitedRetraceRuns = !exportUsesTracedSatin
+        && (!importedPlan || showTextOverlay)
+        && !narrowLineArt
+        && usesLimitedRetracePesRouting(effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload));
+      const encoded = encodeForMachine(planForEncoding, lockLimitedRetraceRuns);
       const exportFilename = writeMachineFile(encoded);
+      setDebugExportError(null);
+      if (lockLimitedRetraceRuns) {
+        setDebugExportWarnings(['Reduced retracing and secured trim runs are enabled for PES line art. Review the stitch sequence and test-sew before use.']);
+      }
       setDebugExportFilename(exportFilename);
     } catch (error) {
       setDebugExportError(error instanceof Error ? error.message : 'Could not export the machine file.');
@@ -3840,35 +3945,58 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                     ))}
                   </select>
                   <p className="text-[10px] text-text-muted mt-0.5">{selectedStitchType.hint}</p>
-                  <label className="flex items-center gap-2 mt-2 cursor-pointer group">
-                    <input
-                      type="checkbox"
-                      checked={settings.automaticSatinConversion ?? false}
-                      onChange={(e) => update('automaticSatinConversion', e.target.checked)}
-                      className="w-3.5 h-3.5 rounded border-border-subtle text-accent focus:ring-accent/40 accent-indigo-500"
-                      aria-label="Automatically convert eligible satin regions"
-                    />
-                    <span className="text-xs font-medium text-text-secondary group-hover:text-foreground transition-colors">
-                      Automatically convert eligible satin regions
-                    </span>
-                  </label>
-                  <p className="text-[10px] text-text-muted mt-0.5 ml-[22px]">
-                    Eligible narrow fills convert individually; other regions keep standard routing.
-                  </p>
-                  <label className="flex items-center gap-2 mt-2 cursor-pointer group">
-                    <input
-                      type="checkbox"
-                      checked={settings.outlineOnly ?? false}
-                      onChange={(e) => update('outlineOnly', e.target.checked)}
-                      className="w-3.5 h-3.5 rounded border-border-subtle text-accent focus:ring-accent/40 accent-indigo-500"
-                    />
-                    <span className="text-xs font-medium text-text-secondary group-hover:text-foreground transition-colors">
-                      Highlights only
-                    </span>
-                  </label>
-                  <p className="text-[10px] text-text-muted mt-0.5 ml-[22px]">
-                    Stitch outlines and edges only — skip dense fill
-                  </p>
+                  {useTracedSatin && (
+                    <div className="mt-2">
+                      <label htmlFor="satin-line-scope" className="text-xs font-medium text-text-secondary block mb-1">
+                        Satin line coverage
+                      </label>
+                      <select
+                        id="satin-line-scope"
+                        value={settings.satinLineScope ?? 'all'}
+                        onChange={(event) => update('satinLineScope', event.target.value as NonNullable<EmbroiderySettings['satinLineScope']>)}
+                        className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
+                      >
+                        <option value="all">Every traced image line, including lettering</option>
+                        <option value="thin">Only lines detected as thin line art</option>
+                      </select>
+                      <p className="text-[10px] text-text-muted mt-0.5">
+                        Satin width follows the reference PES. In thin-only mode, other lines remain running stitches.
+                      </p>
+                    </div>
+                  )}
+                  {!useTracedSatin && (
+                    <>
+                      <label className="flex items-center gap-2 mt-2 cursor-pointer group">
+                        <input
+                          type="checkbox"
+                          checked={settings.automaticSatinConversion ?? false}
+                          onChange={(e) => update('automaticSatinConversion', e.target.checked)}
+                          className="w-3.5 h-3.5 rounded border-border-subtle text-accent focus:ring-accent/40 accent-indigo-500"
+                          aria-label="Automatically convert eligible satin regions"
+                        />
+                        <span className="text-xs font-medium text-text-secondary group-hover:text-foreground transition-colors">
+                          Automatically convert eligible satin regions
+                        </span>
+                      </label>
+                      <p className="text-[10px] text-text-muted mt-0.5 ml-[22px]">
+                        Eligible narrow fills convert individually; other regions keep standard routing.
+                      </p>
+                      <label className="flex items-center gap-2 mt-2 cursor-pointer group">
+                        <input
+                          type="checkbox"
+                          checked={settings.outlineOnly ?? false}
+                          onChange={(e) => update('outlineOnly', e.target.checked)}
+                          className="w-3.5 h-3.5 rounded border-border-subtle text-accent focus:ring-accent/40 accent-indigo-500"
+                        />
+                        <span className="text-xs font-medium text-text-secondary group-hover:text-foreground transition-colors">
+                          Highlights only
+                        </span>
+                      </label>
+                      <p className="text-[10px] text-text-muted mt-0.5 ml-[22px]">
+                        Stitch outlines and edges only — skip dense fill
+                      </p>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -4120,7 +4248,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 </div>
               </div>
 
-              {settings.stitchType === 'running_stitch' ? (
+              {useTracedSatin ? null : settings.stitchType === 'running_stitch' ? (
                 <NumberField
                   label="Running Stitch Length (mm)"
                   value={settings.runningStitchLength}
@@ -4179,7 +4307,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             </div>
             {effectiveExportMode === 'direct' ? (
               <p className="text-text-muted">
-                Download a machine-ready .{settings.targetFormat} file directly.
+                Download a .{settings.targetFormat} machine file directly. Review the stitch sequence and test-sew under supervision before use.
                 {!['pes', 'dst', 'jef', 'vp3', 'exp'].includes(settings.targetFormat) && (
                   <span className="block mt-1 text-amber-600 dark:text-amber-400">
                     Direct export supports PES, DST, JEF, VP3, and EXP. For .{settings.targetFormat}, use Ink/Stitch Handoff mode.
@@ -4300,7 +4428,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             {effectiveExportMode === 'direct' ? (
               <button
                 onClick={downloadMachineFile}
-                disabled={(!stitchPlan && !imageData) || (Boolean(stitchPlan) && stitchPlan!.stitchCount <= 0 && !imageData) || isColorTracing || Boolean(manualReviewExportReason) || !textArtworkReady}
+                disabled={(!stitchPlan && !imageData) || (stitchPlan?.stitchCount === 0 && !lineArtExportPlan?.stitchCount && !modernLogoFlatPreview?.stitchCount && !modernPatchPreview?.stitchCount) || isColorTracing || Boolean(manualReviewExportReason) || !textArtworkReady}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
                 aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
               >

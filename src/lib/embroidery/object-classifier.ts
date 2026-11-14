@@ -32,7 +32,7 @@ export function classifyEmbroideryObject(
   options: EmbroideryObjectClassificationOptions = {},
 ): EmbroideryObject {
   const mode = options.mode ?? 'generic';
-  const isClosed = object.geometry.pathData ? /[zZ]\\s*$/.test(object.geometry.pathData.trim()) : false;
+  const isClosed = object.geometry.pathData ? /[zZ]\s*$/.test(object.geometry.pathData.trim()) : false;
   const metrics = computeShapeMetrics({
     bounds: object.geometry.bounds,
     areaMm2: object.geometry.areaMm2,
@@ -51,7 +51,7 @@ export function classifyEmbroideryObject(
 
   if (isTextOverlay) {
     role = metrics.isClosed ? 'fill' : 'running';
-  } else if (object.source.sourceRegionRole === 'outline' && (!isClosed || isCenterline)) {
+  } else if (object.source.sourceRegionRole === 'outline') {
     role = 'running';
   } else if (mode === 'logo-fill') {
     if (metrics.isTiny) {
@@ -140,6 +140,11 @@ export function classifyEmbroideryObject(
   if (role === 'satin' && metrics.minWidthMm < SATIN_MIN_WIDTH_MM) {
     role = 'review';
     warnings.push('Candidate satin is too thin for reliable stitching.');
+  }
+
+  if (role === 'fill' && object.source.openFillInLineArt && !object.recovery) {
+    role = 'review';
+    warnings.push('Open or ambiguous path requires manual review.');
   }
 
   if (role === 'fill' && metrics.maxWidthMm > 120) {

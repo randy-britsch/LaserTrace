@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 const mockStitchPreview = jest.fn((_props: unknown) =>
@@ -20,6 +20,7 @@ import PreviewPanel from '@/components/PreviewPanel';
 describe('PreviewPanel', () => {
   afterEach(() => {
     mockStitchPreview.mockClear();
+    jest.useRealTimers();
   });
 
   it('should show "No image loaded" when no original image', () => {
@@ -186,8 +187,30 @@ describe('PreviewPanel', () => {
     expect(screen.getByText('Embroidery Preview')).toBeInTheDocument();
     expect(screen.getByText('Processing...')).toBeInTheDocument();
     expect(screen.getByText('Detecting colors and tracing embroidery regions')).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar', { name: 'Embroidery preview conversion progress' })).not.toBeInTheDocument();
     expect(screen.queryByText('SVG Preview')).not.toBeInTheDocument();
     expect(screen.queryByText('Converting...')).not.toBeInTheDocument();
+  });
+
+  it('shows completed conversion work and current tracing units', () => {
+    jest.useFakeTimers();
+    render(
+      <PreviewPanel
+        originalImage="data:image/png;base64,abc"
+        svgContent={null}
+        isProcessing
+        stats={null}
+        isEmbroideryMode
+        traceProgress={{ startedAt: Date.now() - 60_000, stage: 'vectorize', completed: 1, total: 2, detail: 'Thinning pass 3', overallCompleted: 6, overallTotal: 11 }}
+      />,
+    );
+
+    act(() => { jest.advanceTimersByTime(1000); });
+    expect(screen.getByRole('progressbar', { name: 'Embroidery preview conversion progress' }))
+      .toHaveAttribute('aria-valuenow', '55');
+    expect(screen.getByRole('progressbar', { name: 'Current tracing step progress' })).toHaveAttribute('aria-valuenow', '1');
+    expect(screen.getByText(/1 of 2 parts of this step/)).toBeInTheDocument();
+    expect(screen.getByText('Thinning pass 3')).toBeInTheDocument();
   });
 
   it('should render SVG content when available', () => {
@@ -310,6 +333,14 @@ describe('PreviewPanel', () => {
       hideHeader: true,
     });
     expect(mockStitchPreview.mock.calls[0][0]).not.toHaveProperty('sourceImageUrl');
+    fireEvent.click(screen.getByRole('button', { name: 'Stitch paths' }));
+    expect(screen.getByRole('button', { name: 'Stitch paths' })).toHaveAttribute('aria-pressed', 'true');
+    expect(mockStitchPreview.mock.calls.at(-1)?.[0]).toMatchObject({
+      plan: embroideryStitchPlan,
+      viewMode: 'paths',
+      fabricColor: undefined,
+    });
+    expect(screen.getByText(/needle route that PES viewers display/)).toBeInTheDocument();
   });
 
   it('keeps white text SVG previews visible on white fabric', () => {

@@ -7,6 +7,7 @@ import ImageUpload from '@/components/ImageUpload';
 import SettingsPanel from '@/components/SettingsPanel';
 import PreviewPanel from '@/components/PreviewPanel';
 import type { EmbroideryModernPreview, PreviewDiagnostics } from '@/components/PreviewPanel';
+import type { EmbroideryTraceProgress } from '@/lib/embroidery/trace-progress';
 import GcodeExport from '@/components/GcodeExport';
 import EmbroideryExport from '@/components/EmbroideryExport';
 import LaserSetupWizard from '@/components/LaserSetupWizard';
@@ -47,6 +48,7 @@ export default function Home() {
   const [embroideryPreview, setEmbroideryPreview] = useState<string | null>(null);
   const [embroideryStitchPlan, setEmbroideryStitchPlan] = useState<StitchPlan | null>(null);
   const [embroideryProcessing, setEmbroideryProcessing] = useState(false);
+  const [embroideryTraceProgress, setEmbroideryTraceProgress] = useState<EmbroideryTraceProgress | null>(null);
   const [embroideryTraceError, setEmbroideryTraceError] = useState<string | null>(null);
   const [embroideryFabricColor, setEmbroideryFabricColor] = useState('#ede8df');
   // Modern logo-flat preview payload. When set, the preview panel renders the modern
@@ -80,7 +82,7 @@ export default function Home() {
 
   const embroideryExportPanel = workflowMode === 'embroidery' ? (
     <div className="mt-4">
-      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen startWithText={textOnlyEmbroidery} initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={handleEmbroideryStitchPlanChange} onProcessingChange={setEmbroideryProcessing} onTraceErrorChange={setEmbroideryTraceError} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={handleEmbroideryModernPreviewChange} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} sampleArtworkHint={sampleArtworkHint} />
+      <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen startWithText={textOnlyEmbroidery} initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={handleEmbroideryStitchPlanChange} onProcessingChange={setEmbroideryProcessing} onTraceProgressChange={setEmbroideryTraceProgress} onTraceErrorChange={setEmbroideryTraceError} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={handleEmbroideryModernPreviewChange} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} sampleArtworkHint={sampleArtworkHint} />
     </div>
   ) : null;
   const showTextOnlyEditorFirst = workflowMode === 'embroidery' && textOnlyEmbroidery;
@@ -779,6 +781,7 @@ export default function Home() {
                   originalImage={originalImage}
                   svgContent={svgContent}
                   isProcessing={workflowMode === 'laser' ? isProcessing : embroideryProcessing}
+                  traceProgress={workflowMode === 'embroidery' ? embroideryTraceProgress : null}
                   stats={workflowMode === 'laser' ? stats : null}
                   embroideryPreview={workflowMode === 'embroidery' ? embroideryPreview : null}
                   embroideryStitchPlan={workflowMode === 'embroidery' && !textOnlyEmbroidery ? embroideryStitchPlan : null}

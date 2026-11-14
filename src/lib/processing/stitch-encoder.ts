@@ -25,12 +25,13 @@ export interface EncoderSettings {
   trimJumpDistance: number;  // mm — jumps at or above this distance trim first
   tieOn: boolean;            // Insert tie-on stitches at start of each block
   tieOff: boolean;           // Insert tie-off stitches at end of each block
+  lockTrimmedRuns: boolean;  // Experimental: lock each run on both sides of trims
 }
 
-const EZSTITCH_LONG_STITCH_LIMIT_MM = 7.5;
 const DEFAULT_MAX_TRAVEL_MM = 7.0;
 const DEFAULT_TRIM_JUMP_DISTANCE_MM = 3.0;
 const DEFAULT_LOCK_STITCH_MM = 0.6;
+const LOCK_BOUNDARY_EPSILON_MM = 1e-9;
 
 export const DEFAULT_ENCODER_SETTINGS: EncoderSettings = {
   maxStitchLength: DEFAULT_MAX_TRAVEL_MM,
@@ -38,6 +39,7 @@ export const DEFAULT_ENCODER_SETTINGS: EncoderSettings = {
   trimJumpDistance: DEFAULT_TRIM_JUMP_DISTANCE_MM,
   tieOn: true,
   tieOff: true,
+  lockTrimmedRuns: false,
 };
 
 export interface EncodedStitch {
@@ -58,6 +60,15 @@ export interface EncodedPattern {
  */
 export function encode(plan: StitchPlan, settings: Partial<EncoderSettings> = {}): EncodedPattern {
   const cfg: EncoderSettings = { ...DEFAULT_ENCODER_SETTINGS, ...settings };
+  if (cfg.lockTrimmedRuns) {
+    if (!Number.isFinite(cfg.maxStitchLength) || cfg.maxStitchLength < 0.5
+      || !Number.isFinite(cfg.maxJumpLength) || cfg.maxJumpLength <= 0) {
+      throw new Error('Trimmed-run locking requires a stitch limit of at least 0.5 mm and a positive jump limit.');
+    }
+    const base = encode(plan, { ...cfg, tieOn: false, tieOff: false, lockTrimmedRuns: false });
+    if (!cfg.tieOn && !cfg.tieOff) return base;
+    return { ...base, stitches: lockTrimmedRuns(base.stitches, cfg) };
+  }
   const encoded: EncodedStitch[] = [];
   const colors: string[] = [];
 
@@ -139,6 +150,75 @@ export function encode(plan: StitchPlan, settings: Partial<EncoderSettings> = {}
   };
 }
 
+function lockTrimmedRuns(stitches: EncodedStitch[], cfg: EncoderSettings): EncodedStitch[] {
+  const out: EncodedStitch[] = [];
+  let x = 0;
+  let y = 0;
+  let lastSewn: EncodedStitch | null = null;
+  let runStitches: EncodedStitch[] = [];
+  let needsTieOn = true;
+
+  const append = (stitch: EncodedStitch) => {
+    out.push(stitch);
+    x = stitch.x;
+    y = stitch.y;
+  };
+  const tieOff = () => {
+    if (!cfg.tieOff || !lastSewn) return;
+    const endpoint = lastSewn;
+    const priorSewn = runStitches.slice(0, -1).reverse().find(stitch =>
+      Math.hypot(endpoint.x - stitch.x, endpoint.y - stitch.y) + LOCK_BOUNDARY_EPSILON_MM >= 0.5);
+    if (!priorSewn) {
+      throw new Error('Cannot place a tie-off lock on a sewing run without a stitch of at least 0.5 mm.');
+    }
+    const length = Math.min(DEFAULT_LOCK_STITCH_MM, cfg.maxStitchLength, Math.hypot(lastSewn.x - priorSewn.x, lastSewn.y - priorSewn.y));
+    for (const stitch of generateTieOff(lastSewn.x, lastSewn.y, priorSewn.x, priorSewn.y, length)) append(stitch);
+  };
+
+  for (let index = 0; index < stitches.length; index++) {
+    const stitch = stitches[index];
+    if (stitch.cmd === STITCH) {
+      if (needsTieOn && cfg.tieOn) {
+        let next: EncodedStitch | undefined;
+        for (let cursor = index + 1; cursor < stitches.length && stitches[cursor].cmd === STITCH; cursor++) {
+          if (Math.hypot(stitches[cursor].x - stitch.x, stitches[cursor].y - stitch.y)
+            + LOCK_BOUNDARY_EPSILON_MM >= 0.5) {
+            next = stitches[cursor];
+            break;
+          }
+        }
+        if (!next || Math.hypot(next.x - stitch.x, next.y - stitch.y) + LOCK_BOUNDARY_EPSILON_MM < 0.5) {
+          throw new Error('Cannot place a tie-on lock on a sewing run without a stitch of at least 0.5 mm.');
+        }
+        const length = Math.min(DEFAULT_LOCK_STITCH_MM, cfg.maxStitchLength, Math.hypot(next.x - stitch.x, next.y - stitch.y));
+        for (const lock of generateTieOn(stitch.x, stitch.y, next.x, next.y, length)) append(lock);
+      }
+      needsTieOn = false;
+      append(stitch);
+      runStitches.push(stitch);
+      lastSewn = stitch;
+    } else if (stitch.cmd === JUMP) {
+      let nextIndex = index + 1;
+      while (nextIndex < stitches.length && stitches[nextIndex].cmd === JUMP) nextIndex++;
+      if (lastSewn && stitches[nextIndex]?.cmd !== STITCH) tieOff();
+      insertJumps(out, x, y, stitch.x, stitch.y, cfg.maxJumpLength);
+      x = stitch.x;
+      y = stitch.y;
+      lastSewn = null;
+      runStitches = [];
+    } else if (stitch.cmd === TRIM || stitch.cmd === COLOR_CHANGE || stitch.cmd === END) {
+      tieOff();
+      append({ x, y, cmd: stitch.cmd });
+      lastSewn = null;
+      runStitches = [];
+      if (stitch.cmd !== END) needsTieOn = true;
+    } else {
+      throw new Error(`Unsupported command ${stitch.cmd} in trimmed-run locking.`);
+    }
+  }
+  return out;
+}
+
 // ─── Stitch Splitting ───────────────────────────────────────────────────────
 
 /**
@@ -200,13 +280,13 @@ function insertJumps(
  * Three small stitches forward and back to lock the thread at the start.
  * Matches pystitch's CONTINGENCY_TIE_ON_THREE_SMALL.
  */
-function generateTieOn(x: number, y: number, nextX: number, nextY: number): EncodedStitch[] {
+function generateTieOn(x: number, y: number, nextX: number, nextY: number, lockLength = DEFAULT_LOCK_STITCH_MM): EncodedStitch[] {
   const dx = nextX - x;
   const dy = nextY - y;
   const len = Math.sqrt(dx * dx + dy * dy);
   if (len < 0.1) return [{ x, y, cmd: STITCH }];
 
-  const scale = DEFAULT_LOCK_STITCH_MM / len;
+  const scale = lockLength / len;
   const sx = dx * scale;
   const sy = dy * scale;
 
@@ -222,13 +302,13 @@ function generateTieOn(x: number, y: number, nextX: number, nextY: number): Enco
  * Three small stitches to lock the thread at the end.
  * Matches pystitch's CONTINGENCY_TIE_OFF_THREE_SMALL.
  */
-function generateTieOff(x: number, y: number, prevX: number, prevY: number): EncodedStitch[] {
+function generateTieOff(x: number, y: number, prevX: number, prevY: number, lockLength = DEFAULT_LOCK_STITCH_MM): EncodedStitch[] {
   const dx = prevX - x;
   const dy = prevY - y;
   const len = Math.sqrt(dx * dx + dy * dy);
   if (len < 0.1) return [];
 
-  const scale = DEFAULT_LOCK_STITCH_MM / len;
+  const scale = lockLength / len;
   const sx = dx * scale;
   const sy = dy * scale;
 

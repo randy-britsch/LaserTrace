@@ -868,6 +868,17 @@ describe('createElements', () => {
       return ys.size;
     }
 
+    function countAngledFillRows(stitches: Array<{ x: number; y: number; cmd: number }>): number {
+      const angle = 18 * Math.PI / 180;
+      const rows = new Set<number>();
+      for (const stitch of stitches) {
+        if (stitch.cmd !== STITCH) continue;
+        const row = -stitch.x * Math.sin(angle) + stitch.y * Math.cos(angle);
+        rows.add(Math.round(row * 10) / 10);
+      }
+      return rows.size;
+    }
+
     it('auto_fill caps larger user-chosen rowSpacing at 0.7mm', () => {
       const sparseSettings: EmbroiderySettings = {
         ...DEFAULT_EMBROIDERY_SETTINGS,
@@ -1132,7 +1143,7 @@ describe('createElements', () => {
         ['#d6a65f'],
       );
 
-      const rowCount = countFillRows(elements[0].digitize(defaultSettings));
+      const rowCount = countAngledFillRows(elements[0].digitize(defaultSettings));
       expect(rowCount).toBeGreaterThan(80);
     });
 
@@ -1165,7 +1176,7 @@ describe('createElements', () => {
         ['#d6a65f'],
       );
 
-      const rowCount = countFillRows(elements[0].digitize(defaultSettings));
+      const rowCount = countAngledFillRows(elements[0].digitize(defaultSettings));
       expect(rowCount).toBeLessThan(80);
     });
 

@@ -763,7 +763,7 @@ async function traceOutlineCenterlinePaths(
     return Math.round(Math.max(referenceSourceWidth * 0.75, Math.min(sourceWidth, referenceSourceWidth * 1.25)) * 2) / 2;
   };
   const normalizedCenterlinePaths = centerlinePaths.map(path => {
-    const width = Number(path.match(/data-source-outline-width="([\d.]+)"/)?.[1]);
+    const width = Number(path.match(new RegExp(`${EMBROIDERY_SVG_ATTR.sourceOutlineWidth}="([0-9.]+)"`))?.[1]);
     return withSourceOutlineWidth(path, normalizeSourceWidth(Number.isFinite(width) ? width : null));
   });
   return circularOutline

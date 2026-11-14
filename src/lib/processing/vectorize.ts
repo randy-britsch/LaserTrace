@@ -20,6 +20,7 @@
 import type { ConversionSettings, VectorizationResult, TraceLayer } from '../types';
 import { generateDeepReliefLayers } from '../types';
 import { filterBrightness, applyGaussian5x5 } from './preprocess';
+import type { ConversionWorkProgress } from './conversion-progress';
 
 interface CenterlinePoint {
   x: number;
@@ -46,6 +47,7 @@ export async function vectorize(
   width: number,
   height: number,
   settings: ConversionSettings,
+  onProgress?: (progress: ConversionWorkProgress) => void,
 ): Promise<VectorizationResult> {
   // Multi-scan brightness tracing (Inkscape pattern)
   if (settings.traceType === 'brightness_multi') {
@@ -58,7 +60,7 @@ export async function vectorize(
   }
 
   if (settings.centerLine) {
-    return vectorizeCenterLine(imageBuffer, width, height, settings);
+    return vectorizeCenterLine(imageBuffer, width, height, settings, onProgress);
   }
 
   if (settings.engine === 'imagetracerjs') {
@@ -372,27 +374,65 @@ async function vectorizeCenterLine(
   width: number,
   height: number,
   settings: ConversionSettings,
+  onProgress?: (progress: ConversionWorkProgress) => void,
 ): Promise<VectorizationResult> {
+  let workCompleted = 0;
+  const report = async (completed: number, total: number, detail: string) => {
+    if (!onProgress) return;
+    onProgress({ stage: 'vectorize', completed, total, detail, workCompleted });
+    // Give the response stream a chance to deliver the completed work.
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  await report(0, 1, 'Reading trace pixels');
   const sharp = (await import('sharp')).default;
   const { data } = await sharp(imageBuffer)
-    .grayscale()
-    .removeAlpha()
+    .flatten({ background: '#ffffff' })
+    .toColourspace('srgb')
     .raw()
     .toBuffer({ resolveWithObject: true });
+  workCompleted = 1;
+  await report(1, 1, 'Trace pixels loaded');
 
   const foreground = new Uint8Array(width * height);
   const threshold = Math.max(0, Math.min(255, settings.threshold));
   for (let i = 0; i < foreground.length; i++) {
-    foreground[i] = data[i] < threshold ? 1 : 0;
+    const r = data[i * 3];
+    const g = data[i * 3 + 1];
+    const b = data[i * 3 + 2];
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    // Bright colored ink (such as yellow line art) can be lighter than the
+    // grayscale threshold while still having strong contrast with white fabric.
+    foreground[i] = luminance < threshold || (chroma >= 40 && Math.min(r, g, b) <= 220) ? 1 : 0;
   }
+  workCompleted = 2;
+  await report(1, 1, 'Ink pixels identified');
 
+  await report(0, 1, 'Removing isolated marks');
   removeSmallComponents(foreground, width, height, Math.max(1, Math.floor(settings.minFeatureSize)));
+  workCompleted = 3;
+  await report(1, 1, 'Isolated marks removed');
 
-  const skeleton = thinBinaryMask(foreground, width, height);
+  const skeleton = await thinBinaryMask(foreground, width, height, report);
+  workCompleted = 4;
+  await report(1, 1, 'Centerlines thinned');
   const tolerance = Math.max(0.35, settings.pathSimplification * 0.18);
-  const paths = mergeNearbyCenterlinePaths(traceSkeletonPaths(skeleton, width, height)
+  await report(0, 1, 'Following centerline paths');
+  const tracedPaths = traceSkeletonPaths(skeleton, width, height);
+  workCompleted = 5;
+  await report(1, 1, `${tracedPaths.length} centerline paths found`);
+  await report(0, tracedPaths.length || 1, 'Simplifying traced paths');
+  const simplified = tracedPaths
     .map(path => simplifyCenterlinePath(path, tolerance))
-    .filter(path => path.length >= 2));
+    .filter(path => path.length >= 2);
+  workCompleted = 6;
+  await report(tracedPaths.length || 1, tracedPaths.length || 1, 'Traced paths simplified');
+  const paths = await mergeNearbyCenterlinePaths(simplified, (completed, total, detail) => {
+    workCompleted = 6 + completed / Math.max(1, total);
+    return report(completed, total, detail);
+  });
+  workCompleted = 7;
+  await report(1, 1, 'Centerline paths joined');
 
   return {
     svg: buildCenterlineSvg(paths, width, height),
@@ -437,7 +477,12 @@ function removeSmallComponents(
   }
 }
 
-function thinBinaryMask(input: Uint8Array, width: number, height: number): Uint8Array {
+async function thinBinaryMask(
+  input: Uint8Array,
+  width: number,
+  height: number,
+  report: (completed: number, total: number, detail: string) => Promise<void>,
+): Promise<Uint8Array> {
   const mask = new Uint8Array(input);
   let changed = true;
   let guard = 0;
@@ -446,6 +491,7 @@ function thinBinaryMask(input: Uint8Array, width: number, height: number): Uint8
   while (changed && guard < maxIterations) {
     changed = false;
     guard++;
+    await report(0, 2, `Thinning pass ${guard}`);
 
     for (let step = 0; step < 2; step++) {
       const remove: number[] = [];
@@ -480,6 +526,7 @@ function thinBinaryMask(input: Uint8Array, width: number, height: number): Uint8
         changed = true;
         for (const index of remove) mask[index] = 0;
       }
+      await report(step + 1, 2, `Thinning pass ${guard}`);
     }
   }
 
@@ -650,10 +697,15 @@ function perpendicularCenterlineDistance(
   return Math.hypot(point.x - projectionX, point.y - projectionY);
 }
 
-function mergeNearbyCenterlinePaths(paths: CenterlinePoint[][]): CenterlinePoint[][] {
+async function mergeNearbyCenterlinePaths(
+  paths: CenterlinePoint[][],
+  report: (completed: number, total: number, detail: string) => Promise<void>,
+): Promise<CenterlinePoint[][]> {
   const remaining = paths.map(path => path.slice());
   const merged: CenterlinePoint[][] = [];
   const maxGap = 4.25;
+  const total = Math.max(1, remaining.length);
+  await report(0, total, 'Joining nearby centerline paths');
 
   while (remaining.length > 0) {
     let current = remaining.shift() as CenterlinePoint[];
@@ -682,10 +734,16 @@ function mergeNearbyCenterlinePaths(paths: CenterlinePoint[][]): CenterlinePoint
       if (best && bestIndex >= 0) {
         current = joinCenterlinePaths(current, remaining.splice(bestIndex, 1)[0], best.currentReversed, best.nextReversed);
         changed = true;
+        if ((total - remaining.length) % 16 === 0) {
+          await report(total - remaining.length, total, 'Joining nearby centerline paths');
+        }
       }
     }
 
     merged.push(current);
+    if (merged.length % 16 === 0 || remaining.length === 0) {
+      await report(total - remaining.length, total, 'Joining nearby centerline paths');
+    }
   }
 
   return merged;

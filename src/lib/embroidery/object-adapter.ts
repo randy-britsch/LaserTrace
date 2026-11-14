@@ -28,6 +28,7 @@ interface PathSource {
   sourceRegionIds?: string[];
   sourceRegionRole?: EmbroiderySvgSourceRegionRole;
   sourceKind: EmbroideryObject['source']['kind'];
+  wasOpenBeforePaintClosure?: boolean;
   points?: Point[];
 }
 
@@ -55,6 +56,11 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
     x: scale,
     y: scale,
   };
+  const lineArtRecoveryEnabled = shouldAttemptLineArtRecovery({
+    mode: input.mode,
+    analysis: input.analysis,
+    scaleMm,
+  });
 
   const paths = filterLikelyEdgeBackgroundSources(
     extractPathSources(input.svgContent),
@@ -102,6 +108,7 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
         sourceRegionId: path.sourceRegionId,
         sourceRegionIds: path.sourceRegionIds,
         sourceRegionRole: path.sourceRegionRole,
+        openFillInLineArt: lineArtRecoveryEnabled && path.wasOpenBeforePaintClosure || undefined,
       },
       role: 'review',
       color: {
@@ -126,11 +133,7 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
     return baseObject;
   });
 
-  const recoveredObjects = shouldAttemptLineArtRecovery({
-    mode: input.mode,
-    analysis: input.analysis,
-    scaleMm,
-  })
+  const recoveredObjects = lineArtRecoveryEnabled
     ? recoverLineArtObjects(
         baseObjects,
         {
@@ -191,6 +194,7 @@ function extractPathSources(svg: string): PathSource[] {
 
       sources.push({
         d: pathData,
+        wasOpenBeforePaintClosure: !textId && Boolean(fill && fill.toLowerCase() !== 'none') && !isClosedPathData(d),
         color: resolvePathColor(fill, stroke, groupColor),
         id: textId ?? readPathSourceId(pathAttrs),
         sourceRegionId: readSourceRegionId(pathAttrs),
@@ -219,6 +223,7 @@ function extractPathSources(svg: string): PathSource[] {
       : 'svg-path';
     sources.push({
       d: pathData,
+      wasOpenBeforePaintClosure: !textId && Boolean(fill && fill.toLowerCase() !== 'none') && !isClosedPathData(d),
       color: resolvePathColor(fill, stroke, '#111827'),
       id: textId ?? readPathSourceId(attrs),
       sourceRegionId: readSourceRegionId(attrs),

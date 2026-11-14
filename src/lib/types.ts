@@ -427,6 +427,7 @@ export type EmbroideryStitchType =
   | 'outline_light_fill'
   | 'whitework'
   | 'satin_column'
+  | 'satin_traced_lines'
   | 'bean_stitch'
   | 'zigzag'
   | 'contour_fill'
@@ -501,6 +502,10 @@ export interface EmbroiderySettings {
   trimJumpDistanceMm?: number; // Internal: jumps above this distance get a trim first
   /** Opt in to v2 classification of eligible simple filled regions as satin columns. */
   automaticSatinConversion?: boolean;
+  /** Coverage for the satin traced-lines stitch plan. */
+  satinLineScope?: 'all' | 'thin';
+  /** Internal result of classifying the source image as thin line art. */
+  detectedThinLineArt?: boolean;
   /**
    * Optional embroidery engine selector. Defaults to v1 (the current
    * `digitize` pipeline). Setting `'v2'` routes through the new
@@ -528,6 +533,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   pullCompensation: 0.1,
   fabricColor: '#ffffff',
   automaticSatinConversion: false,
+  satinLineScope: 'all',
 };
 
 // ─── API Types ──────────────────────────────────────────────────────────────

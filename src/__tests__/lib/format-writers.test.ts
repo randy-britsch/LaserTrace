@@ -190,6 +190,35 @@ describe('writePes', () => {
     expect(findBytes(data, Array.from(new TextEncoder().encode('Polyester')))).toBeGreaterThan(-1);
   });
 
+  it('keeps the first PES design jump inside its declared bounds for offset artwork', () => {
+    // A Brother machine rejected an earlier file whose first CSewSeg point
+    // started at the pattern origin, outside the CEmbOne design rectangle.
+    const pattern = makePattern([
+      { x: 50, y: 100, cmd: JUMP },
+      { x: 50, y: 100, cmd: STITCH },
+      { x: 70, y: 120, cmd: STITCH },
+      { x: 70, y: 120, cmd: END },
+    ]);
+    const data = writePesV6(pattern, { hoopWidthMm: 130, hoopHeightMm: 180 });
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const embOne = findBytes(data, Array.from(new TextEncoder().encode('CEmbOne')));
+    const sewSeg = findBytes(data, Array.from(new TextEncoder().encode('CSewSeg')));
+
+    expect(embOne).toBeGreaterThan(0);
+    expect(sewSeg).toBeGreaterThan(embOne);
+    const width = view.getUint16(embOne + 53, true);
+    const height = view.getUint16(embOne + 55, true);
+    const firstX = view.getUint16(sewSeg + 13, true);
+    const firstY = view.getInt16(sewSeg + 15, true);
+
+    expect([width, height]).toEqual([200, 200]);
+    expect([firstX, firstY]).toEqual([100, -100]);
+    expect(firstX).toBeGreaterThanOrEqual(0);
+    expect(firstX).toBeLessThanOrEqual(width);
+    expect(firstY).toBeGreaterThanOrEqual(-height);
+    expect(firstY).toBeLessThanOrEqual(0);
+  });
+
   it('keeps bright cartoon warm colors from collapsing to one PEC color', () => {
     const pattern = makePattern([
       { x: 0, y: 0, cmd: STITCH },
@@ -234,7 +263,7 @@ describe('writePes', () => {
     expect(data.length).toBeGreaterThan(8);
   });
 
-  it('emits a zero-distance trim followed by jump movement', () => {
+  it('carries an explicit trim on the travel jump', () => {
     const pattern = makePattern([
       { x: 0, y: 0, cmd: STITCH },
       { x: 5, y: 0, cmd: STITCH },
@@ -246,18 +275,16 @@ describe('writePes', () => {
     ]);
     const data = writePes(pattern);
     const trimOffset = pecStitchStart(data) + 4;
-    const trim = readPecCommand(data, trimOffset);
-    const jump = readPecCommand(data, trimOffset + 4);
+    const trimJump = readPecCommand(data, trimOffset);
+    const next = readPecCommand(data, trimJump.next);
 
-    expect(trim.trim).toBe(true);
-    expect(trim.dx).toBe(0);
-    expect(trim.dy).toBe(0);
+    expect(trimJump.trim).toBe(true);
+    expect(trimJump.jump).toBe(true);
+    expect(trimJump.dx).toBe(150);
+    expect(trimJump.dy).toBe(50);
     expect(data[trimOffset] & 0x30).toBe(0x20);
-    expect(jump.trim).toBe(false);
-    expect(jump.jump).toBe(true);
-    expect(jump.dx).toBe(150);
-    expect(jump.dy).toBe(50);
-    expect(data[trimOffset + 4] & 0x30).toBe(0x10);
+    expect(next.trim).toBe(false);
+    expect(next.jump).toBe(false);
   });
 
   it('starts pre-stitch travel with an ordinary jump', () => {
