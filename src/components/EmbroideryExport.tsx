@@ -25,10 +25,11 @@ import NumberField from './embroidery/NumberField';
 import TextEditor, { type EditableTextRegion } from './TextEditor';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText, getFontOption, getTextSizeOption, type TextSizeMode } from '@/lib/text-renderer';
+import { measureEmbroideryText } from '@/lib/embroidery-font-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
 import { extractPathsWithColors } from '@/lib/processing/stitch-pipeline/svg-parser';
 import { flattenPath } from '@/lib/processing/svg-path';
-import { getTextRegionEffectiveHeight } from '@/lib/text-overlay-geometry';
+import { fitBelowImageCaptionBox, getTextRegionEffectiveHeight } from '@/lib/text-overlay-geometry';
 import type {
   EmbroideryAnalysis,
   EmbroideryPipelineRecommendation,
@@ -987,7 +988,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   // storing avoids cascading-render and the bug where a re-trace returning the
   // same string would wipe a previously-merged text overlay.
   const showTextOverlay = textReplaceEnabled && textRegions.length > 0;
-  const textRegionsKey = textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}:${r.textColor}:${r.fontSizeMm ?? ''}:${r.placement ?? 'image'}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|');
+  const textRegionsKey = `${settings.hoopWidth}x${settings.hoopHeight}|${textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}:${r.textColor}:${r.fontSizeMm ?? ''}:${r.placement ?? 'image'}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|')}`;
   const textOverlayBaseSvg = tracedBaseSvg ?? svgContent;
   const mergedTextOverlayIsCurrent = showTextOverlay
     && mergedSvg?.for === textOverlayBaseSvg
@@ -1846,27 +1847,38 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     }
     const fontUnitsPerMm = vbW / Math.max(MIN_HOOP_SIZE_MM, settings.hoopWidth);
 
-    const textPathPromises = textRegions.map(r => {
+    const renderedRegions = await Promise.all(textRegions.map(async r => {
       const isBelowImage = isBelowImageTextRegion(r);
       const requestedFontSizeMm = requestedTextSizeMm(r, isBelowImage);
-      const fontSize = requestedFontSizeMm !== undefined
-        ? Math.max(isBelowImage ? BELOW_CAPTION_MIN_FONT_SIZE_MM : 0, requestedFontSizeMm) * fontUnitsPerMm
+      const fontOption = getFontOption(r.fontId);
+      const authoredCaption = isBelowImage && Boolean(fontOption.embroideryAssetPath);
+      const preferredHeightMm = requestedFontSizeMm ?? (authoredCaption ? BELOW_CAPTION_MIN_FONT_SIZE_MM : undefined);
+      const effectiveHeightMm = preferredHeightMm !== undefined
+        ? Math.max(authoredCaption ? fontOption.minSizeMm : 0, preferredHeightMm)
         : undefined;
+      const fontSize = effectiveHeightMm !== undefined ? effectiveHeightMm * fontUnitsPerMm : undefined;
       const bboxHeight = getTextRegionEffectiveHeight(
-        { bbox: { ...r.bbox, height: r.bbox.height * scaleY }, fontSizeMm: requestedFontSizeMm },
+        { bbox: { ...r.bbox, height: r.bbox.height * scaleY }, fontSizeMm: effectiveHeightMm },
         fontUnitsPerMm,
       );
       const baselineY = fontSize ? r.bbox.y * scaleY + fontSize : r.baseline.y0 * scaleY;
-      return renderTextToSvgPaths({
+      const projectedBox = {
+        x: r.bbox.x * scaleX,
+        y: r.bbox.y * scaleY,
+        width: r.bbox.width * scaleX,
+        height: bboxHeight,
+      };
+      const glyphBounds = authoredCaption && fontOption.embroideryAssetPath
+        ? await measureEmbroideryText(r.text, fontOption.embroideryAssetPath)
+        : null;
+      const box = glyphBounds && fontSize
+        ? fitBelowImageCaptionBox(projectedBox, glyphBounds, fontSize, vbW, fontUnitsPerMm * 3)
+        : projectedBox;
+      const path = await renderTextToSvgPaths({
         text: r.text,
         fontId: r.fontId ?? 'inkstitch-medium-satin',
         color: r.textColor ?? settings.threadColors[0] ?? '#000000',
-        bbox: {
-          x: r.bbox.x * scaleX,
-          y: r.bbox.y * scaleY,
-          width: r.bbox.width * scaleX,
-          height: bboxHeight,
-        },
+        bbox: box,
         baseline: {
           x0: r.baseline.x0 * scaleX,
           y0: baselineY,
@@ -1878,26 +1890,13 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         imageWidth: 0,
         imageHeight: 0,
       });
-    });
-    const textPaths = await Promise.all(textPathPromises);
+      return { path, bottom: box.y + box.height };
+    }));
 
-    const maxBottom = Math.max(
-      ...textRegions.map(r => {
-        const isBelowImage = isBelowImageTextRegion(r);
-        const requestedFontSizeMm = requestedTextSizeMm(r, isBelowImage);
-        const fontSize = requestedFontSizeMm !== undefined
-          ? Math.max(isBelowImage ? BELOW_CAPTION_MIN_FONT_SIZE_MM : 0, requestedFontSizeMm) * fontUnitsPerMm
-          : undefined;
-        const bboxHeight = getTextRegionEffectiveHeight(
-          { bbox: { ...r.bbox, height: r.bbox.height * scaleY }, fontSizeMm: requestedFontSizeMm },
-          fontUnitsPerMm,
-        );
-        return r.bbox.y * scaleY + bboxHeight;
-      }),
-    );
+    const maxBottom = Math.max(...renderedRegions.map(region => region.bottom));
     const expandHeight = maxBottom > vbH ? Math.round(maxBottom - vbH + vbH * 0.03) : 0;
 
-    return mergeSvgWithTextPaths(baseSvg, textPaths.join('\n'), expandHeight);
+    return mergeSvgWithTextPaths(baseSvg, renderedRegions.map(region => region.path).join('\n'), expandHeight);
   };
 
   const renderTextOnlyDesignSvg = async (): Promise<string> => {
@@ -2250,7 +2249,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [textOverlayBaseSvg, textReplaceEnabled, textRegionsKey, ocrImageDims, threadColorsKey, TEXT_MERGE_VERSION]);
+  }, [textOverlayBaseSvg, textReplaceEnabled, textRegionsKey, ocrImageDims, threadColorsKey, settings.hoopWidth, settings.hoopHeight, TEXT_MERGE_VERSION]);
 
   useEffect(() => {
     if (!textOnlyDesignActive) return;

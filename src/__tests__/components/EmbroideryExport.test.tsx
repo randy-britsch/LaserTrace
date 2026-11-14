@@ -8,17 +8,20 @@ import '@testing-library/jest-dom';
 import EmbroideryExport, { detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg, usesLimitedRetracePesRouting, usesTracedSatinLines } from '@/components/EmbroideryExport';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
+import { measureEmbroideryText } from '@/lib/embroidery-font-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
 import { digitize, STITCH } from '@/lib/processing/stitch';
 import * as stitchEncoder from '@/lib/processing/stitch-encoder';
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
 import { readPes, readDst } from '@/lib/processing/embroidery-reader';
 import type { StitchPlan } from '@/lib/processing/stitch';
+import { fitBelowImageCaptionBox } from '@/lib/text-overlay-geometry';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 
 const detectTextMock = detectText as jest.MockedFunction<typeof detectText>;
 const renderTextToSvgPathsMock = renderTextToSvgPaths as jest.MockedFunction<typeof renderTextToSvgPaths>;
 const defaultFontForTextMock = defaultFontForText as jest.MockedFunction<typeof defaultFontForText>;
+const measureEmbroideryTextMock = measureEmbroideryText as jest.MockedFunction<typeof measureEmbroideryText>;
 const mergeSvgWithTextPathsMock = mergeSvgWithTextPaths as jest.MockedFunction<typeof mergeSvgWithTextPaths>;
 const digitizeMock = digitize as jest.MockedFunction<typeof digitize>;
 const digitizeWithEngineMock = digitizeWithEngine as jest.MockedFunction<typeof digitizeWithEngine>;
@@ -26,6 +29,19 @@ const readPesMock = readPes as jest.MockedFunction<typeof readPes>;
 const readDstMock = readDst as jest.MockedFunction<typeof readDst>;
 
 describe('authored embroidery lettering routing', () => {
+  it('restores a collapsed caption box within a 120 × 180 mm hoop', () => {
+    const box = fitBelowImageCaptionBox(
+      { x: 57.3, y: 138.9, width: 5.2, height: 1.1 },
+      { width: 73, height: 15.4 },
+      12,
+      120,
+      3,
+    );
+    expect(box.width).toBeGreaterThan(55);
+    expect(box.x).toBeGreaterThanOrEqual(3);
+    expect(box.x + box.width).toBeLessThanOrEqual(117);
+    expect(box.y).toBe(138.9);
+  });
   it('treats Satin column on raster line art as traced satin', () => {
     const lineArt = {
       detectedType: 'line-art',
@@ -249,6 +265,11 @@ jest.mock('@/lib/text-renderer', () => {
   };
 });
 
+jest.mock('@/lib/embroidery-font-renderer', () => {
+  const actual = jest.requireActual('@/lib/embroidery-font-renderer');
+  return { ...actual, measureEmbroideryText: jest.fn().mockResolvedValue({ width: 73, height: 15.4 }) };
+});
+
 jest.mock('@/lib/svg-merge', () => ({
   mergeSvgWithTextPaths: jest.fn((svg: string, _paths: string) => svg),
 }));
@@ -336,6 +357,7 @@ describe('EmbroideryExport', () => {
     });
 
     renderTextToSvgPathsMock.mockResolvedValue('<path d="M10 20 L30 20" fill="none" stroke="black"/>');
+    measureEmbroideryTextMock.mockResolvedValue({ width: 73, height: 15.4 });
     defaultFontForTextMock.mockReturnValue('inkstitch-medium');
 
     mergeSvgWithTextPathsMock.mockImplementation((svg: string) => svg);
@@ -1296,6 +1318,17 @@ describe('EmbroideryExport', () => {
       .map(([request]) => request)
       .findLast(request => typeof request.fontSize === 'number');
     expect(belowTextRequest?.fontSize).toBeGreaterThanOrEqual(12);
+    expect(belowTextRequest?.bbox.width).toBeGreaterThan(50);
+
+    const textRendersBeforeHoopChange = renderTextToSvgPathsMock.mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Width (mm)'), { target: { value: '120' } });
+    fireEvent.change(screen.getByLabelText('Height (mm)'), { target: { value: '180' } });
+    await waitFor(() => expect(renderTextToSvgPathsMock.mock.calls.length).toBeGreaterThan(textRendersBeforeHoopChange));
+    const customHoopCaption = renderTextToSvgPathsMock.mock.calls
+      .map(([request]) => request)
+      .findLast(request => typeof request.fontSize === 'number');
+    expect(customHoopCaption?.bbox.width).toBeGreaterThan(50);
+    expect(customHoopCaption?.bbox.x).toBeGreaterThanOrEqual(0);
 
     const downloadButton = screen.getByLabelText('Download PES file');
     await waitFor(() => expect(downloadButton).not.toBeDisabled());
