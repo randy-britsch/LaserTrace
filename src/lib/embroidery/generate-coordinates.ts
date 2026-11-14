@@ -510,6 +510,7 @@ function generateFillPoints(
   const preserveLogoOutline = options.logoFlatFill && (compactDenseLogoFill || compactLightLogoDetailFill);
   let result = generateFillCommands(operation, {
     defaultFillSpacingMm: fillSpacingMm,
+    spacingAlreadyResolved: true,
     defaultFillAngleDeg: options.defaultFillAngleDeg,
     maxFillStitchLengthMm: options.maxFillStitchLengthMm,
     fillEdgeMarginMm: effectiveFillEdgeMarginMm,
@@ -527,6 +528,7 @@ function generateFillPoints(
     warnings.push(`Operation ${operation.id}: fill spacing increased again to ${retrySpacing.toFixed(2)} mm after actual stitch count exceeded safety cap.`);
     result = generateFillCommands(operation, {
       defaultFillSpacingMm: retrySpacing,
+      spacingAlreadyResolved: true,
       defaultFillAngleDeg: options.defaultFillAngleDeg,
       maxFillStitchLengthMm: options.maxFillStitchLengthMm,
       fillEdgeMarginMm: effectiveFillEdgeMarginMm,
@@ -546,6 +548,7 @@ function generateFillPoints(
     warnings.push(`Operation ${operation.id}: fill spacing increased to ${retrySpacing.toFixed(2)} mm to stay within the total coordinate budget.`);
     result = generateFillCommands(operation, {
       defaultFillSpacingMm: retrySpacing,
+      spacingAlreadyResolved: true,
       defaultFillAngleDeg: options.defaultFillAngleDeg,
       maxFillStitchLengthMm: options.maxFillStitchLengthMm,
       fillEdgeMarginMm: effectiveFillEdgeMarginMm,
@@ -561,6 +564,7 @@ function generateFillPoints(
   if (preserveLogoOutline) {
     const outline = generateFillCommands(operation, {
       defaultFillSpacingMm: fillSpacingMm,
+      spacingAlreadyResolved: true,
       defaultFillAngleDeg: options.defaultFillAngleDeg,
       maxFillStitchLengthMm: options.maxFillStitchLengthMm,
       fillEdgeMarginMm: effectiveFillEdgeMarginMm,

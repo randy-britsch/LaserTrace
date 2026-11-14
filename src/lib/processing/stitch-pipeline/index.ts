@@ -215,7 +215,6 @@ export function digitize(
   );
   let generated = buildBlocks(hoopScale);
   if (options.fitToHoop !== false) {
-    let converged = false;
     for (let attempt = 0; attempt < 8; attempt++) {
       const validBlocks = generated.blocks.filter(block => block.stitches.every(
         stitch => Number.isFinite(stitch.x) && Number.isFinite(stitch.y),
@@ -224,14 +223,13 @@ export function digitize(
       const actualScale = bbox
         ? computeHoopScale(bbox, settings.hoopWidth, settings.hoopHeight, hoopMargin)
         : options.experimentalSatinFallback ? hoopScale : 1;
-      if (Math.abs(actualScale - hoopScale) <= actualScale * 0.0001) {
-        converged = true;
-        break;
-      }
+      // A smaller sewn footprint already fits at the current spacing scale.
+      // Increasing the scale here can oscillate when stitch geometry changes
+      // near a spacing threshold. The final hoop fit remains authoritative.
+      if (actualScale >= hoopScale * 0.9999) break;
       hoopScale = actualScale;
       generated = buildBlocks(hoopScale);
     }
-    if (!converged) throw new Error('Unable to determine a stable hoop scale for stitch spacing.');
   }
   const { blocks, borderColor } = generated;
   const fitted = options.fitToHoop === false

@@ -38,6 +38,8 @@ export interface FillGenerationResult {
 
 export interface FillCommandsOptions {
   defaultFillSpacingMm: number;
+  /** The caller has already applied the operation's density to this spacing. */
+  spacingAlreadyResolved?: boolean;
   defaultFillAngleDeg: number;
   maxFillStitchLengthMm: number;
   fillEdgeMarginMm: number;
@@ -81,7 +83,9 @@ export function generateFillCommands(
     };
   }
 
-  const spacingMm = deriveFillSpacing(operation, options.defaultFillSpacingMm);
+  const spacingMm = options.spacingAlreadyResolved
+    ? options.defaultFillSpacingMm
+    : deriveFillSpacing(operation, options.defaultFillSpacingMm);
   const angleDeg = operation.stitchSettings.angleDeg ?? options.defaultFillAngleDeg;
 
   if (options.pathAwareFill && operation.geometry.pathData) {

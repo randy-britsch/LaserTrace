@@ -62,12 +62,9 @@ describe('generate-stitch-coordinates fill safety', () => {
     })).toThrow(/coordinate command limit/i);
   });
 
-  // Regression: a compound logo-flat path (many rings) over-generates points
-  // beyond the conservative pre-check estimate, so the post-generation
-  // per-object cap retry fires. That retry path calls roundTo; previously
-  // roundTo was undefined in this module, throwing "roundTo is not defined"
-  // and aborting the whole pipeline (0 stitches) for real wordmarks.
-  it('recovers via the post-generation cap retry without throwing for compound fills', () => {
+  // A compound logo-flat path can exceed the conservative pre-check estimate.
+  // Coordinate generation must keep it within the configured safety budget.
+  it('keeps compound fills bounded without throwing', () => {
     const ringParts: string[] = [];
     for (let i = 0; i < 80; i++) {
       const x = 5 + (i % 10) * 18;
@@ -123,10 +120,6 @@ describe('generate-stitch-coordinates fill safety', () => {
     }).not.toThrow();
 
     expect(coords.summary.commandCount).toBeGreaterThan(0);
-    expect(
-      coords.warnings.some((warning) =>
-        warning.includes('after actual stitch count exceeded safety cap'),
-      ),
-    ).toBe(true);
+    expect(coords.summary.commandCount).toBeLessThanOrEqual(220);
   });
 });

@@ -40,6 +40,21 @@ function planWithFill(operationOverrides: Partial<StitchPlan['operations'][numbe
 }
 
 describe('generate-stitch-coordinates fill routing', () => {
+  it('applies fill density once when choosing the scanline spacing', () => {
+    const coords = generateStitchCoordinates(planWithFill({
+      stitchSettings: { density: 0.9, angleDeg: 0 },
+    }), {
+      defaultFillSpacingMm: 0.8,
+      minFillSpacingMm: 0.2,
+    });
+    const rows = [...new Set(coords.commands
+      .filter((command) => command.type === 'stitch')
+      .map((command) => command.y))].sort((a, b) => a - b);
+
+    expect(rows.length).toBeGreaterThan(10);
+    expect(rows[1] - rows[0]).toBeCloseTo(0.4, 2);
+  });
+
   it('routes fill operations through serpentine generation with jump to first row', () => {
     const coords = generateStitchCoordinates(planWithFill());
 
