@@ -661,6 +661,12 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Embroidery Text')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Use in embroidery' })).toBeChecked();
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(0));
+    const encodeSpy = jest.spyOn(stitchEncoder, 'encode');
+    fireEvent.click(screen.getByLabelText('Download PES file'));
+    await waitFor(() => expect(encodeSpy).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.objectContaining({ lockTrimmedRuns: true, maxJumpLength: 120 }),
+    ));
   });
 
   it('updates target machine format hints', () => {
@@ -1343,7 +1349,7 @@ describe('EmbroideryExport', () => {
     const encodeSpy = jest.spyOn(stitchEncoder, 'encode');
     fireEvent.click(downloadButton);
 
-    await waitFor(() => expect(encodeSpy).toHaveBeenCalledWith(visiblePlan, expect.any(Object)));
+    await waitFor(() => expect(encodeSpy).toHaveBeenCalledWith(visiblePlan, expect.objectContaining({ lockTrimmedRuns: true })));
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/embroidery/compare')).toHaveLength(compareCallsBeforeDownload);
   });
 

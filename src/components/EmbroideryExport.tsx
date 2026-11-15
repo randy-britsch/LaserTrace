@@ -3156,6 +3156,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           : artworkPlan;
         const bytes = writePesV6(encode(combinedPlan, {
           maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM,
+          lockTrimmedRuns: Boolean(letteringPlan),
           trimJumpDistance: modernArtworkSvg.includes(`${EMBROIDERY_SVG_ATTR.traceProfile}="${EMBROIDERY_TRACE_PROFILE.flatOutlinedIllustration}"`)
             ? OUTLINED_ILLUSTRATION_TRIM_JUMP_DISTANCE_MM
             : CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM,
@@ -3220,7 +3221,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           colorChanges: artworkPlan.colorChanges + letteringPlan.colorChanges + 1,
           blocks: [...artworkPlan.blocks, ...letteringPlan.blocks],
         };
-        bytes = writePesV6(encode(combinedPlan, { maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM }), {
+        bytes = writePesV6(encode(combinedPlan, {
+          maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM,
+          lockTrimmedRuns: true,
+        }), {
           designName: 'LaserTrace embroidery',
           category: 'Lettering and artwork',
           author: 'LaserTrace',
@@ -3252,7 +3256,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       settings.targetFormat === 'pes'
         ? {
             maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM,
-            ...(lockLimitedRetraceRuns ? { lockTrimmedRuns: true } : {}),
+            ...(lockLimitedRetraceRuns || authoredEmbroideryLettering ? { lockTrimmedRuns: true } : {}),
             ...(settings.artworkStyle === 'cartoon_render'
               ? { trimJumpDistance: CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM }
               : {}),
