@@ -777,6 +777,27 @@ export default function Home() {
 
               {/* Preview */}
               <div className="mt-4">
+                {workflowMode === 'embroidery' && !textOnlyEmbroidery && (
+                  <div className="mb-2 flex justify-end">
+                    <a
+                      href="#embroidery-image-size"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        if (!document.getElementById('embroidery-design-width')) {
+                          document.getElementById('embroidery-export-toggle')?.click();
+                        }
+                        window.setTimeout(() => {
+                          const field = document.getElementById('embroidery-design-width');
+                          field?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          field?.focus({ preventScroll: true });
+                        }, 0);
+                      }}
+                      className="rounded-lg border border-accent/40 bg-accent-soft/20 px-3 py-2 text-sm font-semibold text-accent hover:bg-accent-soft/40"
+                    >
+                      Change embroidery image size (mm) ↓
+                    </a>
+                  </div>
+                )}
                 <PreviewPanel
                   originalImage={originalImage}
                   svgContent={svgContent}

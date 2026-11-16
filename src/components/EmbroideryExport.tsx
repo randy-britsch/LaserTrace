@@ -3422,6 +3422,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         {previewSource}
       </span>
       <button
+        id="embroidery-export-toggle"
+        aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
         className="w-full px-4 py-3 bg-background flex items-center justify-between hover:bg-accent-soft/30 transition-colors"
       >
@@ -3441,6 +3443,35 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
       {isOpen && (
         <div className="p-4 space-y-4 animate-slide-down">
+          <div className="rounded-lg border border-accent/40 bg-accent-soft/10 p-3" id="embroidery-image-size">
+            <label className="text-sm font-semibold text-foreground block mb-1" htmlFor="embroidery-design-width">
+              Embroidery image width (mm)
+            </label>
+            <input
+              id="embroidery-design-width"
+              type="number"
+              min={1}
+              step={1}
+              value={settings.designWidthMm ?? ''}
+              placeholder="Fit to hoop"
+              onChange={(event) => {
+                const value = event.target.value.trim();
+                clearActivePreset();
+                setSettings(current => ({
+                  ...current,
+                  designWidthMm: value === '' ? null : Math.max(1, Number(value) || 1),
+                }));
+                setLastResult(null);
+              }}
+              className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
+            />
+            <p className="text-xs text-text-muted mt-1">
+              Enter 50 for a 50 mm wide heart. The image stays centered; hoop size is under Advanced.
+            </p>
+            {settings.designWidthMm != null && settings.designWidthMm > settings.hoopWidth && (
+              <p className="text-xs text-amber-600 mt-1">The design is limited to the hoop width of {settings.hoopWidth} mm.</p>
+            )}
+          </div>
           {/* Quick Presets */}
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Presets</span>
@@ -4038,33 +4069,6 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               </div>
 
               <div>
-                <label className="text-xs font-medium text-text-secondary block mb-1" htmlFor="embroidery-design-width">
-                  Embroidery design width (mm)
-                </label>
-                <input
-                  id="embroidery-design-width"
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={settings.designWidthMm ?? ''}
-                  placeholder="Fit to hoop"
-                  onChange={(event) => {
-                    const value = event.target.value.trim();
-                    clearActivePreset();
-                    setSettings(current => ({
-                      ...current,
-                      designWidthMm: value === '' ? null : Math.max(1, Number(value) || 1),
-                    }));
-                    setLastResult(null);
-                  }}
-                  className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
-                />
-                <p className="text-[10px] text-text-muted mt-1">
-                  Sets the artwork size independently of the hoop. Height keeps the image proportions; the design stays centered and fits within the hoop.
-                </p>
-                {settings.designWidthMm != null && settings.designWidthMm > settings.hoopWidth && (
-                  <p className="text-[10px] text-amber-600 mt-1">The design is limited to the hoop width of {settings.hoopWidth} mm.</p>
-                )}
                 <details className="mt-3 rounded-lg border border-border-subtle bg-background/50">
                   <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-text-secondary">
                     Advanced: Hoop size — {settings.hoopWidth} × {settings.hoopHeight} mm
