@@ -15,6 +15,8 @@ interface AdapterInput {
   svgContent: string;
   hoopWidthMm: number;
   hoopHeightMm: number;
+  fitArtworkToHoop?: boolean;
+  designWidthMm?: number;
   mode?: EmbroideryObjectClassificationMode;
   analysis?: EmbroideryAnalysis;
   recoveryOptions?: LineArtRecoveryOptions;
@@ -47,11 +49,21 @@ const SHORT_HEX_COLOR_RE = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i;
 export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObject[] {
   const geometry = readSvgGeometry(input.svgContent);
   const globalPathTransform = readGlobalPathTransform(input.svgContent);
-  const scale = Math.min(input.hoopWidthMm / geometry.width, input.hoopHeightMm / geometry.height);
-  const scaledWidth = geometry.width * scale;
-  const scaledHeight = geometry.height * scale;
-  const offsetX = (input.hoopWidthMm - scaledWidth) / 2;
-  const offsetY = (input.hoopHeightMm - scaledHeight) / 2;
+  const paths = filterLikelyEdgeBackgroundSources(
+    extractPathSources(input.svgContent),
+    geometry,
+    globalPathTransform,
+  ).flatMap(expandTextPathSource);
+  const contentBounds = input.fitArtworkToHoop && paths.length > 0
+    ? boundsForPathSources(paths, globalPathTransform)
+    : null;
+  const artworkBounds = contentBounds ?? { x: 0, y: 0, width: geometry.width, height: geometry.height };
+  const requestedWidth = input.designWidthMm && Number.isFinite(input.designWidthMm) && input.designWidthMm > 0
+    ? input.designWidthMm
+    : input.hoopWidthMm;
+  const scale = Math.min(requestedWidth / artworkBounds.width, input.hoopWidthMm / artworkBounds.width, input.hoopHeightMm / artworkBounds.height);
+  const offsetX = (input.hoopWidthMm - artworkBounds.width * scale) / 2 - artworkBounds.x * scale;
+  const offsetY = (input.hoopHeightMm - artworkBounds.height * scale) / 2 - artworkBounds.y * scale;
   const scaleMm = {
     x: scale,
     y: scale,
@@ -61,12 +73,6 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
     analysis: input.analysis,
     scaleMm,
   });
-
-  const paths = filterLikelyEdgeBackgroundSources(
-    extractPathSources(input.svgContent),
-    geometry,
-    globalPathTransform,
-  ).flatMap(expandTextPathSource);
 
   const baseObjects = paths.map((path, index) => {
     const boundsPx = estimatePathBounds(path.d, globalPathTransform);
@@ -343,6 +349,22 @@ function readSourceRegionRole(attrs: string): EmbroiderySvgSourceRegionRole | un
   return Object.values(EMBROIDERY_SOURCE_REGION_ROLE).includes(role as EmbroiderySvgSourceRegionRole)
     ? role as EmbroiderySvgSourceRegionRole
     : undefined;
+}
+
+function boundsForPathSources(paths: PathSource[], transform?: SvgMatrix): { x: number; y: number; width: number; height: number } | null {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const path of paths) {
+    const bound = estimatePathBounds(path.d, transform);
+    minX = Math.min(minX, bound.x);
+    minY = Math.min(minY, bound.y);
+    maxX = Math.max(maxX, bound.x + bound.width);
+    maxY = Math.max(maxY, bound.y + bound.height);
+  }
+  if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX <= minX || maxY <= minY) return null;
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
 function readSvgGeometry(svg: string): { width: number; height: number } {

@@ -2412,6 +2412,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   }, [stitchPlan, textOnlyDesignActive, textArtworkReady, onStitchPlanChange]);
 
   const autoModernPreviewInput = colorSvg ?? svgContent;
+  const fitRasterArtworkToHoop = Boolean(imageData && !/^data:image\/svg\+xml/i.test(imageData));
   const useModernLogoPathPreview = !showTextOverlay
     && (canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings))
     && !isFlatPatchAnalysis(analysis)
@@ -2427,6 +2428,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     widthMm: settings.hoopWidth,
     heightMm: settings.hoopHeight,
     fabricColor: settings.fabricColor,
+    fitArtworkToHoop: fitRasterArtworkToHoop,
+    designWidthMm: settings.designWidthMm ?? null,
     fillAngleDeg: parsedModernFillAngle ?? 45,
     format: autoModernPreviewFormat,
   }), [
@@ -2438,6 +2441,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     settings.hoopWidth,
     settings.hoopHeight,
     settings.fabricColor,
+    fitRasterArtworkToHoop,
+    settings.designWidthMm,
     parsedModernFillAngle,
     autoModernPreviewFormat,
   ]);
@@ -2524,6 +2529,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               includePreviewSvg: true,
               fabricColor: settings.fabricColor,
               classificationMode: 'logo-fill',
+              fitArtworkToHoop: fitRasterArtworkToHoop || settings.designWidthMm != null,
+              designWidthMm: settings.designWidthMm ?? undefined,
               pathAwareFill: true,
               defaultFillAngleDeg: parsedModernFillAngle ?? 45,
             },
@@ -2593,6 +2600,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     autoModernPreviewInput,
     autoModernPreviewFormat,
     imageData,
+    fitRasterArtworkToHoop,
     isOpen,
     logoFlatBetaVerdict,
     showTextOverlay,
@@ -2601,6 +2609,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     useModernLogoPathPreview,
     settings.hoopHeight,
     settings.hoopWidth,
+    settings.designWidthMm,
     settings.fabricColor,
   ]);
 
@@ -3190,6 +3199,8 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             heightMm: settings.hoopHeight,
             includePreviewSvg: false,
             classificationMode: 'logo-fill',
+            fitArtworkToHoop: fitRasterArtworkToHoop || settings.designWidthMm != null,
+            designWidthMm: settings.designWidthMm ?? undefined,
             pathAwareFill: true,
             defaultFillAngleDeg: parsedModernFillAngle ?? 45,
           },
@@ -4067,6 +4078,33 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                     onChange={(value) => updateHoopSize({ hoopHeight: value })}
                   />
                 </div>
+                <label className="text-xs font-medium text-text-secondary block mt-3 mb-1" htmlFor="embroidery-design-width">
+                  Embroidery design width (mm)
+                </label>
+                <input
+                  id="embroidery-design-width"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={settings.designWidthMm ?? ''}
+                  placeholder="Fit to hoop"
+                  onChange={(event) => {
+                    const value = event.target.value.trim();
+                    clearActivePreset();
+                    setSettings(current => ({
+                      ...current,
+                      designWidthMm: value === '' ? null : Math.max(1, Number(value) || 1),
+                    }));
+                    setLastResult(null);
+                  }}
+                  className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
+                />
+                <p className="text-[10px] text-text-muted mt-1">
+                  Sets the artwork size independently of the hoop. Height keeps the image proportions; the design stays centered and fits within the hoop.
+                </p>
+                {settings.designWidthMm != null && settings.designWidthMm > settings.hoopWidth && (
+                  <p className="text-[10px] text-amber-600 mt-1">The design is limited to the hoop width of {settings.hoopWidth} mm.</p>
+                )}
               </div>
             </div>
 

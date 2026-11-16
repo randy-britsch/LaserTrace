@@ -488,6 +488,7 @@ export interface EmbroiderySettings {
   perceptionCategoryHint?: PerceptionCategoryHint;
   hoopWidth: number;           // mm
   hoopHeight: number;          // mm
+  designWidthMm?: number | null; // Desired artwork width, independent of hoop
   threadColors: string[];      // Hex colors assigned across traced paths
   runningStitchLength: number; // mm
   fillStitchLength: number;    // mm
@@ -526,6 +527,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   perceptionCategoryHint: 'auto',
   hoopWidth: 100,
   hoopHeight: 100,
+  designWidthMm: null,
   threadColors: ['#111827', '#dc2626', '#2563eb', '#16a34a'],
   runningStitchLength: 2.5,
   fillStitchLength: 4.0,

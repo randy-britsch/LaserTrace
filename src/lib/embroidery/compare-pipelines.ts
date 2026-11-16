@@ -32,6 +32,8 @@ export interface EmbroideryPipelineComparisonRequest {
     includePreviewSvg?: boolean;
     fabricColor?: string;
     classificationMode?: EmbroideryObjectClassificationMode;
+    fitArtworkToHoop?: boolean;
+    designWidthMm?: number;
     pathAwareFill?: boolean;
     defaultFillAngleDeg?: number;
     fillAngleOverrideDeg?: number;
@@ -374,6 +376,8 @@ export async function runModernPipelineSafely(
       hoopWidthMm: widthMm,
       hoopHeightMm: heightMm,
       mode: request.options?.classificationMode,
+      fitArtworkToHoop: request.options?.fitArtworkToHoop,
+      designWidthMm: request.options?.designWidthMm,
     });
     const logoPrep = request.options?.classificationMode === 'logo-fill'
       ? prepareLogoObjects(adaptedObjects)
