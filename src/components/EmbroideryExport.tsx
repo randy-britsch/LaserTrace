@@ -332,6 +332,7 @@ export interface ModernExportAuditRecord {
   coordinateOptions: {
     pathAwareFill: boolean;
     defaultFillAngleDeg?: number;
+    fillMethod?: EmbroiderySettings['fillMethod'];
   };
   coordinateSummary: {
     stitchCount: number;
@@ -1046,8 +1047,9 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   const coordinateOptionsFingerprint = useMemo(() => JSON.stringify({
     pathAwareFill: modernPathAwareFill,
     defaultFillAngleDeg: parsedModernFillAngle,
+    fillMethod: settings.fillMethod ?? 'tatami',
     defaultFillSpacingMm: defaultCoordinateFillSpacingMm(analysis, { isDirectSvgUpload, artworkStyle: settings.artworkStyle, stitchType: settings.stitchType }),
-  }), [analysis, isDirectSvgUpload, modernPathAwareFill, parsedModernFillAngle, settings.artworkStyle, settings.stitchType]);
+  }), [analysis, isDirectSvgUpload, modernPathAwareFill, parsedModernFillAngle, settings.artworkStyle, settings.fillMethod, settings.stitchType]);
 
   const coordinateOptionsStale = useMemo(() => {
     if (!coordinatePlan) return false;
@@ -1553,6 +1555,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             defaultSatinSpacingMm: 0.35,
             pathAwareFill: modernPathAwareFill,
             defaultFillAngleDeg: parsedModernFillAngle,
+            fillMethod: settings.fillMethod ?? 'tatami',
             logoFlatFill: isLogoFlatFamily,
           },
         }),
@@ -1654,6 +1657,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
           coordinateOptions: {
             pathAwareFill: modernPathAwareFill,
             defaultFillAngleDeg: parsedModernFillAngle,
+            fillMethod: settings.fillMethod ?? 'tatami',
           },
           coordinateSummary: {
             stitchCount: coordinatePlan.summary.stitchCount,
@@ -1719,6 +1723,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             classificationMode: analysis?.recommendedPipeline === 'logo-fill' ? 'logo-fill' : undefined,
             pathAwareFill: modernPathAwareFill,
             defaultFillAngleDeg: parsedModernFillAngle,
+            fillMethod: settings.fillMethod ?? 'tatami',
           },
         }),
       });
@@ -2431,6 +2436,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     fitArtworkToHoop: fitRasterArtworkToHoop,
     designWidthMm: settings.designWidthMm ?? null,
     fillAngleDeg: parsedModernFillAngle ?? 45,
+    fillMethod: settings.fillMethod ?? 'tatami',
     format: autoModernPreviewFormat,
   }), [
     autoModernPreviewInput,
@@ -2444,6 +2450,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     fitRasterArtworkToHoop,
     settings.designWidthMm,
     parsedModernFillAngle,
+    settings.fillMethod,
     autoModernPreviewFormat,
   ]);
 
@@ -2533,6 +2540,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               designWidthMm: settings.designWidthMm ?? undefined,
               pathAwareFill: true,
               defaultFillAngleDeg: parsedModernFillAngle ?? 45,
+              fillMethod: settings.fillMethod ?? 'tatami',
             },
           }),
         });
@@ -2605,6 +2613,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     logoFlatBetaVerdict,
     showTextOverlay,
     parsedModernFillAngle,
+    settings.fillMethod,
     settings.threadColors,
     useModernLogoPathPreview,
     settings.hoopHeight,
@@ -3203,6 +3212,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             designWidthMm: settings.designWidthMm ?? undefined,
             pathAwareFill: true,
             defaultFillAngleDeg: parsedModernFillAngle ?? 45,
+            fillMethod: settings.fillMethod ?? 'tatami',
           },
         }),
       });
@@ -3992,6 +4002,29 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                     ))}
                   </select>
                   <p className="text-[10px] text-text-muted mt-0.5">{selectedStitchType.hint}</p>
+                  {!useTracedSatin && !settings.outlineOnly && settings.stitchType !== 'running_stitch' && (
+                    <div className="mt-3">
+                      <label htmlFor="embroidery-fill-method" className="text-xs font-medium text-text-secondary block mb-1">
+                        Fill method
+                      </label>
+                      <select
+                        id="embroidery-fill-method"
+                        value={settings.fillMethod ?? 'tatami'}
+                        onChange={(event) => update('fillMethod', event.target.value as NonNullable<EmbroiderySettings['fillMethod']>)}
+                        disabled={!useModernLogoPathPreview || Boolean(settings.automaticSatinConversion)}
+                        className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
+                        aria-label="Embroidery fill method"
+                      >
+                        <option value="tatami">Tatami fill</option>
+                        <option value="tatami_underlay">Tatami fill + perpendicular underlay</option>
+                      </select>
+                      <p className="text-[10px] text-text-muted mt-0.5">
+                        {useModernLogoPathPreview && !settings.automaticSatinConversion
+                          ? 'Underlay adds a sparse pass beneath the top fill. Preview and machine export use the same choice.'
+                          : 'Fill methods are available for filled logos using the modern preview and export.'}
+                      </p>
+                    </div>
+                  )}
                   {useTracedSatin && (
                     <div className="mt-2">
                       <label htmlFor="satin-line-scope" className="text-xs font-medium text-text-secondary block mb-1">

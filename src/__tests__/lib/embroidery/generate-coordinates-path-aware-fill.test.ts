@@ -53,6 +53,52 @@ function stitchExtent(commands: ReturnType<typeof generateStitchCoordinates>['co
 }
 
 describe('generate-stitch-coordinates path-aware fill option', () => {
+  it('adds clipped perpendicular underlay before the tatami top fill', () => {
+    const plan = planWithFill(
+      { x: 0, y: 0, width: 30, height: 20 },
+      'M 0 0 L 30 0 L 30 20 L 0 20 Z',
+    );
+    const options = {
+      pathAwareFill: true,
+      defaultFillSpacingMm: 1,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+    };
+    const tatami = generateStitchCoordinates(plan, { ...options, fillMethod: 'tatami' });
+    const withUnderlay = generateStitchCoordinates(plan, { ...options, fillMethod: 'tatami_underlay' });
+    const bounds = stitchExtent(withUnderlay.commands);
+
+    expect(withUnderlay.summary.stitchCount).toBeGreaterThan(tatami.summary.stitchCount);
+    expect(withUnderlay.summary.jumpCount).toBeGreaterThan(tatami.summary.jumpCount);
+    expect(bounds.minX).toBeGreaterThanOrEqual(0);
+    expect(bounds.maxX).toBeLessThanOrEqual(30);
+    expect(bounds.minY).toBeGreaterThanOrEqual(0);
+    expect(bounds.maxY).toBeLessThanOrEqual(20);
+    expect(withUnderlay.warnings.some((warning) => warning.includes('underlay skipped'))).toBe(false);
+  });
+
+  it('keeps a compound logo counter open with perpendicular underlay', () => {
+    const plan = planWithFill(
+      { x: 0, y: 0, width: 30, height: 30 },
+      'M 0 0 L 30 0 L 30 30 L 0 30 Z M 10 10 L 20 10 L 20 20 L 10 20 Z',
+    );
+    const coords = generateStitchCoordinates(plan, {
+      logoFlatFill: true,
+      pathAwareFill: true,
+      fillMethod: 'tatami_underlay',
+      defaultFillSpacingMm: 1,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+    });
+
+    expect(coords.summary.stitchCount).toBeGreaterThan(0);
+    expect(coords.commands.filter((command) => command.type === 'stitch'
+      && command.x > 10.5 && command.x < 19.5
+      && command.y > 10.5 && command.y < 19.5)).toHaveLength(0);
+  });
+
   it('keeps default behavior unchanged when pathAwareFill is omitted/false', () => {
     const plan = planWithFill();
     const omitted = generateStitchCoordinates(plan);

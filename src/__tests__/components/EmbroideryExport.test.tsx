@@ -511,6 +511,18 @@ describe('EmbroideryExport', () => {
     expect(screen.getByLabelText('Artwork style')).toHaveValue('logo');
   });
 
+  it('offers working logo fill methods in the main export settings', async () => {
+    const logoSvg = '<svg viewBox="0 0 100 100"><path d="M 5 5 L 95 5 L 95 95 L 5 95 Z" fill="#d11d35"/><path d="M 35 35 L 65 35 L 65 65 L 35 65 Z" fill="#ffffff"/></svg>';
+    render(<EmbroideryExport svgContent={logoSvg} defaultOpen />);
+
+    await waitFor(() => expect(screen.getByLabelText('Embroidery fill method')).toBeInTheDocument());
+    const fillMethod = screen.getByLabelText('Embroidery fill method');
+    expect(fillMethod).toHaveValue('tatami');
+    expect(fillMethod.querySelectorAll('option')).toHaveLength(2);
+    fireEvent.change(fillMethod, { target: { value: 'tatami_underlay' } });
+    expect(fillMethod).toHaveValue('tatami_underlay');
+  });
+
   it('uses logo auto-fill for compact-decimal artwork inside an unpainted group', async () => {
     const compactNestedLogoSvg = `<svg viewBox="0 0 100 100"><g fill-rule="evenodd" clip-rule="evenodd">
       <path d="M 10 10 c.5 0 79.5 0 80 0 L 90 90 L 10 90 Z"/>

@@ -4,7 +4,7 @@ import type {
   StitchCoordinateOptions,
   StitchCoordinatePlan,
 } from './stitch-coordinates';
-import { generateFillCommands, type Point2D } from './fill-generator';
+import { generateFillCommands, type FillCommandsOptions, type Point2D } from './fill-generator';
 import { generateSatinStitches } from './satin-generator';
 import { evaluateFillSafety } from './fill-safety';
 import { EMBROIDERY_SVG_ATTR } from '../embroidery-svg-contract';
@@ -15,6 +15,7 @@ const DEFAULTS: Required<StitchCoordinateOptions> = {
   defaultSatinSpacingMm: 0.35,
   defaultRunningStitchLengthMm: 2.5,
   defaultFillAngleDeg: 0,
+  fillMethod: 'tatami',
   maxFillStitchLengthMm: 3,
   fillEdgeMarginMm: 0.2,
   maxSatinStitchWidthMm: 8,
@@ -236,7 +237,7 @@ export function generateStitchCoordinates(
         const warningStart = warnings.length;
         pts = generateFillPoints(
           op,
-          cfg,
+          { ...cfg, fillMethod: 'tatami' },
           warnings,
           generatedFillStitches,
           designAreaMm2,
@@ -552,6 +553,62 @@ function generateFillPoints(
       preserveLargeThinStrokes: options.logoFlatFill,
       preserveExteriorOutline: false,
     });
+  }
+
+  if (options.fillMethod === 'tatami_underlay' && result.points.length > 0) {
+    const underlayBudget = Math.min(
+      perObjectCap - result.points.length,
+      options.maxEstimatedFillStitchesTotal - currentTotalFillStitches - result.points.length,
+      options.maxCoordinateCommands - currentTotalFillStitches - result.points.length,
+    );
+    if (underlayBudget <= 0 || (operation.geometry.pathData && result.strategy !== 'path-aware')) {
+      warnings.push(`Operation ${operation.id}: perpendicular underlay skipped because safe shape clipping or stitch budget was unavailable.`);
+    } else {
+      const underlayOperation: StitchOperation = {
+        ...operation,
+        stitchSettings: {
+          ...operation.stitchSettings,
+          angleDeg: (operation.stitchSettings.angleDeg ?? options.defaultFillAngleDeg) + 90,
+        },
+      };
+      let underlaySpacingMm = Math.max(1.2, fillSpacingMm * 2.5);
+      const underlayOptions: FillCommandsOptions = {
+        defaultFillSpacingMm: underlaySpacingMm,
+        spacingAlreadyResolved: true,
+        defaultFillAngleDeg: options.defaultFillAngleDeg + 90,
+        maxFillStitchLengthMm: options.maxFillStitchLengthMm,
+        fillEdgeMarginMm: Math.max(0.3, effectiveFillEdgeMarginMm),
+        pathAwareFill: effectivePathAwareFill,
+        fitPathDataToBounds: options.logoFlatFill,
+        compoundFillRule,
+        preserveSmallDetails: false,
+        preserveLargeThinStrokes: false,
+        preserveExteriorOutline: false,
+      };
+      let underlay = generateFillCommands(underlayOperation, underlayOptions);
+      for (let attempt = 0; attempt < 3 && underlay.points.length > underlayBudget; attempt += 1) {
+        underlaySpacingMm *= 2;
+        underlay = generateFillCommands(underlayOperation, {
+          ...underlayOptions,
+          defaultFillSpacingMm: underlaySpacingMm,
+        });
+      }
+      if (underlay.points.length > 0
+        && underlay.points.length <= underlayBudget
+        && (!operation.geometry.pathData || underlay.strategy === 'path-aware')) {
+        result = {
+          ...result,
+          points: [
+            ...underlay.points,
+            { ...result.points[0], jump: true },
+            ...result.points.slice(1),
+          ],
+          warnings: [...underlay.warnings, ...result.warnings],
+        };
+      } else {
+        warnings.push(`Operation ${operation.id}: perpendicular underlay skipped because safe shape clipping or stitch budget was unavailable.`);
+      }
+    }
   }
 
   if (preserveLogoOutline) {

@@ -493,6 +493,8 @@ export interface EmbroiderySettings {
   runningStitchLength: number; // mm
   fillStitchLength: number;    // mm
   rowSpacing: number;          // mm
+  /** Modern filled-artwork method. */
+  fillMethod?: 'tatami' | 'tatami_underlay';
   pullCompensation: number;    // mm
   fabricColor: string;         // Hex color for preview fabric background
   outlineOnly?: boolean;       // Skip fill, satin outlines only (tone-on-tone embroidery)
@@ -532,6 +534,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   runningStitchLength: 2.5,
   fillStitchLength: 4.0,
   rowSpacing: 0.7,
+  fillMethod: 'tatami',
   pullCompensation: 0.1,
   fabricColor: '#ffffff',
   automaticSatinConversion: false,

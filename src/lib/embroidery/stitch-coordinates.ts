@@ -50,6 +50,7 @@ export interface StitchCoordinateOptions {
   defaultSatinSpacingMm?: number;
   defaultRunningStitchLengthMm?: number;
   defaultFillAngleDeg?: number;
+  fillMethod?: 'tatami' | 'tatami_underlay';
   maxFillStitchLengthMm?: number;
   fillEdgeMarginMm?: number;
   maxSatinStitchWidthMm?: number;

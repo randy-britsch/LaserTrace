@@ -1,6 +1,26 @@
 import { runModernPipelineSafely } from '@/lib/embroidery/compare-pipelines';
 
 describe('compare pipelines logo recovery', () => {
+  it('uses the selected fill method in a 50 mm heart PES export', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 50 88 C 32 70 10 55 10 32 C 10 8 39 9 50 28 C 61 9 90 8 90 32 C 90 55 68 70 50 88 Z" fill="#e00000"/></svg>';
+    const options = {
+      widthMm: 100,
+      heightMm: 100,
+      designWidthMm: 50,
+      fitArtworkToHoop: true,
+      classificationMode: 'logo-fill' as const,
+      pathAwareFill: true,
+      defaultFillAngleDeg: 45,
+    };
+    const tatami = await runModernPipelineSafely({ svg, format: 'pes', options: { ...options, fillMethod: 'tatami' } });
+    const underlay = await runModernPipelineSafely({ svg, format: 'pes', options: { ...options, fillMethod: 'tatami_underlay' } });
+
+    expect(tatami.success).toBe(true);
+    expect(underlay.success).toBe(true);
+    expect(underlay.metrics.stitchCount ?? 0).toBeGreaterThan(tatami.metrics.stitchCount ?? 0);
+    expect(underlay.warnings?.some((warning) => warning.includes('underlay skipped'))).toBe(false);
+  });
+
   it('recovers additional logo regions while remaining under safety budget', async () => {
     const response = await runModernPipelineSafely({
       svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 0 0 L 100 0 L 100 100 L 0 100 Z" fill="#ffffff"/><path d="M 14 18 L 48 18 L 48 58 L 14 58 Z" fill="#1f4b7a"/><path d="M 58 16 L 92 16 L 92 24 L 58 24 Z" fill="#1f4b7a"/></svg>',

@@ -36,6 +36,7 @@ export interface EmbroideryPipelineComparisonRequest {
     designWidthMm?: number;
     pathAwareFill?: boolean;
     defaultFillAngleDeg?: number;
+    fillMethod?: 'tatami' | 'tatami_underlay';
     fillAngleOverrideDeg?: number;
     enablePatchModernPreview?: boolean;
     patchPrep?: PatchPrepDebug;
@@ -466,6 +467,7 @@ export async function runModernPipelineSafely(
       defaultFillAngleDeg: patchPreviewEnabled
         ? patchSafetyConfig.fillAngleDeg
         : (request.options?.defaultFillAngleDeg ?? 45),
+      fillMethod: request.options?.fillMethod ?? 'tatami',
       maxCoordinateCommands: patchPreviewEnabled
         ? patchSafetyConfig.maxCoordinateCommands
         : 100000,
