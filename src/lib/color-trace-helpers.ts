@@ -23,6 +23,68 @@ interface PrimaryPathRegion {
   pathData: string;
 }
 
+/** Merge a weak gradient shade only when a logo has one dominant, nearby hue. */
+export function collapseSubtleLogoGradient(
+  assignment: Uint8Array,
+  palette: readonly (readonly number[])[],
+  paletteStats: readonly { hue: number | null; saturation: number; luminance: number }[],
+  isWhiteIndex: readonly boolean[],
+  sourcePixels: Uint8Array,
+): boolean {
+  const counts = new Array(palette.length).fill(0);
+  for (const index of assignment) {
+    if (index !== 255 && index < counts.length && !isWhiteIndex[index]) counts[index]++;
+  }
+  const active = counts.flatMap((count, index) => count > 0 ? [index] : []);
+  if (active.length !== 2 || sourcePixels.length < assignment.length * 3) return false;
+
+  const major = counts[active[0]] >= counts[active[1]] ? active[0] : active[1];
+  const minor = major === active[0] ? active[1] : active[0];
+  if (counts[minor] / (counts[major] + counts[minor]) > 0.22) return false;
+
+  const first = paletteStats[major];
+  const second = paletteStats[minor];
+  if (!first || !second || first.hue === null || second.hue === null
+    || first.saturation < 0.2 || second.saturation < 0.2
+    || first.luminance < 20 || second.luminance < 20
+    || first.luminance > 215 || second.luminance > 215
+    || Math.abs(first.luminance - second.luminance) > 22) return false;
+  const hueDifference = Math.abs(first.hue - second.hue) % 360;
+  if (Math.min(hueDifference, 360 - hueDifference) > 15) return false;
+  const colorDistanceSquared = palette[major].reduce((sum, channel, index) => (
+    sum + (channel - palette[minor][index]) ** 2
+  ), 0);
+  if (colorDistanceSquared > 35 ** 2) return false;
+
+  // A flat accent may use a nearby color deliberately. A gradient shade has
+  // many source RGB values even when the quantizer assigns it one thread color.
+  const sourceBins = new Uint32Array(32 ** 3);
+  let largestBin = 0;
+  let largestBinIndex = 0;
+  for (let index = 0; index < assignment.length; index++) {
+    if (assignment[index] !== minor) continue;
+    const offset = index * 3;
+    const bin = ((sourcePixels[offset] >> 3) << 10)
+      | ((sourcePixels[offset + 1] >> 3) << 5)
+      | (sourcePixels[offset + 2] >> 3);
+    const count = ++sourceBins[bin];
+    if (count > largestBin) { largestBin = count; largestBinIndex = bin; }
+  }
+  if (largestBin / counts[minor] >= 0.6) {
+    const modeColor = [largestBinIndex >> 10, (largestBinIndex >> 5) & 31, largestBinIndex & 31]
+      .map(channel => channel * 8 + 4);
+    const distanceTo = (colorIndex: number) => modeColor.reduce((sum, channel, index) => (
+      sum + (channel - palette[colorIndex][index]) ** 2
+    ), 0);
+    if (distanceTo(minor) < distanceTo(major)) return false;
+  }
+
+  for (let index = 0; index < assignment.length; index++) {
+    if (assignment[index] === minor) assignment[index] = major;
+  }
+  return true;
+}
+
 export function preserveBlackRegionSeparationWhileMergingAliases(
   assignment: Uint8Array,
   width: number,

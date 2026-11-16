@@ -517,10 +517,10 @@ describe('EmbroideryExport', () => {
 
     await waitFor(() => expect(screen.getByLabelText('Embroidery fill method')).toBeInTheDocument());
     const fillMethod = screen.getByLabelText('Embroidery fill method');
-    expect(fillMethod).toHaveValue('tatami');
-    expect(fillMethod.querySelectorAll('option')).toHaveLength(2);
-    fireEvent.change(fillMethod, { target: { value: 'tatami_underlay' } });
     expect(fillMethod).toHaveValue('tatami_underlay');
+    expect(fillMethod.querySelectorAll('option')).toHaveLength(2);
+    fireEvent.change(fillMethod, { target: { value: 'tatami' } });
+    expect(fillMethod).toHaveValue('tatami');
   });
 
   it('uses logo auto-fill for compact-decimal artwork inside an unpainted group', async () => {

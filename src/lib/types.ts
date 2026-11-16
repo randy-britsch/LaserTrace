@@ -534,7 +534,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   runningStitchLength: 2.5,
   fillStitchLength: 4.0,
   rowSpacing: 0.7,
-  fillMethod: 'tatami',
+  fillMethod: 'tatami_underlay',
   pullCompensation: 0.1,
   fabricColor: '#ffffff',
   automaticSatinConversion: false,

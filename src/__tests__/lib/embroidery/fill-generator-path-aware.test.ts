@@ -33,6 +33,42 @@ describe('fill-generator path-aware routing', () => {
     expect(result.warnings.length).toBe(0);
   });
 
+  it('samples curved boundary travel without sewing every contour vertex', () => {
+    const contour = Array.from({ length: 361 }, (_, index) => {
+      const radians = index * Math.PI / 180;
+      const x = (25 + 24 * Math.cos(radians)).toFixed(3);
+      const y = (25 + 24 * Math.sin(radians)).toFixed(3);
+      return `${index === 0 ? 'M' : 'L'} ${x} ${y}`;
+    }).join(' ') + ' Z';
+    const result = generateFillCommands(makeFillOperation({
+      geometry: { pathData: contour, bounds: { x: 1, y: 1, width: 48, height: 48 } },
+    }), {
+      defaultFillSpacingMm: 0.25,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 4,
+      fillEdgeMarginMm: 0.03,
+      pathAwareFill: true,
+      compoundFillRule: 'even-odd',
+    });
+
+    let consecutiveShortStitches = 0;
+    let longestShortRun = 0;
+    for (let index = 1; index < result.points.length; index++) {
+      const previous = result.points[index - 1];
+      const current = result.points[index];
+      if (current.jump) {
+        consecutiveShortStitches = 0;
+        continue;
+      }
+      const length = Math.hypot(current.x - previous.x, current.y - previous.y);
+      consecutiveShortStitches = length < 0.5 ? consecutiveShortStitches + 1 : 0;
+      longestShortRun = Math.max(longestShortRun, consecutiveShortStitches);
+    }
+    expect(result.strategy).toBe('path-aware');
+    expect(result.points.length).toBeGreaterThan(1000);
+    expect(longestShortRun).toBeLessThanOrEqual(2);
+  });
+
   it('clips triangle rows so higher rows are shorter', () => {
     const result = generateFillCommands(makeFillOperation({
       geometry: {

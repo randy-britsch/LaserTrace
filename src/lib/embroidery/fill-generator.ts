@@ -876,10 +876,48 @@ function singleRingBoundaryConnector(
   const directDistance = Math.hypot(end.x - start.x, end.y - start.y);
   if (route.length === 0 || routeLength(route) > directDistance * 4 + 5) return [];
 
-  const connector = [start, ...route, end];
+  // Potrace contours may have vertices every 0.1 mm. Sewing each one makes a
+  // dense run of needle holes along the edge even though this is only travel.
+  // Keep the route within 0.15 mm of the contour, then sample long segments.
+  const connector = simplifyBoundaryRoute([start, ...route, end], 0.15);
   return connector.flatMap((point, index) => index === 0
     ? []
     : sampleSegment(connector[index - 1], point, Math.max(0.1, maxStitchLengthMm)).slice(1).map(roundPoint));
+}
+
+function simplifyBoundaryRoute(points: Point2D[], toleranceMm: number): Point2D[] {
+  if (points.length <= 2) return points;
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+  const ranges: Array<[number, number]> = [[0, points.length - 1]];
+  const toleranceSquared = toleranceMm * toleranceMm;
+  while (ranges.length > 0) {
+    const [first, last] = ranges.pop()!;
+    const start = points[first];
+    const end = points[last];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const lengthSquared = dx * dx + dy * dy;
+    let farthest = -1;
+    let farthestDistanceSquared = toleranceSquared;
+    for (let index = first + 1; index < last; index++) {
+      const point = points[index];
+      const ratio = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1,
+        ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared));
+      const distanceSquared = (point.x - start.x - ratio * dx) ** 2
+        + (point.y - start.y - ratio * dy) ** 2;
+      if (distanceSquared > farthestDistanceSquared) {
+        farthestDistanceSquared = distanceSquared;
+        farthest = index;
+      }
+    }
+    if (farthest >= 0) {
+      keep[farthest] = 1;
+      ranges.push([first, farthest], [farthest, last]);
+    }
+  }
+  return points.filter((_, index) => keep[index] === 1);
 }
 
 function boundaryConnectorForRings(

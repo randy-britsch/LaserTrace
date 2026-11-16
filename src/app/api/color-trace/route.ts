@@ -17,6 +17,7 @@ import {
 } from '@/lib/color-trace-cleanup';
 import {
   collapseDominantNeutralLogoAliases,
+  collapseSubtleLogoGradient,
   preserveBlackRegionSeparationWhileMergingAliases,
   reconcileRecoveredDetailsWithCounters,
   shouldDiscardBroadSourceInkComponent,
@@ -3437,6 +3438,9 @@ export async function POST(request: NextRequest) {
         CARTOON_RENDER_DARK_ISLAND_MIN_BOUNDARY_RATIO,
         CARTOON_RENDER_WHITE_DARK_ISLAND_MAX_PIXELS,
       );
+    }
+    if (useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors) {
+      collapseSubtleLogoGradient(assignment, palette, paletteStats, isWhiteIdx, pixels);
     }
     captureAssignmentStage('after-dark-island-absorption', assignment);
 

@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { POST } from '@/app/api/color-trace/route';
 import {
   collapseDominantNeutralLogoAliases,
+  collapseSubtleLogoGradient,
   isCompactCartoonSourceOutlinePath,
   preserveBlackRegionSeparationWhileMergingAliases,
   reconcileRecoveredDetailsWithCounters,
@@ -77,6 +78,53 @@ describe('dominant neutral logo aliases', () => {
 
     expect(collapseDominantNeutralLogoAliases(assignment, paletteStats, [false, false, false])).toBe(false);
     expect(assignment).toEqual(originalAssignment);
+  });
+});
+
+describe('subtle single-hue logo gradients', () => {
+  const palette = [[157, 178, 94], [172, 188, 118], [255, 255, 255]];
+  const stats = [
+    { hue: 77, saturation: 0.47, luminance: 162 },
+    { hue: 77, saturation: 0.37, luminance: 175 },
+    { hue: null, saturation: 0, luminance: 255 },
+  ];
+
+  it('sews a subtle gradient as one color instead of fragmenting a silhouette', () => {
+    const assignment = new Uint8Array(100).fill(0);
+    assignment.fill(1, 85);
+    const source = new Uint8Array(assignment.length * 3);
+    for (let index = 0; index < assignment.length; index++) {
+      source[index * 3] = 157 + (index % 6);
+      source[index * 3 + 1] = 178 + (index % 5);
+      source[index * 3 + 2] = 94 + index % 14;
+    }
+
+    expect(collapseSubtleLogoGradient(assignment, palette, stats, [false, false, true], source)).toBe(true);
+    expect([...assignment]).toEqual(new Array(100).fill(0));
+  });
+
+  it('keeps an intentional flat accent color', () => {
+    const assignment = new Uint8Array(100).fill(0);
+    assignment.fill(1, 85);
+    const source = new Uint8Array(assignment.length * 3);
+    for (let index = 85; index < 100; index++) {
+      source.set([172, 188, 118], index * 3);
+    }
+
+    expect(collapseSubtleLogoGradient(assignment, palette, stats, [false, false, true], source)).toBe(false);
+    expect(assignment[85]).toBe(1);
+  });
+
+  it('rejoins a source color that the classifier split between nearby threads', () => {
+    const assignment = new Uint8Array(100).fill(0);
+    assignment.fill(1, 85);
+    const source = new Uint8Array(assignment.length * 3);
+    for (let index = 0; index < assignment.length; index++) {
+      source.set([157, 178, 94], index * 3);
+    }
+
+    expect(collapseSubtleLogoGradient(assignment, palette, stats, [false, false, true], source)).toBe(true);
+    expect(assignment[85]).toBe(0);
   });
 });
 
