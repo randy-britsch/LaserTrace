@@ -423,12 +423,16 @@ export async function runModernPipelineSafely(
       warningCount: stitchPlan.warnings.length,
     };
 
-    if (typeof request.options?.fillAngleOverrideDeg === 'number' && Number.isFinite(request.options.fillAngleOverrideDeg)) {
+    const selectedFillAngleDeg = typeof request.options?.fillAngleOverrideDeg === 'number'
+      && Number.isFinite(request.options.fillAngleOverrideDeg)
+      ? request.options.fillAngleOverrideDeg
+      : request.options?.fillMethod === 'tatami_underlay' ? 0 : undefined;
+    if (selectedFillAngleDeg !== undefined) {
       for (const operation of stitchPlan.operations) {
         if (operation.type !== 'fill') continue;
         operation.stitchSettings = {
           ...operation.stitchSettings,
-          angleDeg: request.options.fillAngleOverrideDeg,
+          angleDeg: selectedFillAngleDeg,
         };
       }
     }
@@ -460,6 +464,7 @@ export async function runModernPipelineSafely(
     const coordinatePlan = generateStitchCoordinates(stitchPlan, {
       defaultRunningStitchLengthMm: 2.5,
       defaultFillSpacingMm: 0.4,
+      maxFillStitchLengthMm: request.options?.fillMethod === 'tatami_underlay' ? 4 : 3,
       defaultSatinSpacingMm: 0.35,
       pathAwareFill: patchPreviewEnabled
         ? patchSafetyConfig.pathAwareFill
@@ -479,7 +484,9 @@ export async function runModernPipelineSafely(
         : (isLogoFlat ? LOGO_FLAT_FILL_SAFETY.maxEstimatedFillStitchesTotal : undefined),
       minFillSpacingMm: patchPreviewEnabled
         ? patchSafetyConfig.minFillSpacingMm
-        : (isLogoFlat ? LOGO_FLAT_FILL_SAFETY.minFillSpacingMm : undefined),
+        : (isLogoFlat
+          ? (request.options?.fillMethod === 'tatami_underlay' ? 0.25 : LOGO_FLAT_FILL_SAFETY.minFillSpacingMm)
+          : undefined),
       allowSafetyReviewFillPreview: patchPreviewEnabled,
       logoFlatFill: isLogoFlat,
     });

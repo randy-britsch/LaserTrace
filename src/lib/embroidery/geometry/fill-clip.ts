@@ -152,7 +152,7 @@ function ringContainmentProbe(ring: Point[]): Point {
   return Number.isFinite(centroid.x) && Number.isFinite(centroid.y) ? centroid : boundsCenter(ring);
 }
 
-function pointInRing(point: Point, ring: Point[]): boolean {
+export function pointInRing(point: Point, ring: Point[]): boolean {
   let inside = false;
   for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index++) {
     const a = ring[index];

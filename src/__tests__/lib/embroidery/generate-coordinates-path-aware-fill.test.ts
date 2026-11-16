@@ -70,7 +70,6 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     const bounds = stitchExtent(withUnderlay.commands);
 
     expect(withUnderlay.summary.stitchCount).toBeGreaterThan(tatami.summary.stitchCount);
-    expect(withUnderlay.summary.jumpCount).toBeGreaterThan(tatami.summary.jumpCount);
     expect(bounds.minX).toBeGreaterThanOrEqual(0);
     expect(bounds.maxX).toBeLessThanOrEqual(30);
     expect(bounds.minY).toBeGreaterThanOrEqual(0);
@@ -97,6 +96,7 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(coords.commands.filter((command) => command.type === 'stitch'
       && command.x > 10.5 && command.x < 19.5
       && command.y > 10.5 && command.y < 19.5)).toHaveLength(0);
+    expect(coords.warnings.some((warning) => warning.includes('underlay skipped'))).toBe(true);
   });
 
   it('keeps default behavior unchanged when pathAwareFill is omitted/false', () => {

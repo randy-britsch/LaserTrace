@@ -4,10 +4,11 @@ import type {
   StitchCoordinateOptions,
   StitchCoordinatePlan,
 } from './stitch-coordinates';
-import { generateFillCommands, type FillCommandsOptions, type Point2D } from './fill-generator';
+import { generateFillCommands, generateInteriorFillConnector, type FillCommandsOptions, type Point2D } from './fill-generator';
 import { generateSatinStitches } from './satin-generator';
 import { evaluateFillSafety } from './fill-safety';
 import { EMBROIDERY_SVG_ATTR } from '../embroidery-svg-contract';
+import { flattenSvgPathData } from './geometry/path-flatten';
 
 const DEFAULTS: Required<StitchCoordinateOptions> = {
   defaultStitchLengthMm: 2.5,
@@ -186,7 +187,8 @@ export function generateStitchCoordinates(
         hasLaterOverlayFill(op, plan.operations.slice(operationIndex + 1), designAreaMm2),
       );
       const needsJump = pts.length > 0 && Math.hypot(pts[0].x - currentX, pts[0].y - currentY) > 0.001;
-      enforceCoordinateLimit(commands.length + pts.length + (needsJump ? 1 : 0), cfg.maxCoordinateCommands, op.id);
+      const extraCommands = pts.reduce((count, point) => count + Number(Boolean(point.jump)) + Number(Boolean(point.trim)), 0);
+      enforceCoordinateLimit(commands.length + pts.length + extraCommands + (needsJump ? 1 : 0), cfg.maxCoordinateCommands, op.id);
       if (pts.length > 0) {
         const first = pts[0];
         if (needsJump) {
@@ -203,6 +205,16 @@ export function generateStitchCoordinates(
         }
       }
       for (const p of pts) {
+        if (p.trim) {
+          commands.push({
+            type: 'trim',
+            x: currentX,
+            y: currentY,
+            colorHex: op.colorHex,
+            sourceOperationId: op.id,
+            sourceObjectId: op.objectId,
+          });
+        }
         if (p.jump) {
           commands.push({
             type: 'jump',
@@ -237,7 +249,7 @@ export function generateStitchCoordinates(
         const warningStart = warnings.length;
         pts = generateFillPoints(
           op,
-          { ...cfg, fillMethod: 'tatami' },
+          { ...cfg, fillMethod: 'tatami', maxFillStitchLengthMm: DEFAULTS.maxFillStitchLengthMm },
           warnings,
           generatedFillStitches,
           designAreaMm2,
@@ -556,12 +568,17 @@ function generateFillPoints(
   }
 
   if (options.fillMethod === 'tatami_underlay' && result.points.length > 0) {
+    const hasOpenCounter = compoundFillRule === 'even-odd'
+      && Boolean(operation.geometry.pathData)
+      && flattenSvgPathData(operation.geometry.pathData ?? '').rings.length > 1;
     const underlayBudget = Math.min(
       perObjectCap - result.points.length,
       options.maxEstimatedFillStitchesTotal - currentTotalFillStitches - result.points.length,
       options.maxCoordinateCommands - currentTotalFillStitches - result.points.length,
     );
-    if (underlayBudget <= 0 || (operation.geometry.pathData && result.strategy !== 'path-aware')) {
+    if (hasOpenCounter) {
+      warnings.push(`Operation ${operation.id}: perpendicular underlay skipped for a compound fill path to preserve open areas.`);
+    } else if (underlayBudget <= 0 || (operation.geometry.pathData && result.strategy !== 'path-aware')) {
       warnings.push(`Operation ${operation.id}: perpendicular underlay skipped because safe shape clipping or stitch budget was unavailable.`);
     } else {
       const underlayOperation: StitchOperation = {
@@ -571,7 +588,7 @@ function generateFillPoints(
           angleDeg: (operation.stitchSettings.angleDeg ?? options.defaultFillAngleDeg) + 90,
         },
       };
-      let underlaySpacingMm = Math.max(1.2, fillSpacingMm * 2.5);
+      let underlaySpacingMm = Math.max(0.75, fillSpacingMm * 3);
       const underlayOptions: FillCommandsOptions = {
         defaultFillSpacingMm: underlaySpacingMm,
         spacingAlreadyResolved: true,
@@ -596,13 +613,23 @@ function generateFillPoints(
       if (underlay.points.length > 0
         && underlay.points.length <= underlayBudget
         && (!operation.geometry.pathData || underlay.strategy === 'path-aware')) {
+        const underlayEnd = underlay.points[underlay.points.length - 1];
+        const topStart = result.points[0];
+        const connector = generateInteriorFillConnector(
+          operation,
+          underlayEnd,
+          topStart,
+          options.maxFillStitchLengthMm,
+          options.logoFlatFill,
+        );
+        const useConnector = connector !== null
+          && underlay.points.length + connector.length <= underlayBudget;
+        const travelDistance = Math.hypot(topStart.x - underlayEnd.x, topStart.y - underlayEnd.y);
         result = {
           ...result,
-          points: [
-            ...underlay.points,
-            { ...result.points[0], jump: true },
-            ...result.points.slice(1),
-          ],
+          points: useConnector
+            ? [...underlay.points, ...connector, ...result.points.slice(1)]
+            : [...underlay.points, { ...topStart, jump: true, trim: travelDistance > 8 }, ...result.points.slice(1)],
           warnings: [...underlay.warnings, ...result.warnings],
         };
       } else {

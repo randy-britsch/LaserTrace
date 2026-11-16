@@ -3,6 +3,7 @@ import {
   clipPathDataToScanlineSegments,
   fitRingsToBounds,
   isOddDepthCounterRing,
+  pointInRing,
   ringOwnsOddDepthCounter,
   type FillClipOptions,
 } from './geometry/fill-clip';
@@ -16,6 +17,7 @@ export interface Point2D {
   x: number;
   y: number;
   jump?: boolean;
+  trim?: boolean;
 }
 
 export interface FillGenerationInput {
@@ -67,6 +69,50 @@ export interface FillCommandsResult {
   rowCount: number;
   warnings: string[];
   strategy: 'bounds' | 'path-aware';
+}
+
+/** Route between fill passes under the top stitches when a single ring contains the route. */
+export function generateInteriorFillConnector(
+  operation: StitchOperation,
+  start: Point2D,
+  end: Point2D,
+  maxStitchLengthMm: number,
+  fitPathDataToBounds: boolean,
+): Point2D[] | null {
+  const pathData = operation.geometry.pathData;
+  const bounds = operation.geometry.bounds;
+  if (!pathData || !bounds) return null;
+  const flattened = flattenSvgPathData(pathData);
+  // Compound shapes can contain counters. Do not sew an unverified bridge across one.
+  if (flattened.rings.length !== 1) return null;
+  const ring = fitPathDataToBounds
+    ? fitRingsToBounds(flattened.rings, bounds)[0]
+    : flattened.rings[0];
+  const isInside = (from: Point2D, to: Point2D): boolean => {
+    const distance = Math.hypot(to.x - from.x, to.y - from.y);
+    const samples = Math.max(2, Math.ceil(distance / 0.25));
+    for (let index = 1; index < samples; index++) {
+      const t = index / samples;
+      if (!pointInRing({
+        x: from.x + (to.x - from.x) * t,
+        y: from.y + (to.y - from.y) * t,
+      }, ring)) return false;
+    }
+    return true;
+  };
+  const waypoint = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  const route = isInside(start, end)
+    ? [start, end]
+    : isInside(start, waypoint) && isInside(waypoint, end)
+      ? [start, waypoint, end]
+      : null;
+  if (!route) return null;
+  const connector: Point2D[] = [];
+  for (let index = 1; index < route.length; index++) {
+    connector.push(...sampleSegment(route[index - 1], route[index], maxStitchLengthMm)
+      .slice(1).map(roundPoint));
+  }
+  return connector;
 }
 
 export function generateFillCommands(

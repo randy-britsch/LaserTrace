@@ -1541,17 +1541,30 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
         })
       : null;
     const isLogoFlatFamily = detectedFamily === 'logo-flat';
-    const defaultFillSpacingMm = defaultCoordinateFillSpacingMm(analysis, { isDirectSvgUpload, artworkStyle: settings.artworkStyle, stitchType: settings.stitchType });
+    const inkLikeFill = settings.fillMethod === 'tatami_underlay';
+    const defaultFillSpacingMm = inkLikeFill
+      ? 0.4
+      : defaultCoordinateFillSpacingMm(analysis, { isDirectSvgUpload, artworkStyle: settings.artworkStyle, stitchType: settings.stitchType });
+    const coordinateInputPlan = inkLikeFill
+      ? {
+          ...plannedStitchPlan,
+          operations: plannedStitchPlan.operations.map((operation) => operation.type === 'fill'
+            ? { ...operation, stitchSettings: { ...operation.stitchSettings, angleDeg: parsedModernFillAngle ?? 0 } }
+            : operation),
+        }
+      : plannedStitchPlan;
 
     try {
       const res = await fetch('/api/embroidery/coordinates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          plan: plannedStitchPlan,
+          plan: coordinateInputPlan,
           options: {
             defaultRunningStitchLengthMm: 2.5,
             defaultFillSpacingMm,
+            maxFillStitchLengthMm: inkLikeFill ? 4 : 3,
+            minFillSpacingMm: inkLikeFill && isLogoFlatFamily ? 0.25 : undefined,
             defaultSatinSpacingMm: 0.35,
             pathAwareFill: modernPathAwareFill,
             defaultFillAngleDeg: parsedModernFillAngle,
@@ -1723,6 +1736,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             classificationMode: analysis?.recommendedPipeline === 'logo-fill' ? 'logo-fill' : undefined,
             pathAwareFill: modernPathAwareFill,
             defaultFillAngleDeg: parsedModernFillAngle,
+            fillAngleOverrideDeg: parsedModernFillAngle,
             fillMethod: settings.fillMethod ?? 'tatami',
           },
         }),
@@ -2540,6 +2554,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               designWidthMm: settings.designWidthMm ?? undefined,
               pathAwareFill: true,
               defaultFillAngleDeg: parsedModernFillAngle ?? 45,
+              fillAngleOverrideDeg: parsedModernFillAngle,
               fillMethod: settings.fillMethod ?? 'tatami',
             },
           }),
@@ -3212,6 +3227,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             designWidthMm: settings.designWidthMm ?? undefined,
             pathAwareFill: true,
             defaultFillAngleDeg: parsedModernFillAngle ?? 45,
+            fillAngleOverrideDeg: parsedModernFillAngle,
             fillMethod: settings.fillMethod ?? 'tatami',
           },
         }),
@@ -4016,11 +4032,11 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                         aria-label="Embroidery fill method"
                       >
                         <option value="tatami">Tatami fill</option>
-                        <option value="tatami_underlay">Tatami fill + perpendicular underlay</option>
+                        <option value="tatami_underlay">Dense tatami + perpendicular underlay</option>
                       </select>
                       <p className="text-[10px] text-text-muted mt-0.5">
                         {useModernLogoPathPreview && !settings.automaticSatinConversion
-                          ? 'Underlay adds a sparse pass beneath the top fill. Preview and machine export use the same choice.'
+                          ? 'Dense top rows and a sparse perpendicular underlay. Preview and machine export use the same choice.'
                           : 'Fill methods are available for filled logos using the modern preview and export.'}
                       </p>
                     </div>

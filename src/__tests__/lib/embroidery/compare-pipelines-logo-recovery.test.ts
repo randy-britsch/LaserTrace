@@ -1,4 +1,6 @@
 import { runModernPipelineSafely } from '@/lib/embroidery/compare-pipelines';
+import { readPes } from '@/lib/processing/embroidery-reader';
+import { analyzePesStitches } from '@/lib/embroidery/pes-stitch-diagnostics';
 
 describe('compare pipelines logo recovery', () => {
   it('uses the selected fill method in a 50 mm heart PES export', async () => {
@@ -19,6 +21,15 @@ describe('compare pipelines logo recovery', () => {
     expect(underlay.success).toBe(true);
     expect(underlay.metrics.stitchCount ?? 0).toBeGreaterThan(tatami.metrics.stitchCount ?? 0);
     expect(underlay.warnings?.some((warning) => warning.includes('underlay skipped'))).toBe(false);
+    const decoded = analyzePesStitches(readPes(Buffer.from(underlay.fileBase64 ?? '', 'base64')));
+    expect(decoded.commandCounts.stitches).toBeGreaterThan(2400);
+    expect(decoded.commandCounts.stitches).toBeLessThan(3000);
+    expect(decoded.sewnBounds?.maxX).toBe(75);
+    expect(decoded.sewnBounds?.minX).toBe(25);
+    expect(decoded.sewingRuns.count).toBe(1);
+    expect(decoded.commandCounts.trims).toBe(0);
+    expect(decoded.stitchLengths.zero).toBe(0);
+    expect(decoded.stitchLengths.maxConsecutiveUnderHalfMm).toBeLessThanOrEqual(10);
   });
 
   it('recovers additional logo regions while remaining under safety budget', async () => {
