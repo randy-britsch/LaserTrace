@@ -558,6 +558,24 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Direct Export')).toBeInTheDocument();
   });
 
+  it('selects the three bernette b70 DECO hoop dimensions', () => {
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
+
+    const select = screen.getByLabelText('Hoop size');
+    for (const [name, width, height] of [
+      ['Small', 50, 70],
+      ['Medium', 120, 180],
+      ['Large', 160, 260],
+    ] as const) {
+      const value = `${width}x${height}`;
+      expect(screen.getByRole('option', { name: `${name} — ${width} × ${height} mm (bernette b70 DECO)` })).toHaveValue(value);
+      fireEvent.change(select, { target: { value } });
+      expect(select).toHaveValue(value);
+      expect(screen.getByLabelText('Width (mm)')).toHaveValue(width);
+      expect(screen.getByLabelText('Height (mm)')).toHaveValue(height);
+    }
+  });
+
   it('applies the white line-art text preset to stitch settings', async () => {
     render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
 
