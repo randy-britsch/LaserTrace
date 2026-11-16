@@ -52,7 +52,9 @@ it('secures each internal trim in the 18 mm Allegria Randy sew-out', async () =>
       designName: 'Randy lock regression',
     }));
     const audit = analyzePesStitches(decoded);
-    expect(audit.commandCounts).toMatchObject({ stitches: 1554, jumps: 11, trims: 8 });
+    // PES normalization removes four redundant stationary penetrations while
+    // keeping the lock anchors and all 8 secured trim boundaries.
+    expect(audit.commandCounts).toMatchObject({ stitches: 1550, jumps: 11, trims: 8 });
     if (!audit.sewnBounds) throw new Error('The lettering PES has no sewn bounds.');
     expect(audit.sewnBounds.maxX - audit.sewnBounds.minX).toBeCloseTo(41, 0);
     expect(audit.sewnBounds.maxY - audit.sewnBounds.minY).toBeCloseTo(17.6, 0);

@@ -274,7 +274,10 @@ describe('writePes', () => {
       { x: 0, y: 0, cmd: END },
     ]);
     const data = writePes(pattern);
-    const trimOffset = pecStitchStart(data) + 4;
+    let trimOffset = pecStitchStart(data);
+    for (let index = 0; index < 4 && !readPecCommand(data, trimOffset).trim; index++) {
+      trimOffset = readPecCommand(data, trimOffset).next;
+    }
     const trimJump = readPecCommand(data, trimOffset);
     const next = readPecCommand(data, trimJump.next);
 

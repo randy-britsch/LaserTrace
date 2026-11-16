@@ -12,6 +12,7 @@
 
 import { STITCH, JUMP, TRIM, COLOR_CHANGE, END } from './stitch';
 import type { EncodedPattern } from './stitch-encoder';
+import { normalizePesStitches } from './pes-stitch-normalizer';
 
 // ─── PEC Thread Color Palette (Brother) ─────────────────────────────────────
 // Subset of the standard PEC palette (64 colors). Index used in PEC color table.
@@ -91,7 +92,8 @@ const PEC_COLORS: [number, number, number][] = [
  * Write an encoded pattern to PES v1 truncated format.
  * Returns a Uint8Array containing the complete PES file.
  */
-export function writePes(pattern: EncodedPattern): Uint8Array {
+export function writePes(inputPattern: EncodedPattern): Uint8Array {
+  const pattern = normalizePesStitches(inputPattern);
   const buf = new GrowableBuffer();
 
   // PES v1 signature
@@ -157,9 +159,10 @@ export interface PesV6Options {
  * machines that reject the shortened PES wrapper.
  */
 export function writePesV6(
-  pattern: EncodedPattern,
+  inputPattern: EncodedPattern,
   options: PesV6Options = {},
 ): Uint8Array {
+  const pattern = normalizePesStitches(inputPattern);
   const buf = new GrowableBuffer();
 
   // Signature
@@ -642,9 +645,6 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
           jumping = true;
         }
         if (jumping) {
-          if (dx !== 0 && dy !== 0) {
-            writePecStitch(buf, 0, 0);
-          }
           jumping = false;
         }
         needsTrim = false;
@@ -662,9 +662,6 @@ function pecEncode(buf: GrowableBuffer, pattern: EncodedPattern): void {
         needsTrim = false;
         break;
       case COLOR_CHANGE:
-        if (jumping) {
-          writePecStitch(buf, 0, 0);
-        }
         jumping = false;
         flushTrim();
         buf.writeUint8(0xFE);
