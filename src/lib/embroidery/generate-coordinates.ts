@@ -398,15 +398,8 @@ function runningPointsFromOperation(
     return samplePolylineWithJumps(operation.geometry.points as RunningSamplePoint[], spacing);
   }
 
-  const b = operation.geometry.bounds;
-  if (!b) return [];
-  warnings.push(`Operation ${operation.id}: running approximation used bounds instead of explicit points.`);
-
-  const points = [
-    { x: b.x, y: b.y + b.height / 2 },
-    { x: b.x + b.width, y: b.y + b.height / 2 },
-  ];
-  return samplePolyline(points, spacing);
+  warnings.push(`Operation ${operation.id}: running path skipped because it has no needle points.`);
+  return [];
 }
 
 function samplePolylineWithJumps(

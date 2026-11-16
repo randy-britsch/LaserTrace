@@ -234,7 +234,7 @@ export function prepareLogoObjects(
     }
 
     if (object.source.sourceRegionRole === 'outline') {
-      return { ...object, role: 'running' as const };
+      return object;
     }
 
     if (role === 'ignore') {

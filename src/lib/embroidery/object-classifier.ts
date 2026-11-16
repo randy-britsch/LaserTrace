@@ -52,7 +52,12 @@ export function classifyEmbroideryObject(
   if (isTextOverlay) {
     role = metrics.isClosed ? 'fill' : 'running';
   } else if (object.source.sourceRegionRole === 'outline') {
-    role = 'running';
+    // A traced outline can be a filled compound shape rather than a centerline.
+    // Sending that shape to the running generator leaves it without needle
+    // points, which previously made a straight stitch across its bounds.
+    role = mode === 'logo-fill' && !isCenterline
+      ? (metrics.isClosed ? 'fill' : 'review')
+      : 'running';
   } else if (mode === 'logo-fill') {
     if (metrics.isTiny) {
       role = 'ignore';
