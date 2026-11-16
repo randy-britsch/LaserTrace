@@ -553,6 +553,8 @@ describe('EmbroideryExport', () => {
 
     expect(screen.getByText('Target Format')).toBeInTheDocument();
     expect(screen.getByText('Stitch Plan')).toBeInTheDocument();
+    expect(screen.getByLabelText('Embroidery design width (mm)')).toBeInTheDocument();
+    expect(screen.getByText(/Advanced: Hoop size/).closest('details')).not.toHaveAttribute('open');
     expect(screen.getByText('Hoop Size')).toBeInTheDocument();
     expect(screen.getByText('Thread Colors')).toBeInTheDocument();
     expect(screen.getByText('Direct Export')).toBeInTheDocument();

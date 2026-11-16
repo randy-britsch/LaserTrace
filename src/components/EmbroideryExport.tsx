@@ -4038,47 +4038,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               </div>
 
               <div>
-                <label className="text-xs font-medium text-text-secondary block mb-1">Hoop Size</label>
-                <select
-                  value={selectedHoopValue}
-                  onChange={(e) => {
-                    if (e.target.value === CUSTOM_HOOP_VALUE) return;
-                    const [w, h] = e.target.value.split('x').map(Number);
-                    updateHoopSize({ hoopWidth: w, hoopHeight: h });
-                  }}
-                  className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
-                  aria-label="Hoop size"
-                >
-                  {HOOP_SIZE_PRESETS.map((preset) => (
-                    <option key={`${preset.width}x${preset.height}`} value={`${preset.width}x${preset.height}`}>
-                      {preset.label}
-                    </option>
-                  ))}
-                  {selectedHoopValue === CUSTOM_HOOP_VALUE && (
-                    <option value={CUSTOM_HOOP_VALUE}>
-                      Custom — {settings.hoopWidth} × {settings.hoopHeight} mm
-                    </option>
-                  )}
-                </select>
-                <div className="grid grid-cols-2 gap-2 mt-2">
-                  <NumberField
-                    label="Width (mm)"
-                    value={settings.hoopWidth}
-                    min={MIN_HOOP_SIZE_MM}
-                    max={MAX_HOOP_SIZE_MM}
-                    step={1}
-                    onChange={(value) => updateHoopSize({ hoopWidth: value })}
-                  />
-                  <NumberField
-                    label="Height (mm)"
-                    value={settings.hoopHeight}
-                    min={MIN_HOOP_SIZE_MM}
-                    max={MAX_HOOP_SIZE_MM}
-                    step={1}
-                    onChange={(value) => updateHoopSize({ hoopHeight: value })}
-                  />
-                </div>
-                <label className="text-xs font-medium text-text-secondary block mt-3 mb-1" htmlFor="embroidery-design-width">
+                <label className="text-xs font-medium text-text-secondary block mb-1" htmlFor="embroidery-design-width">
                   Embroidery design width (mm)
                 </label>
                 <input
@@ -4105,6 +4065,53 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
                 {settings.designWidthMm != null && settings.designWidthMm > settings.hoopWidth && (
                   <p className="text-[10px] text-amber-600 mt-1">The design is limited to the hoop width of {settings.hoopWidth} mm.</p>
                 )}
+                <details className="mt-3 rounded-lg border border-border-subtle bg-background/50">
+                  <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-text-secondary">
+                    Advanced: Hoop size — {settings.hoopWidth} × {settings.hoopHeight} mm
+                  </summary>
+                  <div className="px-3 pb-3">
+                    <label className="text-xs font-medium text-text-secondary block mb-1">Hoop Size</label>
+                    <select
+                      value={selectedHoopValue}
+                      onChange={(e) => {
+                        if (e.target.value === CUSTOM_HOOP_VALUE) return;
+                        const [w, h] = e.target.value.split('x').map(Number);
+                        updateHoopSize({ hoopWidth: w, hoopHeight: h });
+                      }}
+                      className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
+                      aria-label="Hoop size"
+                    >
+                      {HOOP_SIZE_PRESETS.map((preset) => (
+                        <option key={`${preset.width}x${preset.height}`} value={`${preset.width}x${preset.height}`}>
+                          {preset.label}
+                        </option>
+                      ))}
+                      {selectedHoopValue === CUSTOM_HOOP_VALUE && (
+                        <option value={CUSTOM_HOOP_VALUE}>
+                          Custom — {settings.hoopWidth} × {settings.hoopHeight} mm
+                        </option>
+                      )}
+                    </select>
+                    <div className="grid grid-cols-2 gap-2 mt-2">
+                      <NumberField
+                        label="Width (mm)"
+                        value={settings.hoopWidth}
+                        min={MIN_HOOP_SIZE_MM}
+                        max={MAX_HOOP_SIZE_MM}
+                        step={1}
+                        onChange={(value) => updateHoopSize({ hoopWidth: value })}
+                      />
+                      <NumberField
+                        label="Height (mm)"
+                        value={settings.hoopHeight}
+                        min={MIN_HOOP_SIZE_MM}
+                        max={MAX_HOOP_SIZE_MM}
+                        step={1}
+                        onChange={(value) => updateHoopSize({ hoopHeight: value })}
+                      />
+                    </div>
+                  </div>
+                </details>
               </div>
             </div>
 

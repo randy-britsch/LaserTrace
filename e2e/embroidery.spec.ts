@@ -24,7 +24,10 @@ test.describe('Embroidery export', () => {
 
     await expect(page.getByText('Target Format')).toBeVisible();
   await expect(page.getByText('Stitch Plan', { exact: true })).toBeVisible();
-    await expect(page.getByText('Hoop Size')).toBeVisible();
+    await expect(page.getByText(/Advanced: Hoop size/)).toBeVisible();
+    await expect(page.getByLabel('Hoop size')).toBeHidden();
+    await page.getByText(/Advanced: Hoop size/).click();
+    await expect(page.getByLabel('Hoop size')).toBeVisible();
     await expect(page.getByText('Thread Colors')).toBeVisible();
   });
 
