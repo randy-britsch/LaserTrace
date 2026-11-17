@@ -241,26 +241,9 @@ function estimateSvgPathBounds(pathData: string): { minX: number; minY: number; 
 }
 
 const HOOP_SIZE_PRESETS = [
-  { width: 40, height: 60, label: '1.5 × 2.5 in — 40 × 60 mm' },
-  { width: 50, height: 50, label: '2 × 2 in — 50 × 50 mm' },
   { width: 50, height: 70, label: 'Small — 50 × 70 mm (bernette b70 DECO)' },
-  { width: 60, height: 40, label: '2.5 × 1.5 in — 60 × 40 mm' },
-  { width: 80, height: 80, label: '3 × 3 in — 80 × 80 mm' },
-  { width: 100, height: 100, label: '4 × 4 in — 100 × 100 mm' },
-  { width: 100, height: 170, label: '4 × 6.75 in — 100 × 170 mm' },
   { width: 120, height: 180, label: 'Medium — 120 × 180 mm (bernette b70 DECO)' },
-  { width: 130, height: 130, label: '5 × 5 in — 130 × 130 mm' },
-  { width: 130, height: 180, label: '5 × 7 in — 130 × 180 mm' },
-  { width: 180, height: 130, label: '7 × 5 in — 180 × 130 mm' },
   { width: 160, height: 260, label: 'Large — 160 × 260 mm (bernette b70 DECO)' },
-  { width: 260, height: 160, label: '10 × 6 in — 260 × 160 mm' },
-  { width: 200, height: 200, label: '8 × 8 in — 200 × 200 mm' },
-  { width: 200, height: 300, label: '8 × 12 in — 200 × 300 mm' },
-  { width: 300, height: 200, label: '12 × 8 in — 300 × 200 mm' },
-  { width: 200, height: 360, label: '8 × 14 in — 200 × 360 mm' },
-  { width: 360, height: 200, label: '14 × 8 in — 360 × 200 mm' },
-  { width: 240, height: 360, label: '9.5 × 14 in — 240 × 360 mm' },
-  { width: 280, height: 400, label: '10⅝ × 16 in — 280 × 400 mm' },
 ] as const;
 
 function getSvgAspectRatio(svg: string | null | undefined): number | null {
