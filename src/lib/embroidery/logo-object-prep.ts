@@ -5,6 +5,7 @@ import {
 } from './object-classifier';
 import { computeShapeMetrics } from './shape-metrics';
 import { evaluateFillSafety } from './fill-safety';
+import { clipPathDataToScanlineSegments } from './geometry/fill-clip';
 
 export interface LogoObjectPrepOptions {
   enabled?: boolean;
@@ -181,6 +182,29 @@ function isDarkChromaticLogoBase(object: EmbroideryObject, objects: readonly Emb
   });
 }
 
+/** A broad outline can span the canvas while covering little fabric. */
+function sparseColoredLogoAreaMm2(object: EmbroideryObject, boundsAreaMm2: number, designAreaMm2: number): number | null {
+  const stats = getLogoColorStats(object.color.hex);
+  if (!stats || stats.saturation < 0.18 || stats.luminance > 235) return null;
+  if (boundsAreaMm2 / Math.max(1, designAreaMm2) < 0.98) return null;
+  if (object.source.kind !== 'svg-path' || !object.geometry.pathData) return null;
+
+  try {
+    const spacingMm = 0.5;
+    const { segments } = clipPathDataToScanlineSegments(object.geometry.pathData, {
+      targetBounds: object.geometry.bounds,
+      spacingMm,
+      curveToleranceMm: 0.75,
+      fillRule: 'even-odd',
+    });
+    if (segments.length === 0) return null;
+    const filledAreaMm2 = segments.reduce((sum, segment) => sum + segment.x2 - segment.x1, 0) * spacingMm;
+    return filledAreaMm2 / Math.max(1, designAreaMm2) < 0.85 ? filledAreaMm2 : null;
+  } catch {
+    return null;
+  }
+}
+
 export function prepareLogoObjects(
   objects: EmbroideryObject[],
   options: LogoObjectPrepOptions = {},
@@ -304,8 +328,9 @@ export function prepareLogoObjects(
     }
 
     if (role === 'fill') {
+      const filledAreaMm2 = sparseColoredLogoAreaMm2(object, metrics.areaMm2, designAreaMm2);
       const fillSafety = evaluateFillSafety({
-        areaMm2: metrics.areaMm2,
+        areaMm2: filledAreaMm2 ?? metrics.areaMm2,
         fillSpacingMm: 0.4,
         maxFillStitchLengthMm: 3,
         designAreaMm2,

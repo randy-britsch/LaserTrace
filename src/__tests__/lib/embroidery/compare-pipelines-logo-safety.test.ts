@@ -1,6 +1,28 @@
 import { runModernPipelineSafely } from '@/lib/embroidery/compare-pipelines';
 
 describe('compare pipelines logo safety', () => {
+  it('keeps a wide gold outline as a stitched color in the machine preview', async () => {
+    const response = await runModernPipelineSafely({
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60">
+        <path d="M 0 0 H 60 V 60 H 0 Z M 8 8 H 52 V 52 H 8 Z" fill="#c6ac7d" fill-rule="evenodd"/>
+        <path d="M 16 16 H 44 V 44 H 16 Z" fill="#323972"/>
+      </svg>`,
+      format: 'pes',
+      options: {
+        widthMm: 60,
+        heightMm: 60,
+        classificationMode: 'logo-fill',
+        pathAwareFill: true,
+        includePreviewSvg: true,
+      },
+    });
+
+    expect(response.success).toBe(true);
+    expect(response.pipelineDebug?.reviewCount).toBe(0);
+    expect(response.previewSvg).toContain('data-thread-color="#c6ac7d"');
+    expect(response.previewSvg).toContain('data-thread-color="#323972"');
+  });
+
   it('uses logo-fill prep assumptions and returns debug metadata for large logo fills', async () => {
     const response = await runModernPipelineSafely({
       svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 0 0 L 100 0 L 100 100 L 0 100" fill="#ffffff"/><path d="M 40 20 L 60 20 L 60 80 L 40 80" fill="#1f4b7a"/></svg>',

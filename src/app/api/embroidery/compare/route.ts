@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as comparePipelines from '@/lib/embroidery/compare-pipelines';
 import { comparePipelineResults } from '@/lib/embroidery/compare-metrics';
 
-export const maxDuration = 25;
+export const maxDuration = 60;
 
 const MAX_BODY_SIZE = 10 * 1024 * 1024;
 const SUPPORTED_FORMATS: comparePipelines.EmbroideryComparisonFormat[] = ['dst', 'pes', 'jef', 'vp3', 'exp'];

@@ -41,6 +41,25 @@ function makeDesignExtent(overrides: Partial<EmbroideryObject> = {}): Embroidery
 }
 
 describe('prepareLogoObjects', () => {
+  it('keeps a canvas-spanning colored outline when its actual fill is sparse', () => {
+    const result = prepareLogoObjects([makeObject({
+      role: 'fill',
+      color: { hex: '#c6ac7d' },
+      geometry: {
+        pathData: 'M 0 0 H 100 V 100 H 0 Z M 10 10 H 90 V 90 H 10 Z',
+        bounds: { x: 0, y: 0, width: 100, height: 100 },
+        areaMm2: 10000,
+        minWidthMm: 100,
+        maxWidthMm: 100,
+      },
+    })]);
+
+    expect(result.objects[0].role).toBe('fill');
+    expect(result.objects[0].warnings).not.toEqual(expect.arrayContaining([
+      expect.stringContaining('possible background'),
+    ]));
+  });
+
   it('promotes large logo regions to fill even when the SVG path is open-ended', () => {
     const result = prepareLogoObjects([
       makeObject(),
