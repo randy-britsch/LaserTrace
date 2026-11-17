@@ -401,6 +401,22 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     });
   });
 
+  it('keeps enclosed white logo thread in the modern PES input on white fabric', async () => {
+    const tracedLogo = `<svg viewBox="0 0 100 100">
+      <g id="color-0" data-thread-color="#c6ac7d"><path d="M10 10 H90 V90 H10 Z" fill="#c6ac7d"/></g>
+      <g id="color-1" data-thread-color="#ffffff"><path d="M30 30 H70 V70 H30 Z" fill="#ffffff"/></g>
+    </svg>`;
+    const fetchMock = installFetchMock('logo-fill', tracedLogo);
+    renderExport('beta-ready', jest.fn(), jest.fn(), jest.fn());
+
+    await waitFor(() => {
+      const compareBodies = fetchMock.mock.calls
+        .filter(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))
+        .map(([, init]) => JSON.parse((init as RequestInit).body as string));
+      expect(compareBodies.some((body) => body.svg.includes('data-thread-color="#ffffff"'))).toBe(true);
+    });
+  });
+
   it('routes patch-simplified artwork to the cartoon trace preview instead of legacy stitches', async () => {
     const fetchMock = installFetchMock('patch-simplified', PATCH_FILLED_SVG);
     let lastPreviewSvg: string | null = null;

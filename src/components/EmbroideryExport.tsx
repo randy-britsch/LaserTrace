@@ -133,22 +133,6 @@ const CUSTOM_HOOP_VALUE = 'custom';
 const MIN_HOOP_SIZE_MM = 10;
 const MAX_HOOP_SIZE_MM = 400;
 
-function omitLightFabricColorFromRasterTrace(svg: string, fabricColor: string): string {
-  if (!/^#[0-9a-f]{6}$/i.test(fabricColor)) return svg;
-  const fabric = [1, 3, 5].map((index) => parseInt(fabricColor.slice(index, index + 2), 16));
-  // Light, neutral fabric can supply the white background of a raster logo.
-  // Dark or saturated matching colors may be intentional artwork, so retain them.
-  if (Math.min(...fabric) < 220 || Math.max(...fabric) - Math.min(...fabric) > 36) return svg;
-
-  return svg.replace(new RegExp(`<g\\b[^>]*\\b${EMBROIDERY_SVG_ATTR.threadColor}="(#[0-9a-f]{6})"[^>]*>[\\s\\S]*?<\\/g>`, 'gi'), (group, color: string) => {
-    const thread = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16));
-    const matchesFabric = Math.min(...thread) >= 220
-      && Math.max(...thread) - Math.min(...thread) <= 36
-      && thread.every((channel, index) => Math.abs(channel - fabric[index]) <= 36);
-    return matchesFabric ? '' : group;
-  });
-}
-
 function shouldAutoFillDirectSvg(paths: ReturnType<typeof extractPathsWithColors>): boolean {
   const fillPaths = directSvgClosedFillPaths(paths);
   if (fillPaths.length < 2) return false;
@@ -2557,10 +2541,6 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             throw new Error(traceData.error || `Logo trace failed (${traceRes.status})`);
           }
           previewInputSvg = traceData.svg;
-        }
-
-        if (imageData && !/^data:image\/svg\+xml/i.test(imageData) && /<g\b[^>]*\bid="color-\d+"/.test(previewInputSvg)) {
-          previewInputSvg = omitLightFabricColorFromRasterTrace(previewInputSvg, settings.fabricColor);
         }
 
         const res = await fetch('/api/embroidery/compare', {
