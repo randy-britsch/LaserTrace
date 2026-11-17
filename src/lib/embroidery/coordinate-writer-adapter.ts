@@ -169,7 +169,7 @@ export function writeDebugEmbroideryFile(input: WriterInput, format: DebugEmbroi
       };
     case 'pes':
       return {
-        bytes: writePesV6(pattern, {
+        bytes: writePesV6(withPesTransitionTrims(pattern), {
           designName: 'LaserTrace embroidery',
           category: 'Lettering and artwork',
           author: 'LaserTrace',
@@ -182,4 +182,28 @@ export function writeDebugEmbroideryFile(input: WriterInput, format: DebugEmbroi
     default:
       throw new Error(`Unsupported debug export format: ${format}`);
   }
+}
+
+function withPesTransitionTrims(pattern: EncodedPattern): EncodedPattern {
+  const stitches: EncodedStitch[] = [];
+  let threadConnected = false;
+  let lastSewnStitchIndex = -1;
+  for (const stitch of pattern.stitches) {
+    if ((stitch.cmd === COLOR_CHANGE || stitch.cmd === END) && threadConnected) {
+      const lastSewnStitch = stitches[lastSewnStitchIndex];
+      stitches.splice(lastSewnStitchIndex + 1, 0, {
+        x: lastSewnStitch.x,
+        y: lastSewnStitch.y,
+        cmd: TRIM,
+      });
+      threadConnected = false;
+    }
+    stitches.push(stitch);
+    if (stitch.cmd === STITCH) {
+      threadConnected = true;
+      lastSewnStitchIndex = stitches.length - 1;
+    }
+    if (stitch.cmd === TRIM) threadConnected = false;
+  }
+  return { ...pattern, stitches };
 }

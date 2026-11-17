@@ -3,6 +3,7 @@ import {
   writerInputToEncodedPattern,
 } from '@/lib/embroidery/coordinate-writer-adapter';
 import { readPes } from '@/lib/processing/embroidery-reader';
+import { COLOR_CHANGE, JUMP, STITCH, TRIM } from '@/lib/processing/stitch';
 import type { WriterInput } from '@/lib/embroidery/writer-input';
 
 function makeWriterInput(commands: WriterInput['commands']): WriterInput {
@@ -195,5 +196,26 @@ describe('coordinate-writer-adapter', () => {
     expect(readback.blocks).toHaveLength(2);
     expect(readback.blocks[0].color).toBe('#111111');
     expect(readback.blocks[1].color).toBe('#ff0000');
+  });
+
+  it('cuts the sewn thread before a PES color change and final end', () => {
+    const input = makeWriterInput([
+      { type: 'stitch', x: 1, y: 1, colorHex: '#111111' },
+      { type: 'jump', x: 2, y: 1, colorHex: '#111111', sourceOperationId: 'same-fill' },
+      { type: 'color-change', x: 2, y: 1, colorHex: '#ff0000' },
+      { type: 'stitch', x: 3, y: 1, colorHex: '#ff0000' },
+      { type: 'end', x: 3, y: 1 },
+    ]);
+
+    const readback = readPes(writeDebugEmbroideryFile(input, 'pes').bytes);
+    const first = readback.blocks[0].stitches;
+    const second = readback.blocks[1].stitches;
+    expect(first.map(stitch => stitch.cmd)).toContain(TRIM);
+    expect(first.findIndex(stitch => stitch.cmd === TRIM)).toBeLessThan(
+      first.findIndex(stitch => stitch.cmd === JUMP && stitch.x === 2),
+    );
+    expect(second.filter(stitch => stitch.cmd === TRIM)).toHaveLength(1);
+    expect(readback.blocks.flatMap(block => block.stitches).filter(stitch => stitch.cmd === STITCH)).toHaveLength(2);
+    expect(readback.blocks.flatMap(block => block.stitches).filter(stitch => stitch.cmd === COLOR_CHANGE)).toHaveLength(0);
   });
 });

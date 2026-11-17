@@ -4563,7 +4563,9 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      if (preserveLogoDetailColors && !usingProvidedColors) {
+      // User-selected flat logo palettes can still quantize antialias specks
+      // into the wrong thread color. Apply the same component cleanup there.
+      if (preserveLogoDetailColors && (!usingProvidedColors || (hasUserProvidedColors && useFlatGraphicTrace))) {
         const minLogoComponentPixels = Math.max(16, Math.round(w * h * 0.00045));
         const minLogoWhiteComponentPixels = Math.max(16, Math.round(w * h * 0.000025));
         const minLogoAccentComponentPixels = Math.max(16, Math.round(w * h * 0.00008));
