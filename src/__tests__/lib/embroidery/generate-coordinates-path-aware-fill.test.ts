@@ -1,4 +1,8 @@
 import { generateStitchCoordinates } from '@/lib/embroidery/generate-coordinates';
+import { writeDebugEmbroideryFile } from '@/lib/embroidery/coordinate-writer-adapter';
+import { toWriterInput } from '@/lib/embroidery/writer-input';
+import { readPes } from '@/lib/processing/embroidery-reader';
+import { TRIM } from '@/lib/processing/stitch';
 import type { StitchPlan } from '@/lib/embroidery/stitch-plan';
 
 function planWithFill(bounds = { x: 10, y: 5, width: 20, height: 10 }, pathData = 'M 0 0 L 20 0 L 20 10 L 0 10 Z'): StitchPlan {
@@ -252,6 +256,51 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
 
     expect(jumps.length).toBeGreaterThan(1);
     expect(disconnectedJumpFollowedByStitch).toBeGreaterThan(-1);
+  });
+
+  it('trims a long travel inside one logo fill before sewing the next island', () => {
+    const coords = generateStitchCoordinates(
+      planWithFill(
+        { x: 0, y: 0, width: 50, height: 10 },
+        'M 0 0 L 10 0 L 10 10 L 0 10 Z M 40 0 L 50 0 L 50 10 L 40 10 Z',
+      ),
+      {
+        pathAwareFill: true,
+        logoFlatFill: true,
+        defaultFillSpacingMm: 1,
+        defaultFillAngleDeg: 0,
+        maxFillStitchLengthMm: 3,
+        fillEdgeMarginMm: 0,
+      },
+    );
+    const commands = coords.commands;
+    const crossIslandJump = commands.findIndex((command, index) => command.type === 'jump'
+      && commands[index - 1]?.type === 'trim'
+      && command.x >= 40);
+
+    expect(crossIslandJump).toBeGreaterThan(-1);
+    expect(commands.slice(crossIslandJump + 1).some((command) => command.type === 'stitch' && command.x >= 40)).toBe(true);
+    const pes = writeDebugEmbroideryFile(toWriterInput(coords), 'pes');
+    const readback = readPes(pes.bytes);
+    expect(readback.blocks[0].stitches.some((stitch) => stitch.cmd === TRIM)).toBe(true);
+  });
+
+  it('omits a distant fill speck that collapses to one machine needle position', () => {
+    const coords = generateStitchCoordinates(
+      planWithFill(
+        { x: 0, y: 0, width: 40.04, height: 10 },
+        'M 0 0 L 10 0 L 10 10 L 0 10 Z M 40 0 L 40.04 0 L 40.04 0.04 L 40 0.04 Z',
+      ),
+      {
+        pathAwareFill: true,
+        logoFlatFill: true,
+        defaultFillSpacingMm: 1,
+        maxFillStitchLengthMm: 3,
+      },
+    );
+
+    expect(coords.commands.some((command) => command.x >= 40)).toBe(false);
+    expect(coords.summary.stitchCount).toBeGreaterThan(0);
   });
 
   it('leaves small logo-flat cutout subpaths unstitched', () => {

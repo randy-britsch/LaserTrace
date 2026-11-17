@@ -32,6 +32,23 @@ const DEFAULTS: Required<StitchCoordinateOptions> = {
 };
 
 const LOGO_FLAT_EDGE_MARGIN_MM = 0.03;
+const LOGO_FILL_TRIM_JUMP_MM = 8;
+
+function omitSingleStitchFillRuns(points: Point2D[]): Point2D[] {
+  const retained: Point2D[] = [];
+  let runStart = 0;
+  for (let index = 1; index <= points.length; index += 1) {
+    if (index < points.length && !points[index].jump) continue;
+    const first = points[runStart];
+    const hasMachineVisibleSegment = points.slice(runStart + 1, index).some((point) => (
+      Math.round(point.x * 10) !== Math.round(first.x * 10)
+      || Math.round(point.y * 10) !== Math.round(first.y * 10)
+    ));
+    if (hasMachineVisibleSegment) retained.push(...points.slice(runStart, index));
+    runStart = index;
+  }
+  return retained;
+}
 
 type RunningSamplePoint = { x: number; y: number; jump?: boolean };
 
@@ -178,7 +195,7 @@ export function generateStitchCoordinates(
     }
 
     if (op.type === 'fill') {
-      const pts = generateFillPoints(
+      const generatedPoints = generateFillPoints(
         op,
         cfg,
         warnings,
@@ -186,8 +203,15 @@ export function generateStitchCoordinates(
         designAreaMm2,
         hasLaterOverlayFill(op, plan.operations.slice(operationIndex + 1), designAreaMm2),
       );
-      const needsJump = pts.length > 0 && Math.hypot(pts[0].x - currentX, pts[0].y - currentY) > 0.001;
-      const extraCommands = pts.reduce((count, point) => count + Number(Boolean(point.jump)) + Number(Boolean(point.trim)), 0);
+      const pts = cfg.logoFlatFill ? omitSingleStitchFillRuns(generatedPoints) : generatedPoints;
+      const needsJump = pts.length > 0 && !pts[0].jump
+        && Math.hypot(pts[0].x - currentX, pts[0].y - currentY) > 0.001;
+      const extraCommands = pts.reduce((count, point, index) => {
+        const previous = pts[index - 1];
+        const longInternalJump = cfg.logoFlatFill && index > 0 && point.jump
+          && Math.hypot(point.x - previous.x, point.y - previous.y) > LOGO_FILL_TRIM_JUMP_MM;
+        return count + Number(Boolean(point.jump)) + Number(Boolean(point.trim || longInternalJump));
+      }, 0);
       enforceCoordinateLimit(commands.length + pts.length + extraCommands + (needsJump ? 1 : 0), cfg.maxCoordinateCommands, op.id);
       if (pts.length > 0) {
         const first = pts[0];
@@ -204,8 +228,11 @@ export function generateStitchCoordinates(
           currentY = first.y;
         }
       }
+      let hasSewnPointInOperation = false;
       for (const p of pts) {
-        if (p.trim) {
+        const longInternalJump = cfg.logoFlatFill && hasSewnPointInOperation && p.jump
+          && Math.hypot(p.x - currentX, p.y - currentY) > LOGO_FILL_TRIM_JUMP_MM;
+        if (p.trim || longInternalJump) {
           commands.push({
             type: 'trim',
             x: currentX,
@@ -237,6 +264,7 @@ export function generateStitchCoordinates(
         });
         currentX = p.x;
         currentY = p.y;
+        hasSewnPointInOperation = true;
       }
       generatedFillStitches += pts.length;
       continue;

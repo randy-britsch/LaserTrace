@@ -47,10 +47,10 @@ exports[`embroidery comparison snapshots (logo-fill mode) runs logo fixtures in 
   {
     "deltas": {
       "colorChangeDelta": 0,
-      "commandCountDelta": 4049,
-      "fileSizeDeltaBytes": 12174,
+      "commandCountDelta": 4050,
+      "fileSizeDeltaBytes": 12186,
       "stitchCountDelta": 4082,
-      "trimCountDelta": -4,
+      "trimCountDelta": -3,
     },
     "fixtureName": "logo-path-narrow-border",
     "format": "dst",
@@ -69,14 +69,14 @@ exports[`embroidery comparison snapshots (logo-fill mode) runs logo fixtures in 
     },
     "modern": {
       "colorChangeCount": 1,
-      "commandCount": 5146,
+      "commandCount": 5147,
       "errorCount": 0,
-      "fileSizeBytes": 16031,
+      "fileSizeBytes": 16043,
       "jumpCount": 6,
       "stitchCount": 5136,
       "success": true,
       "threadChanges": 1,
-      "trimCount": 2,
+      "trimCount": 3,
       "warningCount": 3,
     },
     "warnings": {
