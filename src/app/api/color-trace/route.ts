@@ -1876,8 +1876,6 @@ function collapseSameHueLogoAliasColors(
     const aliasIndices = new Set(sameHue.flatMap(candidate => {
       if (candidate.index === target.index || candidate.stats.hue === null) return [];
       if (hueDistance(candidate.stats.hue, targetHue) > maxAliasHueDistance) return [];
-      if (sourceSupportCounts[candidate.index] >= minSourceSupportCount) return [];
-
       const candidateBounds = boundsForColor(assignment, width, height, candidate.index);
       const candidateArea = candidateBounds
         ? (candidateBounds.maxX - candidateBounds.minX + 1) * (candidateBounds.maxY - candidateBounds.minY + 1)
@@ -1886,6 +1884,31 @@ function collapseSameHueLogoAliasColors(
         ? boundsOverlapArea(targetBounds, candidateBounds)
         : 0;
       const overlapRatio = overlapArea / Math.max(1, Math.min(targetArea, candidateArea));
+      // An embedded shade made from many source colors is a gradient, while
+      // a deliberate flat accent has one dominant source color.
+      const possibleEmbeddedShade = candidate.count <= target.count * 0.4
+        && overlapRatio >= 0.9
+        && Math.abs(candidate.stats.luminance - target.stats.luminance) <= 25
+        && hueDistance(candidate.stats.hue, targetHue) <= 12
+        && colorDistanceSq(
+          palette[candidate.index][0], palette[candidate.index][1], palette[candidate.index][2],
+          palette[target.index][0], palette[target.index][1], palette[target.index][2],
+        ) <= 4500;
+      let isEmbeddedGradientShade = false;
+      if (possibleEmbeddedShade && sourceSupportCounts[candidate.index] >= minSourceSupportCount) {
+        const sourceBins = new Uint32Array(32 ** 3);
+        let largestBin = 0;
+        for (let pixel = 0; pixel < assignment.length; pixel++) {
+          if (assignment[pixel] !== candidate.index) continue;
+          const offset = pixel * 3;
+          const bin = ((sourcePixels[offset] >> 3) << 10)
+            | ((sourcePixels[offset + 1] >> 3) << 5)
+            | (sourcePixels[offset + 2] >> 3);
+          largestBin = Math.max(largestBin, ++sourceBins[bin]);
+        }
+        isEmbeddedGradientShade = largestBin < candidate.count * 0.6;
+      }
+      if (sourceSupportCounts[candidate.index] >= minSourceSupportCount && !isEmbeddedGradientShade) return [];
       return candidate.count < target.count * 0.5 || overlapRatio >= 0.75
         ? [candidate.index]
         : [];
