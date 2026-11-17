@@ -395,6 +395,16 @@ describe('EmbroideryExport', () => {
     expect(letteringStyle).toHaveValue('running');
   });
 
+  it('recommends a hoop that fits the requested artwork size and warns when the selected hoop is too small', () => {
+    render(<EmbroideryExport svgContent={'<svg viewBox="0 0 100 200"><path d="M10 10 L90 190"/></svg>'} defaultOpen />);
+
+    fireEvent.change(screen.getByLabelText('Hoop size'), { target: { value: '50x50' } });
+    fireEvent.change(screen.getByLabelText('Embroidery image width (mm)'), { target: { value: '50' } });
+
+    expect(screen.getByText(/At 50 mm wide, the artwork is about 100\.0 mm tall\. Minimum preset hoop: 100 × 100 mm\./)).toBeInTheDocument();
+    expect(screen.getByText(/The selected 50 × 50 mm hoop is too small for that size, so the design will be scaled down to fit\./)).toBeInTheDocument();
+  });
+
   it('keeps automatic satin conversion opt-in and routes preview through the selected mode', async () => {
     render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
 

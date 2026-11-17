@@ -263,6 +263,34 @@ const HOOP_SIZE_PRESETS = [
   { width: 280, height: 400, label: '10⅝ × 16 in — 280 × 400 mm' },
 ] as const;
 
+function getSvgAspectRatio(svg: string | null | undefined): number | null {
+  if (!svg) return null;
+  const root = svg.match(/<svg\b[^>]*>/i)?.[0];
+  if (!root) return null;
+
+  const viewBox = root.match(/\bviewBox=["']\s*([\d.e+-]+)[\s,]+([\d.e+-]+)[\s,]+([\d.e+-]+)[\s,]+([\d.e+-]+)\s*["']/i);
+  if (viewBox) {
+    const width = Number(viewBox[3]);
+    const height = Number(viewBox[4]);
+    if (width > 0 && height > 0) return width / height;
+  }
+
+  const widthAttr = root.match(/\bwidth=["']\s*([\d.]+)/i);
+  const heightAttr = root.match(/\bheight=["']\s*([\d.]+)/i);
+  const width = Number(widthAttr?.[1]);
+  const height = Number(heightAttr?.[1]);
+  return width > 0 && height > 0 ? width / height : null;
+}
+
+function getMinimumHoopForDesign(widthMm: number, heightMm: number) {
+  return [...HOOP_SIZE_PRESETS]
+    .filter(({ width, height }) => (
+      (width >= widthMm && height >= heightMm)
+      || (width >= heightMm && height >= widthMm)
+    ))
+    .sort((a, b) => a.width * a.height - b.width * b.height)[0] ?? null;
+}
+
 type ColorTraceResponse = {
   success: boolean;
   svg?: string;
@@ -2304,6 +2332,20 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   ))
     ? `${settings.hoopWidth}x${settings.hoopHeight}`
     : CUSTOM_HOOP_VALUE;
+  const artworkAspectRatio = imageData && !/^data:image\/svg\+xml/i.test(imageData) && ocrImageDims
+    ? ocrImageDims.w / Math.max(1, ocrImageDims.h)
+    : getSvgAspectRatio(svgContent) ?? getSvgAspectRatio(colorSvg);
+  const requestedDesignWidthMm = settings.designWidthMm ?? null;
+  const requestedDesignHeightMm = requestedDesignWidthMm != null && artworkAspectRatio
+    ? requestedDesignWidthMm / artworkAspectRatio
+    : null;
+  const minimumDesignHoop = requestedDesignWidthMm != null && requestedDesignHeightMm != null
+    ? getMinimumHoopForDesign(requestedDesignWidthMm, requestedDesignHeightMm)
+    : null;
+  const fitsSelectedHoopAtRequestedSize = requestedDesignWidthMm != null && requestedDesignHeightMm != null && (
+    (settings.hoopWidth >= requestedDesignWidthMm && settings.hoopHeight >= requestedDesignHeightMm)
+    || (settings.hoopWidth >= requestedDesignHeightMm && settings.hoopHeight >= requestedDesignWidthMm)
+  );
 
   const handleTextRegionsChange = (regions: EditableTextRegion[]) => {
     setMergedSvg(null);
@@ -3494,8 +3536,20 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             <p className="text-xs text-text-muted mt-1">
               Enter 50 for a 50 mm wide heart. The image stays centered; hoop size is under Advanced.
             </p>
-            {settings.designWidthMm != null && settings.designWidthMm > settings.hoopWidth && (
-              <p className="text-xs text-amber-600 mt-1">The design is limited to the hoop width of {settings.hoopWidth} mm.</p>
+            {requestedDesignWidthMm != null && requestedDesignHeightMm != null && (
+              <div className="mt-2 space-y-1" aria-live="polite">
+                <p className="text-xs text-text-secondary">
+                  At {requestedDesignWidthMm} mm wide, the artwork is about {requestedDesignHeightMm.toFixed(1)} mm tall.
+                  {minimumDesignHoop
+                    ? ` Minimum preset hoop: ${minimumDesignHoop.width} × ${minimumDesignHoop.height} mm.`
+                    : ` No listed preset fits; allow at least ${Math.ceil(requestedDesignWidthMm)} × ${Math.ceil(requestedDesignHeightMm)} mm.`}
+                </p>
+                {!fitsSelectedHoopAtRequestedSize && (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    The selected {settings.hoopWidth} × {settings.hoopHeight} mm hoop is too small for that size, so the design will be scaled down to fit.
+                  </p>
+                )}
+              </div>
             )}
           </div>
           {/* Quick Presets */}
