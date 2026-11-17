@@ -6,6 +6,7 @@ import type {
   EmbroideryPipelineRecommendation,
 } from './types';
 import { detectLogoLikeSignals, type LogoDetectionSignals } from './logo-detection';
+import { detectEdgeBackground } from '../color-quantization';
 
 const SAMPLE_MAX_DIMENSION = 384;
 const ALPHA_OPAQUE_THRESHOLD = 245;
@@ -22,10 +23,17 @@ export async function analyzeEmbroideryImage(imageBuffer: Buffer): Promise<Embro
 
 export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): EmbroideryAnalysis {
   const { detectedType, recommendedPipeline, confidence, classificationReason } = classifyEmbroideryMetrics(metrics);
+  const paleGraphic = isPaleGraphicOnWhite(metrics);
+  const stitchMetrics = paleGraphic ? {
+    ...metrics,
+    estimatedColorCount: metrics.subjectEffectiveColorCount ?? metrics.estimatedColorCount,
+    tinyDetailScore: metrics.subjectTinyDetailScore ?? metrics.tinyDetailScore,
+    connectedComponentCount: metrics.subjectComponentCount ?? metrics.connectedComponentCount,
+  } : metrics;
 
-  const score = computeStitchabilityScore(metrics, recommendedPipeline);
-  const recommendedMinWidthMm = computeRecommendedMinWidthMm(metrics, recommendedPipeline);
-  const warnings = buildWarnings(metrics, recommendedPipeline, score);
+  const score = computeStitchabilityScore(stitchMetrics, recommendedPipeline);
+  const recommendedMinWidthMm = computeRecommendedMinWidthMm(stitchMetrics, recommendedPipeline);
+  const warnings = buildWarnings(stitchMetrics, recommendedPipeline, score);
 
   return {
     detectedType,
@@ -40,15 +48,15 @@ export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): Embro
       hasTransparentBackground: metrics.hasTransparentBackground,
     },
     color: {
-      estimatedColorCount: metrics.estimatedColorCount,
+      estimatedColorCount: stitchMetrics.estimatedColorCount,
       dominantColors: metrics.dominantColors,
       hasGradients: metrics.hasGradients,
       isMostlyMonochrome: metrics.isMostlyMonochrome,
     },
     geometry: {
       edgeDensity: roundTo(metrics.edgeDensity, 4),
-      tinyDetailScore: roundTo(metrics.tinyDetailScore, 4),
-      connectedComponentCount: metrics.connectedComponentCount,
+      tinyDetailScore: roundTo(stitchMetrics.tinyDetailScore, 4),
+      connectedComponentCount: stitchMetrics.connectedComponentCount,
     },
     stitchability: {
       score,
@@ -81,6 +89,15 @@ export function classifyEmbroideryMetrics(
       recommendedPipeline: 'manual-review',
       confidence: 0.96,
       classificationReason: 'baked-checkerboard-background',
+    };
+  }
+
+  if (isPaleGraphicOnWhite(metrics)) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: 0.8,
+      classificationReason: 'pale-graphic-on-white',
     };
   }
 
@@ -253,6 +270,21 @@ export function classifyEmbroideryMetrics(
     confidence: 0.66,
     classificationReason: 'logo-fallback',
   };
+}
+
+function isPaleGraphicOnWhite(metrics: EmbroideryImageMetrics): boolean {
+  return !metrics.hasTransparentBackground
+    && (metrics.nearWhiteRatio ?? 0) >= 0.7
+    && (metrics.subjectCoverage ?? 0) >= 0.02
+    && (metrics.subjectCoverage ?? 1) <= 0.45
+    && (metrics.subjectComponentCount ?? 0) >= 1
+    && (metrics.subjectComponentCount ?? Infinity) <= 32
+    && (metrics.subjectTinyDetailScore ?? 1) <= 0.2
+    && (metrics.subjectFlatColorShare ?? 0) >= 0.7
+    && (metrics.subjectEffectiveColorCount ?? Infinity) <= 12
+    && (metrics.chromaticForegroundRatio ?? 0) >= 0.01
+    && metrics.edgeDensity <= 0.12
+    && !metrics.hasGradients;
 }
 
 function isThinChromaticLineArt(metrics: EmbroideryImageMetrics): boolean {
@@ -743,6 +775,44 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
   const nearWhiteRatio = validPixels > 0 ? nearWhiteCount / validPixels : 0;
   const hasTransparentBackground = hasAlpha && pixelCount > 0 && transparentCount / pixelCount >= 0.08;
 
+  // White paper and subtle JPEG/PNG background noise should not turn a small,
+  // flat illustration into a "photo". Reuse the trace's edge-connected white
+  // background rule; enclosed cream petals remain foreground because their
+  // blue channel falls below the background threshold.
+  let subjectCoverage: number | undefined;
+  let subjectComponentCount: number | undefined;
+  let subjectTinyDetailScore: number | undefined;
+  let subjectFlatColorShare: number | undefined;
+  let subjectEffectiveColorCount: number | undefined;
+  if (!hasTransparentBackground && nearWhiteRatio >= 0.7) {
+    const rgb = new Uint8Array(pixelCount * 3);
+    for (let i = 0; i < pixelCount; i++) {
+      rgb.set(data.subarray(i * 4, i * 4 + 3), i * 3);
+    }
+    const background = detectEdgeBackground(rgb, sampleWidth, sampleHeight);
+    const subject = new Uint8Array(pixelCount);
+    const subjectColors = new Map<number, number>();
+    let subjectPixels = 0;
+    for (let i = 0; i < pixelCount; i++) {
+      if (background[i] || data[i * 4 + 3] < MIN_OPAQUE_ALPHA) continue;
+      subject[i] = 1;
+      subjectPixels++;
+      const r = data[i * 4];
+      const g = data[i * 4 + 1];
+      const b = data[i * 4 + 2];
+      const key = (Math.floor(r / COARSE_COLOR_QUANT_STEP) << 8)
+        | (Math.floor(g / COARSE_COLOR_QUANT_STEP) << 4)
+        | Math.floor(b / COARSE_COLOR_QUANT_STEP);
+      subjectColors.set(key, (subjectColors.get(key) ?? 0) + 1);
+    }
+    const shares = [...subjectColors.values()].sort((a, b) => b - a);
+    subjectCoverage = subjectPixels / pixelCount;
+    subjectComponentCount = countConnectedComponents(subject, sampleWidth, sampleHeight);
+    subjectTinyDetailScore = computeTinyDetailScore(subject, sampleWidth, sampleHeight);
+    subjectFlatColorShare = shares.slice(0, 4).reduce((sum, count) => sum + count, 0) / Math.max(1, subjectPixels);
+    subjectEffectiveColorCount = shares.filter(count => count / Math.max(1, subjectPixels) >= DOMINANT_COLOR_MIN_SHARE).length;
+  }
+
   const chromaticForegroundRatio = chromaticForegroundCount / Math.max(1, pixelCount);
   const chromaticSolidInteriorRatio = chromaticSolidInteriorCount / Math.max(1, chromaticForegroundCount);
   const thinChromaticInk = nearWhiteRatio >= 0.7
@@ -777,6 +847,11 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
     chromaticForegroundRatio: roundTo(chromaticForegroundRatio, 4),
     chromaticSolidInteriorRatio: roundTo(chromaticSolidInteriorRatio, 4),
     bakedCheckerboardScore: roundTo(bakedCheckerboardScore, 4),
+    subjectCoverage,
+    subjectComponentCount,
+    subjectTinyDetailScore,
+    subjectFlatColorShare,
+    subjectEffectiveColorCount,
   };
 }
 

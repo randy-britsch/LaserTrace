@@ -62,4 +62,10 @@ export interface EmbroideryImageMetrics {
   chromaticForegroundRatio?: number;
   chromaticSolidInteriorRatio?: number;
   bakedCheckerboardScore?: number;
+  /** Foreground after removing edge-connected near-white paper/background. */
+  subjectCoverage?: number;
+  subjectComponentCount?: number;
+  subjectTinyDetailScore?: number;
+  subjectFlatColorShare?: number;
+  subjectEffectiveColorCount?: number;
 }

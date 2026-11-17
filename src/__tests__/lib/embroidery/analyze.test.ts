@@ -1,4 +1,5 @@
-import { classifyEmbroideryMetrics, createEmbroideryAnalysis } from '@/lib/embroidery/analyze';
+import sharp from 'sharp';
+import { analyzeEmbroideryImage, classifyEmbroideryMetrics, createEmbroideryAnalysis } from '@/lib/embroidery/analyze';
 import type { EmbroideryImageMetrics } from '@/lib/embroidery/types';
 
 function makeMetrics(overrides: Partial<EmbroideryImageMetrics> = {}): EmbroideryImageMetrics {
@@ -26,6 +27,29 @@ function makeMetrics(overrides: Partial<EmbroideryImageMetrics> = {}): Embroider
 }
 
 describe('embroidery analyzer classifier', () => {
+  it('routes pale flowers on a white background to fill embroidery', async () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384" viewBox="0 0 384 384">
+      <rect width="384" height="384" fill="#fefefe"/>
+      <g fill="#748323"><path d="M190 310 Q187 215 191 144 L197 144 Q193 230 197 310Z"/>
+        <path d="M192 260 Q150 205 111 230 Q140 257 192 260Z"/>
+        <path d="M195 270 Q230 220 268 228 Q242 262 195 270Z"/></g>
+      <g fill="#faf1df"><ellipse cx="192" cy="102" rx="14" ry="30"/>
+        <ellipse cx="192" cy="102" rx="14" ry="30" transform="rotate(60 192 102)"/>
+        <ellipse cx="192" cy="102" rx="14" ry="30" transform="rotate(120 192 102)"/>
+        <ellipse cx="121" cy="190" rx="11" ry="24"/>
+        <ellipse cx="121" cy="190" rx="11" ry="24" transform="rotate(60 121 190)"/>
+        <ellipse cx="121" cy="190" rx="11" ry="24" transform="rotate(120 121 190)"/></g>
+      <g fill="#efb300"><circle cx="192" cy="102" r="13"/><circle cx="121" cy="190" r="10"/></g>
+    </svg>`;
+    const image = await sharp(Buffer.from(svg)).png().toBuffer();
+    const analysis = await analyzeEmbroideryImage(image);
+
+    expect(analysis.classificationReason).toBe('pale-graphic-on-white');
+    expect(analysis.recommendedPipeline).toBe('logo-fill');
+    expect(analysis.geometry.tinyDetailScore).toBeLessThan(0.2);
+    expect(analysis.color.estimatedColorCount).toBeLessThan(12);
+  });
+
   it('classifies transparent low-color graphics as logo-fill', () => {
     const result = classifyEmbroideryMetrics(makeMetrics({
       hasAlpha: true,
