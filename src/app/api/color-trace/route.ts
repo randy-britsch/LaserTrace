@@ -4731,12 +4731,30 @@ export async function POST(request: NextRequest) {
         && (paletteStats[c]?.luminance ?? Infinity) < 70
         && outlineRegions.length > 0
         && sourceRegions.length <= 64;
+      // A solid wordmark can contain a few narrow glyph fragments (such as
+      // punctuation) that the generic region classifier calls outlines. The
+      // previous all-fill requirement then traced every letter as one compound
+      // path and added centerlines through the glyphs. Keep each glyph as a
+      // separate fill when one dark ink color dominates the artwork.
+      let darkInkPixels = 0;
+      let otherInkPixels = 0;
+      if (useFlatGraphicTrace && isBlackIdx[c] && sourceRegions.length >= 6 && sourceRegions.length <= 64) {
+        for (const assignedColor of traceAssignment) {
+          if (assignedColor === 255 || isWhiteIdx[assignedColor]) continue;
+          if (assignedColor === c) darkInkPixels++;
+          else otherInkPixels++;
+        }
+      }
+      const wordmarkLikeRegions = sourceRegions.length >= 6
+        && sourceRegions.filter(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill).length >= sourceRegions.length * 0.8
+        && darkInkPixels / Math.max(1, darkInkPixels + otherInkPixels) >= 0.95;
       const separateWordmarkFills = useFlatGraphicTrace
         && preserveLogoDetailColors
         && isBlackIdx[c]
         && sourceRegions.length >= 3
         && sourceRegions.length <= 64
-        && sourceRegions.every(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill);
+        && (sourceRegions.every(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill)
+          || wordmarkLikeRegions);
       let paths: string[];
       if (separateWordmarkFills) {
         // Each letter needs its own stitch object. One compound path lets the
@@ -4748,7 +4766,7 @@ export async function POST(request: NextRequest) {
             { width: w, height: h },
             { turdSize, alphaMax, optTolerance },
             { sharp, potrace },
-            region,
+            { ...region, role: EMBROIDERY_SOURCE_REGION_ROLE.fill },
           ),
         ))).flat();
       } else if (convertOutlineComponents) {
@@ -4789,7 +4807,8 @@ export async function POST(request: NextRequest) {
       }
       if (paths.length > 0) {
         activeColorIndices.push(c);
-        const sourceOutlineCenterlines = !convertOutlineComponents
+        const sourceOutlineCenterlines = !separateWordmarkFills
+          && !convertOutlineComponents
           && !isSaturatedDarkCartoonOutlineColor
           && sourceRegions.length > 0
           && sourceRegions.length <= 64

@@ -703,9 +703,44 @@ describe('POST /api/color-trace', () => {
 
     expect(response.status).toBe(200);
     expect(data.success).toBe(true);
-    expect(blackGroup).toContain('data-source-region-ids=');
+    expect(blackGroup.match(/data-source-region-id="src-fill-/g)).toHaveLength(4);
     expect(blackGroup).toContain('data-fill-mode="solid"');
     expect(blackGroup).toContain('data-stitch-role="fill-region"');
+  });
+
+  it('keeps a mostly solid wordmark separate when one hollow glyph is classified as an outline', async () => {
+    const width = 180;
+    const height = 80;
+    const pixels = Buffer.alloc(width * height * 4, 255);
+    const ink = (x: number, y: number) => {
+      const index = (y * width + x) * 4;
+      pixels[index] = 0;
+      pixels[index + 1] = 0;
+      pixels[index + 2] = 0;
+    };
+    for (const left of [8, 35, 62, 89, 116]) {
+      for (let y = 20; y < 55; y++) {
+        for (let x = left; x < left + 14; x++) ink(x, y);
+      }
+    }
+    for (let y = 20; y < 55; y++) {
+      for (let x = 145; x < 169; x++) {
+        if (x < 147 || x >= 167 || y < 22 || y >= 53) ink(x, y);
+      }
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
+    const response = await POST(buildRequest({
+      imageData: `data:image/png;base64,${buffer.toString('base64')}`,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+    const blackGroup = getThreadGroup(data.svg, '#000000');
+    const fillPaths = blackGroup.match(/<path[^>]*data-stitch-role="fill-region"[^>]*>/g) ?? [];
+
+    expect(response.status).toBe(200);
+    expect(fillPaths).toHaveLength(6);
+    expect(fillPaths.every(path => path.includes('data-source-region-role="fill"'))).toBe(true);
+    expect(blackGroup).not.toContain('fill="none"');
   });
 
   it('collapses dark-gray wordmark edge aliases while preserving a chromatic logo accent', async () => {
