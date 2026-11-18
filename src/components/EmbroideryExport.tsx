@@ -7,6 +7,7 @@ import { JUMP, STITCH, stitchPlanToSvg, TRIM, type StitchPlan } from '@/lib/proc
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
 import { resolveEngine } from '@/lib/embroidery-v2/feature-flag';
 import { addNarrowLineZigzag, connectShortLineArtJumps, insetStitchPlan } from '@/lib/embroidery/narrow-line-zigzag';
+import { embroideryArtworkAspectRatio } from '@/lib/embroidery/object-adapter';
 import { digitizeSatinTracedLines } from '@/lib/embroidery/traced-line-satin';
 import {
   readConversionResponse,
@@ -665,6 +666,13 @@ export function rotateImageDataForEmbroidery(base64: string, degrees: 90 | -90):
   });
 }
 
+export function designSizeInHoop(originalWidthMm: number, originalAspectRatio: number, rotationDegrees: 0 | 90 | -90) {
+  const originalHeightMm = originalWidthMm / originalAspectRatio;
+  return rotationDegrees === 0
+    ? { width: originalWidthMm, height: originalHeightMm }
+    : { width: originalHeightMm, height: originalWidthMm };
+}
+
 const ALWAYS_CENTERLINE_TYPES = new Set(['whitework']);
 const FILL_ONLY_TYPES = new Set(['auto_fill', 'auto_fill_outline', 'contour_fill', 'circular_fill', 'meander_fill', 'zigzag']);
 const CENTERLINE_IF_MONOCHROME_TYPES = new Set(['outline_light_fill', 'running_stitch', 'bean_stitch']);
@@ -672,12 +680,34 @@ const LINE_ART_SOURCE_FAITHFUL_RUNNING_STITCH_LENGTH = 2.2;
 const LINE_ART_SOURCE_FAITHFUL_TRIM_JUMP_DISTANCE_MM = 0.6;
 const TEXT_MERGE_VERSION = 6;
 
-export function fitPlanToHoopCanvas(plan: StitchPlan, hoopWidth: number, hoopHeight: number): StitchPlan {
-  const sourceWidth = Math.max(0.001, plan.width);
-  const sourceHeight = Math.max(0.001, plan.height);
-  const scale = Math.min(hoopWidth / sourceWidth, hoopHeight / sourceHeight, 1);
-  const offsetX = (hoopWidth - sourceWidth * scale) / 2;
-  const offsetY = (hoopHeight - sourceHeight * scale) / 2;
+export function fitPlanToHoopCanvas(plan: StitchPlan, hoopWidth: number, hoopHeight: number, designWidthMm?: number | null): StitchPlan {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  if (designWidthMm != null) {
+    for (const block of plan.blocks) {
+      for (const stitch of block.stitches) {
+        if (stitch.cmd !== STITCH) continue;
+        minX = Math.min(minX, stitch.x);
+        minY = Math.min(minY, stitch.y);
+        maxX = Math.max(maxX, stitch.x);
+        maxY = Math.max(maxY, stitch.y);
+      }
+    }
+  }
+  const useStitchBounds = Number.isFinite(minX) && maxX > minX && maxY > minY;
+  const sourceX = useStitchBounds ? minX : 0;
+  const sourceY = useStitchBounds ? minY : 0;
+  const sourceWidth = Math.max(0.001, useStitchBounds ? maxX - minX : plan.width);
+  const sourceHeight = Math.max(0.001, useStitchBounds ? maxY - minY : plan.height);
+  const scale = Math.min(
+    hoopWidth / sourceWidth,
+    hoopHeight / sourceHeight,
+    designWidthMm != null ? designWidthMm / sourceWidth : 1,
+  );
+  const offsetX = (hoopWidth - sourceWidth * scale) / 2 - sourceX * scale;
+  const offsetY = (hoopHeight - sourceHeight * scale) / 2 - sourceY * scale;
 
   return {
     ...plan,
@@ -949,6 +979,17 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const [textReplaceEnabled, setTextReplaceEnabled] = useState(false);
   const [textOnlySvg, setTextOnlySvg] = useState<string | null>(null);
   const [ocrImageDims, setOcrImageDims] = useState<{ w: number; h: number } | null>(null);
+  const [sourceImageDims, setSourceImageDims] = useState<{ source: string; w: number; h: number } | null>(null);
+  useEffect(() => {
+    if (!sourceImageData) return;
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) setSourceImageDims({ source: sourceImageData, w: img.naturalWidth, h: img.naturalHeight });
+    };
+    img.src = sourceImageData.startsWith('data:') ? sourceImageData : `data:image/png;base64,${sourceImageData}`;
+    return () => { cancelled = true; };
+  }, [sourceImageData]);
   const [tracedBaseSvg, setTracedBaseSvg] = useState<string | null>(null);
   // M-perc-7b step 4: surface the perception verdict from /api/color-trace.
   // Both fields are populated only when the route ran the perception
@@ -2353,13 +2394,23 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   ))
     ? `${settings.hoopWidth}x${settings.hoopHeight}`
     : CUSTOM_HOOP_VALUE;
-  const artworkAspectRatio = imageData && !/^data:image\/svg\+xml/i.test(imageData) && ocrImageDims
-    ? ocrImageDims.w / Math.max(1, ocrImageDims.h)
-    : getSvgAspectRatio(svgContent) ?? getSvgAspectRatio(colorSvg);
-  const requestedDesignWidthMm = settings.designWidthMm ?? null;
-  const requestedDesignHeightMm = requestedDesignWidthMm != null && artworkAspectRatio
-    ? requestedDesignWidthMm / artworkAspectRatio
-    : null;
+  const artworkSvgForSizing = sourceImageData ? tracedBaseSvg : svgContent ?? colorSvg;
+  const tracedArtworkAspectRatio = useMemo(
+    () => artworkSvgForSizing ? embroideryArtworkAspectRatio(artworkSvgForSizing) : null,
+    [artworkSvgForSizing],
+  );
+  const originalArtworkAspectRatio = tracedArtworkAspectRatio
+    ? rotationDegrees === 0 ? tracedArtworkAspectRatio : 1 / tracedArtworkAspectRatio
+    : sourceImageData
+      ? sourceImageDims?.source === sourceImageData
+        ? sourceImageDims.w / Math.max(1, sourceImageDims.h)
+        : null
+      : getSvgAspectRatio(svgContent) ?? getSvgAspectRatio(colorSvg);
+  const requestedSizeInHoop = useMemo(() => settings.designWidthMm != null && originalArtworkAspectRatio
+    ? designSizeInHoop(settings.designWidthMm, originalArtworkAspectRatio, rotationDegrees)
+    : null, [settings.designWidthMm, originalArtworkAspectRatio, rotationDegrees]);
+  const requestedDesignWidthMm = requestedSizeInHoop?.width ?? null;
+  const requestedDesignHeightMm = requestedSizeInHoop?.height ?? null;
   const minimumDesignHoop = requestedDesignWidthMm != null && requestedDesignHeightMm != null
     ? getMinimumHoopForDesign(requestedDesignWidthMm, requestedDesignHeightMm)
     : null;
@@ -2510,7 +2561,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     heightMm: settings.hoopHeight,
     fabricColor: settings.fabricColor,
     fitArtworkToHoop: fitRasterArtworkToHoop,
-    designWidthMm: settings.designWidthMm ?? null,
+    designWidthMm: requestedDesignWidthMm,
     fillAngleDeg: parsedModernFillAngle ?? 45,
     fillMethod: settings.fillMethod ?? 'tatami',
     format: autoModernPreviewFormat,
@@ -2524,7 +2575,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     settings.hoopHeight,
     settings.fabricColor,
     fitRasterArtworkToHoop,
-    settings.designWidthMm,
+    requestedDesignWidthMm,
     parsedModernFillAngle,
     settings.fillMethod,
     autoModernPreviewFormat,
@@ -2608,8 +2659,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               includePreviewSvg: true,
               fabricColor: settings.fabricColor,
               classificationMode: 'logo-fill',
-              fitArtworkToHoop: fitRasterArtworkToHoop || settings.designWidthMm != null,
-              designWidthMm: settings.designWidthMm ?? undefined,
+              fitArtworkToHoop: fitRasterArtworkToHoop || requestedDesignWidthMm != null,
+              designWidthMm: requestedDesignWidthMm ?? undefined,
               pathAwareFill: true,
               defaultFillAngleDeg: parsedModernFillAngle ?? 45,
               fillAngleOverrideDeg: parsedModernFillAngle,
@@ -2691,7 +2742,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     useModernLogoPathPreview,
     settings.hoopHeight,
     settings.hoopWidth,
-    settings.designWidthMm,
+    requestedDesignWidthMm,
     settings.fabricColor,
   ]);
 
@@ -3230,6 +3281,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
           ),
           settings.hoopWidth,
           settings.hoopHeight,
+          requestedDesignWidthMm,
         );
         const letteringPlan = authoredLetteringSplit?.letteringSvg
           ? fitPlanToHoopCanvas(
@@ -3281,8 +3333,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             heightMm: settings.hoopHeight,
             includePreviewSvg: false,
             classificationMode: 'logo-fill',
-            fitArtworkToHoop: fitRasterArtworkToHoop || settings.designWidthMm != null,
-            designWidthMm: settings.designWidthMm ?? undefined,
+            fitArtworkToHoop: fitRasterArtworkToHoop || requestedDesignWidthMm != null,
+            designWidthMm: requestedDesignWidthMm ?? undefined,
             pathAwareFill: true,
             defaultFillAngleDeg: parsedModernFillAngle ?? 45,
             fillAngleOverrideDeg: parsedModernFillAngle,
@@ -3528,67 +3580,70 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       {isOpen && (
         <div className="p-4 space-y-4 animate-slide-down">
           <div className="rounded-lg border border-accent/40 bg-accent-soft/10 p-3" id="embroidery-image-size">
-            <label className="text-sm font-semibold text-foreground block mb-1" htmlFor="embroidery-design-width">
-              Embroidery image width (mm)
-            </label>
-            <input
-              id="embroidery-design-width"
-              type="number"
-              min={1}
-              step={1}
-              value={settings.designWidthMm ?? ''}
-              placeholder="Fit to hoop"
-              onChange={(event) => {
-                const value = event.target.value.trim();
-                clearActivePreset();
-                setSettings(current => ({
-                  ...current,
-                  designWidthMm: value === '' ? null : Math.max(1, Number(value) || 1),
-                }));
-                setLastResult(null);
-              }}
-              className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
-            />
-            <p className="text-xs text-text-muted mt-1">
-              Enter 50 for a 50 mm wide design. Width follows the selected image orientation; hoop size is under Advanced.
-            </p>
-            {sourceImageData && !/^data:image\/svg\+xml/i.test(sourceImageData) && (
-              <div className="mt-3">
-                <label className="text-sm font-semibold text-foreground block mb-1" htmlFor="embroidery-image-rotation">
-                  Rotate image in hoop
+            <h4 className="text-sm font-semibold text-foreground mb-2">Design size and orientation</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-sm font-semibold text-foreground block mb-1" htmlFor="embroidery-design-width">
+                  Original design width (mm)
                 </label>
-                <select
-                  id="embroidery-image-rotation"
-                  value={rotationDegrees}
+                <input
+                  id="embroidery-design-width"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={settings.designWidthMm ?? ''}
+                  placeholder="Auto-fit to hoop"
                   onChange={(event) => {
-                    const degrees = Number(event.target.value) as 0 | 90 | -90;
+                    const value = event.target.value.trim();
                     clearActivePreset();
-                    setRotationFailure(null);
-                    setSettings(current => ({ ...current, imageRotationDeg: degrees }));
+                    setSettings(current => ({
+                      ...current,
+                      designWidthMm: value === '' ? null : Math.max(1, Number(value) || 1),
+                    }));
                     setLastResult(null);
-                    setTracedBaseSvg(null);
-                    setAutoModernPreview(null);
-                    setAutoModernPreviewExport(null);
-                    onModernPreviewChange?.(null);
-                    onColorSvgChange?.(null);
                   }}
                   className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
-                >
-                  <option value={0}>Original orientation</option>
-                  <option value={90}>90° clockwise</option>
-                  <option value={-90}>90° counterclockwise</option>
-                </select>
-                <p className="text-xs text-text-muted mt-1">
-                  Rotation changes the embroidery preview and machine file. The artwork remains centered in the hoop.
-                </p>
-                {isRotatingImage && <p className="text-xs text-text-secondary mt-1" aria-live="polite">Rotating image…</p>}
-                {rotationError && <p className="text-xs text-red-600 mt-1" role="alert">{rotationError}</p>}
+                />
               </div>
-            )}
+              {sourceImageData && !/^data:image\/svg\+xml/i.test(sourceImageData) && (
+                <div>
+                  <label className="text-sm font-semibold text-foreground block mb-1" htmlFor="embroidery-image-rotation">
+                    Rotation in hoop
+                  </label>
+                  <select
+                    id="embroidery-image-rotation"
+                    value={rotationDegrees}
+                    onChange={(event) => {
+                      const degrees = Number(event.target.value) as 0 | 90 | -90;
+                      clearActivePreset();
+                      setRotationFailure(null);
+                      setSettings(current => ({ ...current, imageRotationDeg: degrees }));
+                      setLastResult(null);
+                      setTracedBaseSvg(null);
+                      setAutoModernPreview(null);
+                      setAutoModernPreviewExport(null);
+                      onModernPreviewChange?.(null);
+                      onColorSvgChange?.(null);
+                    }}
+                    className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
+                  >
+                    <option value={0}>Original orientation</option>
+                    <option value={90}>90° clockwise</option>
+                    <option value={-90}>90° counterclockwise</option>
+                  </select>
+                  {isRotatingImage && <p className="text-xs text-text-secondary mt-1" aria-live="polite">Rotating image…</p>}
+                  {rotationError && <p className="text-xs text-red-600 mt-1" role="alert">{rotationError}</p>}
+                </div>
+              )}
+            </div>
+            <p className="text-xs text-text-muted mt-2">
+              Set the stitched design width before rotation; blank image margins are excluded. Rotation swaps its direction in the hoop. Leave blank to fit automatically.
+            </p>
             {requestedDesignWidthMm != null && requestedDesignHeightMm != null && (
               <div className="mt-2 space-y-1" aria-live="polite">
                 <p className="text-xs text-text-secondary">
-                  At {requestedDesignWidthMm} mm wide, the artwork is about {requestedDesignHeightMm.toFixed(1)} mm tall.
+                  Size in hoop: {requestedDesignWidthMm.toFixed(1)} × {requestedDesignHeightMm.toFixed(1)} mm
+                  {rotationDegrees !== 0 ? ` after ${rotationDegrees === 90 ? 'clockwise' : 'counterclockwise'} rotation.` : '.'}
                   {minimumDesignHoop
                     ? ` Minimum preset hoop: ${minimumDesignHoop.width} × ${minimumDesignHoop.height} mm.`
                     : ` No listed preset fits; allow at least ${Math.ceil(requestedDesignWidthMm)} × ${Math.ceil(requestedDesignHeightMm)} mm.`}

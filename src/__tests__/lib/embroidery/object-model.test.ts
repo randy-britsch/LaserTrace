@@ -1,5 +1,5 @@
 import { classifyEmbroideryObject } from '@/lib/embroidery/object-classifier';
-import { adaptSvgToEmbroideryObjects } from '@/lib/embroidery/object-adapter';
+import { adaptSvgToEmbroideryObjects, embroideryArtworkAspectRatio } from '@/lib/embroidery/object-adapter';
 import { createStitchPlan } from '@/lib/embroidery/plan-stitches';
 import { summarizeEmbroideryObjects } from '@/lib/embroidery/stitchability';
 import { EMBROIDERY_SOURCE_REGION_ROLE, EMBROIDERY_SVG_ATTR } from '@/lib/embroidery-svg-contract';
@@ -23,6 +23,10 @@ function makeObject(overrides: Partial<EmbroideryObject> = {}): EmbroideryObject
 }
 
 describe('embroidery object adapter + classifier', () => {
+  it('measures the stitched artwork without counting empty image margins', () => {
+    const svg = '<svg viewBox="0 0 300 300"><path d="M 100 125 L 200 125 L 200 175 L 100 175 Z" fill="#ff0000"/></svg>';
+    expect(embroideryArtworkAspectRatio(svg)).toBeCloseTo(2);
+  });
   it('converts svg paths into EmbroideryObject[]', () => {
     const svg = '<svg viewBox="0 0 100 100"><path id="a" d="M 0 0 L 40 0 L 40 40 L 0 40 Z" fill="#ff0000"/><path id="b" d="M 60 10 L 95 10 L 95 20" stroke="#000000" fill="none"/></svg>';
     const objects = adaptSvgToEmbroideryObjects({

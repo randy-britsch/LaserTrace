@@ -488,7 +488,7 @@ export interface EmbroiderySettings {
   perceptionCategoryHint?: PerceptionCategoryHint;
   hoopWidth: number;           // mm
   hoopHeight: number;          // mm
-  designWidthMm?: number | null; // Desired artwork width, independent of hoop
+  designWidthMm?: number | null; // Desired width in the source artwork orientation, independent of hoop
   imageRotationDeg?: 0 | 90 | -90; // Raster artwork rotation before tracing and export
   threadColors: string[];      // Hex colors assigned across traced paths
   runningStitchLength: number; // mm

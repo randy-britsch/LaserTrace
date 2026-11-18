@@ -794,7 +794,7 @@ export default function Home() {
                       }}
                       className="rounded-lg border border-accent/40 bg-accent-soft/20 px-3 py-2 text-sm font-semibold text-accent hover:bg-accent-soft/40"
                     >
-                      Change embroidery image size (mm) ↓
+                      Set design size &amp; rotation ↓
                     </a>
                   </div>
                 )}

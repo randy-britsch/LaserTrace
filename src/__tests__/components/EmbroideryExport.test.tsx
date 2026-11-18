@@ -5,7 +5,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import EmbroideryExport, { detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, rotateImageDataForEmbroidery, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg, usesLimitedRetracePesRouting, usesTracedSatinLines } from '@/components/EmbroideryExport';
+import EmbroideryExport, { designSizeInHoop, detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, rotateImageDataForEmbroidery, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg, usesLimitedRetracePesRouting, usesTracedSatinLines } from '@/components/EmbroideryExport';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { measureEmbroideryText } from '@/lib/embroidery-font-renderer';
@@ -99,6 +99,27 @@ describe('authored embroidery lettering routing', () => {
     expect(result.blocks[0].stitches[0].x).toBeCloseTo(41.667, 2);
   });
 
+  it('sizes illustration stitches to the requested width while ignoring blank canvas margins', () => {
+    const result = fitPlanToHoopCanvas({
+      width: 200,
+      height: 100,
+      stitchCount: 2,
+      colorChanges: 0,
+      blocks: [{
+        color: '#000000',
+        stitches: [
+          { x: 50, y: 25, cmd: STITCH },
+          { x: 150, y: 75, cmd: STITCH },
+        ],
+      }],
+    }, 120, 180, 75);
+
+    expect(result.width).toBeCloseTo(75);
+    expect(result.height).toBeCloseTo(37.5);
+    expect(result.blocks[0].stitches[0]).toMatchObject({ x: 22.5, y: 71.25 });
+    expect(result.blocks[0].stitches[1]).toMatchObject({ x: 97.5, y: 108.75 });
+  });
+
   it('recognizes machine-ready font geometry without treating ordinary text as authored lettering', () => {
     expect(hasAuthoredEmbroideryLettering('<path data-embroidery-text-element="satin"/>')).toBe(true);
     expect(hasAuthoredEmbroideryLettering('<path data-embroidery-text-element="running"/>')).toBe(true);
@@ -140,6 +161,12 @@ describe('embroidery image preprocessing', () => {
   afterEach(() => {
     global.Image = originalImage;
     jest.restoreAllMocks();
+  });
+
+  it('preserves the original design size when rotating in either direction', () => {
+    expect(designSizeInHoop(150, 2, 0)).toEqual({ width: 150, height: 75 });
+    expect(designSizeInHoop(150, 2, 90)).toEqual({ width: 75, height: 150 });
+    expect(designSizeInHoop(150, 2, -90)).toEqual({ width: 75, height: 150 });
   });
 
   it.each([
@@ -430,7 +457,7 @@ describe('EmbroideryExport', () => {
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,source" defaultOpen />);
 
-    const rotation = screen.getByLabelText('Rotate image in hoop');
+    const rotation = screen.getByLabelText('Rotation in hoop');
     expect(rotation).toHaveValue('0');
     expect(screen.getByRole('option', { name: '90° clockwise' })).toHaveValue('90');
     expect(screen.getByRole('option', { name: '90° counterclockwise' })).toHaveValue('-90');
@@ -443,9 +470,9 @@ describe('EmbroideryExport', () => {
     render(<EmbroideryExport svgContent={'<svg viewBox="0 0 100 200"><path d="M10 10 L90 190"/></svg>'} defaultOpen />);
 
     fireEvent.change(screen.getByLabelText('Hoop size'), { target: { value: '50x70' } });
-    fireEvent.change(screen.getByLabelText('Embroidery image width (mm)'), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '50' } });
 
-    expect(screen.getByText(/At 50 mm wide, the artwork is about 100\.0 mm tall\. Minimum preset hoop: 120 × 180 mm\./)).toBeInTheDocument();
+    expect(screen.getByText(/Size in hoop: 50\.0 × 112\.5 mm\. Minimum preset hoop: 120 × 180 mm\./)).toBeInTheDocument();
     expect(screen.getByText(/The selected 50 × 70 mm hoop is too small for that size, so the design will be scaled down to fit\./)).toBeInTheDocument();
   });
 
@@ -619,7 +646,7 @@ describe('EmbroideryExport', () => {
 
     expect(screen.getByText('Target Format')).toBeInTheDocument();
     expect(screen.getByText('Stitch Plan')).toBeInTheDocument();
-    const sizeField = screen.getByLabelText('Embroidery image width (mm)');
+    const sizeField = screen.getByLabelText('Original design width (mm)');
     expect(sizeField).toBeInTheDocument();
     expect(sizeField.compareDocumentPosition(screen.getByText('Presets')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText(/Advanced: Hoop size/).closest('details')).not.toHaveAttribute('open');

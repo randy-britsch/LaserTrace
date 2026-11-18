@@ -157,6 +157,19 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
   }));
 }
 
+/** Aspect ratio of the paths the embroidery adapter actually sizes, excluding image margins. */
+export function embroideryArtworkAspectRatio(svgContent: string): number | null {
+  const geometry = readSvgGeometry(svgContent);
+  const transform = readGlobalPathTransform(svgContent);
+  const paths = filterLikelyEdgeBackgroundSources(
+    extractPathSources(svgContent),
+    geometry,
+    transform,
+  ).flatMap(expandTextPathSource);
+  const bounds = boundsForPathSources(paths, transform);
+  return bounds && bounds.width > 0 && bounds.height > 0 ? bounds.width / bounds.height : null;
+}
+
 export function buildEmbroideryObjectsPreviewSvg(
   objects: EmbroideryObject[],
   hoopWidthMm: number,
