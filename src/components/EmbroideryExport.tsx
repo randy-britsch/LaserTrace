@@ -933,6 +933,7 @@ export function renderRasterLineArtPreviewSvg(
 
 export default function EmbroideryExport({ svgContent, imageData: sourceImageData, fileName = 'design', sampleArtworkHint = null, defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onTraceProgressChange, onTraceErrorChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
+  const [autoSelectHoop, setAutoSelectHoop] = useState(true);
   const [rotatedImage, setRotatedImage] = useState<{ source: string; degrees: 90 | -90; data: string } | null>(null);
   const [rotationFailure, setRotationFailure] = useState<{ source: string; degrees: 90 | -90; message: string } | null>(null);
   const rotationDegrees = settings.imageRotationDeg ?? 0;
@@ -2414,6 +2415,15 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const minimumDesignHoop = requestedDesignWidthMm != null && requestedDesignHeightMm != null
     ? getMinimumHoopForDesign(requestedDesignWidthMm, requestedDesignHeightMm)
     : null;
+  const automaticHoopChoice = minimumDesignHoop ?? (requestedSizeInHoop ? HOOP_SIZE_PRESETS[HOOP_SIZE_PRESETS.length - 1] : null);
+  const automaticHoopWidth = automaticHoopChoice?.width ?? null;
+  const automaticHoopHeight = automaticHoopChoice?.height ?? null;
+  useEffect(() => {
+    if (!autoSelectHoop || automaticHoopWidth == null || automaticHoopHeight == null) return;
+    setSettings(current => current.hoopWidth === automaticHoopWidth && current.hoopHeight === automaticHoopHeight
+      ? current
+      : { ...current, hoopWidth: automaticHoopWidth, hoopHeight: automaticHoopHeight });
+  }, [autoSelectHoop, automaticHoopWidth, automaticHoopHeight]);
   const fitsSelectedHoopAtRequestedSize = requestedDesignWidthMm != null && requestedDesignHeightMm != null && (
     settings.hoopWidth >= requestedDesignWidthMm && settings.hoopHeight >= requestedDesignHeightMm
   );
@@ -2953,6 +2963,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
   const updateHoopSize = (nextSize: Partial<Pick<EmbroiderySettings, 'hoopWidth' | 'hoopHeight'>>) => {
     clearActivePreset();
+    setAutoSelectHoop(false);
     setSettings((current) => ({ ...current, ...nextSize }));
     setLastResult(null);
   };
@@ -3645,7 +3656,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                   Size in hoop: {requestedDesignWidthMm.toFixed(1)} × {requestedDesignHeightMm.toFixed(1)} mm
                   {rotationDegrees !== 0 ? ` after ${rotationDegrees === 90 ? 'clockwise' : 'counterclockwise'} rotation.` : '.'}
                   {minimumDesignHoop
-                    ? ` Minimum preset hoop: ${minimumDesignHoop.width} × ${minimumDesignHoop.height} mm.`
+                    ? ` ${autoSelectHoop ? 'Hoop selected automatically' : 'Smallest fitting preset hoop'}: ${minimumDesignHoop.width} × ${minimumDesignHoop.height} mm.`
                     : ` No listed preset fits; allow at least ${Math.ceil(requestedDesignWidthMm)} × ${Math.ceil(requestedDesignHeightMm)} mm.`}
                 </p>
                 {!fitsSelectedHoopAtRequestedSize && (
@@ -4278,9 +4289,18 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               <div>
                 <details className="mt-3 rounded-lg border border-border-subtle bg-background/50">
                   <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-text-secondary">
-                    Advanced: Hoop size — {settings.hoopWidth} × {settings.hoopHeight} mm
+                    Advanced: Hoop size — {settings.hoopWidth} × {settings.hoopHeight} mm{autoSelectHoop && automaticHoopChoice ? ' (auto)' : ''}
                   </summary>
                   <div className="px-3 pb-3">
+                    <label className="flex items-center gap-2 mb-2 text-xs text-text-secondary">
+                      <input
+                        type="checkbox"
+                        checked={autoSelectHoop}
+                        onChange={(event) => setAutoSelectHoop(event.target.checked)}
+                        aria-label="Automatically select a hoop that fits the design"
+                      />
+                      Automatically select the smallest hoop that fits
+                    </label>
                     <label className="text-xs font-medium text-text-secondary block mb-1">Hoop Size</label>
                     <select
                       value={selectedHoopValue}

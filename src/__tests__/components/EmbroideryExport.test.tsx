@@ -466,14 +466,30 @@ describe('EmbroideryExport', () => {
     expect(screen.getByLabelText('Download PES file')).toBeDisabled();
   });
 
-  it('recommends a hoop that fits the requested artwork size and warns when the selected hoop is too small', () => {
+  it('selects the smallest preset hoop when the requested design size changes', async () => {
+    render(<EmbroideryExport svgContent={'<svg viewBox="0 0 100 200"><path d="M10 10 L90 190"/></svg>'} defaultOpen />);
+
+    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '50' } });
+    await waitFor(() => expect(screen.getByLabelText('Hoop size')).toHaveValue('120x180'));
+    expect(screen.getByText(/Hoop selected automatically: 120 × 180 mm/)).toBeInTheDocument();
+    expect(screen.queryByText(/too small for that size/)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '20' } });
+    await waitFor(() => expect(screen.getByLabelText('Hoop size')).toHaveValue('50x70'));
+  });
+
+  it('preserves a manually selected hoop and warns when it is too small', async () => {
     render(<EmbroideryExport svgContent={'<svg viewBox="0 0 100 200"><path d="M10 10 L90 190"/></svg>'} defaultOpen />);
 
     fireEvent.change(screen.getByLabelText('Hoop size'), { target: { value: '50x70' } });
+    expect(screen.getByLabelText('Automatically select a hoop that fits the design')).not.toBeChecked();
     fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '50' } });
 
-    expect(screen.getByText(/Size in hoop: 50\.0 × 112\.5 mm\. Minimum preset hoop: 120 × 180 mm\./)).toBeInTheDocument();
+    expect(screen.getByText(/Size in hoop: 50\.0 × 112\.5 mm\. Smallest fitting preset hoop: 120 × 180 mm\./)).toBeInTheDocument();
     expect(screen.getByText(/The selected 50 × 70 mm hoop is too small for that size, so the design will be scaled down to fit\./)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Automatically select a hoop that fits the design'));
+    await waitFor(() => expect(screen.getByLabelText('Hoop size')).toHaveValue('120x180'));
   });
 
   it('keeps automatic satin conversion opt-in and routes preview through the selected mode', async () => {
