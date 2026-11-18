@@ -62,7 +62,7 @@ import {
   type EmbroiderySvgStitchRole,
   type EmbroiderySvgSourceRegionRole,
 } from '@/lib/embroidery-svg-contract';
-import { distance, flattenPath, type Point } from '@/lib/processing/svg-path';
+import { distance, flattenPath, parseSvgPath, type Point } from '@/lib/processing/svg-path';
 import { vectorize } from '@/lib/processing/vectorize';
 import { DEFAULT_SETTINGS } from '@/lib/types';
 import { resolveArtworkStyle, logPerceptionHeuristicDiscrepancy, type PerceptionCategoryHint } from './perception-classify';
@@ -284,6 +284,7 @@ async function traceMaskPathsWithPotrace(
   options: TraceMaskPathOptions,
   deps: { sharp: SharpModule; potrace: PotraceModule },
   sourceRegionOverride?: TraceMaskSourceRegion,
+  offset?: { x: number; y: number },
 ): Promise<string[]> {
   const maskPng = await deps.sharp(mask, { raw: { width: dimensions.width, height: dimensions.height, channels: 1 } })
     .png()
@@ -304,7 +305,17 @@ async function traceMaskPathsWithPotrace(
     });
   });
 
-  const paths = svg.match(/<path[^>]*\/?\s*>/g) || [];
+  const paths = (svg.match(/<path[^>]*\/?\s*>/g) || []).map(pathElement => {
+    if (!offset || (offset.x === 0 && offset.y === 0)) return pathElement;
+    const pathData = extractPathD(pathElement);
+    if (!pathData) return pathElement;
+    const translated = parseSvgPath(pathData).map(command => (
+      command.type === 'Z'
+        ? 'Z'
+        : `${command.type} ${command.points.map(point => `${point.x + offset.x} ${point.y + offset.y}`).join(' ')}`
+    )).join(' ');
+    return pathElement.replace(/(\bd\s*=\s*")[^"]*(")/i, (_match, prefix: string, suffix: string) => `${prefix}${translated}${suffix}`);
+  });
   if (sourceRegionOverride) {
     return paths.map(pathElement => markSourceRegionPath(pathElement, sourceRegionOverride.id, sourceRegionOverride.role));
   }
@@ -859,6 +870,119 @@ function createForegroundComponentMask(
   }
 
   return componentMask;
+}
+
+function createCroppedForegroundComponentMask(
+  mask: Buffer,
+  dimensions: { width: number; height: number },
+  seedIndex: number,
+): { mask: Buffer; width: number; height: number; offsetX: number; offsetY: number } {
+  const visited = new Uint8Array(mask.length);
+  const queue = [seedIndex];
+  visited[seedIndex] = 1;
+  let minX = dimensions.width;
+  let minY = dimensions.height;
+  let maxX = 0;
+  let maxY = 0;
+
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const pixel = queue[cursor];
+    const x = pixel % dimensions.width;
+    const y = Math.floor(pixel / dimensions.width);
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+    const neighbors = [
+      x > 0 ? pixel - 1 : -1,
+      x < dimensions.width - 1 ? pixel + 1 : -1,
+      y > 0 ? pixel - dimensions.width : -1,
+      y < dimensions.height - 1 ? pixel + dimensions.width : -1,
+    ];
+    for (const neighbor of neighbors) {
+      if (neighbor < 0 || visited[neighbor] || mask[neighbor] !== 0) continue;
+      visited[neighbor] = 1;
+      queue.push(neighbor);
+    }
+  }
+
+  const padding = 2;
+  const width = maxX - minX + 1 + padding * 2;
+  const height = maxY - minY + 1 + padding * 2;
+  const componentMask = Buffer.alloc(width * height, 255);
+  for (const pixel of queue) {
+    const x = pixel % dimensions.width;
+    const y = Math.floor(pixel / dimensions.width);
+    componentMask[(y - minY + padding) * width + x - minX + padding] = 0;
+  }
+  return {
+    mask: componentMask,
+    width,
+    height,
+    offsetX: minX - padding,
+    offsetY: minY - padding,
+  };
+}
+
+function detectSingleInkArtwork(
+  pixels: Uint8Array,
+  alphaMask: Uint8Array,
+  width: number,
+  height: number,
+): { mask: Buffer; color: string; components: TraceMaskComponent[] } | null {
+  const pixelCount = width * height;
+  let sampled = 0;
+  let white = 0;
+  let darkCore = 0;
+  let red = 0;
+  let green = 0;
+  let blue = 0;
+  for (let i = 0; i < pixelCount; i += 4) {
+    if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+    sampled++;
+    const r = pixels[i * 3];
+    const g = pixels[i * 3 + 1];
+    const b = pixels[i * 3 + 2];
+    const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (r >= 235 && g >= 235 && b >= 235 && Math.max(r, g, b) - Math.min(r, g, b) <= 15) white++;
+    if (luminance < 50) {
+      darkCore++;
+      red += r;
+      green += g;
+      blue += b;
+    }
+  }
+  if (sampled === 0 || white / sampled < 0.35 || darkCore / sampled < 0.03) return null;
+  const core: [number, number, number] = [red / darkCore, green / darkCore, blue / darkCore];
+  const coreLuminance = 0.299 * core[0] + 0.587 * core[1] + 0.114 * core[2];
+  let otherColor = 0;
+  for (let i = 0; i < pixelCount; i += 4) {
+    if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+    const r = pixels[i * 3];
+    const g = pixels[i * 3 + 1];
+    const b = pixels[i * 3 + 2];
+    const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+    const inkFraction = Math.max(0, Math.min(1, (255 - luminance) / (255 - coreLuminance)));
+    const expected = core.map(channel => 255 * (1 - inkFraction) + channel * inkFraction);
+    if (Math.max(Math.abs(r - expected[0]), Math.abs(g - expected[1]), Math.abs(b - expected[2])) > 25) otherColor++;
+  }
+  // Accents and multicolor artwork must continue through the regular palette
+  // tracer. This path is for a single ink plus its antialiasing on white.
+  if (otherColor / sampled > 0.003) return null;
+
+  const mask = Buffer.alloc(pixelCount, 255);
+  for (let i = 0; i < pixelCount; i++) {
+    if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+    const r = pixels[i * 3];
+    const g = pixels[i * 3 + 1];
+    const b = pixels[i * 3 + 2];
+    if (0.299 * r + 0.587 * g + 0.114 * b < 180) mask[i] = 0;
+  }
+  const components = collectForegroundComponents(mask, { width, height })
+    .filter(component => component.area >= 20);
+  if (components.length < 8 || components.length > 100) return null;
+  const color = `#${core.map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('')}`;
+  return { mask, color, components };
 }
 
 function moveForegroundComponentToMasks(
@@ -2875,6 +2999,49 @@ export async function POST(request: NextRequest) {
     }
     const hasNativeTransparency = hasAlpha && transparentCount / (w * h) > 0.01;
 
+    if (requestedStyle === 'logo' && !hasNativeTransparency && !isFlatOutlinedIllustration
+      && !body.threadColors?.length) {
+      const singleInk = detectSingleInkArtwork(pixels, alphaMask, w, h);
+      if (singleInk) {
+        const paths: string[] = [];
+        for (const component of singleInk.components) {
+          const cropped = createCroppedForegroundComponentMask(singleInk.mask, { width: w, height: h }, component.seedIndex);
+          const traced = await traceMaskPathsWithPotrace(
+            cropped.mask,
+            singleInk.color,
+            { width: cropped.width, height: cropped.height },
+            { turdSize: 3, alphaMax: 0.95, optTolerance: 0.28 },
+            { sharp, potrace },
+            {
+              id: `src-fill-${singleInk.color.slice(1)}-${component.minY}-${component.minX}-${component.area}`,
+              role: EMBROIDERY_SOURCE_REGION_ROLE.fill,
+              fillRatio: 1,
+              seedIndex: component.seedIndex,
+            },
+            { x: cropped.offsetX, y: cropped.offsetY },
+          );
+          paths.push(...traced.map(path => markStitchRolePath(
+            colorizePath(path, singleInk.color, EMBROIDERY_FILL_MODE.solid),
+            EMBROIDERY_STITCH_ROLE.fillRegion,
+          )));
+        }
+        if (paths.length > 0) {
+          const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}">\n  <g id="color-0" ${EMBROIDERY_SVG_ATTR.threadColor}="${singleInk.color}">\n${paths.join('\n')}\n  </g>\n</svg>`;
+          return NextResponse.json({
+            success: true,
+            svg,
+            colorCount: 1,
+            detectedColors: [singleInk.color],
+            traceMode: 'flat_graphic',
+            recommendedStitchType: 'auto_fill',
+            perceptionCategory: 'logo',
+            perceptionConfidence: 1,
+            perceptionSource: 'requested',
+          });
+        }
+      }
+    }
+
     if (!hasNativeTransparency) {
       const bgMask = detectEdgeBackground(pixels, w, h);
       for (let i = 0; i < w * h; i++) {
@@ -4759,16 +4926,20 @@ export async function POST(request: NextRequest) {
       if (separateWordmarkFills) {
         // Each letter needs its own stitch object. One compound path lets the
         // fill planner sew visible travel lines between unrelated glyphs.
-        paths = (await Promise.all(sourceRegions.map(region =>
-          traceMaskPathsWithPotrace(
-            createForegroundComponentMask(mask, { width: w, height: h }, region.seedIndex),
+        paths = [];
+        for (const region of sourceRegions) {
+          const component = createCroppedForegroundComponentMask(mask, { width: w, height: h }, region.seedIndex);
+          const regionPaths = await traceMaskPathsWithPotrace(
+            component.mask,
             threadColors[c],
-            { width: w, height: h },
+            { width: component.width, height: component.height },
             { turdSize, alphaMax, optTolerance },
             { sharp, potrace },
             { ...region, role: EMBROIDERY_SOURCE_REGION_ROLE.fill },
-          ),
-        ))).flat();
+            { x: component.offsetX, y: component.offsetY },
+          );
+          paths.push(...regionPaths);
+        }
       } else if (convertOutlineComponents) {
         const remainingMask = Buffer.from(mask);
         const outlineMask = Buffer.alloc(mask.length, 255);

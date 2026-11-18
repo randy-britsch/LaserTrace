@@ -741,6 +741,38 @@ describe('POST /api/color-trace', () => {
     expect(fillPaths).toHaveLength(6);
     expect(fillPaths.every(path => path.includes('data-source-region-role="fill"'))).toBe(true);
     expect(blackGroup).not.toContain('fill="none"');
+    const startPoints = fillPaths.map(path => path.match(/\bd="M ([-\d.]+) ([-\d.]+)/)?.slice(1).map(Number));
+    expect(startPoints).toEqual([[6, 18], [33, 18], [60, 18], [87, 18], [114, 18], [143, 18]]);
+  });
+
+  it('traces a single-ink raster wordmark as filled image regions', async () => {
+    const width = 240;
+    const height = 80;
+    const pixels = Buffer.alloc(width * height * 4, 255);
+    for (const left of [8, 36, 64, 92, 120, 148, 176, 204]) {
+      for (let y = 20; y < 55; y++) {
+        for (let x = left; x < left + 16; x++) {
+          const index = (y * width + x) * 4;
+          pixels[index] = 0;
+          pixels[index + 1] = 1;
+          pixels[index + 2] = 60;
+        }
+      }
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
+    const response = await POST(buildRequest({
+      imageData: `data:image/png;base64,${buffer.toString('base64')}`,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+    const group = getThreadGroup(data.svg, '#00013c');
+    const paths = group.match(/<path[^>]*data-stitch-role="fill-region"[^>]*>/g) ?? [];
+
+    expect(response.status).toBe(200);
+    expect(data.detectedColors).toEqual(['#00013c']);
+    expect(paths).toHaveLength(8);
+    expect(paths.every(path => path.includes('data-fill-mode="solid"'))).toBe(true);
+    expect(group).not.toContain('fill="none"');
   });
 
   it('collapses dark-gray wordmark edge aliases while preserving a chromatic logo accent', async () => {
