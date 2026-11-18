@@ -489,6 +489,7 @@ export interface EmbroiderySettings {
   hoopWidth: number;           // mm
   hoopHeight: number;          // mm
   designWidthMm?: number | null; // Desired artwork width, independent of hoop
+  imageRotationDeg?: 0 | 90 | -90; // Raster artwork rotation before tracing and export
   threadColors: string[];      // Hex colors assigned across traced paths
   runningStitchLength: number; // mm
   fillStitchLength: number;    // mm
@@ -530,6 +531,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   hoopWidth: 100,
   hoopHeight: 100,
   designWidthMm: null,
+  imageRotationDeg: 0,
   threadColors: ['#111827', '#dc2626', '#2563eb', '#16a34a'],
   runningStitchLength: 2.5,
   fillStitchLength: 4.0,

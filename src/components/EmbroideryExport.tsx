@@ -251,10 +251,7 @@ function getSvgAspectRatio(svg: string | null | undefined): number | null {
 
 function getMinimumHoopForDesign(widthMm: number, heightMm: number) {
   return [...HOOP_SIZE_PRESETS]
-    .filter(({ width, height }) => (
-      (width >= widthMm && height >= heightMm)
-      || (width >= heightMm && height >= widthMm)
-    ))
+    .filter(({ width, height }) => width >= widthMm && height >= heightMm)
     .sort((a, b) => a.width * a.height - b.width * b.height)[0] ?? null;
 }
 
@@ -638,6 +635,36 @@ export function resizeImageForApi(base64: string, maxDimension = MAX_API_DIMENSI
   });
 }
 
+export function rotateImageDataForEmbroidery(base64: string, degrees: 90 | -90): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const sourceWidth = image.naturalWidth || image.width;
+        const sourceHeight = image.naturalHeight || image.height;
+        const canvas = document.createElement('canvas');
+        canvas.width = sourceHeight;
+        canvas.height = sourceWidth;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Canvas is unavailable.');
+        if (degrees === 90) {
+          context.translate(sourceHeight, 0);
+          context.rotate(Math.PI / 2);
+        } else {
+          context.translate(0, sourceWidth);
+          context.rotate(-Math.PI / 2);
+        }
+        context.drawImage(image, 0, 0);
+        resolve(canvas.toDataURL('image/png'));
+      } catch (error) {
+        reject(error);
+      }
+    };
+    image.onerror = () => reject(new Error('Could not load the image for rotation.'));
+    image.src = base64.startsWith('data:') ? base64 : `data:image/png;base64,${base64}`;
+  });
+}
+
 const ALWAYS_CENTERLINE_TYPES = new Set(['whitework']);
 const FILL_ONLY_TYPES = new Set(['auto_fill', 'auto_fill_outline', 'contour_fill', 'circular_fill', 'meander_fill', 'zigzag']);
 const CENTERLINE_IF_MONOCHROME_TYPES = new Set(['outline_light_fill', 'running_stitch', 'bean_stitch']);
@@ -874,8 +901,34 @@ export function renderRasterLineArtPreviewSvg(
   });
 }
 
-export default function EmbroideryExport({ svgContent, imageData, fileName = 'design', sampleArtworkHint = null, defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onTraceProgressChange, onTraceErrorChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
+export default function EmbroideryExport({ svgContent, imageData: sourceImageData, fileName = 'design', sampleArtworkHint = null, defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onTraceProgressChange, onTraceErrorChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
+  const [rotatedImage, setRotatedImage] = useState<{ source: string; degrees: 90 | -90; data: string } | null>(null);
+  const [rotationFailure, setRotationFailure] = useState<{ source: string; degrees: 90 | -90; message: string } | null>(null);
+  const rotationDegrees = settings.imageRotationDeg ?? 0;
+  const rotationRequested = Boolean(sourceImageData && !/^data:image\/svg\+xml/i.test(sourceImageData) && rotationDegrees !== 0);
+  const rotatedImageReady = rotationRequested && rotatedImage !== null && rotatedImage.source === sourceImageData && rotatedImage.degrees === rotationDegrees;
+  const imageData = rotationRequested ? (rotatedImageReady ? rotatedImage?.data ?? null : null) : sourceImageData;
+  const rotationError = rotationRequested && rotationFailure !== null && rotationFailure.source === sourceImageData && rotationFailure.degrees === rotationDegrees
+    ? rotationFailure.message
+    : null;
+  const isRotatingImage = rotationRequested && !rotatedImageReady && !rotationError;
+  useEffect(() => {
+    if (!rotationRequested || !sourceImageData || rotationDegrees === 0) return;
+    let cancelled = false;
+    rotateImageDataForEmbroidery(sourceImageData, rotationDegrees).then(data => {
+      if (cancelled) return;
+      setRotatedImage({ source: sourceImageData, degrees: rotationDegrees, data });
+      setRotationFailure(null);
+    }).catch(error => {
+      if (!cancelled) setRotationFailure({
+        source: sourceImageData,
+        degrees: rotationDegrees,
+        message: error instanceof Error ? error.message : 'Could not rotate the image.',
+      });
+    });
+    return () => { cancelled = true; };
+  }, [rotationRequested, rotationDegrees, sourceImageData]);
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastResult, setLastResult] = useState<ReturnType<typeof prepareEmbroiderySvg> | null>(null);
   const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpen);
@@ -973,6 +1026,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
       setMergedSvg(null);
       setTextOnlySvg(null);
       setOcrImageDims(null);
+      setTracedBaseSvg(null);
     }
     if (!imageData || !isOpen) {
       setTracedBaseSvg(null);
@@ -987,19 +1041,19 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
   // same string would wipe a previously-merged text overlay.
   const showTextOverlay = textReplaceEnabled && textRegions.length > 0;
   const textRegionsKey = `${settings.hoopWidth}x${settings.hoopHeight}|${textRegions.map(r => `${r.id}:${r.text}:${r.fontId}:${r.sizeMode}:${r.textColor}:${r.fontSizeMm ?? ''}:${r.placement ?? 'image'}:${r.bbox.x}:${r.bbox.y}:${r.bbox.width}:${r.bbox.height}`).join('|')}`;
-  const textOverlayBaseSvg = tracedBaseSvg ?? svgContent;
+  const textOverlayBaseSvg = tracedBaseSvg ?? (rotationRequested ? null : svgContent);
   const mergedTextOverlayIsCurrent = showTextOverlay
     && mergedSvg?.for === textOverlayBaseSvg
     && mergedSvg.textKey === textRegionsKey
     && mergedSvg.version === TEXT_MERGE_VERSION;
   const colorSvg = mergedTextOverlayIsCurrent
     ? mergedSvg.svg
-    : tracedBaseSvg ?? (showTextOverlay ? svgContent : null);
-  const textOnlyEditorMode = !imageData && !svgContent && !importedPlan;
+    : tracedBaseSvg ?? (showTextOverlay && !rotationRequested ? svgContent : null);
+  const textOnlyEditorMode = !sourceImageData && !svgContent && !importedPlan;
   const textOnlyDesignActive = textOnlyEditorMode && showTextOverlay;
-  const isDirectSvgUpload = Boolean(svgContent) && !imageData && !importedPlan && !textOnlyDesignActive;
+  const isDirectSvgUpload = Boolean(svgContent) && !sourceImageData && !importedPlan && !textOnlyDesignActive;
   const activeTextOnlySvg = textOnlyDesignActive ? textOnlySvg : null;
-  const embroideryInputSvg = activeTextOnlySvg ?? colorSvg ?? svgContent;
+  const embroideryInputSvg = activeTextOnlySvg ?? colorSvg ?? (rotationRequested ? null : svgContent);
   const textArtworkReady = textOnlyDesignActive
     ? Boolean(textOnlySvg)
     : !showTextOverlay || mergedTextOverlayIsCurrent;
@@ -1013,10 +1067,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   useEffect(() => {
     onProcessingChange?.(
-      isAnalyzing || isPreparingObjects || isColorTracing
+      isRotatingImage || isAnalyzing || isPreparingObjects || isColorTracing
       || ((showTextOverlay || textOnlyDesignActive) && !textArtworkReady),
     );
-  }, [isAnalyzing, isPreparingObjects, isColorTracing, showTextOverlay, textOnlyDesignActive, textArtworkReady, onProcessingChange]);
+  }, [isRotatingImage, isAnalyzing, isPreparingObjects, isColorTracing, showTextOverlay, textOnlyDesignActive, textArtworkReady, onProcessingChange]);
 
   const pipelineLabel = (pipeline: EmbroideryPipelineRecommendation): string => {
     switch (pipeline) {
@@ -1935,10 +1989,10 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
 
   const resolveTextAwareExportSvg = async (): Promise<string | null> => {
     if (textOnlyDesignActive) return textOnlySvg ?? renderTextOnlyDesignSvg();
-    if (!showTextOverlay) return colorSvg ?? svgContent;
+    if (!showTextOverlay) return embroideryInputSvg;
     if (mergedTextOverlayIsCurrent) return mergedSvg.svg;
     if (textOverlayBaseSvg) return renderTextOverlaySvg(textOverlayBaseSvg);
-    return colorSvg ?? svgContent;
+    return embroideryInputSvg;
   };
 
   // Routes line art through centerline tracing for clean shapes, color art through color-trace.
@@ -2310,8 +2364,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     ? getMinimumHoopForDesign(requestedDesignWidthMm, requestedDesignHeightMm)
     : null;
   const fitsSelectedHoopAtRequestedSize = requestedDesignWidthMm != null && requestedDesignHeightMm != null && (
-    (settings.hoopWidth >= requestedDesignWidthMm && settings.hoopHeight >= requestedDesignHeightMm)
-    || (settings.hoopWidth >= requestedDesignHeightMm && settings.hoopHeight >= requestedDesignWidthMm)
+    settings.hoopWidth >= requestedDesignWidthMm && settings.hoopHeight >= requestedDesignHeightMm
   );
 
   const handleTextRegionsChange = (regions: EditableTextRegion[]) => {
@@ -2439,7 +2492,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
     onStitchPlanChange?.(!textArtworkReady ? null : stitchPlan);
   }, [stitchPlan, textOnlyDesignActive, textArtworkReady, onStitchPlanChange]);
 
-  const autoModernPreviewInput = colorSvg ?? svgContent;
+  const autoModernPreviewInput = colorSvg ?? (rotationRequested ? null : svgContent);
   const fitRasterArtworkToHoop = Boolean(imageData && !/^data:image\/svg\+xml/i.test(imageData));
   const useModernLogoPathPreview = !showTextOverlay
     && (canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings))
@@ -3497,8 +3550,41 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
               className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
             />
             <p className="text-xs text-text-muted mt-1">
-              Enter 50 for a 50 mm wide heart. The image stays centered; hoop size is under Advanced.
+              Enter 50 for a 50 mm wide design. Width follows the selected image orientation; hoop size is under Advanced.
             </p>
+            {sourceImageData && !/^data:image\/svg\+xml/i.test(sourceImageData) && (
+              <div className="mt-3">
+                <label className="text-sm font-semibold text-foreground block mb-1" htmlFor="embroidery-image-rotation">
+                  Rotate image in hoop
+                </label>
+                <select
+                  id="embroidery-image-rotation"
+                  value={rotationDegrees}
+                  onChange={(event) => {
+                    const degrees = Number(event.target.value) as 0 | 90 | -90;
+                    clearActivePreset();
+                    setRotationFailure(null);
+                    setSettings(current => ({ ...current, imageRotationDeg: degrees }));
+                    setLastResult(null);
+                    setTracedBaseSvg(null);
+                    setAutoModernPreview(null);
+                    setAutoModernPreviewExport(null);
+                    onModernPreviewChange?.(null);
+                    onColorSvgChange?.(null);
+                  }}
+                  className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
+                >
+                  <option value={0}>Original orientation</option>
+                  <option value={90}>90° clockwise</option>
+                  <option value={-90}>90° counterclockwise</option>
+                </select>
+                <p className="text-xs text-text-muted mt-1">
+                  Rotation changes the embroidery preview and machine file. The artwork remains centered in the hoop.
+                </p>
+                {isRotatingImage && <p className="text-xs text-text-secondary mt-1" aria-live="polite">Rotating image…</p>}
+                {rotationError && <p className="text-xs text-red-600 mt-1" role="alert">{rotationError}</p>}
+              </div>
+            )}
             {requestedDesignWidthMm != null && requestedDesignHeightMm != null && (
               <div className="mt-2 space-y-1" aria-live="polite">
                 <p className="text-xs text-text-secondary">
@@ -4548,7 +4634,7 @@ export default function EmbroideryExport({ svgContent, imageData, fileName = 'de
             {effectiveExportMode === 'direct' ? (
               <button
                 onClick={downloadMachineFile}
-                disabled={(!stitchPlan && !imageData) || (stitchPlan?.stitchCount === 0 && !lineArtExportPlan?.stitchCount && !modernLogoFlatPreview?.stitchCount && !modernPatchPreview?.stitchCount) || isColorTracing || Boolean(manualReviewExportReason) || !textArtworkReady}
+                disabled={(!stitchPlan && !imageData) || (stitchPlan?.stitchCount === 0 && !lineArtExportPlan?.stitchCount && !modernLogoFlatPreview?.stitchCount && !modernPatchPreview?.stitchCount) || isColorTracing || isRotatingImage || Boolean(rotationError) || (rotationRequested && !colorSvg) || Boolean(manualReviewExportReason) || !textArtworkReady}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
                 aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
               >

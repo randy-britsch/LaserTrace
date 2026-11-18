@@ -5,7 +5,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import EmbroideryExport, { detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg, usesLimitedRetracePesRouting, usesTracedSatinLines } from '@/components/EmbroideryExport';
+import EmbroideryExport, { detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, rotateImageDataForEmbroidery, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg, usesLimitedRetracePesRouting, usesTracedSatinLines } from '@/components/EmbroideryExport';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { measureEmbroideryText } from '@/lib/embroidery-font-renderer';
@@ -140,6 +140,37 @@ describe('embroidery image preprocessing', () => {
   afterEach(() => {
     global.Image = originalImage;
     jest.restoreAllMocks();
+  });
+
+  it.each([
+    { degrees: 90 as const, translation: [100, 0], radians: Math.PI / 2 },
+    { degrees: -90 as const, translation: [0, 200], radians: -Math.PI / 2 },
+  ])('rotates a 200 × 100 image by $degrees° before embroidery tracing', async ({ degrees, translation, radians }) => {
+    global.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 200;
+      naturalHeight = 100;
+      set src(_value: string) { queueMicrotask(() => this.onload?.()); }
+    } as unknown as typeof Image;
+    const translate = jest.fn();
+    const rotate = jest.fn();
+    const drawImage = jest.fn();
+    let outputDimensions: [number, number] | null = null;
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+      translate, rotate, drawImage,
+    }) as unknown as CanvasRenderingContext2D);
+    jest.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(function (this: HTMLCanvasElement) {
+      outputDimensions = [this.width, this.height];
+      return 'data:image/png;base64,rotated';
+    });
+
+    await expect(rotateImageDataForEmbroidery('data:image/png;base64,source', degrees))
+      .resolves.toBe('data:image/png;base64,rotated');
+    expect(outputDimensions).toEqual([100, 200]);
+    expect(translate).toHaveBeenCalledWith(...translation);
+    expect(rotate).toHaveBeenCalledWith(radians);
+    expect(drawImage).toHaveBeenCalledTimes(1);
   });
 
   it('settles with safe fallbacks when canvas processing throws after image load', async () => {
@@ -393,6 +424,19 @@ describe('EmbroideryExport', () => {
 
     fireEvent.change(letteringStyle, { target: { value: 'running' } });
     expect(letteringStyle).toHaveValue('running');
+  });
+
+  it('offers clockwise and counterclockwise rotation for raster embroidery images', () => {
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,source" defaultOpen />);
+
+    const rotation = screen.getByLabelText('Rotate image in hoop');
+    expect(rotation).toHaveValue('0');
+    expect(screen.getByRole('option', { name: '90° clockwise' })).toHaveValue('90');
+    expect(screen.getByRole('option', { name: '90° counterclockwise' })).toHaveValue('-90');
+    fireEvent.change(rotation, { target: { value: '90' } });
+    expect(rotation).toHaveValue('90');
+    expect(screen.getByLabelText('Download PES file')).toBeDisabled();
   });
 
   it('recommends a hoop that fits the requested artwork size and warns when the selected hoop is too small', () => {
