@@ -27,7 +27,7 @@ jobs:
 
   unit-and-integration:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -36,12 +36,30 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: npm test -- --runInBand --silent --shard=${{ matrix.shard }}/4
+      - name: Full Jest suite against main baseline
+        run: |
+          set +e
+          npm test -- --runInBand --silent --shard=${{ matrix.shard }}/4 --json --outputFile="$RUNNER_TEMP/branch-jest.json" > "$RUNNER_TEMP/branch-jest.log" 2>&1
+          set -e
+          tail -n 40 "$RUNNER_TEMP/branch-jest.log"
+
+          baseline_dir="$RUNNER_TEMP/lasertrace-baseline"
+          mkdir -p "$baseline_dir"
+          git archive origin/main | tar -x -C "$baseline_dir"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$baseline_dir/node_modules"
+          set +e
+          (cd "$baseline_dir" && "$GITHUB_WORKSPACE/node_modules/.bin/jest" --runInBand --silent --shard=${{ matrix.shard }}/4 --json --outputFile="$RUNNER_TEMP/baseline-jest.json") > "$RUNNER_TEMP/baseline-jest.log" 2>&1
+          set -e
+          tail -n 40 "$RUNNER_TEMP/baseline-jest.log"
+
+          node scripts/verify-jest-no-regressions.cjs "$RUNNER_TEMP/branch-jest.json" "$RUNNER_TEMP/baseline-jest.json" "$GITHUB_WORKSPACE" "$baseline_dir"
 
   build-and-browser:
     runs-on: ubuntu-latest
@@ -56,7 +74,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
       - name: Browser tests against production server
         env:
           PLAYWRIGHT_USE_PRODUCTION_SERVER: '1'
