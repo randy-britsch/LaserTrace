@@ -77,4 +77,40 @@ jobs:
       - name: Browser tests against production server
         env:
           PLAYWRIGHT_USE_PRODUCTION_SERVER: '1'
-        run: npm run test:e2e -- --reporter=line --workers=1
+        run: npx playwright test --reporter=json --workers=1 > "$RUNNER_TEMP/playwright.json"
+      - name: Summarize browser failure
+        if: failure()
+        id: browser-failure
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          let report;
+          try {
+            report = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/playwright.json`, 'utf8'));
+          } catch {
+            report = null;
+          }
+          const failures = [];
+          function visit(suites) {
+            for (const suite of suites || []) {
+              for (const spec of suite.specs || []) {
+                if (!spec.ok) {
+                  const result = spec.tests?.flatMap(test => test.results || []).find(item => item.error);
+                  failures.push(`${spec.title}: ${result?.error?.message || 'unknown error'}`);
+                }
+              }
+              visit(suite.suites);
+            }
+          }
+          visit(report?.suites);
+          const label = `${failures.length}-failed-${failures[0] || 'no-json-report'}`
+            .replace(/[^a-zA-Z0-9.-]+/g, '-')
+            .slice(0, 180);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `label=${label}\n`);
+          console.log(failures.slice(0, 10).join('\n'));
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-${{ steps.browser-failure.outputs.label }}
+          path: ${{ runner.temp }}/playwright.json
