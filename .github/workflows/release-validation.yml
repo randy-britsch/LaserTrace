@@ -74,7 +74,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx playwright install chromium
       - name: Browser tests against production server
         env:
           PLAYWRIGHT_USE_PRODUCTION_SERVER: '1'
