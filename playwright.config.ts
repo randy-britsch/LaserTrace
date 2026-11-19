@@ -14,11 +14,13 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'], channel: 'chrome' },
+      use: { ...devices['Desktop Chrome'], channel: process.env.CI ? undefined : 'chrome' },
     },
   ],
   webServer: {
-    command: 'npm run dev -- --webpack',
+    command: process.env.PLAYWRIGHT_USE_PRODUCTION_SERVER === '1'
+      ? 'npm run start'
+      : 'npm run dev -- --webpack',
     env: {
       ...process.env,
       WATCHPACK_POLLING: 'true',

@@ -70,3 +70,20 @@ it.each([true, false])('keeps tightly spaced window contours running (closed: %s
   const clearance = planTracedSatinClearance([[window]], 1.2);
   expect(clearance.widths[0][0]).toBeNull();
 });
+
+it('keeps both sides of a tight window as real zigzag columns in every-line coverage', () => {
+  const left = [{ x: 0, y: 0 }, { x: 0, y: 8 }];
+  const right = [{ x: 0.6, y: 0 }, { x: 0.6, y: 8 }];
+  const clearance = planTracedSatinClearance([[left], [right]], 1.2, true);
+  const widths = clearance.widths.flat();
+  expect(widths.every(width => width !== null && width >= 0.35 && width < 1.2)).toBe(true);
+
+  for (const [index, path] of [left, right].entries()) {
+    const stitches = new SatinColumnElement([path], '#222222', widths[index]!, undefined)
+      .digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, rowSpacing: 0.35, pullCompensation: 0 })
+      .filter(stitch => stitch.cmd === STITCH);
+    const xValues = stitches.map(stitch => stitch.x);
+    expect(stitches.length).toBeGreaterThan(10);
+    expect(Math.max(...xValues) - Math.min(...xValues)).toBeGreaterThan(0.3);
+  }
+});
