@@ -52,6 +52,7 @@ const config: Config = {
   projects: [
     {
       displayName: 'server',
+      roots: ['<rootDir>/src'],
       testEnvironment: 'node',
       testMatch: [
         '<rootDir>/src/__tests__/lib/**/*.test.ts',
@@ -68,6 +69,7 @@ const config: Config = {
     },
     {
       displayName: 'client',
+      roots: ['<rootDir>/src'],
       testEnvironment: 'jsdom',
       testMatch: [
         '<rootDir>/src/__tests__/components/**/*.test.tsx',

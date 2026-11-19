@@ -67,7 +67,24 @@ it('exports a satin traced line as a readable PES design', () => {
   expect(exported.blocks[0].color).toBe('#ffdd00');
 });
 
-it('retains satin on a clear facade while protecting a narrow open contour', () => {
+it('keeps a tiny traced image segment as a zigzag in the exported PES', () => {
+  const design = '<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="10mm" viewBox="0 0 20 10">'
+    + '<path d="M2 5 L2.2 5" fill="none" stroke="#ff0000"/>'
+    + '<path d="M5 5 L18 5" fill="none" stroke="#0000ff"/>'
+    + '</svg>';
+  const plan = digitizeSatinTracedLines(design, {
+    ...settings, satinLineScope: 'all', threadColors: ['#ff0000', '#0000ff'],
+  }, null);
+  const exported = readPes(writePesV6(encode(plan)));
+  const shortStitches = exported.blocks.filter(block => block.color === '#ff0000')
+    .flatMap(block => block.stitches.filter(stitch => stitch.cmd === STITCH));
+  const shortYs = shortStitches.map(stitch => stitch.y);
+
+  expect(shortStitches.length).toBeGreaterThan(3);
+  expect(Math.max(...shortYs) - Math.min(...shortYs)).toBeGreaterThan(0.3);
+});
+
+it('sews both broad facades and narrow open contours as satin in every-line coverage', () => {
   const design = (width: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="10mm" viewBox="0 0 20 10"><path d="M2 1 L2 9 L${2 + width} 9 L${2 + width} 1" fill="none" stroke="#ffdd00"/></svg>`;
   const xSpan = (width: number) => {
     const plan = digitizeSatinTracedLines(design(width), { ...settings, satinLineScope: 'all' }, null);
@@ -76,5 +93,6 @@ it('retains satin on a clear facade while protecting a narrow open contour', () 
   };
 
   expect(xSpan(4)).toBeGreaterThan(4.5);
-  expect(xSpan(0.6)).toBeLessThan(0.7);
+  expect(xSpan(0.6)).toBeGreaterThan(0.8);
+  expect(xSpan(0.6)).toBeLessThan(1.2);
 });

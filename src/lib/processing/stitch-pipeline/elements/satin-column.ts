@@ -169,6 +169,7 @@ export class SatinColumnElement implements StitchElement {
     public color: string,
     public columnWidth?: number,
     public detailRegions?: TracedSatinDetailRegion[],
+    public allowShortLineSatin = false,
   ) {}
 
   digitizeVariants(settings: EmbroiderySettings): Stitch[][] {
@@ -180,7 +181,7 @@ export class SatinColumnElement implements StitchElement {
       : [path, path.slice().reverse()];
     const detailRegions = this.detailRegions?.filter(region => region.owner !== path);
     return paths.map(orientedPath => (
-      new SatinColumnElement([orientedPath], this.color, this.columnWidth, detailRegions).digitize(settings)
+      new SatinColumnElement([orientedPath], this.color, this.columnWidth, detailRegions, this.allowShortLineSatin).digitize(settings)
     ));
   }
 
@@ -191,8 +192,9 @@ export class SatinColumnElement implements StitchElement {
     for (let pi = 0; pi < this.polylines.length; pi++) {
       const sourcePath = this.polylines[pi];
       if (sourcePath.length < 2) continue;
+      const sourceLength = computePathLength(sourcePath);
       const isClosed = distance(sourcePath[0], sourcePath[sourcePath.length - 1]) < 0.001;
-      const cleanedPath = this.columnWidth !== undefined && !isClosed
+      let cleanedPath = this.columnWidth !== undefined && !isClosed
         ? simplifyPolyline(
           removeShortPolylineLoops(
             sourcePath,
@@ -202,7 +204,11 @@ export class SatinColumnElement implements StitchElement {
           Math.min(this.columnWidth * 0.5, 1.5),
         )
         : sourcePath;
-      const pathLength = computePathLength(cleanedPath);
+      let pathLength = computePathLength(cleanedPath);
+      if (this.allowShortLineSatin && pathLength < 0.5 && sourceLength >= 0.5) {
+        cleanedPath = sourcePath;
+        pathLength = sourceLength;
+      }
       const sourceBounds = sourcePath.reduce((bounds, point) => ({
         minX: Math.min(bounds.minX, point.x),
         maxX: Math.max(bounds.maxX, point.x),
@@ -218,11 +224,14 @@ export class SatinColumnElement implements StitchElement {
       if (
         this.columnWidth !== undefined
         && !isClosed
+        && !this.allowShortLineSatin
         && pathLength < this.columnWidth * MIN_SOURCE_OUTLINE_LENGTH_TO_WIDTH_RATIO
       ) continue;
       const effectiveColumnWidth = this.columnWidth === undefined || isClosed
         ? this.columnWidth
-        : Math.min(this.columnWidth, pathLength / 4);
+        : this.allowShortLineSatin
+          ? Math.min(this.columnWidth, Math.max(0.45, pathLength / 1.5))
+          : Math.min(this.columnWidth, pathLength / 4);
       const halfWidth = (effectiveColumnWidth ?? settings.rowSpacing * 4) / 2;
       const path = this.columnWidth !== undefined && !isClosed
         ? extendOpenPathEnds(cleanedPath, halfWidth)

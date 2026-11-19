@@ -508,6 +508,8 @@ export interface EmbroiderySettings {
   automaticSatinConversion?: boolean;
   /** Coverage for the satin traced-lines stitch plan. */
   satinLineScope?: 'all' | 'thin';
+  /** Internal: the image-backed every-line plan keeps crowded details as narrow satin. */
+  fullSatinCoverage?: boolean;
   /** Internal result of classifying the source image as thin line art. */
   detectedThinLineArt?: boolean;
   /**

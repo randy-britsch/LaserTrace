@@ -2,6 +2,7 @@ import type { Point } from '../svg-path';
 
 const CELL_MM = 2.4;
 const MIN_SATIN_WIDTH_MM = 0.8;
+const MIN_CROWDED_SATIN_WIDTH_MM = 0.35;
 const CLEARANCE_MARGIN_MM = 0.25;
 const SAMPLE_FRACTIONS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
 
@@ -66,9 +67,14 @@ function pointAtDistance(points: Point[], target: number): Point {
 
 /**
  * Size satin from nearby traced centerlines so narrow openings remain visible.
- * Returns null when a running stitch is safer than a sub-0.8 mm satin column.
+ * Thin-only coverage can return null for crowded details. Full coverage keeps
+ * those details as narrower satin columns instead.
  */
-export function planTracedSatinClearance(polylinesByPath: Point[][][], targetWidthMm: number): TracedSatinClearancePlan {
+export function planTracedSatinClearance(
+  polylinesByPath: Point[][][],
+  targetWidthMm: number,
+  includeCrowdedLines = false,
+): TracedSatinClearancePlan {
   const records: IndexedPolyline[][] = [];
   const grid = new Map<string, IndexedSegment[]>();
   let nextOwner = 0;
@@ -152,7 +158,7 @@ export function planTracedSatinClearance(polylinesByPath: Point[][][], targetWid
       && record.bounds.maxX - record.bounds.minX <= region.bounds.maxX - region.bounds.minX + 0.8
       && record.bounds.maxY - record.bounds.minY <= region.bounds.maxY - region.bounds.minY + 0.8
     ));
-    if (!isInsetDetail) return targetWidthMm;
+    if (!isInsetDetail && !includeCrowdedLines) return targetWidthMm;
     const clearances = SAMPLE_FRACTIONS.map(fraction => {
       const along = record.length * fraction;
       const point = pointAtDistance(record.points, along);
@@ -182,12 +188,14 @@ export function planTracedSatinClearance(polylinesByPath: Point[][][], targetWid
       );
       width = Math.min(width, opening * 0.5);
     }
-    if (width < MIN_SATIN_WIDTH_MM) return null;
-    return Math.min(targetWidthMm, Math.floor(width * 10) / 10);
+    if (width < MIN_SATIN_WIDTH_MM && !includeCrowdedLines) return null;
+    return Math.min(targetWidthMm, Math.max(
+      includeCrowdedLines ? MIN_CROWDED_SATIN_WIDTH_MM : MIN_SATIN_WIDTH_MM,
+      Math.floor(width * 10) / 10,
+    ));
   }));
-  // Arch tops commonly sit just above the narrow vertical pane paths that
-  // identify a window. Include them in the running-stitch area so a full
-  // zigzag column cannot crowd the apex or the upper mullions.
+  // Arch tops commonly sit just above narrow vertical pane paths. Thin-only
+  // coverage uses these regions to switch crowded portions to running stitch.
   return {
     widths,
     detailRegions: detailRegions.map(record => ({

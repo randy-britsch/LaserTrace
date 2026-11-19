@@ -393,4 +393,20 @@ describe('SatinColumnElement', () => {
     expect(starts.size).toBeGreaterThan(2);
     expect(variants.every(variant => !variant.some(stitch => stitch.cmd === JUMP))).toBe(true);
   });
+
+  it('sews both short image lines and one-pixel trace pieces as narrow zigzags', () => {
+    const shortLine: Point[] = [{ x: 0, y: 0 }, { x: 0.8, y: 0 }];
+    const spur: Point[] = [{ x: 0, y: 0 }, { x: 0.2, y: 0 }];
+    const shortStitches = new SatinColumnElement([shortLine], '#000', 0.5, undefined, true)
+      .digitize({ ...settings, pullCompensation: 0 });
+    const sideValues = shortStitches.filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.y);
+
+    expect(shortStitches.length).toBeGreaterThan(3);
+    expect(Math.max(...sideValues) - Math.min(...sideValues)).toBeGreaterThan(0.4);
+    const spurStitches = new SatinColumnElement([spur], '#000', 0.35, undefined, true)
+      .digitize({ ...settings, pullCompensation: 0 });
+    expect(spurStitches.length).toBeGreaterThan(3);
+    expect(Math.max(...spurStitches.map(stitch => stitch.y))
+      - Math.min(...spurStitches.map(stitch => stitch.y))).toBeGreaterThan(0.3);
+  });
 });

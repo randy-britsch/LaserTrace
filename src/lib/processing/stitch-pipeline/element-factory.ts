@@ -1414,7 +1414,7 @@ export function createElements(
 ): StitchElement[] {
   const elements: StitchElement[] = [];
   const satinClearance = settings.stitchType === 'satin_traced_lines'
-    ? planTracedSatinClearance(polylinesByPath, REFERENCE_SATIN_LINE_WIDTH_MM)
+    ? planTracedSatinClearance(polylinesByPath, REFERENCE_SATIN_LINE_WIDTH_MM, settings.fullSatinCoverage === true)
     : null;
   const topLayerBlackOutlines: StitchElement[] = [];
   const designBounds = polylineBounds(polylinesByPath.flat(2));
@@ -1514,7 +1514,9 @@ export function createElements(
       for (const [width, group] of groups) {
         elements.push(width === null
           ? new RunningStitchElement(group, color)
-          : new SatinColumnElement(group, color, width, satinClearance?.detailRegions));
+          : new SatinColumnElement(group, color, width,
+            settings.fullSatinCoverage ? undefined : satinClearance?.detailRegions,
+            settings.fullSatinCoverage === true));
       }
       continue;
     }

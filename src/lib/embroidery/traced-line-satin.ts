@@ -27,6 +27,7 @@ export function digitizeSatinTracedLines(
     pullCompensation: 0,
     detectedThinLineArt: isDetectedThinLineArt(analysis),
     trimJumpDistanceMm: 7,
+    fullSatinCoverage: settings.satinLineScope !== 'thin',
   });
   return insetStitchPlan(plan);
 }

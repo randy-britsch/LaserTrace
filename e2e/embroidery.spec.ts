@@ -23,8 +23,7 @@ test.describe('Embroidery export', () => {
     await switchToEmbroidery(page);
 
     await expect(page.getByText('Target Format')).toBeVisible();
-    await page.getByRole('link', { name: /Change embroidery image size/ }).click();
-    await expect(page.getByLabel('Embroidery image width (mm)')).toBeFocused();
+    await expect(page.getByLabel('Original design width (mm)')).toBeVisible();
     await expect(page.getByText('Stitch Plan', { exact: true })).toBeVisible();
     await expect(page.getByText(/Advanced: Hoop size/)).toBeVisible();
     await expect(page.getByLabel('Hoop size')).toBeHidden();

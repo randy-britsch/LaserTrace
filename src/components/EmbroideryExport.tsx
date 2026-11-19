@@ -1633,9 +1633,11 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       : null;
     const isLogoFlatFamily = detectedFamily === 'logo-flat';
     const inkLikeFill = settings.fillMethod === 'tatami_underlay';
-    const defaultFillSpacingMm = inkLikeFill
-      ? 0.4
-      : defaultCoordinateFillSpacingMm(analysis, { isDirectSvgUpload, artworkStyle: settings.artworkStyle, stitchType: settings.stitchType });
+    const defaultFillSpacingMm = defaultCoordinateFillSpacingMm(analysis, {
+      isDirectSvgUpload,
+      artworkStyle: settings.artworkStyle,
+      stitchType: settings.stitchType,
+    });
     const coordinateInputPlan = inkLikeFill
       ? {
           ...plannedStitchPlan,
@@ -4225,7 +4227,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                         <option value="thin">Only lines detected as thin line art</option>
                       </select>
                       <p className="text-[10px] text-text-muted mt-0.5">
-                        Satin width follows the reference PES. In thin-only mode, other lines remain running stitches.
+                        Every-line coverage uses the reference satin width where space permits and narrower zigzags in close details. Thin-only coverage leaves other lines as running stitches.
                       </p>
                     </div>
                   )}
