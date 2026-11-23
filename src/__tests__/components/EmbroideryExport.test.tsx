@@ -5,7 +5,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import EmbroideryExport, { designSizeInHoop, detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, rotateImageDataForEmbroidery, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg, usesLimitedRetracePesRouting, usesTracedSatinLines } from '@/components/EmbroideryExport';
+import EmbroideryExport, { designSizeInHoop, detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, rotateImageDataForEmbroidery, shouldUseModernLogoPathPreview, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg, usesLimitedRetracePesRouting, usesTracedSatinLines } from '@/components/EmbroideryExport';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { measureEmbroideryText } from '@/lib/embroidery-font-renderer';
@@ -77,6 +77,30 @@ describe('authored embroidery lettering routing', () => {
       artworkStyle: 'logo',
       stitchType: 'auto_fill',
     })).toBe(false);
+  });
+
+  it('enables logo fill preview for flat illustrations when Logo + Auto-fill is selected', () => {
+    const flatIllustration = {
+      detectedType: 'illustration',
+      recommendedPipeline: 'patch-simplified',
+      classificationReason: 'flat-opaque-illustration',
+    } as never;
+
+    expect(shouldUseModernLogoPathPreview(flatIllustration, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      artworkStyle: 'logo',
+      stitchType: 'auto_fill',
+    }, false, '<svg/>')).toBe(true);
+    expect(shouldUseModernLogoPathPreview(flatIllustration, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      artworkStyle: 'cartoon_render',
+      stitchType: 'auto_fill',
+    }, false, '<svg/>')).toBe(false);
+    expect(shouldUseModernLogoPathPreview(flatIllustration, {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      artworkStyle: 'logo',
+      stitchType: 'auto_fill',
+    }, true, '<svg/>')).toBe(false);
   });
 
   it('preserves below-image lettering placement when fitting a source canvas to the hoop', () => {
