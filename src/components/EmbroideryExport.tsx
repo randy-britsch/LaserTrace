@@ -9,6 +9,7 @@ import { resolveEngine } from '@/lib/embroidery-v2/feature-flag';
 import { addNarrowLineZigzag, connectShortLineArtJumps, insetStitchPlan } from '@/lib/embroidery/narrow-line-zigzag';
 import { embroideryArtworkAspectRatio } from '@/lib/embroidery/object-adapter';
 import { digitizeSatinTracedLines } from '@/lib/embroidery/traced-line-satin';
+import { assessSmallSatinQuality } from '@/lib/embroidery/small-satin-quality';
 import {
   readConversionResponse,
   type EmbroideryTraceProgress,
@@ -992,6 +993,12 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     return () => { cancelled = true; };
   }, [sourceImageData]);
   const [tracedBaseSvg, setTracedBaseSvg] = useState<string | null>(null);
+  const [reviewedSmallSatin, setReviewedSmallSatin] = useState<{
+    sourceSvg: string;
+    widthMm: number;
+    detail: EmbroiderySettings['satinSmallDesignDetail'];
+    scope: EmbroiderySettings['satinLineScope'];
+  } | null>(null);
   // M-perc-7b step 4: surface the perception verdict from /api/color-trace.
   // Both fields are populated only when the route ran the perception
   // classifier (env flag on, caller did not pin a style). Null otherwise.
@@ -2220,6 +2227,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                 outputHeight: settings.hoopHeight,
                 textMasks,
                 lineArtFillOverlays: false,
+                preserveCenterlineBranches: useTracedSatin
+                  && settings.satinSmallDesignDetail !== 'keep'
+                  && (settings.designWidthMm ?? Math.min(settings.hoopWidth, settings.hoopHeight)) <= 50,
               },
             }),
             signal,
@@ -2266,7 +2276,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
          onTraceProgressChange?.(null);
 	    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.stitchType, settings.artworkStyle, settings.perceptionCategoryHint, analysis?.recommendedPipeline, analysis?.detectedType, analysis?.classificationReason, analysisChoice, analysisError, isOpen, textMaskKey]);
+  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.designWidthMm, settings.satinSmallDesignDetail, settings.stitchType, settings.artworkStyle, settings.perceptionCategoryHint, analysis?.recommendedPipeline, analysis?.detectedType, analysis?.classificationReason, analysisChoice, analysisError, isOpen, textMaskKey]);
 
 
   // Read image dimensions up front for overlay coordinate scaling. OCR itself is
@@ -2414,6 +2424,20 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     : null, [settings.designWidthMm, originalArtworkAspectRatio, rotationDegrees]);
   const requestedDesignWidthMm = requestedSizeInHoop?.width ?? null;
   const requestedDesignHeightMm = requestedSizeInHoop?.height ?? null;
+  const satinDesignWidthMm = useTracedSatin && requestedDesignWidthMm == null && originalArtworkAspectRatio
+    ? Math.min(settings.hoopWidth, settings.hoopHeight * originalArtworkAspectRatio)
+    : requestedDesignWidthMm;
+  const detailWarningWidthMm = useTracedSatin ? satinDesignWidthMm : requestedDesignWidthMm;
+  const smallSatinQualityWarning = useMemo(() => (
+    useTracedSatin && sourceImageData && !isDirectSvgUpload
+      ? assessSmallSatinQuality(tracedBaseSvg, detailWarningWidthMm)
+      : null
+  ), [useTracedSatin, sourceImageData, isDirectSvgUpload, tracedBaseSvg, detailWarningWidthMm]);
+  const smallSatinReviewComplete = !smallSatinQualityWarning || Boolean(reviewedSmallSatin
+    && reviewedSmallSatin.sourceSvg === tracedBaseSvg
+    && reviewedSmallSatin.widthMm === detailWarningWidthMm
+    && reviewedSmallSatin.detail === settings.satinSmallDesignDetail
+    && reviewedSmallSatin.scope === settings.satinLineScope);
   const minimumDesignHoop = requestedDesignWidthMm != null && requestedDesignHeightMm != null
     ? getMinimumHoopForDesign(requestedDesignWidthMm, requestedDesignHeightMm)
     : null;
@@ -2452,7 +2476,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     if (!svgForDigitize) return null;
     const digitizeSettings = effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload);
     if (useTracedSatin) {
-      return digitizeSatinTracedLines(svgForDigitize, digitizeSettings, analysis);
+      return digitizeSatinTracedLines(svgForDigitize, digitizeSettings, analysis, satinDesignWidthMm);
     }
     const narrowLineArt = analysis?.classificationReason === 'thin-chromatic-line-art'
       && settings.artworkStyle === 'line_art'
@@ -2468,7 +2492,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         })
       : digitizeWithNormalPesRouting(svgForDigitize, digitizeSettings);
     return narrowLineArt ? connectShortLineArtJumps(addNarrowLineZigzag(insetStitchPlan(plan))) : plan;
-  }, [embroideryInputSvg, settings, importedPlan, isDirectSvgUpload, showTextOverlay, analysis, useTracedSatin]);
+  }, [embroideryInputSvg, settings, importedPlan, isDirectSvgUpload, showTextOverlay, analysis, useTracedSatin, satinDesignWidthMm]);
 
   // Apply user-edited thread colors to the plan's blocks.
   // When the user hasn't edited colors, skip remapping — the plan blocks already
@@ -2477,9 +2501,12 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   // the API-detected threadColors.
   const stitchPlan: StitchPlan | null = useMemo(() => {
     if (!basePlan) return null;
-    if (!userEditedColors) return basePlan;
-    return remapStitchPlanThreadColors(basePlan, settings.threadColors);
-  }, [basePlan, userEditedColors, settings.threadColors]);
+    const sizedPlan = useTracedSatin && satinDesignWidthMm != null
+      ? fitPlanToHoopCanvas(basePlan, settings.hoopWidth, settings.hoopHeight, satinDesignWidthMm)
+      : basePlan;
+    if (!userEditedColors) return sizedPlan;
+    return remapStitchPlanThreadColors(sizedPlan, settings.threadColors);
+  }, [basePlan, userEditedColors, settings.threadColors, settings.hoopWidth, settings.hoopHeight, satinDesignWidthMm, useTracedSatin]);
 
   const lineArtExportInputFingerprint = useMemo(() => JSON.stringify({
     imageHead: imageData?.slice(0, 96) ?? null,
@@ -3117,6 +3144,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   };
 
   const downloadMachineFile = async () => {
+    if (!smallSatinReviewComplete) return;
     if ((showTextOverlay || textOnlyDesignActive) && !textArtworkReady) return;
     if (!stitchPlan && !imageData) return;
     if (manualReviewExportReason) return;
@@ -3419,6 +3447,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         ? {
             maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM,
             ...(lockLimitedRetraceRuns || authoredEmbroideryLettering ? { lockTrimmedRuns: true } : {}),
+            ...(exportUsesTracedSatin ? { lockTrimmedRunsWhenPossible: true } : {}),
+            ...(exportUsesTracedSatin && satinDesignWidthMm != null && satinDesignWidthMm <= 50
+              ? { trimJumpDistance: 0.1 }
+              : {}),
             ...(settings.artworkStyle === 'cartoon_render'
               ? { trimJumpDistance: CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM }
               : {}),
@@ -3512,7 +3544,12 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       && stitchPlan !== null;
     const fallbackPlan = exportUsesTracedSatin
       ? showTextOverlay && fallbackExportSvg
-        ? digitizeSatinTracedLines(fallbackExportSvg, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload), exportAnalysis)
+        ? (() => {
+            const plan = digitizeSatinTracedLines(fallbackExportSvg, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload), exportAnalysis, satinDesignWidthMm);
+            return satinDesignWidthMm != null
+              ? fitPlanToHoopCanvas(plan, settings.hoopWidth, settings.hoopHeight, satinDesignWidthMm)
+              : plan;
+          })()
         : stitchPlan
       : useVisibleTextPlan
         ? stitchPlan
@@ -3652,6 +3689,33 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             <p className="text-xs text-text-muted mt-2">
               Set the stitched design width before rotation; blank image margins are excluded. Rotation swaps its direction in the hoop. Leave blank to fit automatically.
             </p>
+            {detailWarningWidthMm != null && detailWarningWidthMm <= 75 && !smallSatinQualityWarning && (
+              <p className="text-xs text-amber-700 dark:text-amber-400 mt-2" data-testid="small-design-detail-warning" aria-live="polite">
+                {useTracedSatin && sourceImageData && !isDirectSvgUpload && detailWarningWidthMm <= 50
+                  && settings.satinSmallDesignDetail !== 'keep'
+                  ? `At ${detailWarningWidthMm.toFixed(0)} mm wide, LaserTrace automatically removes some small traced details. Fine windows, lettering, and narrow gaps will be lost or merged. Larger outlines and structural lines are prioritized; review their connections in the stitch preview before exporting.`
+                  : `At ${detailWarningWidthMm.toFixed(0)} mm wide, fine details will be lost or merged as the design gets smaller. Review windows, lettering, and narrow gaps in the stitch preview before exporting.`}
+              </p>
+            )}
+            {smallSatinQualityWarning && (
+              <div id="small-satin-quality-warning" className="mt-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300" data-testid="small-satin-quality-warning" role="alert">
+                <p className="font-semibold">LaserTrace found many traced lines for a {smallSatinQualityWarning.widthMm.toFixed(0)} mm satin design.</p>
+                <p className="mt-1">Fine windows and closely spaced lines may merge or disappear. Try a simpler outline image or increase the design width, then check the stitch preview.</p>
+                <label className="mt-2 flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={smallSatinReviewComplete}
+                    onChange={(event) => setReviewedSmallSatin(event.target.checked && tracedBaseSvg && detailWarningWidthMm != null
+                      ? { sourceSvg: tracedBaseSvg, widthMm: detailWarningWidthMm,
+                        detail: settings.satinSmallDesignDetail, scope: settings.satinLineScope }
+                      : null)}
+                    aria-label="I reviewed the small satin stitch preview"
+                  />
+                  <span>I reviewed the stitch preview and want to export this result.</span>
+                </label>
+              </div>
+            )}
             {requestedDesignWidthMm != null && requestedDesignHeightMm != null && (
               <div className="mt-2 space-y-1" aria-live="polite">
                 <p className="text-xs text-text-secondary">
@@ -4229,6 +4293,18 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                       <p className="text-[10px] text-text-muted mt-0.5">
                         Every-line coverage uses the reference satin width where space permits and narrower zigzags in close details. Thin-only coverage leaves other lines as running stitches.
                       </p>
+                      <label htmlFor="satin-small-design-detail" className="text-xs font-medium text-text-secondary block mt-3 mb-1">
+                        Small-design detail
+                      </label>
+                      <select
+                        id="satin-small-design-detail"
+                        value={settings.satinSmallDesignDetail ?? 'simplify'}
+                        onChange={(event) => update('satinSmallDesignDetail', event.target.value as NonNullable<EmbroiderySettings['satinSmallDesignDetail']>)}
+                        className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
+                      >
+                        <option value="simplify">Automatically simplify at 50 mm or smaller</option>
+                        <option value="keep">Keep all traced details</option>
+                      </select>
                     </div>
                   )}
                   {!useTracedSatin && (
@@ -4707,13 +4783,19 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             )
           )}
 
+          {smallSatinQualityWarning && !smallSatinReviewComplete && effectiveExportMode === 'direct' && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              Download paused. <a className="underline" href="#small-satin-quality-warning">Review the small satin design warning</a> before exporting.
+            </p>
+          )}
           <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
             {effectiveExportMode === 'direct' ? (
               <button
                 onClick={downloadMachineFile}
-                disabled={(!stitchPlan && !imageData) || (stitchPlan?.stitchCount === 0 && !lineArtExportPlan?.stitchCount && !modernLogoFlatPreview?.stitchCount && !modernPatchPreview?.stitchCount) || isColorTracing || isRotatingImage || Boolean(rotationError) || (rotationRequested && !colorSvg) || Boolean(manualReviewExportReason) || !textArtworkReady}
+                disabled={(!stitchPlan && !imageData) || (stitchPlan?.stitchCount === 0 && !lineArtExportPlan?.stitchCount && !modernLogoFlatPreview?.stitchCount && !modernPatchPreview?.stitchCount) || isColorTracing || isRotatingImage || Boolean(rotationError) || (rotationRequested && !colorSvg) || Boolean(manualReviewExportReason) || !textArtworkReady || !smallSatinReviewComplete}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
                 aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
+                aria-describedby={smallSatinQualityWarning ? 'small-satin-quality-warning' : undefined}
               >
                 {isColorTracing ? 'Preparing export...' : `Download .${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat : 'pes'}`}
               </button>

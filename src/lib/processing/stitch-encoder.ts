@@ -26,6 +26,7 @@ export interface EncoderSettings {
   tieOn: boolean;            // Insert tie-on stitches at start of each block
   tieOff: boolean;           // Insert tie-off stitches at end of each block
   lockTrimmedRuns: boolean;  // Experimental: lock each run on both sides of trims
+  lockTrimmedRunsWhenPossible: boolean; // Lock sewable runs while preserving sub-0.5 mm details
 }
 
 const DEFAULT_MAX_TRAVEL_MM = 7.0;
@@ -40,6 +41,7 @@ export const DEFAULT_ENCODER_SETTINGS: EncoderSettings = {
   tieOn: true,
   tieOff: true,
   lockTrimmedRuns: false,
+  lockTrimmedRunsWhenPossible: false,
 };
 
 export interface EncodedStitch {
@@ -60,12 +62,13 @@ export interface EncodedPattern {
  */
 export function encode(plan: StitchPlan, settings: Partial<EncoderSettings> = {}): EncodedPattern {
   const cfg: EncoderSettings = { ...DEFAULT_ENCODER_SETTINGS, ...settings };
-  if (cfg.lockTrimmedRuns) {
+  if (cfg.lockTrimmedRuns || cfg.lockTrimmedRunsWhenPossible) {
     if (!Number.isFinite(cfg.maxStitchLength) || cfg.maxStitchLength < 0.5
       || !Number.isFinite(cfg.maxJumpLength) || cfg.maxJumpLength <= 0) {
       throw new Error('Trimmed-run locking requires a stitch limit of at least 0.5 mm and a positive jump limit.');
     }
-    const base = encode(plan, { ...cfg, tieOn: false, tieOff: false, lockTrimmedRuns: false });
+    const base = encode(plan, { ...cfg, tieOn: false, tieOff: false,
+      lockTrimmedRuns: false, lockTrimmedRunsWhenPossible: false });
     if (!cfg.tieOn && !cfg.tieOff) return base;
     return { ...base, stitches: lockTrimmedRuns(base.stitches, cfg) };
   }
@@ -169,6 +172,7 @@ function lockTrimmedRuns(stitches: EncodedStitch[], cfg: EncoderSettings): Encod
     const priorSewn = runStitches.slice(0, -1).reverse().find(stitch =>
       Math.hypot(endpoint.x - stitch.x, endpoint.y - stitch.y) + LOCK_BOUNDARY_EPSILON_MM >= 0.5);
     if (!priorSewn) {
+      if (cfg.lockTrimmedRunsWhenPossible && !cfg.lockTrimmedRuns) return;
       throw new Error('Cannot place a tie-off lock on a sewing run without a stitch of at least 0.5 mm.');
     }
     const length = Math.min(DEFAULT_LOCK_STITCH_MM, cfg.maxStitchLength, Math.hypot(lastSewn.x - priorSewn.x, lastSewn.y - priorSewn.y));
@@ -188,10 +192,13 @@ function lockTrimmedRuns(stitches: EncodedStitch[], cfg: EncoderSettings): Encod
           }
         }
         if (!next || Math.hypot(next.x - stitch.x, next.y - stitch.y) + LOCK_BOUNDARY_EPSILON_MM < 0.5) {
-          throw new Error('Cannot place a tie-on lock on a sewing run without a stitch of at least 0.5 mm.');
+          if (!cfg.lockTrimmedRunsWhenPossible || cfg.lockTrimmedRuns) {
+            throw new Error('Cannot place a tie-on lock on a sewing run without a stitch of at least 0.5 mm.');
+          }
+        } else {
+          const length = Math.min(DEFAULT_LOCK_STITCH_MM, cfg.maxStitchLength, Math.hypot(next.x - stitch.x, next.y - stitch.y));
+          for (const lock of generateTieOn(stitch.x, stitch.y, next.x, next.y, length)) append(lock);
         }
-        const length = Math.min(DEFAULT_LOCK_STITCH_MM, cfg.maxStitchLength, Math.hypot(next.x - stitch.x, next.y - stitch.y));
-        for (const lock of generateTieOn(stitch.x, stitch.y, next.x, next.y, length)) append(lock);
       }
       needsTieOn = false;
       append(stitch);

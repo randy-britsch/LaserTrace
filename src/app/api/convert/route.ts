@@ -200,6 +200,7 @@ function validateSettings(settings: ConversionSettings): ConversionSettings {
     multiScanRemoveBackground: Boolean(settings.multiScanRemoveBackground),
     mode: settings.mode === 'fill' ? 'fill' : 'line',
     centerLine: Boolean(settings.centerLine),
+    preserveCenterlineBranches: Boolean(settings.preserveCenterlineBranches),
     detailLevel: clamp(settings.detailLevel ?? 5, 0, 10),
     pathSimplification: clamp(settings.pathSimplification ?? 5, 0, 10),
     minFeatureSize: clamp(settings.minFeatureSize ?? 4, 0, 100),

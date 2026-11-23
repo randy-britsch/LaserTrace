@@ -1891,9 +1891,72 @@ describe('EmbroideryExport', () => {
     const visiblePlan = onStitchPlanChange.mock.calls.at(-1)?.[0] as StitchPlan;
     const encodeSpy = jest.spyOn(stitchEncoder, 'encode');
     fireEvent.click(downloadButton);
-    await waitFor(() => expect(encodeSpy).toHaveBeenCalledWith(visiblePlan, expect.any(Object)));
+    await waitFor(() => expect(encodeSpy).toHaveBeenCalledWith(
+      visiblePlan,
+      expect.objectContaining({ lockTrimmedRunsWhenPossible: true }),
+    ));
+    if (stitchType === 'satin_traced_lines') {
+      fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '50' } });
+      expect(screen.getByLabelText('Small-design detail')).toHaveValue('simplify');
+      expect(screen.getByTestId('small-design-detail-warning')).toHaveTextContent('automatically removes some small traced details');
+      await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/convert').at(-1)?.[1]?.body)
+        .toContain('"preserveCenterlineBranches":true'));
+      await waitFor(() => {
+        const resizedPlan = onStitchPlanChange.mock.calls.at(-1)?.[0] as StitchPlan | null;
+        expect(resizedPlan?.width).toBeCloseTo(50, 0);
+      });
+      const resizedPlan = onStitchPlanChange.mock.calls.at(-1)?.[0] as StitchPlan;
+      fireEvent.click(downloadButton);
+      await waitFor(() => expect(encodeSpy).toHaveBeenCalledWith(
+        resizedPlan,
+        expect.objectContaining({ lockTrimmedRunsWhenPossible: true, trimJumpDistance: 0.1 }),
+      ));
+      fireEvent.change(screen.getByLabelText('Small-design detail'), { target: { value: 'keep' } });
+      expect(screen.getByTestId('small-design-detail-warning')).toHaveTextContent('fine details will be lost or merged');
+      await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/convert').at(-1)?.[1]?.body)
+        .toContain('"preserveCenterlineBranches":false'));
+    }
     },
   );
+
+  it('requires preview review before exporting a dense small satin trace', async () => {
+    const densePaths = Array.from({ length: 100 }, (_, index) => {
+      const x = 12 + (index % 10) * 7;
+      const y = 20 + Math.floor(index / 10) * 5;
+      return `<path d="M${x} ${y} V${y + 3}" stroke="#111"/>`;
+    }).join('');
+    const denseSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100" data-source-width="100"><g id="engraving-paths"><path d="M5 5 V95 H95 V5 H5" stroke="#111"/>${densePaths}</g></svg>`;
+    const fetchMock = jest.fn((url: string) => Promise.resolve({
+      ok: true,
+      json: jest.fn().mockResolvedValue(url === '/api/convert'
+        ? { success: true, result: { svg: denseSvg, pathCount: 101, nodeCount: 202,
+          width: 100, height: 100, processingTimeMs: 5 } }
+        : { success: true, svg: denseSvg, detectedColors: ['#111111'] }),
+    }));
+    Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
+
+    render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" defaultOpen />);
+    fireEvent.change(screen.getByLabelText('Artwork style'), { target: { value: 'line_art' } });
+    fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), { target: { value: 'satin_traced_lines' } });
+    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '40' } });
+
+    const warning = await screen.findByTestId('small-satin-quality-warning');
+    expect(warning).toHaveTextContent('many traced lines for a 40 mm satin design');
+    const downloadButton = screen.getByLabelText('Download PES file');
+    expect(downloadButton).toBeDisabled();
+
+    const review = screen.getByLabelText('I reviewed the small satin stitch preview');
+    fireEvent.click(review);
+    await waitFor(() => expect(downloadButton).not.toBeDisabled());
+
+    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '35' } });
+    await waitFor(() => expect(screen.getByLabelText('I reviewed the small satin stitch preview')).not.toBeChecked());
+    expect(downloadButton).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '75' } });
+    await waitFor(() => expect(screen.queryByTestId('small-satin-quality-warning')).not.toBeInTheDocument());
+    await waitFor(() => expect(downloadButton).not.toBeDisabled());
+  }, 15000);
 
   it('passes cartoon-render and logo artwork styles through to color tracing', async () => {
     const fetchMock = jest.fn((_url?: string, _init?: RequestInit) => Promise.resolve({

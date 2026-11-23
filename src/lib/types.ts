@@ -40,6 +40,7 @@ export interface ConversionSettings {
   // Vectorization
   mode: 'line' | 'fill';       // Stroke-only or filled paths
   centerLine: boolean;          // Centerline tracing (ideal for engraving)
+  preserveCenterlineBranches?: boolean; // Avoid merging separate skeleton branches into wandering paths
   detailLevel: number;          // 0-10, controls turdSize (min area)
   pathSimplification: number;   // 0-10, Potrace alphaMax / curve tolerance
   minFeatureSize: number;       // Minimum feature area in pixels
@@ -508,6 +509,8 @@ export interface EmbroiderySettings {
   automaticSatinConversion?: boolean;
   /** Coverage for the satin traced-lines stitch plan. */
   satinLineScope?: 'all' | 'thin';
+  /** Detail handling for image-backed satin designs at 50 mm wide or less. */
+  satinSmallDesignDetail?: 'simplify' | 'keep';
   /** Internal: the image-backed every-line plan keeps crowded details as narrow satin. */
   fullSatinCoverage?: boolean;
   /** Internal result of classifying the source image as thin line art. */
@@ -543,6 +546,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   fabricColor: '#ffffff',
   automaticSatinConversion: false,
   satinLineScope: 'all',
+  satinSmallDesignDetail: 'simplify',
 };
 
 // ─── API Types ──────────────────────────────────────────────────────────────

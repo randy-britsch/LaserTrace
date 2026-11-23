@@ -418,7 +418,7 @@ async function vectorizeCenterLine(
   await report(1, 1, 'Centerlines thinned');
   const tolerance = Math.max(0.35, settings.pathSimplification * 0.18);
   await report(0, 1, 'Following centerline paths');
-  const tracedPaths = traceSkeletonPaths(skeleton, width, height);
+  const tracedPaths = traceSkeletonPaths(skeleton, width, height, Boolean(settings.preserveCenterlineBranches));
   workCompleted = 5;
   await report(1, 1, `${tracedPaths.length} centerline paths found`);
   await report(0, tracedPaths.length || 1, 'Simplifying traced paths');
@@ -427,7 +427,17 @@ async function vectorizeCenterLine(
     .filter(path => path.length >= 2);
   workCompleted = 6;
   await report(tracedPaths.length || 1, tracedPaths.length || 1, 'Traced paths simplified');
-  const paths = await mergeNearbyCenterlinePaths(simplified, (completed, total, detail) => {
+  const axisAlignedLength = simplified.reduce((sum, points) => sum + points.slice(1).reduce((length, point, index) => {
+    const dx = Math.abs(point.x - points[index].x);
+    const dy = Math.abs(point.y - points[index].y);
+    const segmentLength = Math.hypot(dx, dy);
+    return length + (Math.min(dx, dy) <= segmentLength * 0.25 ? segmentLength : 0);
+  }, 0), 0);
+  const totalLength = simplified.reduce((sum, points) => sum + points.slice(1).reduce((length, point, index) =>
+    length + Math.hypot(point.x - points[index].x, point.y - points[index].y), 0), 0);
+  const straightArchitecture = settings.preserveCenterlineBranches
+    && totalLength > 0 && axisAlignedLength / totalLength >= 0.76;
+  const paths = straightArchitecture ? mergeUnambiguousCenterlineCorners(mergeStraightCenterlinePaths(simplified)) : await mergeNearbyCenterlinePaths(simplified, (completed, total, detail) => {
     workCompleted = 6 + completed / Math.max(1, total);
     return report(completed, total, detail);
   });
@@ -439,6 +449,124 @@ async function vectorizeCenterLine(
     pathCount: paths.length,
     nodeCount: paths.reduce((sum, path) => sum + path.length, 0),
   };
+}
+
+/** Join only the straight continuation through a skeleton junction. */
+function mergeStraightCenterlinePaths(paths: CenterlinePoint[][]): CenterlinePoint[][] {
+  interface PathEnd {
+    path: number;
+    side: 0 | 1;
+    point: CenterlinePoint;
+    outward: CenterlinePoint;
+  }
+  const ends: PathEnd[] = [];
+  const grid = new Map<string, number[]>();
+  const cell = (point: CenterlinePoint) => [Math.floor(point.x / 5), Math.floor(point.y / 5)] as const;
+  const key = (x: number, y: number) => `${x},${y}`;
+  paths.forEach((points, path) => {
+    for (const side of [0, 1] as const) {
+      const point = side === 0 ? points[0] : points.at(-1)!;
+      const interior = side === 0 ? points[Math.min(2, points.length - 1)] : points[Math.max(0, points.length - 3)];
+      const dx = point.x - interior.x;
+      const dy = point.y - interior.y;
+      const length = Math.hypot(dx, dy) || 1;
+      const index = ends.length;
+      ends.push({ path, side, point, outward: { x: dx / length, y: dy / length } });
+      const [x, y] = cell(point);
+      const bucket = grid.get(key(x, y)) ?? [];
+      bucket.push(index);
+      grid.set(key(x, y), bucket);
+    }
+  });
+  const candidates: Array<{ first: number; second: number; score: number }> = [];
+  ends.forEach((a, first) => {
+    const [cellX, cellY] = cell(a.point);
+    for (let x = cellX - 1; x <= cellX + 1; x++) for (let y = cellY - 1; y <= cellY + 1; y++) {
+      for (const second of grid.get(key(x, y)) ?? []) {
+        if (second <= first) continue;
+        const b = ends[second];
+        if (a.path === b.path) continue;
+        const dx = b.point.x - a.point.x;
+        const dy = b.point.y - a.point.y;
+        const distance = Math.hypot(dx, dy);
+        const opposing = a.outward.x * b.outward.x + a.outward.y * b.outward.y;
+        if (distance > 4.25 || opposing > -0.8) continue;
+        if (distance >= 1 && ((a.outward.x * dx + a.outward.y * dy) / distance < 0.3
+          || (-b.outward.x * dx - b.outward.y * dy) / distance < 0.3)) continue;
+        candidates.push({ first, second, score: distance + (1 + opposing) * 8 });
+      }
+    }
+  });
+  candidates.sort((left, right) => left.score - right.score);
+  const matched = new Int32Array(ends.length).fill(-1);
+  for (const candidate of candidates) {
+    if (matched[candidate.first] >= 0 || matched[candidate.second] >= 0) continue;
+    matched[candidate.first] = candidate.second;
+    matched[candidate.second] = candidate.first;
+  }
+  const visited = new Uint8Array(paths.length);
+  const merged: CenterlinePoint[][] = [];
+  for (let start = 0; start < paths.length; start++) {
+    if (visited[start]) continue;
+    let current = start;
+    let forward = matched[start * 2] < 0 || matched[start * 2 + 1] >= 0;
+    const chain: CenterlinePoint[] = [];
+    while (!visited[current]) {
+      visited[current] = 1;
+      const points = forward ? paths[current] : paths[current].slice().reverse();
+      chain.push(...(chain.length && Math.hypot(chain.at(-1)!.x - points[0].x, chain.at(-1)!.y - points[0].y) < 0.01
+        ? points.slice(1) : points));
+      const exit = current * 2 + (forward ? 1 : 0);
+      const partner = matched[exit];
+      if (partner < 0) break;
+      current = ends[partner].path;
+      forward = ends[partner].side === 0;
+    }
+    merged.push(chain);
+  }
+  return merged;
+}
+
+/** Follow a corner only when exactly two traced path ends meet there. */
+function mergeUnambiguousCenterlineCorners(paths: CenterlinePoint[][]): CenterlinePoint[][] {
+  const ends = new Map<string, Array<{ path: number; side: 0 | 1 }>>();
+  paths.forEach((points, path) => {
+    for (const side of [0, 1] as const) {
+      const point = side === 0 ? points[0] : points.at(-1)!;
+      const key = `${point.x},${point.y}`;
+      const list = ends.get(key) ?? [];
+      list.push({ path, side });
+      ends.set(key, list);
+    }
+  });
+  const matched = new Int32Array(paths.length * 2).fill(-1);
+  for (const group of ends.values()) {
+    if (group.length !== 2 || group[0].path === group[1].path) continue;
+    const first = group[0].path * 2 + group[0].side;
+    const second = group[1].path * 2 + group[1].side;
+    matched[first] = second;
+    matched[second] = first;
+  }
+  const visited = new Uint8Array(paths.length);
+  const result: CenterlinePoint[][] = [];
+  for (let start = 0; start < paths.length; start++) {
+    if (visited[start]) continue;
+    let current = start;
+    let forward = matched[start * 2] < 0 || matched[start * 2 + 1] >= 0;
+    const chain: CenterlinePoint[] = [];
+    while (!visited[current]) {
+      visited[current] = 1;
+      const points = forward ? paths[current] : paths[current].slice().reverse();
+      chain.push(...(chain.length ? points.slice(1) : points));
+      const exit = current * 2 + (forward ? 1 : 0);
+      const partner = matched[exit];
+      if (partner < 0) break;
+      current = Math.floor(partner / 2);
+      forward = partner % 2 === 0;
+    }
+    result.push(chain);
+  }
+  return result;
 }
 
 function removeSmallComponents(
@@ -541,10 +669,10 @@ function countZeroToOneTransitions(values: number[]): number {
   return count;
 }
 
-function traceSkeletonPaths(mask: Uint8Array, width: number, height: number): CenterlinePoint[][] {
+function traceSkeletonPaths(mask: Uint8Array, width: number, height: number, preferOrthogonal: boolean): CenterlinePoint[][] {
   const degrees = new Uint8Array(mask.length);
   for (let i = 0; i < mask.length; i++) {
-    if (mask[i]) degrees[i] = neighborIndices(i, width, height).filter(index => mask[index]).length;
+    if (mask[i]) degrees[i] = skeletonNeighborIndices(i, mask, width, height, preferOrthogonal).length;
   }
 
   const visitedEdges = new Set<string>();
@@ -556,17 +684,17 @@ function traceSkeletonPaths(mask: Uint8Array, width: number, height: number): Ce
   }
 
   for (const start of starts) {
-    for (const neighbor of neighborIndices(start, width, height)) {
-      if (!mask[neighbor] || hasVisitedEdge(visitedEdges, start, neighbor)) continue;
-      paths.push(traceSkeletonPath(start, neighbor, mask, degrees, width, height, visitedEdges));
+    for (const neighbor of skeletonNeighborIndices(start, mask, width, height, preferOrthogonal)) {
+      if (hasVisitedEdge(visitedEdges, start, neighbor)) continue;
+      paths.push(traceSkeletonPath(start, neighbor, mask, degrees, width, height, preferOrthogonal, visitedEdges));
     }
   }
 
   for (let i = 0; i < mask.length; i++) {
     if (!mask[i]) continue;
-    for (const neighbor of neighborIndices(i, width, height)) {
-      if (!mask[neighbor] || hasVisitedEdge(visitedEdges, i, neighbor)) continue;
-      paths.push(traceSkeletonPath(i, neighbor, mask, degrees, width, height, visitedEdges));
+    for (const neighbor of skeletonNeighborIndices(i, mask, width, height, preferOrthogonal)) {
+      if (hasVisitedEdge(visitedEdges, i, neighbor)) continue;
+      paths.push(traceSkeletonPath(i, neighbor, mask, degrees, width, height, preferOrthogonal, visitedEdges));
     }
   }
 
@@ -589,6 +717,7 @@ function traceSkeletonPath(
   degrees: Uint8Array,
   width: number,
   height: number,
+  preferOrthogonal: boolean,
   visitedEdges: Set<string>,
 ): CenterlinePoint[] {
   const points = [pointFromIndex(start, width), pointFromIndex(first, width)];
@@ -599,8 +728,8 @@ function traceSkeletonPath(
   for (let guard = 0; guard < mask.length; guard++) {
     if (current !== first && degrees[current] !== 2) break;
 
-    const next = neighborIndices(current, width, height)
-      .filter(index => mask[index] && index !== previous)
+    const next = skeletonNeighborIndices(current, mask, width, height, preferOrthogonal)
+      .filter(index => index !== previous)
       .find(index => !hasVisitedEdge(visitedEdges, current, index));
 
     if (next === undefined) break;
@@ -628,6 +757,21 @@ function neighborIndices(index: number, width: number, height: number): number[]
     }
   }
 
+  return neighbors;
+}
+
+/** Ignore diagonal shortcuts across an occupied square corner. */
+function skeletonNeighborIndices(index: number, mask: Uint8Array, width: number, height: number, preferOrthogonal: boolean): number[] {
+  const x = index % width;
+  const y = Math.floor(index / width);
+  const neighbors: number[] = [];
+  for (const { dx, dy } of CENTERLINE_NEIGHBORS) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (nx < 0 || nx >= width || ny < 0 || ny >= height || !mask[ny * width + nx]) continue;
+    if (preferOrthogonal && dx && dy && (mask[y * width + nx] || mask[ny * width + x])) continue;
+    neighbors.push(ny * width + nx);
+  }
   return neighbors;
 }
 
