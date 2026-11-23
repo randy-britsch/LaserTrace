@@ -4616,6 +4616,27 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                   step={0.1}
                   onChange={(value) => update('runningStitchLength', value)}
                 />
+              ) : settings.stitchType === 'manual_stitch' ? (
+                <p className="text-xs text-text-muted">Each source path vertex becomes a stitch point. The path is simplified to avoid unsafe short stitches.</p>
+              ) : settings.stitchType === 'zigzag' || settings.stitchType === 'ripple_stitch' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <NumberField
+                    label="Stitch Length (mm)"
+                    value={settings.runningStitchLength}
+                    min={0.5}
+                    max={8}
+                    step={0.1}
+                    onChange={(value) => update('runningStitchLength', value)}
+                  />
+                  <NumberField
+                    label={settings.stitchType === 'zigzag' ? 'Zigzag Width (mm)' : 'Ripple Width (mm)'}
+                    value={settings.rowSpacing}
+                    min={0.2}
+                    max={1.6}
+                    step={0.05}
+                    onChange={(value) => update('rowSpacing', value)}
+                  />
+                </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <NumberField

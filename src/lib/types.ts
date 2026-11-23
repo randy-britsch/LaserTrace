@@ -431,6 +431,8 @@ export type EmbroideryStitchType =
   | 'satin_traced_lines'
   | 'bean_stitch'
   | 'zigzag'
+  | 'ripple_stitch'
+  | 'manual_stitch'
   | 'contour_fill'
   | 'circular_fill'
   | 'meander_fill';
