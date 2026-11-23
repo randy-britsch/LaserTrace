@@ -17,6 +17,7 @@ import { FillWithSatinOutlineElement } from './elements/fill-with-satin-outline'
 import { FillWithRunningOutlineElement } from './elements/fill-with-running-outline';
 import { REFERENCE_SATIN_LINE_WIDTH_MM, SatinColumnElement } from './elements/satin-column';
 import { BeanStitchElement } from './elements/bean-stitch';
+import { DecorativeLineStitchElement, ManualStitchElement } from './elements/decorative-line-stitch';
 import { OutlineOnlyElement } from './elements/outline-only';
 import { WhiteworkElement } from './elements/whitework';
 import { AuthoredRunningTextElement, AuthoredSatinTextElement } from './elements/authored-satin-text';
@@ -1820,7 +1821,11 @@ export function createElements(
     }
 
     if (settings.outlineOnly && path.paintType === 'stroke') {
-      elements.push(new RunningStitchElement(polylines, color));
+      elements.push(settings.stitchType === 'zigzag'
+        || settings.stitchType === 'ripple_stitch'
+        || settings.stitchType === 'manual_stitch'
+        ? createElementForStitchType(settings.stitchType, polylines, color)
+        : new RunningStitchElement(polylines, color));
       continue;
     }
 
@@ -1857,6 +1862,10 @@ export function createElements(
     if (path.paintType === 'stroke' && isFillLikeStitchType(settings.stitchType)) {
       if (usesBeanStitchOutline(settings.stitchType)) {
         elements.push(new BeanStitchElement(polylines, color));
+      } else if (settings.stitchType === 'zigzag'
+        || settings.stitchType === 'ripple_stitch'
+        || settings.stitchType === 'manual_stitch') {
+        elements.push(createElementForStitchType(settings.stitchType, polylines, color));
       } else {
         elements.push(new StrokeLineworkElement(polylines, color));
       }
@@ -2095,7 +2104,10 @@ function isFillLikeStitchType(stitchType: string): boolean {
     || stitchType === 'whitework'
     || stitchType === 'contour_fill'
     || stitchType === 'circular_fill'
-    || stitchType === 'meander_fill';
+    || stitchType === 'meander_fill'
+    || stitchType === 'zigzag'
+    || stitchType === 'ripple_stitch'
+    || stitchType === 'manual_stitch';
 }
 
 function createElementForStitchType(
@@ -2113,6 +2125,12 @@ function createElementForStitchType(
       return new SatinColumnElement(polylines, color);
     case 'bean_stitch':
       return new BeanStitchElement(polylines, color);
+    case 'zigzag':
+      return new DecorativeLineStitchElement(polylines, color, 'zigzag');
+    case 'ripple_stitch':
+      return new DecorativeLineStitchElement(polylines, color, 'ripple');
+    case 'manual_stitch':
+      return new ManualStitchElement(polylines, color);
     case 'auto_fill_outline':
       return new FillWithSatinOutlineElement(polylines, color, fillOptions);
     case 'outline_light_fill':

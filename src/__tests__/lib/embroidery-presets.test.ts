@@ -16,14 +16,16 @@ const ALL_STITCH_TYPES: EmbroideryStitchType[] = [
   'satin_traced_lines',
   'bean_stitch',
   'zigzag',
+  'ripple_stitch',
+  'manual_stitch',
   'contour_fill',
   'circular_fill',
   'meander_fill',
 ];
 
 describe('STITCH_TYPE_OPTIONS', () => {
-  it('has all 12 stitch types', () => {
-    expect(STITCH_TYPE_OPTIONS).toHaveLength(12);
+  it('has all 14 stitch types', () => {
+    expect(STITCH_TYPE_OPTIONS).toHaveLength(14);
   });
 
   it('contains every expected stitch type value', () => {

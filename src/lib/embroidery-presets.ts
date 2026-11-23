@@ -87,8 +87,18 @@ export const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; 
   },
   {
     value: 'zigzag',
-    label: 'Zigzag',
-    hint: 'Simple zigzag stitch for appliqué edges or decorative fills.',
+    label: 'Zigzag stitch',
+    hint: 'Alternating side-to-side stitches along stroked paths.',
+  },
+  {
+    value: 'ripple_stitch',
+    label: 'Ripple stitch',
+    hint: 'A smooth wave stitch that travels along stroked paths.',
+  },
+  {
+    value: 'manual_stitch',
+    label: 'Manual stitch',
+    hint: 'Stitch the path vertices as explicit stitch points.',
   },
   {
     value: 'contour_fill',

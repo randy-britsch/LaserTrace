@@ -108,6 +108,35 @@ describe('createElements', () => {
     expect(elements[0].color).toBe('#ff0000');
   });
 
+  it.each([
+    ['running_stitch', 'running-stitch'],
+    ['bean_stitch', 'bean-stitch'],
+    ['zigzag', 'zigzag-stitch'],
+    ['ripple_stitch', 'ripple-stitch'],
+    ['manual_stitch', 'manual-stitch'],
+  ] as const)('uses the %s generator for stroked paths', (stitchType, expectedType) => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType,
+      runningStitchLength: 2.5,
+    };
+    const line: Point[] = [
+      { x: 0, y: 0 },
+      { x: 5, y: 0 },
+      { x: 10, y: 0 },
+    ];
+    const elements = createElements(
+      [{ d: 'M0 0 L5 0 L10 0', color: '#ff0000', paintType: 'stroke' }],
+      [[line]],
+      settings,
+      ['#ff0000'],
+    );
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe(expectedType);
+    expect(elements[0].digitize(settings).some((stitch) => stitch.cmd === STITCH)).toBe(true);
+  });
+
   it('keeps source-region outlines as linework instead of filling them', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,
