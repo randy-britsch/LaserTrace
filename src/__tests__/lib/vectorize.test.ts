@@ -522,6 +522,38 @@ describe('vectorize', () => {
 
       expect(points.some(point => point.y <= 18.5)).toBe(true);
     }, 30000);
+
+    it('keeps architectural branches while joining straight continuations for compact satin', async () => {
+      const { image } = await createArchitectureLineArtImage(80, 80);
+      const traced = await vectorize(image, 80, 80, {
+        ...baseSettings,
+        centerLine: true,
+        preserveCenterlineBranches: true,
+        minFeatureSize: 1,
+      });
+      const points = pathCoordinates(traced.svg);
+      expect(traced.pathCount).toBeGreaterThan(4);
+      expect(points.some(point => point.x <= 18 && point.y >= 65)).toBe(true);
+      expect(points.some(point => point.x >= 61 && point.y >= 65)).toBe(true);
+    }, 30000);
+
+    it('does not create diagonal shortcut branches around a square building corner', async () => {
+      const width = 60;
+      const height = 60;
+      const pixels = Buffer.alloc(width * height, 255);
+      for (let y = 10; y <= 48; y++) for (let x = 10; x <= 12; x++) pixels[y * width + x] = 0;
+      for (let y = 46; y <= 48; y++) for (let x = 10; x <= 48; x++) pixels[y * width + x] = 0;
+      const image = await sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
+      const result = await vectorize(image, width, height, {
+        ...baseSettings,
+        mode: 'line', centerLine: true, preserveCenterlineBranches: true,
+        minFeatureSize: 1, smoothing: 0,
+      });
+      const points = pathCoordinates(result.svg);
+      expect(result.pathCount).toBeLessThanOrEqual(2);
+      expect(points.some(point => point.x <= 13 && point.y <= 14)).toBe(true);
+      expect(points.some(point => point.x >= 46 && point.y >= 45)).toBe(true);
+    }, 30000);
   });
 
   describe('strict source-ink line art tracing', () => {

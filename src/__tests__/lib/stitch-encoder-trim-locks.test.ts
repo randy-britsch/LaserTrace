@@ -72,6 +72,20 @@ describe('experimental lock stitches around trims', () => {
     expect(() => encode(input, { lockTrimmedRuns: true })).toThrow(/cannot place.*lock/i);
   });
 
+  it('locks long satin runs while keeping tiny traced details sewable', () => {
+    const input = plan([
+      { x: 0, y: 0, cmd: STITCH }, { x: 3, y: 0, cmd: STITCH },
+      { x: 3, y: 0, cmd: TRIM }, { x: 8, y: 0, cmd: JUMP },
+      { x: 8, y: 0, cmd: STITCH }, { x: 8.2, y: 0, cmd: STITCH },
+    ]);
+    const encoded = encode(input, { lockTrimmedRunsWhenPossible: true, maxJumpLength: 120 });
+    const trimIndex = encoded.stitches.findIndex(stitch => stitch.cmd === TRIM);
+    expect(encoded.stitches.slice(trimIndex - 3, trimIndex).map(stitch => stitch.x)).toEqual([2.4, 3, 2.4]);
+    expect(encoded.stitches.slice(trimIndex + 2).filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.x))
+      .toEqual([8, 8.2]);
+    expect(readPes(writePesV6(encoded)).stitchCount).toBeGreaterThan(8);
+  });
+
   it('uses an existing longer span when the boundary stitch is short', () => {
     const input = plan([
       { x: 0, y: 0, cmd: STITCH },

@@ -135,6 +135,18 @@ export function planTracedSatinClearance(
     records.push(pathRecords);
   }
 
+  const allRecords = records.flat();
+  const designWidth = Math.max(...allRecords.map(record => record.bounds.maxX))
+    - Math.min(...allRecords.map(record => record.bounds.minX));
+  const designHeight = Math.max(...allRecords.map(record => record.bounds.maxY))
+    - Math.min(...allRecords.map(record => record.bounds.minY));
+  // Larger sewouts can support a sturdier minimum satin column. At a small
+  // size, keep the narrow minimum so neighboring window openings stay open.
+  const crowdedWidthFloor = Number.isFinite(designWidth * designHeight)
+    ? Math.min(0.55, Math.max(MIN_CROWDED_SATIN_WIDTH_MM,
+      0.0045 * Math.sqrt(Math.max(0, designWidth * designHeight))))
+    : MIN_CROWDED_SATIN_WIDTH_MM;
+
   // A dense, upright contour is a likely window, door, or similar inset.
   // Nearby small paths include its mullions and panes. Keep broad roof and
   // facade lines at full satin width even when the source has double edges.
@@ -190,7 +202,7 @@ export function planTracedSatinClearance(
     }
     if (width < MIN_SATIN_WIDTH_MM && !includeCrowdedLines) return null;
     return Math.min(targetWidthMm, Math.max(
-      includeCrowdedLines ? MIN_CROWDED_SATIN_WIDTH_MM : MIN_SATIN_WIDTH_MM,
+      includeCrowdedLines ? crowdedWidthFloor : MIN_SATIN_WIDTH_MM,
       Math.floor(width * 10) / 10,
     ));
   }));

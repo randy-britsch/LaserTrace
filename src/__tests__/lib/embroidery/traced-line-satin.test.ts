@@ -1,9 +1,10 @@
-import { digitizeSatinTracedLines } from '@/lib/embroidery/traced-line-satin';
+import { digitizeSatinTracedLines, scaleTracedSatinSvgToDesignWidth } from '@/lib/embroidery/traced-line-satin';
 import { REFERENCE_SATIN_LINE_WIDTH_MM } from '@/lib/processing/stitch-pipeline/elements/satin-column';
 import { STITCH } from '@/lib/processing/stitch';
 import { encode } from '@/lib/processing/stitch-encoder';
 import { writePesV6 } from '@/lib/processing/pes-writer';
 import { readPes } from '@/lib/processing/embroidery-reader';
+import { parseSvgGeometry } from '@/lib/processing/stitch-pipeline/svg-parser';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { EmbroideryAnalysis } from '@/lib/embroidery/types';
 
@@ -29,6 +30,19 @@ it('uses the PES-inspired satin width for every traced line when all coverage is
   expect(sewnWidth).toBeGreaterThan(1);
   expect(sewnWidth).toBeLessThanOrEqual(REFERENCE_SATIN_LINE_WIDTH_MM);
   expect(Math.max(...sewnY(running)) - Math.min(...sewnY(running))).toBe(0);
+});
+
+it('scales traced geometry before digitizing so a larger design gets additional satin rows', () => {
+  const taggedSvg = svg.replace('viewBox=', 'data-source-width="500" data-source-height="500" viewBox=');
+  const resizedSvg = scaleTracedSatinSvgToDesignWidth(taggedSvg, 24);
+  expect(resizedSvg).toContain('width="30.0000mm" height="15.0000mm"');
+  expect(parseSvgGeometry(resizedSvg).physicalWidth).toBe(30);
+  const roomyHoop = { ...settings, hoopWidth: 40, hoopHeight: 20, satinLineScope: 'all' as const };
+  const original = digitizeSatinTracedLines(svg, roomyHoop, null);
+  const enlarged = digitizeSatinTracedLines(svg, roomyHoop, null, 24);
+  expect(enlarged.stitchCount).toBeGreaterThan(original.stitchCount * 1.3);
+  const xs = enlarged.blocks.flatMap(block => block.stitches.filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.x));
+  expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(24, 0);
 });
 
 it('uses satin in thin-only coverage only when image analysis detects thin line art', () => {

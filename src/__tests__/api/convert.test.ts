@@ -7,6 +7,7 @@
 import { NextRequest } from 'next/server';
 import sharp from 'sharp';
 import { POST } from '@/app/api/convert/route';
+import * as processing from '@/lib/processing';
 
 // Helper to build a NextRequest with JSON body
 function buildRequest(body: Record<string, unknown>, headers?: Record<string, string>): NextRequest {
@@ -31,6 +32,26 @@ async function createBase64Image(w = 20, h = 20): Promise<string> {
 }
 
 describe('POST /api/convert', () => {
+  it('passes the compact satin centerline option through route validation', async () => {
+    const vectorize = jest.spyOn(processing, 'vectorize').mockResolvedValue({
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M1 1 L19 1" stroke="#000000" fill="none"/></svg>',
+      pathCount: 1,
+      nodeCount: 2,
+    });
+    try {
+      const imageData = await createBase64Image();
+      const response = await POST(buildRequest({
+        imageData,
+        settings: { centerLine: true, preserveCenterlineBranches: true },
+      }));
+      expect(response.status).toBe(200);
+      expect(vectorize).toHaveBeenCalled();
+      expect(vectorize.mock.calls[0][3].preserveCenterlineBranches).toBe(true);
+    } finally {
+      vectorize.mockRestore();
+    }
+  });
+
   it('streams measured centerline work before the final SVG', async () => {
     const line = Buffer.from('<svg width="256" height="256"><path d="M20 128H236" stroke="black" stroke-width="3"/></svg>');
     const image = await sharp({ create: { width: 256, height: 256, channels: 3, background: 'white' } })

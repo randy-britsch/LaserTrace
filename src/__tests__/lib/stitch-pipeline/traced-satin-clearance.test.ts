@@ -87,3 +87,16 @@ it('keeps both sides of a tight window as real zigzag columns in every-line cove
     expect(Math.max(...xValues) - Math.min(...xValues)).toBeGreaterThan(0.3);
   }
 });
+
+it('uses wider satin on a larger design while preserving the compact design minimum', () => {
+  const left = [{ x: 0, y: 0 }, { x: 0, y: 8 }];
+  const right = [{ x: 0.6, y: 0 }, { x: 0.6, y: 8 }];
+  const small = planTracedSatinClearance([[left], [right]], 1.2, true);
+  const large = planTracedSatinClearance([
+    [left], [right],
+    [[{ x: 95, y: 145 }, { x: 100, y: 150 }]],
+  ], 1.2, true);
+  expect(small.widths[0][0]).toBe(0.35);
+  expect(large.widths[0][0]).toBe(0.55);
+  expect(large.widths[1][0]).toBe(0.55);
+});
