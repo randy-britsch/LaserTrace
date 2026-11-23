@@ -410,6 +410,20 @@ function isLogoAutoFillSettings(settings: EmbroiderySettings): boolean {
   return settings.artworkStyle === 'logo' && settings.stitchType === 'auto_fill';
 }
 
+export function shouldUseModernLogoPathPreview(
+  analysis: EmbroideryAnalysis | null,
+  settings: EmbroiderySettings,
+  showTextOverlay: boolean,
+  previewSvg: string | null | undefined,
+): boolean {
+  const requestsLogoFill = isLogoAutoFillSettings(settings);
+  const explicitlySelectedFlatIllustrationFill = isFlatOpaqueIllustrationAnalysis(analysis) && requestsLogoFill;
+  return !showTextOverlay
+    && (canContinueWithLogoPath(analysis) || requestsLogoFill)
+    && (!isFlatPatchAnalysis(analysis) || explicitlySelectedFlatIllustrationFill)
+    && !hasMeasuredSourceOutlineWidths(previewSvg);
+}
+
 /**
  * Illustration exports need the color-trace stitch plan. The modern logo
  * classifier is intentionally optimized for compact logos, but authored text
@@ -2584,10 +2598,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
   const autoModernPreviewInput = colorSvg ?? (rotationRequested ? null : svgContent);
   const fitRasterArtworkToHoop = Boolean(imageData && !/^data:image\/svg\+xml/i.test(imageData));
-  const useModernLogoPathPreview = !showTextOverlay
-    && (canContinueWithLogoPath(analysis) || isLogoAutoFillSettings(settings))
-    && !isFlatPatchAnalysis(analysis)
-    && !hasMeasuredSourceOutlineWidths(autoModernPreviewInput);
+  const useModernLogoPathPreview = shouldUseModernLogoPathPreview(analysis, settings, showTextOverlay, autoModernPreviewInput);
   const autoModernPreviewFormat = machineExportFormat(settings.targetFormat);
   const imageDataFingerprint = imageData ? `${imageData.length}:${imageData.slice(0, 96)}` : null;
   const autoModernPreviewFingerprintInput = useMemo(() => JSON.stringify({
