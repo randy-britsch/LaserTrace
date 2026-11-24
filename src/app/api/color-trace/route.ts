@@ -3213,12 +3213,18 @@ export async function POST(request: NextRequest) {
       ? restoreFlatLogoAccentColor(baseLogoColors, pixels, alphaMask)
       : baseLogoColors;
     const sourceWhiteFeatureAssignment = new Uint8Array(w * h);
-    if (useCartoonPalette) {
+    const inspectCompactLogoWhite = compactLogoColors !== null && !hasNativeTransparency;
+    if (useCartoonPalette || inspectCompactLogoWhite) {
       for (let i = 0; i < w * h; i++) {
         if (alphaMask[i] < ALPHA_THRESHOLD) continue;
         const r = pixels[i * 3];
         const g = pixels[i * 3 + 1];
         const b = pixels[i * 3 + 2];
+        if (inspectCompactLogoWhite && Math.min(r, g, b) >= 245) {
+          sourceWhiteFeatureAssignment[i] = 1;
+          continue;
+        }
+        if (!useCartoonPalette) continue;
         const maxChannel = Math.max(r, g, b);
         const minChannel = Math.min(r, g, b);
         const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
@@ -3229,20 +3235,24 @@ export async function POST(request: NextRequest) {
         }
       }
     }
-    const hasIsolatedWhiteFeature = useCartoonPalette && collectInternalFeatureBounds(
+    const sourceWhiteFeatureBounds = (useCartoonPalette || inspectCompactLogoWhite) ? collectInternalFeatureBounds(
       sourceWhiteFeatureAssignment,
       w,
       h,
       color => color === 1,
-      CARTOON_RENDER_WHITE_RESCUE_MIN_PIXELS,
-    ).some(bounds => {
+      useCartoonPalette ? CARTOON_RENDER_WHITE_RESCUE_MIN_PIXELS : Math.max(40, Math.round(w * h * 0.005)),
+    ) : [];
+    const hasIsolatedWhiteFeature = useCartoonPalette && sourceWhiteFeatureBounds.some(bounds => {
       const featureWidth = bounds.maxX - bounds.minX + 1;
       const featureHeight = bounds.maxY - bounds.minY + 1;
       return featureWidth >= 4
         && featureHeight >= 4
         && featureWidth * featureHeight <= w * h * 0.02;
     });
-    const addedWhiteHighlightColor = (preserveLogoDetailColors || hasIsolatedWhiteFeature)
+    // An opaque compact print's tiny white counters and antialias gaps expose
+    // fabric; only a substantial enclosed white region warrants white thread.
+    const allowLogoWhiteThread = !inspectCompactLogoWhite || sourceWhiteFeatureBounds.length > 0;
+    const addedWhiteHighlightColor = ((preserveLogoDetailColors && allowLogoWhiteThread) || hasIsolatedWhiteFeature)
       && !consolidatedLogoColors.some(hex => hexToRgb(hex).every(channel => channel > 240));
     const detectedColors = addedWhiteHighlightColor
       ? [...consolidatedLogoColors, '#ffffff']
@@ -3285,9 +3295,13 @@ export async function POST(request: NextRequest) {
       // Edge/native alpha detection has already removed true background.
       // Preserve remaining opaque near-white pixels so eyes, highlights, and
       // pale subject regions do not become holes in shaded embroidery traces.
-      if (shouldSkipNearWhitePixel(r, g, b, {
+      const compactLogoFabricWhite = inspectCompactLogoWhite
+        && !hasWhiteThread
+        && Math.min(r, g, b) >= 205
+        && Math.max(r, g, b) - Math.min(r, g, b) <= 36;
+      if (compactLogoFabricWhite || shouldSkipNearWhitePixel(r, g, b, {
         hasWhiteThread,
-        preserveOpaqueNearWhite: hasSignificantTransparency && !useLineArtPalette,
+        preserveOpaqueNearWhite: hasSignificantTransparency && !useLineArtPalette && !inspectCompactLogoWhite,
         threshold: useLineArtPalette ? 210 : undefined,
       })) {
         assignment[i] = 255; // background sentinel
@@ -4985,14 +4999,13 @@ export async function POST(request: NextRequest) {
         && !isWhiteIdx[c]
         && (paletteStats[c]?.saturation ?? 0) >= 0.2
         && sourceRegions.length >= 6
-        && sourceRegions.length <= 64
-        && sourceRegions.filter(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill).length >= sourceRegions.length * 0.8;
+        && sourceRegions.length <= 160
+        && sourceRegions.filter(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill).length >= sourceRegions.length * 0.6;
       const separateWordmarkFills = useFlatGraphicTrace
         && preserveLogoDetailColors
         && sourceRegions.length >= 3
-        && sourceRegions.length <= 64
         && (compactColorWordmark
-          || (isBlackIdx[c] && (sourceRegions.every(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill)
+          || (isBlackIdx[c] && sourceRegions.length <= 64 && (sourceRegions.every(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill)
             || wordmarkLikeRegions)));
       let paths: string[];
       if (separateWordmarkFills) {
