@@ -1048,6 +1048,42 @@ describe('POST /api/color-trace', () => {
     }
   });
 
+  it('traces separated red and green lettering as solid per-glyph fill regions', async () => {
+    const width = 288;
+    const height = 112;
+    const pixels = Buffer.alloc(width * height * 3, 255);
+    for (let glyph = 0; glyph < 8; glyph++) {
+      for (const [row, color] of [[0, [185, 20, 4]], [1, [8, 76, 8]]] as const) {
+        for (let y = 12 + row * 49; y < 44 + row * 49; y++) {
+          for (let x = 10 + glyph * 35; x < 29 + glyph * 35; x++) {
+            const offset = (y * width + x) * 3;
+            const edge = Math.min(y - (12 + row * 49), 43 + row * 49 - y,
+              x - (10 + glyph * 35), 28 + glyph * 35 - x);
+            const blend = edge === 0 ? 0.35 : edge === 1 ? 0.12 : 0;
+            for (let channel = 0; channel < 3; channel++) {
+              pixels[offset + channel] = Math.round(color[channel] * (1 - blend) + 255 * blend);
+            }
+          }
+        }
+      }
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
+    const response = await POST(buildRequest({
+      imageData: `data:image/png;base64,${buffer.toString('base64')}`,
+      hoopWidth: 160,
+      hoopHeight: 260,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    const fillPaths = data.svg.match(/<path[^>]*data-stitch-role="fill-region"[^>]*>/g) ?? [];
+    expect(fillPaths.length).toBeGreaterThanOrEqual(12);
+    expect(fillPaths.every((path: string) => path.includes('data-fill-mode="solid"'))).toBe(true);
+    expect(data.svg).not.toContain('data-stitch-role="source-outline"');
+  });
+
   it.each([3, 4])('keeps %i unrelated flat inks while removing their edge shades', async (inkCount) => {
     const width = inkCount * 52 + 24;
     const height = 100;
