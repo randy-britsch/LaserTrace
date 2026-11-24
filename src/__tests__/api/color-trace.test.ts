@@ -1067,6 +1067,16 @@ describe('POST /api/color-trace', () => {
         }
       }
     }
+    // A softly shaded fabric counter must stay empty. With only red and green
+    // in the palette, its near-neutral pixels otherwise classify as red.
+    for (let y = 70; y < 80; y++) {
+      for (let x = 15; x < 24; x++) {
+        const offset = (y * width + x) * 3;
+        pixels[offset] = 230;
+        pixels[offset + 1] = 233;
+        pixels[offset + 2] = 230;
+      }
+    }
     const buffer = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
     const response = await POST(buildRequest({
       imageData: `data:image/png;base64,${buffer.toString('base64')}`,
@@ -1078,10 +1088,71 @@ describe('POST /api/color-trace', () => {
 
     expect(response.status).toBe(200);
     expect(data.success).toBe(true);
+    expect(data.detectedColors).toHaveLength(2);
+    expect(data.detectedColors).not.toContain('#ffffff');
     const fillPaths = data.svg.match(/<path[^>]*data-stitch-role="fill-region"[^>]*>/g) ?? [];
     expect(fillPaths.length).toBeGreaterThanOrEqual(12);
     expect(fillPaths.every((path: string) => path.includes('data-fill-mode="solid"'))).toBe(true);
     expect(data.svg).not.toContain('data-stitch-role="source-outline"');
+    const counterPixel = await sharp(Buffer.from(data.svg))
+      .extract({ left: 19, top: 74, width: 1, height: 1 })
+      .ensureAlpha().raw().toBuffer();
+    expect(counterPixel[3]).toBe(0);
+
+    // A genuinely enclosed, substantial white mark still gets white thread.
+    for (let y = 16; y < 40; y++) {
+      for (let x = 13; x < 26; x++) {
+        pixels.fill(255, (y * width + x) * 3, (y * width + x) * 3 + 3);
+      }
+    }
+    const markedBuffer = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
+    const markedResponse = await POST(buildRequest({
+      imageData: `data:image/png;base64,${markedBuffer.toString('base64')}`,
+      hoopWidth: 160,
+      hoopHeight: 260,
+      artworkStyle: 'logo',
+    }));
+    const marked = await markedResponse.json();
+    expect(markedResponse.status).toBe(200);
+    expect(marked.detectedColors).toContain('#ffffff');
+    expect(getThreadGroup(marked.svg, '#ffffff')).toContain('<path');
+  });
+
+  it('keeps long multicolor wordmarks split into individual fill objects', async () => {
+    const width = 1780;
+    const height = 86;
+    const pixels = Buffer.alloc(width * height * 3, 255);
+    for (const [row, count, color] of [
+      [0, 70, [185, 20, 4]],
+      [1, 8, [8, 76, 8]],
+    ] as const) {
+      for (let glyph = 0; glyph < count; glyph++) {
+        for (let y = 8 + row * 42; y < 36 + row * 42; y++) {
+          for (let x = 10 + glyph * 25; x < 28 + glyph * 25; x++) {
+            const offset = (y * width + x) * 3;
+            for (let channel = 0; channel < 3; channel++) pixels[offset + channel] = color[channel];
+          }
+        }
+      }
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
+    const response = await POST(buildRequest({
+      imageData: `data:image/png;base64,${buffer.toString('base64')}`,
+      hoopWidth: 160,
+      hoopHeight: 260,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.detectedColors).toHaveLength(2);
+    const red = data.detectedColors.find((color: string) => {
+      const r = parseInt(color.slice(1, 3), 16);
+      const g = parseInt(color.slice(3, 5), 16);
+      return r > g;
+    });
+    expect(red).toBeDefined();
+    const redFills = getThreadGroup(data.svg, red!).match(/data-stitch-role="fill-region"/g) ?? [];
+    expect(redFills.length).toBeGreaterThanOrEqual(65);
   });
 
   it.each([3, 4])('keeps %i unrelated flat inks while removing their edge shades', async (inkCount) => {
