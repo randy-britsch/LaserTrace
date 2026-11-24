@@ -1006,6 +1006,40 @@ describe('POST /api/color-trace', () => {
     expect(data.detectedColors).toEqual(expect.arrayContaining(['#c39479', '#f0bd52']));
   });
 
+  it('keeps two flat ink colors instead of stitching their antialias shades separately', async () => {
+    const width = 160;
+    const height = 100;
+    const pixels = Buffer.alloc(width * height * 3, 255);
+    const paint = (x: number, y: number, color: [number, number, number]) => {
+      const index = (y * width + x) * 3;
+      pixels[index] = color[0];
+      pixels[index + 1] = color[1];
+      pixels[index + 2] = color[2];
+    };
+    for (let y = 20; y < 80; y++) {
+      for (let x = 12; x < 148; x++) {
+        const red = x < 80;
+        const edge = Math.min(y - 20, 79 - y, red ? x - 12 : x - 80, red ? 79 - x : 147 - x);
+        const ink: [number, number, number] = red ? [184, 14, 4] : [10, 81, 10];
+        const blend = edge === 0 ? 0.65 : edge === 1 ? 0.35 : edge === 2 ? 0.15 : 0;
+        paint(x, y, ink.map(channel => Math.round(channel * (1 - blend) + 255 * blend)) as [number, number, number]);
+      }
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
+    const response = await POST(buildRequest({
+      imageData: `data:image/png;base64,${buffer.toString('base64')}`,
+      hoopWidth: 160,
+      hoopHeight: 260,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.detectedColors.filter((color: string) => color.toLowerCase() !== '#ffffff'))
+      .toEqual(['#b80e04', '#0a510a']);
+  });
+
   it('preserves Wildflower outline and fill regions for stitch planning', async () => {
     const sample = await readFile('public/samples/wildflower.png');
     const imageData = `data:image/png;base64,${sample.toString('base64')}`;
