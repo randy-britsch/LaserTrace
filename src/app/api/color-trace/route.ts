@@ -2086,6 +2086,61 @@ function consolidateSingleHueLogoPalette(colors: string[]): string[] {
   return [...representatives, ...entries.filter(entry => entry.stats.luminance >= 220).map(entry => entry.hex)];
 }
 
+function inferFlatRedGreenLogoPalette(
+  colors: string[],
+  pixels: Uint8Array,
+  alphaMask: Uint8Array,
+): string[] | null {
+  if (colors.length < 4) return null;
+
+  const redCounts = new Map<number, number>();
+  const greenCounts = new Map<number, number>();
+  let redPixels = 0;
+  let greenPixels = 0;
+  let otherInkPixels = 0;
+  for (let i = 0; i < alphaMask.length; i += 2) {
+    if (alphaMask[i] < ALPHA_THRESHOLD) continue;
+    const r = pixels[i * 3];
+    const g = pixels[i * 3 + 1];
+    const b = pixels[i * 3 + 2];
+    const stats = getColorStats(r, g, b);
+    if (stats.luminance >= 210 || stats.saturation < 0.5 || stats.hue === null) continue;
+    const counts = hueDistance(stats.hue, 0) <= 28
+      ? redCounts
+      : hueDistance(stats.hue, 120) <= 50
+        ? greenCounts
+        : null;
+    if (!counts) {
+      otherInkPixels++;
+      continue;
+    }
+    if (counts === redCounts) redPixels++;
+    else greenPixels++;
+    const rgb = (r << 16) | (g << 8) | b;
+    counts.set(rgb, (counts.get(rgb) ?? 0) + 1);
+  }
+
+  const inkPixels = redPixels + greenPixels + otherInkPixels;
+  if (redPixels < 100 || greenPixels < 100 || otherInkPixels > inkPixels * 0.03) return null;
+  const mode = (counts: Map<number, number>, familyPixels: number): string | null => {
+    let mostCommon = 0;
+    let support = 0;
+    for (const [rgb, count] of counts) {
+      if (count > support) {
+        mostCommon = rgb;
+        support = count;
+      }
+    }
+    // Flat printed inks have a repeating source color; gradients do not.
+    return support >= familyPixels * 0.15
+      ? `#${mostCommon.toString(16).padStart(6, '0')}`
+      : null;
+  };
+  const red = mode(redCounts, redPixels);
+  const green = mode(greenCounts, greenPixels);
+  return red && green ? [red, green] : null;
+}
+
 
 function inferCompactSingleHueLogoPalette(
   colors: string[],
@@ -3138,7 +3193,8 @@ export async function POST(request: NextRequest) {
       });
     const hasUserProvidedColors = !!(providedColors && providedColors.length >= 1);
     const compactLogoColors = preserveLogoDetailColors && !hasUserProvidedColors
-      ? inferCompactSingleHueLogoPalette(rawDetectedColors, pixels, alphaMask)
+      ? inferFlatRedGreenLogoPalette(rawDetectedColors, pixels, alphaMask)
+        ?? inferCompactSingleHueLogoPalette(rawDetectedColors, pixels, alphaMask)
       : null;
     const baseLogoColors = compactLogoColors ?? (preserveLogoDetailColors
       ? consolidateSingleHueLogoPalette(rawDetectedColors)

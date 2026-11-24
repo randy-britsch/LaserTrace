@@ -2438,6 +2438,24 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     : null, [settings.designWidthMm, originalArtworkAspectRatio, rotationDegrees]);
   const requestedDesignWidthMm = requestedSizeInHoop?.width ?? null;
   const requestedDesignHeightMm = requestedSizeInHoop?.height ?? null;
+  const orientedArtworkAspectRatio = originalArtworkAspectRatio
+    ? rotationDegrees === 0 ? originalArtworkAspectRatio : 1 / originalArtworkAspectRatio
+    : null;
+  const fittedArtworkWidthMm = orientedArtworkAspectRatio
+    ? Math.min(settings.hoopWidth, settings.hoopHeight * orientedArtworkAspectRatio, requestedDesignWidthMm ?? Number.POSITIVE_INFINITY)
+    : null;
+  const fittedArtworkHeightMm = fittedArtworkWidthMm != null && orientedArtworkAspectRatio
+    ? fittedArtworkWidthMm / orientedArtworkAspectRatio
+    : null;
+  const fittedOriginalWidthMm = rotationDegrees === 0 ? fittedArtworkWidthMm : fittedArtworkHeightMm;
+  const largestListedHoop = HOOP_SIZE_PRESETS[HOOP_SIZE_PRESETS.length - 1];
+  const largestHoopOriginalWidthMm = originalArtworkAspectRatio
+    ? Math.floor(rotationDegrees === 0
+      ? Math.min(largestListedHoop.width, largestListedHoop.height * originalArtworkAspectRatio)
+      : Math.min(largestListedHoop.height, largestListedHoop.width * originalArtworkAspectRatio))
+    : null;
+  const belowRecommendedArtworkWidth = analysis && fittedOriginalWidthMm != null
+    && fittedOriginalWidthMm < analysis.stitchability.recommendedMinWidthMm * 0.95;
   const satinDesignWidthMm = useTracedSatin && requestedDesignWidthMm == null && originalArtworkAspectRatio
     ? Math.min(settings.hoopWidth, settings.hoopHeight * originalArtworkAspectRatio)
     : requestedDesignWidthMm;
@@ -3700,6 +3718,38 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             <p className="text-xs text-text-muted mt-2">
               Set the stitched design width before rotation; blank image margins are excluded. Rotation swaps its direction in the hoop. Leave blank to fit automatically.
             </p>
+            {belowRecommendedArtworkWidth && analysis && fittedArtworkWidthMm != null && fittedArtworkHeightMm != null && (
+              <div className="mt-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300" role="status">
+                <p className="font-semibold">Small text may stitch poorly at this size.</p>
+                <p className="mt-1">
+                  The design currently fits at about {Math.round(fittedArtworkWidthMm)} × {Math.round(fittedArtworkHeightMm)} mm.
+                  Image analysis recommends at least {analysis.stitchability.recommendedMinWidthMm} mm of original artwork width for its fine details.
+                </p>
+                {largestHoopOriginalWidthMm != null && largestHoopOriginalWidthMm < analysis.stitchability.recommendedMinWidthMm && (
+                  <p className="mt-1">The largest listed hoop can fit about {largestHoopOriginalWidthMm} mm of original artwork width. Fine lettering may still need to be enlarged or simplified.</p>
+                )}
+                {largestHoopOriginalWidthMm != null && fittedOriginalWidthMm != null
+                  && largestHoopOriginalWidthMm > fittedOriginalWidthMm + 5 && (
+                  <button
+                    type="button"
+                    className="mt-2 rounded border border-amber-600 px-2 py-1 font-semibold hover:bg-amber-500/15"
+                    onClick={() => {
+                      clearActivePreset();
+                      setAutoSelectHoop(true);
+                      setSettings(current => ({
+                        ...current,
+                        designWidthMm: largestHoopOriginalWidthMm,
+                        hoopWidth: largestListedHoop.width,
+                        hoopHeight: largestListedHoop.height,
+                      }));
+                      setLastResult(null);
+                    }}
+                  >
+                    Try {largestListedHoop.width} × {largestListedHoop.height} mm hoop at {largestHoopOriginalWidthMm} mm design width
+                  </button>
+                )}
+              </div>
+            )}
             {detailWarningWidthMm != null && detailWarningWidthMm <= 75 && !smallSatinQualityWarning && (
               <p className="text-xs text-amber-700 dark:text-amber-400 mt-2" data-testid="small-design-detail-warning" aria-live="polite">
                 {useTracedSatin && sourceImageData && !isDirectSvgUpload && detailWarningWidthMm <= 50
