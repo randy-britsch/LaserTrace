@@ -1006,7 +1006,7 @@ describe('POST /api/color-trace', () => {
     expect(data.detectedColors).toEqual(expect.arrayContaining(['#c39479', '#f0bd52']));
   });
 
-  it('keeps two flat ink colors instead of stitching their antialias shades separately', async () => {
+  it('groups antialias shades around slightly varied flat ink colors', async () => {
     const width = 160;
     const height = 100;
     const pixels = Buffer.alloc(width * height * 3, 255);
@@ -1020,7 +1020,9 @@ describe('POST /api/color-trace', () => {
       for (let x = 12; x < 148; x++) {
         const red = x < 80;
         const edge = Math.min(y - 20, 79 - y, red ? x - 12 : x - 80, red ? 79 - x : 147 - x);
-        const ink: [number, number, number] = red ? [184, 14, 4] : [10, 81, 10];
+        const base = red ? [184, 14, 4] : [10, 81, 10];
+        const ink = base.map((channel, index) => Math.max(0, Math.min(255,
+          channel + ((x * 7 + y * 3 + index * 5) % 7) - 3))) as [number, number, number];
         const blend = edge === 0 ? 0.65 : edge === 1 ? 0.35 : edge === 2 ? 0.15 : 0;
         paint(x, y, ink.map(channel => Math.round(channel * (1 - blend) + 255 * blend)) as [number, number, number]);
       }
@@ -1036,8 +1038,52 @@ describe('POST /api/color-trace', () => {
 
     expect(response.status).toBe(200);
     expect(data.success).toBe(true);
-    expect(data.detectedColors.filter((color: string) => color.toLowerCase() !== '#ffffff'))
-      .toEqual(['#b80e04', '#0a510a']);
+    const inks = data.detectedColors.filter((color: string) => color.toLowerCase() !== '#ffffff');
+    expect(inks).toHaveLength(2);
+    for (const pigment of [[184, 14, 4], [10, 81, 10]]) {
+      const matched = inks.find((hex: string) => pigment.every((channel, index) =>
+        Math.abs(parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16) - channel) <= 12));
+      expect(matched).toBeDefined();
+      expect(getThreadGroup(data.svg, matched!)).toContain('<path');
+    }
+  });
+
+  it.each([3, 4])('keeps %i unrelated flat inks while removing their edge shades', async (inkCount) => {
+    const width = inkCount * 52 + 24;
+    const height = 100;
+    const pixels = Buffer.alloc(width * height * 3, 255);
+    const pigments = [[27, 77, 148], [200, 88, 16], [71, 138, 45], [137, 55, 156]];
+    for (let y = 18; y < 82; y++) {
+      for (let x = 12; x < 12 + inkCount * 52; x++) {
+        const band = Math.floor((x - 12) / 52);
+        const edge = Math.min(y - 18, 81 - y, (x - 12) % 52, 51 - (x - 12) % 52);
+        const blend = edge === 0 ? 0.65 : edge === 1 ? 0.35 : edge === 2 ? 0.15 : 0;
+        const index = (y * width + x) * 3;
+        for (let channel = 0; channel < 3; channel++) {
+          const base = pigments[band][channel] + ((x * 7 + y * 3 + channel * 5) % 7) - 3;
+          pixels[index + channel] = Math.round(base * (1 - blend) + 255 * blend);
+        }
+      }
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
+    const response = await POST(buildRequest({
+      imageData: `data:image/png;base64,${buffer.toString('base64')}`,
+      hoopWidth: 160,
+      hoopHeight: 260,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    const inks = data.detectedColors.filter((color: string) => color.toLowerCase() !== '#ffffff');
+    expect(inks).toHaveLength(inkCount);
+    for (const pigment of pigments.slice(0, inkCount)) {
+      const matched = inks.find((hex: string) => pigment.every((channel, index) =>
+        Math.abs(parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16) - channel) <= 12));
+      expect(matched).toBeDefined();
+      expect(getThreadGroup(data.svg, matched!)).toContain('<path');
+    }
   });
 
   it('preserves Wildflower outline and fill regions for stitch planning', async () => {
