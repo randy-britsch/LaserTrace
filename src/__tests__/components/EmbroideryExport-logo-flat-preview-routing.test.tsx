@@ -565,6 +565,29 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     },
   );
 
+  it('honors Logo + Auto-fill when the analyzer initially calls an image a flat illustration', async () => {
+    const fetchMock = installFetchMock('flat-opaque-illustration');
+    renderExport('beta-ready', jest.fn(), jest.fn(), jest.fn());
+
+    await waitFor(() => expect(previewSource()).toBe('legacy'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Artwork style' }), { target: { value: 'logo' } });
+
+    await waitFor(() => {
+      const traceBodies = fetchMock.mock.calls
+        .filter(([input]) => normalizeUrl(input).endsWith('/api/color-trace'))
+        .map(([, init]) => JSON.parse((init as RequestInit).body as string));
+      expect(traceBodies.some((body) => body.artworkStyle === 'logo' && body.traceProfile === undefined)).toBe(true);
+    });
+    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
+    await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(true);
+    const exportedBlob = jest.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
+    expect(exportedBlob).toBeInstanceOf(Blob);
+    expect(String.fromCharCode(...(await blobToBytes(exportedBlob as Blob)))).toBe('modern-pes-bytes');
+  });
+
   it('disables direct machine export for manual-review sources', async () => {
     const fetchMock = installFetchMock('manual-review');
     const onColorSvgChange = jest.fn();

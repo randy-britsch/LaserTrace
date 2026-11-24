@@ -435,7 +435,8 @@ export function shouldUseSourceFaithfulIllustrationExport(
   analysis: EmbroideryAnalysis | null,
   settings: EmbroiderySettings,
 ): boolean {
-  return analysis?.classificationReason === 'flat-opaque-illustration'
+  return (analysis?.classificationReason === 'flat-opaque-illustration'
+    && !isLogoAutoFillSettings(settings))
     || (!analysis && settings.artworkStyle === 'cartoon_render');
 }
 
@@ -2147,7 +2148,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
           artworkStyle: traceArtworkStyle,
           perceptionCategoryHint: useLogoPathFallback ? 'logo' : (settings.perceptionCategoryHint ?? 'auto'),
         };
-        if (analysis?.classificationReason === 'flat-opaque-illustration') {
+        if (analysis?.classificationReason === 'flat-opaque-illustration' && !useLogoPathFallback) {
           body.traceProfile = 'flat-outlined-illustration';
         }
         if (userEditedColorsRef.current && hasMultipleThreadColors(settings.threadColors)) {
@@ -3309,7 +3310,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
           artworkStyle: useSourceFaithfulIllustrationExport ? 'cartoon_render' : 'logo',
           perceptionCategoryHint: useSourceFaithfulIllustrationExport ? 'cartoon' : 'logo',
         };
-        if (exportAnalysis?.classificationReason === 'flat-opaque-illustration') {
+        if (useSourceFaithfulIllustrationExport && exportAnalysis?.classificationReason === 'flat-opaque-illustration') {
           traceBody.traceProfile = 'flat-outlined-illustration';
         }
         const traceRes = await fetch('/api/color-trace', {

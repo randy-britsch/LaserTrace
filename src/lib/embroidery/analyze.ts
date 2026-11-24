@@ -24,9 +24,12 @@ export async function analyzeEmbroideryImage(imageBuffer: Buffer): Promise<Embro
 export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): EmbroideryAnalysis {
   const { detectedType, recommendedPipeline, confidence, classificationReason } = classifyEmbroideryMetrics(metrics);
   const paleGraphic = isPaleGraphicOnWhite(metrics);
-  const stitchMetrics = paleGraphic ? {
+  const flatPrint = classificationReason === 'flat-chromatic-print-on-white';
+  const stitchMetrics = paleGraphic || flatPrint ? {
     ...metrics,
-    estimatedColorCount: metrics.subjectEffectiveColorCount ?? metrics.estimatedColorCount,
+    estimatedColorCount: flatPrint ? metrics.dominantColorCount ?? metrics.estimatedColorCount
+      : metrics.subjectEffectiveColorCount ?? metrics.estimatedColorCount,
+    hasGradients: flatPrint ? false : metrics.hasGradients,
     tinyDetailScore: metrics.subjectTinyDetailScore ?? metrics.tinyDetailScore,
     connectedComponentCount: metrics.subjectComponentCount ?? metrics.connectedComponentCount,
   } : metrics;
@@ -50,7 +53,7 @@ export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): Embro
     color: {
       estimatedColorCount: stitchMetrics.estimatedColorCount,
       dominantColors: metrics.dominantColors,
-      hasGradients: metrics.hasGradients,
+      hasGradients: stitchMetrics.hasGradients,
       isMostlyMonochrome: metrics.isMostlyMonochrome,
     },
     geometry: {
@@ -207,6 +210,15 @@ export function classifyEmbroideryMetrics(
       recommendedPipeline: 'patch-simplified',
       confidence: 0.78,
       classificationReason: 'flat-opaque-character',
+    };
+  }
+
+  if (isFlatChromaticPrintOnWhite(metrics)) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: 0.82,
+      classificationReason: 'flat-chromatic-print-on-white',
     };
   }
 
@@ -615,6 +627,26 @@ function isFlatWordmarkLogo(
     && shapeCount <= 24
     && metrics.estimatedColorCount <= 96
   );
+}
+
+function isFlatChromaticPrintOnWhite(metrics: EmbroideryImageMetrics): boolean {
+  return !metrics.hasTransparentBackground
+    && (metrics.nearWhiteRatio ?? 0) >= 0.72
+    && (metrics.subjectCoverage ?? 0) >= 0.08
+    && (metrics.subjectCoverage ?? 1) <= 0.4
+    && (metrics.subjectComponentCount ?? 0) >= 24
+    && (metrics.subjectComponentCount ?? Infinity) <= 160
+    && (metrics.subjectTinyDetailScore ?? 1) <= 0.35
+    && (metrics.subjectFlatColorShare ?? 0) >= 0.62
+    && (metrics.subjectEffectiveColorCount ?? Infinity) <= 20
+    && (metrics.dominantColorCount ?? 0) >= 2
+    && (metrics.dominantColorCount ?? Infinity) <= 5
+    && (metrics.largeFlatRegionRatio ?? 0) >= 0.78
+    && (metrics.gradientScore ?? 1) <= 0.12
+    && (metrics.chromaticForegroundRatio ?? 0) >= 0.04
+    && (metrics.chromaticSolidInteriorRatio ?? 0) >= 0.22
+    && metrics.edgeDensity >= 0.06
+    && metrics.edgeDensity <= 0.28;
 }
 
 function isGradientWordmarkLogo(

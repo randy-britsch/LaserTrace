@@ -27,6 +27,41 @@ function makeMetrics(overrides: Partial<EmbroideryImageMetrics> = {}): Embroider
 }
 
 describe('embroidery analyzer classifier', () => {
+  it('routes multicolor flat lettering on white to individual logo fills', () => {
+    const metrics = makeMetrics({
+      width: 1120,
+      height: 1400,
+      estimatedColorCount: 154,
+      hasGradients: true,
+      edgeDensity: 0.1956,
+      tinyDetailScore: 0.9405,
+      connectedComponentCount: 100,
+      dominantColorCount: 3,
+      largeFlatRegionRatio: 0.8744,
+      gradientScore: 0.0565,
+      textOrMarkLikeShapeCount: 0,
+      nearWhiteRatio: 0.8146,
+      chromaticForegroundRatio: 0.0947,
+      chromaticSolidInteriorRatio: 0.4124,
+      subjectCoverage: 0.1961,
+      subjectComponentCount: 54,
+      subjectTinyDetailScore: 0.2632,
+      subjectFlatColorShare: 0.67976,
+      subjectEffectiveColorCount: 13,
+    });
+
+    const analysis = createEmbroideryAnalysis(metrics);
+    expect(analysis.recommendedPipeline).toBe('logo-fill');
+    expect(analysis.classificationReason).toBe('flat-chromatic-print-on-white');
+    expect(analysis.color.estimatedColorCount).toBe(3);
+    expect(analysis.color.hasGradients).toBe(false);
+    expect(classifyEmbroideryMetrics(makeMetrics({
+      ...metrics,
+      gradientScore: 0.42,
+      subjectFlatColorShare: 0.38,
+    })).recommendedPipeline).not.toBe('logo-fill');
+  });
+
   it('routes pale flowers on a white background to fill embroidery', async () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384" viewBox="0 0 384 384">
       <rect width="384" height="384" fill="#fefefe"/>

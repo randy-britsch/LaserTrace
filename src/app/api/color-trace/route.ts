@@ -4981,13 +4981,19 @@ export async function POST(request: NextRequest) {
       const wordmarkLikeRegions = sourceRegions.length >= 6
         && sourceRegions.filter(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill).length >= sourceRegions.length * 0.8
         && darkInkPixels / Math.max(1, darkInkPixels + otherInkPixels) >= 0.95;
+      const compactColorWordmark = compactLogoColors !== null
+        && !isWhiteIdx[c]
+        && (paletteStats[c]?.saturation ?? 0) >= 0.2
+        && sourceRegions.length >= 6
+        && sourceRegions.length <= 64
+        && sourceRegions.filter(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill).length >= sourceRegions.length * 0.8;
       const separateWordmarkFills = useFlatGraphicTrace
         && preserveLogoDetailColors
-        && isBlackIdx[c]
         && sourceRegions.length >= 3
         && sourceRegions.length <= 64
-        && (sourceRegions.every(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill)
-          || wordmarkLikeRegions);
+        && (compactColorWordmark
+          || (isBlackIdx[c] && (sourceRegions.every(region => region.role === EMBROIDERY_SOURCE_REGION_ROLE.fill)
+            || wordmarkLikeRegions)));
       let paths: string[];
       if (separateWordmarkFills) {
         // Each letter needs its own stitch object. One compound path lets the
@@ -5083,12 +5089,13 @@ export async function POST(request: NextRequest) {
             const isFlatLogoFillPath = useFlatGraphicTrace
               && preserveLogoDetailColors
               && !isFlatOutlinedIllustration
-              && !usingProvidedColors
-              && isBlackIdx[c]
               && (
-                sourceRegionRole === EMBROIDERY_SOURCE_REGION_ROLE.fill
-                || (sourceRegionIds.length >= 3
-                  && sourceRegionIds.every(id => id.startsWith('src-outline-')))
+                (compactColorWordmark && sourceRegionRole === EMBROIDERY_SOURCE_REGION_ROLE.fill)
+                || (!usingProvidedColors && isBlackIdx[c] && (
+                  sourceRegionRole === EMBROIDERY_SOURCE_REGION_ROLE.fill
+                  || (sourceRegionIds.length >= 3
+                    && sourceRegionIds.every(id => id.startsWith('src-outline-')))
+                ))
               );
             const pathFillMode = useCartoonRenderTrace && isBlackIdx[c]
               ? isThinCartoonBlackOutlinePath(path, w, h) ? undefined : EMBROIDERY_FILL_MODE.solid
