@@ -2086,59 +2086,69 @@ function consolidateSingleHueLogoPalette(colors: string[]): string[] {
   return [...representatives, ...entries.filter(entry => entry.stats.luminance >= 220).map(entry => entry.hex)];
 }
 
-function inferFlatRedGreenLogoPalette(
+function inferFlatMultiInkLogoPalette(
   colors: string[],
   pixels: Uint8Array,
   alphaMask: Uint8Array,
 ): string[] | null {
   if (colors.length < 4) return null;
-
-  const redCounts = new Map<number, number>();
-  const greenCounts = new Map<number, number>();
-  let redPixels = 0;
-  let greenPixels = 0;
-  let otherInkPixels = 0;
+  const buckets = new Map<number, { count: number; r: number; g: number; b: number }>();
+  let inkPixels = 0;
   for (let i = 0; i < alphaMask.length; i += 2) {
     if (alphaMask[i] < ALPHA_THRESHOLD) continue;
     const r = pixels[i * 3];
     const g = pixels[i * 3 + 1];
     const b = pixels[i * 3 + 2];
     const stats = getColorStats(r, g, b);
-    if (stats.luminance >= 210 || stats.saturation < 0.5 || stats.hue === null) continue;
-    const counts = hueDistance(stats.hue, 0) <= 28
-      ? redCounts
-      : hueDistance(stats.hue, 120) <= 50
-        ? greenCounts
-        : null;
-    if (!counts) {
-      otherInkPixels++;
-      continue;
-    }
-    if (counts === redCounts) redPixels++;
-    else greenPixels++;
-    const rgb = (r << 16) | (g << 8) | b;
-    counts.set(rgb, (counts.get(rgb) ?? 0) + 1);
+    if (stats.luminance >= 210 || stats.saturation < 0.2) continue;
+    inkPixels++;
+    const key = (r >> 4 << 8) | (g >> 4 << 4) | (b >> 4);
+    const bucket = buckets.get(key) ?? { count: 0, r: 0, g: 0, b: 0 };
+    bucket.count++;
+    bucket.r += r;
+    bucket.g += g;
+    bucket.b += b;
+    buckets.set(key, bucket);
   }
-
-  const inkPixels = redPixels + greenPixels + otherInkPixels;
-  if (redPixels < 100 || greenPixels < 100 || otherInkPixels > inkPixels * 0.03) return null;
-  const mode = (counts: Map<number, number>, familyPixels: number): string | null => {
-    let mostCommon = 0;
-    let support = 0;
-    for (const [rgb, count] of counts) {
-      if (count > support) {
-        mostCommon = rgb;
-        support = count;
-      }
-    }
-    // Flat printed inks have a repeating source color; gradients do not.
-    return support >= familyPixels * 0.15
-      ? `#${mostCommon.toString(16).padStart(6, '0')}`
-      : null;
+  if (inkPixels < 200) return null;
+  const minimumSupport = Math.max(40, inkPixels * 0.025);
+  const candidates = [...buckets.values()]
+    .filter(bucket => bucket.count >= minimumSupport)
+    .sort((a, b) => b.count - a.count)
+    .map(bucket => [bucket.r, bucket.g, bucket.b].map(sum => Math.round(sum / bucket.count)) as [number, number, number]);
+  const isBlend = (candidate: number[], start: number[], end: number[]): boolean => {
+    const direction = end.map((channel, index) => channel - start[index]);
+    const observed = candidate.map((channel, index) => channel - start[index]);
+    const denominator = direction.reduce((sum, channel) => sum + channel * channel, 0);
+    const ratio = observed.reduce((sum, channel, index) => sum + channel * direction[index], 0) / denominator;
+    const residual = Math.hypot(...observed.map((channel, index) => channel - ratio * direction[index]));
+    return ratio > 0.1 && ratio < 0.98 && residual < 22;
   };
-  const red = mode(redCounts, redPixels);
-  const green = mode(greenCounts, greenPixels);
-  return red && green ? [red, green] : null;
+  const white = [255, 255, 255];
+  const cores: [number, number, number][] = [];
+  for (const candidate of candidates) {
+    if (cores.some(core => colorDistanceSq(...candidate, ...core) < 50 * 50 || isBlend(candidate, white, core))) continue;
+    cores.push(candidate);
+  }
+  if (cores.length < 2 || cores.length > 6) return null;
+  // Artwork with several inks plus neutral shades often uses those shades as
+  // intentional fills. Leave its existing palette intact rather than
+  // treating every light region as antialiasing around a darker ink.
+  if (cores.length >= 4 && colors.filter(hex => {
+    const stats = getColorStats(...hexToRgb(hex));
+    return stats.luminance < 245 && stats.saturation < 0.15;
+  }).length >= 2) return null;
+
+  // Preserve accents that have meaningful source-pixel support. Palette
+  // estimates can contain colors that never occur in the source, especially
+  // where two inks meet, so inspect source buckets instead of those estimates.
+  const explainedByInk = (rgb: [number, number, number]): boolean =>
+    cores.some(core => colorDistanceSq(...rgb, ...core) < 65 * 65 || isBlend(rgb, white, core))
+    || cores.some((core, index) => cores.slice(index + 1).some(other => isBlend(rgb, core, other)));
+  const unmatched = [...buckets.values()].some(bucket =>
+    bucket.count >= Math.max(20, inkPixels * 0.005)
+    && !explainedByInk([bucket.r, bucket.g, bucket.b].map(sum => Math.round(sum / bucket.count)) as [number, number, number]));
+  return unmatched ? null : cores.map(rgb => `#${rgb.map(channel => channel.toString(16).padStart(2, '0')).join('')}`);
 }
 
 
@@ -3193,7 +3203,7 @@ export async function POST(request: NextRequest) {
       });
     const hasUserProvidedColors = !!(providedColors && providedColors.length >= 1);
     const compactLogoColors = preserveLogoDetailColors && !hasUserProvidedColors
-      ? inferFlatRedGreenLogoPalette(rawDetectedColors, pixels, alphaMask)
+      ? inferFlatMultiInkLogoPalette(rawDetectedColors, pixels, alphaMask)
         ?? inferCompactSingleHueLogoPalette(rawDetectedColors, pixels, alphaMask)
       : null;
     const baseLogoColors = compactLogoColors ?? (preserveLogoDetailColors
