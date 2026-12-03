@@ -9,6 +9,8 @@ export type EmbroideryPipelineRecommendation =
 export interface EmbroideryAnalysis {
   detectedType: EmbroideryImageType;
   recommendedPipeline: EmbroideryPipelineRecommendation;
+  /** Use lettering-safe fill routing for a separated, multi-line composition. */
+  recommendedLetteringGraphics?: boolean;
   confidence: number;
   /**
    * Short machine-readable reason for the chosen pipeline (diagnostic only).
@@ -68,4 +70,6 @@ export interface EmbroideryImageMetrics {
   subjectTinyDetailScore?: number;
   subjectFlatColorShare?: number;
   subjectEffectiveColorCount?: number;
+  /** Count of broad, vertically separated foreground rows at analysis resolution. */
+  letteringRowBandCount?: number;
 }

@@ -41,7 +41,7 @@ const MODERN_COMPARE_PREVIEW_SVG = '<?xml version="1.0" encoding="UTF-8"?><svg x
 
 type TestPipeline = 'logo-fill' | 'line-running' | 'patch-simplified' | 'manual-review' | 'flat-opaque-character' | 'flat-opaque-illustration';
 
-function makeAnalyzeResponse(recommendedPipeline: TestPipeline) {
+function makeAnalyzeResponse(recommendedPipeline: TestPipeline, recommendedLetteringGraphics = false) {
   const manualReviewWarning = 'This rendered transparent character has too much hair/shadow texture for automatic PES export. Use a simplified embroidery-ready image or manual digitizing.';
   const flatPatchReason = recommendedPipeline === 'flat-opaque-character' || recommendedPipeline === 'flat-opaque-illustration';
   return {
@@ -55,6 +55,7 @@ function makeAnalyzeResponse(recommendedPipeline: TestPipeline) {
             ? 'illustration'
             : 'line-art',
       recommendedPipeline: flatPatchReason ? 'patch-simplified' : recommendedPipeline,
+      recommendedLetteringGraphics,
       confidence: 0.9,
       image: { width: 100, height: 100, hasAlpha: false, hasTransparentBackground: false },
       color: { estimatedColorCount: 2, dominantColors: ['#111111'], hasGradients: false, isMostlyMonochrome: true },
@@ -208,13 +209,13 @@ function normalizeUrl(input: RequestInfo | URL): string {
   return String(input);
 }
 
-function installFetchMock(pipeline: TestPipeline, traceSvg = SVG_CONTENT, sourceColorRampTrace = false) {
+function installFetchMock(pipeline: TestPipeline, traceSvg = SVG_CONTENT, sourceColorRampTrace = false, recommendedLetteringGraphics = false) {
   const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = normalizeUrl(input);
     if (url.endsWith('/api/color-trace') || url.endsWith('/api/convert')) {
       return makeJsonResponse({ success: true, svg: traceSvg, detectedColors: ['#111111'], sourceColorRampTrace });
     }
-    if (url.endsWith('/api/embroidery/analyze')) return makeJsonResponse(makeAnalyzeResponse(pipeline));
+    if (url.endsWith('/api/embroidery/analyze')) return makeJsonResponse(makeAnalyzeResponse(pipeline, recommendedLetteringGraphics));
     if (url.endsWith('/api/embroidery/prepare')) return makeJsonResponse(makePrepareResponse());
     if (url.endsWith('/api/embroidery/digitize')) return makeJsonResponse(makeDigitizeResponse());
     if (url.endsWith('/api/embroidery/coordinates')) return makeJsonResponse(makeCoordinateResponse(12));
@@ -698,6 +699,34 @@ describe('EmbroideryExport logo-flat preview routing', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Automatic' }));
     expect(screen.getByRole('button', { name: 'Lettering & graphics' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('automatically uses lettering-safe preview and PES for a multi-line quote recommendation', async () => {
+    const traceSvg = `<svg width="100mm" height="100mm" viewBox="0 0 100 100">
+      <path fill="#5c000a" fill-rule="evenodd" d="M10 10H90V90H10Z M30 30H70V70H30Z"/>
+    </svg>`;
+    const fetchMock = installFetchMock('logo-fill', traceSvg, false, true);
+    const onStitchPlanChange = jest.fn();
+    const onPreviewDiagnosticsChange = jest.fn();
+    renderExport('beta-ready', jest.fn(), onStitchPlanChange, undefined, onPreviewDiagnosticsChange);
+
+    await screen.findByText(/Automatic: lettering & graphics/i);
+    await waitFor(() => expect(previewSource()).toBe('legacy'));
+    await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(100));
+    expect(screen.getByRole('spinbutton', { name: 'Row Spacing (mm)' })).toHaveValue(0.25);
+    expect(onPreviewDiagnosticsChange.mock.calls.at(-1)?.[0]?.detectedFamily).toBe('lettering-graphics');
+
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
+    await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
+    const exportedBlob = jest.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0] as Blob;
+    expect(readPes(await blobToBytes(exportedBlob)).stitchCount).toBeGreaterThan(100);
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Logo / brand' }));
+    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
+    fireEvent.click(screen.getByRole('button', { name: 'Automatic' }));
+    await waitFor(() => expect(previewSource()).toBe('legacy'));
   });
 
   it('uses dense fill rows for tinted-paper lettering and keeps a later manual spacing edit', async () => {

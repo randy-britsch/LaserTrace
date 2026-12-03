@@ -38,9 +38,9 @@ export interface PreviewDiagnostics {
   reason: string;
   /** The exact operator action needed to reach modern-logo-flat, or null. */
   actionNeeded: string | null;
-  /** Analyze result: recommended pipeline. */
+  /** Pipeline or lettering treatment used for the current preview. */
   recommendedPipeline: string;
-  /** Canonical fixture family derived from the analysis. */
+  /** Family or lettering treatment used for the current preview. */
   detectedFamily: string;
   /** Canonical logo-flat beta verdict. */
   betaVerdict: string;
