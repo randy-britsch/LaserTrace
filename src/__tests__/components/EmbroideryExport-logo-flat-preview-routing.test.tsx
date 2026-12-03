@@ -718,6 +718,17 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(screen.getByRole('combobox', { name: 'Embroidery fill method' })).toBeEnabled();
     expect(onPreviewDiagnosticsChange.mock.calls.at(-1)?.[0]?.detectedFamily).toBe('lettering-graphics');
 
+    fireEvent.click(screen.getByLabelText('Automatically select a hoop that fits the design'));
+    const colorTraceCalls = fetchMock.mock.calls.filter(([input]) => normalizeUrl(input).endsWith('/api/color-trace')).length;
+    const previewCalls = onStitchPlanChange.mock.calls.length;
+    const widthField = screen.getByLabelText('Original design width (mm)');
+    fireEvent.focus(widthField);
+    fireEvent.change(widthField, { target: { value: '80' } });
+    fireEvent.blur(widthField);
+    await waitFor(() => expect(onStitchPlanChange.mock.calls.length).toBeGreaterThan(previewCalls));
+    expect(widthField).toHaveValue(80);
+    expect(fetchMock.mock.calls.filter(([input]) => normalizeUrl(input).endsWith('/api/color-trace'))).toHaveLength(colorTraceCalls);
+
     fetchMock.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
     await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());

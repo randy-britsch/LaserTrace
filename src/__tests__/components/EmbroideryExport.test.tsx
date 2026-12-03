@@ -382,6 +382,13 @@ class ResizeObserverMock {
 }
 (global as unknown as { ResizeObserver: typeof ResizeObserverMock }).ResizeObserver = ResizeObserverMock;
 
+function commitOriginalDesignWidth(value: string) {
+  const field = screen.getByLabelText('Original design width (mm)');
+  fireEvent.focus(field);
+  fireEvent.change(field, { target: { value } });
+  fireEvent.blur(field);
+}
+
 describe('EmbroideryExport', () => {
   it('routes ordinary PES running line art through limited retracing and locks its exported runs', async () => {
     const settings = { ...DEFAULT_EMBROIDERY_SETTINGS, artworkStyle: 'line_art' as const, stitchType: 'running_stitch' as const };
@@ -493,12 +500,12 @@ describe('EmbroideryExport', () => {
   it('selects the smallest preset hoop when the requested design size changes', async () => {
     render(<EmbroideryExport svgContent={'<svg viewBox="0 0 100 200"><path d="M10 10 L90 190"/></svg>'} defaultOpen />);
 
-    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '50' } });
+    commitOriginalDesignWidth('50');
     await waitFor(() => expect(screen.getByLabelText('Hoop size')).toHaveValue('120x180'));
     expect(screen.getByText(/Hoop selected automatically: 120 × 180 mm/)).toBeInTheDocument();
     expect(screen.queryByText(/too small for that size/)).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '20' } });
+    commitOriginalDesignWidth('20');
     await waitFor(() => expect(screen.getByLabelText('Hoop size')).toHaveValue('50x70'));
   });
 
@@ -507,7 +514,7 @@ describe('EmbroideryExport', () => {
 
     fireEvent.change(screen.getByLabelText('Hoop size'), { target: { value: '50x70' } });
     expect(screen.getByLabelText('Automatically select a hoop that fits the design')).not.toBeChecked();
-    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '50' } });
+    commitOriginalDesignWidth('50');
 
     expect(screen.getByText(/Size in hoop: 50\.0 × 112\.5 mm\. Smallest fitting preset hoop: 120 × 180 mm\./)).toBeInTheDocument();
     expect(screen.getByText(/The selected 50 × 70 mm hoop is too small for that size, so the design will be scaled down to fit\./)).toBeInTheDocument();
@@ -693,6 +700,27 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Hoop Size')).toBeInTheDocument();
     expect(screen.getByText('Thread Colors')).toBeInTheDocument();
     expect(screen.getByText('Direct Export')).toBeInTheDocument();
+  });
+
+  it('shows the auto-fit width and waits for editing to finish before recalculating stitches', async () => {
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
+
+    const widthField = screen.getByLabelText('Original design width (mm)');
+    await waitFor(() => expect(widthField).toHaveValue(100));
+    const initialDigitizeCalls = digitizeWithEngineMock.mock.calls.length;
+
+    fireEvent.focus(widthField);
+    fireEvent.change(widthField, { target: { value: '' } });
+    expect(widthField).toHaveValue(null);
+    for (const value of ['1', '16', '160']) {
+      fireEvent.change(widthField, { target: { value } });
+      expect(widthField).toHaveValue(Number(value));
+    }
+    expect(digitizeWithEngineMock).toHaveBeenCalledTimes(initialDigitizeCalls);
+
+    fireEvent.blur(widthField);
+    await waitFor(() => expect(digitizeWithEngineMock.mock.calls.length).toBeGreaterThan(initialDigitizeCalls));
+    expect(widthField).toHaveValue(160);
   });
 
   it('selects the three bernette b70 DECO hoop dimensions', () => {
@@ -1920,7 +1948,7 @@ describe('EmbroideryExport', () => {
       expect.objectContaining({ lockTrimmedRunsWhenPossible: true }),
     ));
     if (stitchType === 'satin_traced_lines') {
-      fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '50' } });
+      commitOriginalDesignWidth('50');
       expect(screen.getByLabelText('Small-design detail')).toHaveValue('simplify');
       expect(screen.getByTestId('small-design-detail-warning')).toHaveTextContent('automatically removes some small traced details');
       await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/convert').at(-1)?.[1]?.body)
@@ -1962,7 +1990,7 @@ describe('EmbroideryExport', () => {
     render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" defaultOpen />);
     fireEvent.change(screen.getByLabelText('Artwork style'), { target: { value: 'line_art' } });
     fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), { target: { value: 'satin_traced_lines' } });
-    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '40' } });
+    commitOriginalDesignWidth('40');
 
     const warning = await screen.findByTestId('small-satin-quality-warning');
     expect(warning).toHaveTextContent('many traced lines for a 40 mm satin design');
@@ -1973,11 +2001,11 @@ describe('EmbroideryExport', () => {
     fireEvent.click(review);
     await waitFor(() => expect(downloadButton).not.toBeDisabled());
 
-    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '35' } });
+    commitOriginalDesignWidth('35');
     await waitFor(() => expect(screen.getByLabelText('I reviewed the small satin stitch preview')).not.toBeChecked());
     expect(downloadButton).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText('Original design width (mm)'), { target: { value: '75' } });
+    commitOriginalDesignWidth('75');
     await waitFor(() => expect(screen.queryByTestId('small-satin-quality-warning')).not.toBeInTheDocument());
     await waitFor(() => expect(downloadButton).not.toBeDisabled());
   }, 15000);

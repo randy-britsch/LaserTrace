@@ -964,6 +964,52 @@ export function renderRasterLineArtPreviewSvg(
   });
 }
 
+function DesignWidthInput({ widthMm, onCommit }: {
+  widthMm: number | null;
+  onCommit: (widthMm: number | null) => void;
+}) {
+  const displayedWidth = widthMm == null ? '' : String(Math.round(widthMm * 10) / 10);
+  const [draft, setDraft] = useState('');
+  const [editing, setEditing] = useState(false);
+  const initialDraft = useRef('');
+  const cancelEdit = useRef(false);
+
+  return (
+    <input
+      id="embroidery-design-width"
+      type="number"
+      min={1}
+      step={1}
+      value={editing ? draft : displayedWidth}
+      placeholder="Auto-fit to hoop"
+      onFocus={(event) => {
+        initialDraft.current = displayedWidth;
+        cancelEdit.current = false;
+        setDraft(displayedWidth);
+        setEditing(true);
+        event.currentTarget.select();
+      }}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={(event) => {
+        const value = event.currentTarget.value.trim();
+        if (!cancelEdit.current && value !== initialDraft.current) {
+          if (value === '') onCommit(null);
+          else if (Number.isFinite(Number(value))) onCommit(Math.max(1, Number(value)));
+        }
+        setEditing(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur();
+        if (event.key === 'Escape') {
+          cancelEdit.current = true;
+          event.currentTarget.blur();
+        }
+      }}
+      className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
+    />
+  );
+}
+
 export default function EmbroideryExport({ svgContent, imageData: sourceImageData, fileName = 'design', sampleArtworkHint = null, defaultOpen = false, startWithText = false, initialPlan, onColorSvgChange, onStitchPlanChange, onProcessingChange, onTraceProgressChange, onTraceErrorChange, onFabricColorChange, onModernPreviewChange, onPreviewDiagnosticsChange, logoFlatBetaVerdict = 'unknown' }: EmbroideryExportProps) {
   const [settings, setSettings] = useState<EmbroiderySettings>(DEFAULT_EMBROIDERY_SETTINGS);
   const [autoSelectHoop, setAutoSelectHoop] = useState(true);
@@ -2119,6 +2165,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     return embroideryInputSvg;
   };
 
+  const preserveSmallSatinCenterlineBranches = usesTracedSatinLines(settings, analysis, Boolean(imageData))
+    && settings.satinSmallDesignDetail !== 'keep'
+    && (settings.designWidthMm ?? Math.min(settings.hoopWidth, settings.hoopHeight)) <= 50;
+
   // Routes line art through centerline tracing for clean shapes, color art through color-trace.
   // (Reset-on-missing-input is handled by the derive-on-change block above.)
   useEffect(() => {
@@ -2303,9 +2353,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                 outputHeight: settings.hoopHeight,
                 textMasks,
                 lineArtFillOverlays: false,
-                preserveCenterlineBranches: useTracedSatin
-                  && settings.satinSmallDesignDetail !== 'keep'
-                  && (settings.designWidthMm ?? Math.min(settings.hoopWidth, settings.hoopHeight)) <= 50,
+                preserveCenterlineBranches: preserveSmallSatinCenterlineBranches,
               },
             }),
             signal,
@@ -2352,7 +2400,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
          onTraceProgressChange?.(null);
 	    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.designWidthMm, settings.satinSmallDesignDetail, settings.stitchType, settings.artworkStyle, settings.perceptionCategoryHint, settings.letteringGraphics, analysis?.recommendedPipeline, analysis?.detectedType, analysis?.classificationReason, analysisChoice, analysisError, isOpen, textMaskKey]);
+  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, preserveSmallSatinCenterlineBranches, settings.stitchType, settings.artworkStyle, settings.perceptionCategoryHint, settings.letteringGraphics, analysis?.recommendedPipeline, analysis?.detectedType, analysis?.classificationReason, analysisChoice, analysisError, isOpen, textMaskKey]);
 
 
   // Read image dimensions up front for overlay coordinate scaling. OCR itself is
@@ -3750,23 +3798,13 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                 <label className="text-sm font-semibold text-foreground block mb-1" htmlFor="embroidery-design-width">
                   Original design width (mm)
                 </label>
-                <input
-                  id="embroidery-design-width"
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={settings.designWidthMm ?? ''}
-                  placeholder="Auto-fit to hoop"
-                  onChange={(event) => {
-                    const value = event.target.value.trim();
+                <DesignWidthInput
+                  widthMm={settings.designWidthMm ?? fittedOriginalWidthMm}
+                  onCommit={(widthMm) => {
                     clearActivePreset();
-                    setSettings(current => ({
-                      ...current,
-                      designWidthMm: value === '' ? null : Math.max(1, Number(value) || 1),
-                    }));
+                    setSettings(current => ({ ...current, designWidthMm: widthMm }));
                     setLastResult(null);
                   }}
-                  className="w-full px-3 py-2 bg-background border border-border-subtle rounded-lg text-sm text-foreground"
                 />
               </div>
               {sourceImageData && !/^data:image\/svg\+xml/i.test(sourceImageData) && (
@@ -3801,7 +3839,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               )}
             </div>
             <p className="text-xs text-text-muted mt-2">
-              Set the stitched design width before rotation; blank image margins are excluded. Rotation swaps its direction in the hoop. Leave blank to fit automatically.
+              The field shows the current auto-fit width until you change it. Press Enter or leave the field to apply a new width. Blank image margins are excluded; rotation swaps its direction in the hoop.
             </p>
             {belowRecommendedArtworkWidth && analysis && fittedArtworkWidthMm != null && fittedArtworkHeightMm != null && (
               <div className="mt-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300" role="status">
