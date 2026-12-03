@@ -128,7 +128,7 @@ interface EmbroideryExportProps {
 }
 
 type DebugExportFormat = 'dst' | 'pes' | 'jef' | 'vp3' | 'exp';
-type ManualArtworkClassification = 'logo' | 'cartoon' | 'line_art' | 'photo';
+type ManualArtworkClassification = 'logo' | 'lettering_graphics' | 'cartoon' | 'line_art' | 'photo';
 
 
 const CUSTOM_HOOP_VALUE = 'custom';
@@ -740,6 +740,23 @@ export function fitPlanToHoopCanvas(plan: StitchPlan, hoopWidth: number, hoopHei
   };
 }
 
+function digitizeLetteringGraphics(
+  svg: string,
+  settings: EmbroiderySettings,
+  designWidthMm: number | null,
+  omitWhite: boolean,
+): StitchPlan {
+  const plan = digitizeWithEngine(svg, {
+    ...settings,
+    engine: 'v1',
+    letteringGraphicsOmitWhite: omitWhite,
+    hoopWidth: designWidthMm == null
+      ? settings.hoopWidth
+      : Math.min(settings.hoopWidth, Math.max(10, designWidthMm)),
+  });
+  return fitPlanToHoopCanvas(plan, settings.hoopWidth, settings.hoopHeight, designWidthMm);
+}
+
 /**
  * Authored embroidery fonts carry their machine-ready geometry in these
  * attributes. The modern illustration pipeline intentionally classifies
@@ -983,6 +1000,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const [mergedSvg, setMergedSvg] = useState<{ for: string; textKey: string; version: number; svg: string } | null>(null);
   const [isColorTracing, _setIsColorTracing] = useState(false);
   const colorTraceRunId = useRef(0);
+  const userEditedRowSpacing = useRef(false);
+  useEffect(() => {
+    userEditedRowSpacing.current = false;
+  }, [imageData]);
   const [traceError, setTraceError] = useState<string | null>(null);
   useEffect(() => {
     onTraceErrorChange?.(traceError);
@@ -1322,6 +1343,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   ) => {
     setAnalysisChoice('recommended');
     clearActivePreset();
+    setSettings(current => ({ ...current, letteringGraphics: false }));
     if (pipeline === 'manual-review') {
       setAnalysisChoice('manual');
       return;
@@ -1378,6 +1400,21 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     clearActivePreset();
     setAnalysisChoice('override');
     setLastResult(null);
+    setSettings(current => ({ ...current, letteringGraphics: classification === 'lettering_graphics' }));
+    if (classification === 'lettering_graphics') {
+      userEditedRowSpacing.current = false;
+      setSettings(current => ({
+        ...current,
+        artworkStyle: 'logo',
+        stitchType: 'auto_fill',
+        perceptionCategoryHint: 'logo',
+        rowSpacing: 0.25,
+        fillStitchLength: 3,
+        outlineOnly: false,
+        automaticSatinConversion: false,
+      }));
+      return;
+    }
     if (classification === 'logo') {
       setSettings((current) => ({
         ...current,
@@ -1450,6 +1487,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const applyAutomaticArtworkClassification = () => {
     setLastResult(null);
     if (!analysis) {
+      setSettings(current => ({ ...current, letteringGraphics: false }));
       void handleAnalyzeForEmbroidery();
       return;
     }
@@ -2201,6 +2239,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             if (data.detectedColors?.length > 0 && !userEditedColorsRef.current) {
               setSettings(current => ({ ...current, threadColors: data.detectedColors }));
             }
+            if (data.sourceColorRampTrace && settings.letteringGraphics && !userEditedRowSpacing.current) {
+              setSettings(current => ({ ...current, rowSpacing: Math.min(current.rowSpacing, 0.2) }));
+            }
           } else if (data.error) {
             if (!signal.aborted) setTraceError(data.error);
           }
@@ -2291,7 +2332,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
          onTraceProgressChange?.(null);
 	    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.designWidthMm, settings.satinSmallDesignDetail, settings.stitchType, settings.artworkStyle, settings.perceptionCategoryHint, analysis?.recommendedPipeline, analysis?.detectedType, analysis?.classificationReason, analysisChoice, analysisError, isOpen, textMaskKey]);
+  }, [imageData, threadColorsKey, settings.hoopWidth, settings.hoopHeight, settings.designWidthMm, settings.satinSmallDesignDetail, settings.stitchType, settings.artworkStyle, settings.perceptionCategoryHint, settings.letteringGraphics, analysis?.recommendedPipeline, analysis?.detectedType, analysis?.classificationReason, analysisChoice, analysisError, isOpen, textMaskKey]);
 
 
   // Read image dimensions up front for overlay coordinate scaling. OCR itself is
@@ -2474,6 +2515,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const minimumDesignHoop = requestedDesignWidthMm != null && requestedDesignHeightMm != null
     ? getMinimumHoopForDesign(requestedDesignWidthMm, requestedDesignHeightMm)
     : null;
+  const letteringWhiteBackground = Boolean(settings.letteringGraphics
+    && analysis
+    && !analysis.image.hasTransparentBackground
+    && /^#(?:f[5-9a-f]){3}$/i.test(analysis.color.dominantColors[0] ?? ''));
   const automaticHoopChoice = minimumDesignHoop ?? (requestedSizeInHoop ? HOOP_SIZE_PRESETS[HOOP_SIZE_PRESETS.length - 1] : null);
   const automaticHoopWidth = automaticHoopChoice?.width ?? null;
   const automaticHoopHeight = automaticHoopChoice?.height ?? null;
@@ -2508,6 +2553,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     const svgForDigitize = embroideryInputSvg;
     if (!svgForDigitize) return null;
     const digitizeSettings = effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload);
+    if (settings.letteringGraphics) {
+      return digitizeLetteringGraphics(svgForDigitize, digitizeSettings, requestedDesignWidthMm, letteringWhiteBackground);
+    }
     if (useTracedSatin) {
       return digitizeSatinTracedLines(svgForDigitize, digitizeSettings, analysis, satinDesignWidthMm);
     }
@@ -2525,7 +2573,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         })
       : digitizeWithNormalPesRouting(svgForDigitize, digitizeSettings);
     return narrowLineArt ? connectShortLineArtJumps(addNarrowLineZigzag(insetStitchPlan(plan))) : plan;
-  }, [embroideryInputSvg, settings, importedPlan, isDirectSvgUpload, showTextOverlay, analysis, useTracedSatin, satinDesignWidthMm]);
+  }, [embroideryInputSvg, settings, importedPlan, isDirectSvgUpload, showTextOverlay, analysis, useTracedSatin, satinDesignWidthMm, requestedDesignWidthMm, letteringWhiteBackground]);
 
   // Apply user-edited thread colors to the plan's blocks.
   // When the user hasn't edited colors, skip remapping — the plan blocks already
@@ -2617,7 +2665,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
   const autoModernPreviewInput = colorSvg ?? (rotationRequested ? null : svgContent);
   const fitRasterArtworkToHoop = Boolean(imageData && !/^data:image\/svg\+xml/i.test(imageData));
-  const useModernLogoPathPreview = shouldUseModernLogoPathPreview(analysis, settings, showTextOverlay, autoModernPreviewInput);
+  const useModernLogoPathPreview = !settings.letteringGraphics
+    && shouldUseModernLogoPathPreview(analysis, settings, showTextOverlay, autoModernPreviewInput);
   const autoModernPreviewFormat = machineExportFormat(settings.targetFormat);
   const imageDataFingerprint = imageData ? `${imageData.length}:${imageData.slice(0, 96)}` : null;
   const autoModernPreviewFingerprintInput = useMemo(() => JSON.stringify({
@@ -2818,16 +2867,18 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   // The modern logo-flat preview output, rendered from the modern coordinate plan.
   // Only used when the canonical beta gate routes the logo-flat preview to modern.
   const coordinateModernLogoFlatPreview = useMemo<EmbroideryModernPreview | null>(() => {
+    if (settings.letteringGraphics) return null;
     if (!coordinatePlan) return null;
     if (!coordinatePlan.summary || coordinatePlan.summary.stitchCount <= 0) return null;
     // Strip the XML declaration so the SVG injects cleanly as HTML in the preview panel.
     const svg = renderCoordinatePreviewSvg(coordinatePlan).replace(/^<\?xml[^>]*\?>\s*/, '');
     const colorCount = coordinatePlan.threadPalette?.length ?? 1;
     return { svg, stitchCount: coordinatePlan.summary.stitchCount, colorCount };
-  }, [coordinatePlan]);
-  const modernLogoFlatPreview = coordinateModernLogoFlatPreview ?? autoModernPreview;
+  }, [coordinatePlan, settings.letteringGraphics]);
+  const modernLogoFlatPreview = settings.letteringGraphics ? null : coordinateModernLogoFlatPreview ?? autoModernPreview;
 
   const modernPatchPreview = useMemo<EmbroideryModernPreview | null>(() => {
+    if (settings.letteringGraphics) return null;
     if (showTextOverlay) return null;
     if (analysis?.recommendedPipeline !== 'patch-simplified') return null;
     if (isFlatPatchAnalysis(analysis)) return null;
@@ -2840,14 +2891,15 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       stitchCount: stitchPlan?.stitchCount ?? 0,
       colorCount: Math.max(1, uniqueColors.size || validThreadColors(settings.threadColors).length),
     };
-  }, [analysis?.recommendedPipeline, colorSvg, showTextOverlay, stitchPlan, settings.threadColors]);
+  }, [analysis, colorSvg, showTextOverlay, stitchPlan, settings.threadColors, settings.letteringGraphics]);
 
   const sourceFaithfulLineArtPreview = useMemo<EmbroideryModernPreview | null>(() => {
+    if (settings.letteringGraphics) return null;
     if (useTracedSatin) return null;
     if (!isAntialiasedMonochromeLineArtAnalysis(analysis)) return null;
     if (!colorSvg) return null;
     return lineArtExportPreview;
-  }, [analysis, colorSvg, lineArtExportPreview, useTracedSatin]);
+  }, [analysis, colorSvg, lineArtExportPreview, useTracedSatin, settings.letteringGraphics]);
 
   // Canonical routing diagnosis: should the visible preview use the modern logo-flat
   // output or stay on the legacy preview, and — when legacy/blocked/unknown — exactly
@@ -3016,6 +3068,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     value: EmbroiderySettings[K],
   ) => {
     clearActivePreset();
+    if (key === 'rowSpacing') userEditedRowSpacing.current = true;
     setSettings((current) => ({ ...current, [key]: value }));
     setLastResult(null);
   };
@@ -3229,7 +3282,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       && (analysisChoice === 'override' || exportAnalysis?.recommendedPipeline !== 'manual-review')
       && !isAntialiasedMonochromeLineArtAnalysis(exportAnalysis)
       && isModernLogoExportEligible(exportAnalysis);
-    const shouldUseModernLogoExport = !exportUsesTracedSatin && !settings.automaticSatinConversion && !showTextOverlay && (Boolean(imageData && authoredEmbroideryLettering)
+    const shouldUseModernLogoExport = !settings.letteringGraphics && !exportUsesTracedSatin && !settings.automaticSatinConversion && !showTextOverlay && (Boolean(imageData && authoredEmbroideryLettering)
       || (
       modernLogoFlatPreview !== null
       || previewSource === 'modern-logo-flat'
@@ -3478,6 +3531,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM,
             ...(lockLimitedRetraceRuns || authoredEmbroideryLettering ? { lockTrimmedRuns: true } : {}),
             ...(exportUsesTracedSatin ? { lockTrimmedRunsWhenPossible: true } : {}),
+            ...(settings.letteringGraphics ? { lockTrimmedRunsWhenPossible: true, followTrimLockPath: true } : {}),
             ...(exportUsesTracedSatin && satinDesignWidthMm != null && satinDesignWidthMm <= 50
               ? { trimJumpDistance: 0.1 }
               : {}),
@@ -3584,7 +3638,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       : useVisibleTextPlan
         ? stitchPlan
         : showTextOverlay && fallbackExportSvg
-          ? digitizeWithNormalPesRouting(fallbackExportSvg, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload))
+          ? settings.letteringGraphics
+            ? digitizeLetteringGraphics(fallbackExportSvg, settings, requestedDesignWidthMm, letteringWhiteBackground)
+            : digitizeWithNormalPesRouting(fallbackExportSvg, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload))
           : stitchPlan;
     if (!fallbackPlan) return;
     const planForEncoding = showTextOverlay && userEditedColors && !useVisibleTextPlan
@@ -3608,6 +3664,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       setDebugExportError(null);
       if (lockLimitedRetraceRuns) {
         setDebugExportWarnings(['Reduced retracing and secured trim runs are enabled for PES line art. Review the stitch sequence and test-sew before use.']);
+      } else if (settings.letteringGraphics) {
+        setDebugExportWarnings(['Review the lettering, travel and trims, then test-sew at the intended size. Very short runs may not have room for locking stitches.']);
       }
       setDebugExportFilename(exportFilename);
     } catch (error) {
@@ -3847,7 +3905,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                           : 'Automatic detection'}
                   </p>
                 </div>
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
                   <button
                     type="button"
                     onClick={applyAutomaticArtworkClassification}
@@ -3863,14 +3921,26 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                   <button
                     type="button"
                     onClick={() => applyManualArtworkClassification('logo')}
-                    aria-pressed={analysisChoice === 'override' && settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'}
+                    aria-pressed={analysisChoice === 'override' && !settings.letteringGraphics && settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'}
                     className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      analysisChoice === 'override' && settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'
+                      analysisChoice === 'override' && !settings.letteringGraphics && settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'
                         ? 'border-indigo-400 bg-indigo-600 text-white'
                         : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
                     }`}
                   >
                     Logo / brand
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyManualArtworkClassification('lettering_graphics')}
+                    aria-pressed={analysisChoice === 'override' && settings.letteringGraphics === true}
+                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
+                      analysisChoice === 'override' && settings.letteringGraphics
+                        ? 'border-indigo-400 bg-indigo-600 text-white'
+                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
+                    }`}
+                  >
+                    Lettering &amp; graphics
                   </button>
                   <button
                     type="button"
@@ -3911,6 +3981,12 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                 </div>
                 {analysisChoice === 'override' && (
                   <p className="mt-2 text-[11px] text-emerald-600 dark:text-emerald-400">Manual classification applied. The next trace/export will use these settings.</p>
+                )}
+                {letteringWhiteBackground && (
+                  <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-400">White regions are treated as background and left unstitched. Use a transparent source if white areas need thread.</p>
+                )}
+                {settings.letteringGraphics && (
+                  <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-400">Dense fill can be too heavy for some fabrics and thread. Short jumps between shapes may leave visible connecting threads. Very small details may not have trim locks. Review the stitching and test-sew; adjust row spacing if needed.</p>
                 )}
               </div>
             )}
@@ -4524,6 +4600,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                   value={settings.artworkStyle}
                   onChange={(e) => {
                     const style = e.target.value as EmbroiderySettings['artworkStyle'];
+                    setSettings(current => ({ ...current, letteringGraphics: false }));
                     if (style === 'line_art' && !userEditedStitchType.current && FILL_ONLY_TYPES.has(settings.stitchType)) {
                       clearActivePreset();
                       setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'outline_light_fill' }));

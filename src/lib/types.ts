@@ -506,6 +506,8 @@ export interface EmbroiderySettings {
   stitchScaleCompensation?: number; // Internal: stitch params are pre-expanded before hoop fitting
   directSvgSparseFill?: boolean; // Internal: direct SVG filled artwork may use route-level sparse fill spacing
   flatOutlinedIllustration?: boolean; // Internal: detailed outlined clipart uses sparse fills and consolidated travel
+  letteringGraphics?: boolean; // Internal: preserve traced filled lettering and graphics as filled regions
+  letteringGraphicsOmitWhite?: boolean; // Internal: omit white background/counter regions on white paper
   trimJumpDistanceMm?: number; // Internal: jumps above this distance get a trim first
   /** Opt in to v2 classification of eligible simple filled regions as satin columns. */
   automaticSatinConversion?: boolean;

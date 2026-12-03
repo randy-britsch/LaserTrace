@@ -1456,6 +1456,8 @@ export function createElements(
     const pathColor = path.color;
     const polylines = polylinesByPath[i];
     if (!polylines || polylines.length === 0) continue;
+    if (settings.letteringGraphicsOmitWhite && !path.isText && !path.embroideryTextElement
+      && hexLuminance(pathColor) >= NEAR_WHITE_LUMINANCE && hexSaturation(pathColor) < 0.12) continue;
 
     const pathColorLower = pathColor.toLowerCase();
     let color = palette.find(c => c.toLowerCase() === pathColorLower) ?? pathColor;
@@ -1544,7 +1546,8 @@ export function createElements(
       solidFill: isSolidFillMode
         || (isFillRegionRole && !effectiveSparseFillMode)
         || (isCartoonSolidFillPath && (!hasExplicitStitchRole || isFillRegionRole))
-        || isDirectSvgSolidFillPath,
+        || isDirectSvgSolidFillPath
+        || (settings.letteringGraphics === true && path.paintType === 'fill' && isSolidFillPlan(settings.stitchType)),
       sparseFill: effectiveSparseFillMode,
       minPolygonArea: isGeneratedCartoon
         ? effectiveSparseFillMode
@@ -1571,12 +1574,15 @@ export function createElements(
       // outer fill (e.g. the V-gap between legs inside a body-shadow shape).
       // Honor those holes during solid scanline fill instead of treating each
       // contour as an independent island.
-      respectHoles: isCartoonSolidFillPath || path.lineArtSourceInk === true,
+      respectHoles: isCartoonSolidFillPath || path.lineArtSourceInk === true || settings.letteringGraphics === true,
       evenOddFill: path.fillRule === 'evenodd' || path.lineArtSourceInk === true,
-      trimBetweenGroups: shouldTrimCartoonTravel && !settings.flatOutlinedIllustration,
-      trimJumpDistance: shouldTrimCartoonTravel && !settings.flatOutlinedIllustration
-        ? cartoonTrimJumpDistance
-        : undefined,
+      trimBetweenGroups: (shouldTrimCartoonTravel && !settings.flatOutlinedIllustration)
+        || settings.letteringGraphics === true,
+      trimJumpDistance: settings.letteringGraphics === true
+        ? 3 * Math.max(1, settings.stitchScaleCompensation ?? 1)
+        : shouldTrimCartoonTravel && !settings.flatOutlinedIllustration
+          ? cartoonTrimJumpDistance
+          : undefined,
     };
 
     if (isSourceOutlineRole && path.sourceOutlineWidth !== undefined) {
@@ -1841,6 +1847,7 @@ export function createElements(
       !isGeneratedCartoon
       && isSolidFillPlan(settings.stitchType)
       && path.paintType === 'fill'
+      && !settings.letteringGraphics
       && !isSolidFillMode
       && !isFillRegionRole
       && directSvgDarkDetailPolylines(color, polylines, settings.stitchScaleCompensation ?? 1).length > 0

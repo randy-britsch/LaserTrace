@@ -36,6 +36,14 @@ describe('svg-parser', () => {
       expect(geo.viewBoxHeight).toBe(100);
     });
 
+    it('uses the viewport coordinates when an SVG has dimensions but no viewBox', () => {
+      const geo = parseSvgGeometry('<svg width="1122" height="1402"></svg>');
+      expect(geo.viewBoxWidth).toBe(1122);
+      expect(geo.viewBoxHeight).toBe(1402);
+      expect(geo.physicalWidth).toBe(1122);
+      expect(geo.physicalHeight).toBe(1402);
+    });
+
     it('parses viewBox with offset', () => {
       const svg = '<svg viewBox="10 20 200 150"></svg>';
       const geo = parseSvgGeometry(svg);
@@ -387,6 +395,18 @@ describe('svg-parser', () => {
         '#333a72',
         '#ffffff',
         '#ffffff',
+      ]);
+    });
+
+    it('clusters near-duplicate RGB functional colors from Adobe SVG exports', () => {
+      const svg = `<svg viewBox="0 0 100 100">
+        <path d="M 0 0 L 10 0 L 10 10 Z" fill="rgb(159,118,66)"/>
+        <path d="M 20 0 L 30 0 L 30 10 Z" fill="rgb(160, 119, 67)"/>
+        <path d="M 40 0 L 50 0 L 50 10 Z" fill="rgb(195,128,6)"/>
+      </svg>`;
+
+      expect(extractPathsWithColors(svg).map(path => path.color)).toEqual([
+        '#9f7642', '#9f7642', '#c38006',
       ]);
     });
 

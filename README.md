@@ -28,6 +28,7 @@ Built as a lightweight, focused alternative to Inkscape's trace bitmap — with 
 - **G-code Export** – Convert SVG paths to GRBL-compatible G-code with configurable feed rate, travel speed, and laser power
 - **Ink/Stitch Handoff** – Export embroidery-ready SVGs with hoop size, thread colors, stitch intent, and target machine format notes
 - **Embroidery Format Targeting** – Prepare files for Ink/Stitch export to PES, DST, JEF, VP3, EXP, PEC, XXX, U01, and TBF
+- **Lettering & Graphics Treatment** – Manually select this treatment for flat-color designs dominated by lettering; it traces filled shapes and starts with 0.25 mm fill rows and staggered needle penetrations on longer rows. Short jumps between shapes may leave visible connecting threads, and very small details may not have trim locks. White regions on a detected white background are left unstitched; use transparent artwork when white areas need thread. Dense fill may need adjustment for the fabric and thread; review the preview and test-sew at the intended size.
 - **Full SVG Path Support** – M, L, C, Q, S, T, A, H, V, Z commands including smooth curves and elliptical arcs
 
 ---

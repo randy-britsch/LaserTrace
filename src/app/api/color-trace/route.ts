@@ -16,8 +16,15 @@ import {
   removeSmallMaskComponents,
 } from '@/lib/color-trace-cleanup';
 import {
+  classifyWhiteBackedThinInk,
+  inferWhiteBackedThinInkAnchors,
+  orderThinInkThreads,
+} from '@/lib/color-trace-thin-ink';
+import {
+  classifyFlatSourceColorRamps,
   collapseDominantNeutralLogoAliases,
   collapseSubtleLogoGradient,
+  inferFourColorBotanicalLayerOrder,
   preserveBlackRegionSeparationWhileMergingAliases,
   reconcileRecoveredDetailsWithCounters,
   shouldDiscardBroadSourceInkComponent,
@@ -1783,7 +1790,6 @@ function collapseFlatLogoNeutralFringeIntoChromaticForeground(
     if (!colorBounds) continue;
     const colorArea = Math.max(1, (colorBounds.maxX - colorBounds.minX + 1) * (colorBounds.maxY - colorBounds.minY + 1));
     if (boundsOverlapArea(foregroundBounds, colorBounds) / colorArea < 0.6) continue;
-
     for (let i = 0; i < assignment.length; i++) {
       if (assignment[i] === color) assignment[i] = foreground.index;
     }
@@ -3107,6 +3113,9 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Edge-background detection also clears pale anti-aliasing around strokes;
+    // thin-ink lettering needs those pixels to keep faint strokes.
+    const sourceAlphaMask = Uint8Array.from(alphaMask);
     if (!hasNativeTransparency) {
       const bgMask = detectEdgeBackground(pixels, w, h);
       for (let i = 0; i < w * h; i++) {
@@ -3178,7 +3187,16 @@ export async function POST(request: NextRequest) {
       effectiveStyle === 'auto'
       && hasSignificantTransparency
       && !useLineArtPalette;
-    const preserveLogoDetailColors = effectiveStyle === 'logo' || (
+    // White-backed multicolor lettering is classified against its own ink
+    // anchors; the quantized palette would smear its thin strokes. Automatic
+    // style selection treats such artwork as a flat logo.
+    const thinInkLetteringAnchors = (effectiveStyle === 'logo'
+      || (effectiveStyle === 'auto' && !autoCharacterRenderSource))
+      && !useLineArtPalette && !body.threadColors?.some(color => /^#[0-9a-f]{6}$/i.test(color))
+      && !hasNativeTransparency && !isFlatOutlinedIllustration
+      ? inferWhiteBackedThinInkAnchors(pixels, sourceAlphaMask, w, h)
+      : null;
+    const preserveLogoDetailColors = effectiveStyle === 'logo' || thinInkLetteringAnchors !== null || (
       autoTransparentGraphicSource
     );
     const useCartoonPalette =
@@ -3202,14 +3220,16 @@ export async function POST(request: NextRequest) {
           : preserveLogoDetailColors ? 13 : 12,
       });
     const hasUserProvidedColors = !!(providedColors && providedColors.length >= 1);
-    const compactLogoColors = preserveLogoDetailColors && !hasUserProvidedColors
+    const compactLogoColors = thinInkLetteringAnchors
+      ? thinInkLetteringAnchors.map(anchor => anchor.hex)
+      : preserveLogoDetailColors && !hasUserProvidedColors
       ? inferFlatMultiInkLogoPalette(rawDetectedColors, pixels, alphaMask)
         ?? inferCompactSingleHueLogoPalette(rawDetectedColors, pixels, alphaMask)
       : null;
     const baseLogoColors = compactLogoColors ?? (preserveLogoDetailColors
       ? consolidateSingleHueLogoPalette(rawDetectedColors)
       : rawDetectedColors);
-    const consolidatedLogoColors = preserveLogoDetailColors && !hasUserProvidedColors
+    const consolidatedLogoColors = preserveLogoDetailColors && !hasUserProvidedColors && !thinInkLetteringAnchors
       ? restoreFlatLogoAccentColor(baseLogoColors, pixels, alphaMask)
       : baseLogoColors;
     const sourceWhiteFeatureAssignment = new Uint8Array(w * h);
@@ -3252,7 +3272,8 @@ export async function POST(request: NextRequest) {
     // An opaque compact print's tiny white counters and antialias gaps expose
     // fabric; only a substantial enclosed white region warrants white thread.
     const allowLogoWhiteThread = !inspectCompactLogoWhite || sourceWhiteFeatureBounds.length > 0;
-    const addedWhiteHighlightColor = ((preserveLogoDetailColors && allowLogoWhiteThread) || hasIsolatedWhiteFeature)
+    const addedWhiteHighlightColor = !thinInkLetteringAnchors
+      && ((preserveLogoDetailColors && allowLogoWhiteThread) || hasIsolatedWhiteFeature)
       && !consolidatedLogoColors.some(hex => hexToRgb(hex).every(channel => channel > 240));
     const detectedColors = addedWhiteHighlightColor
       ? [...consolidatedLogoColors, '#ffffff']
@@ -3629,6 +3650,7 @@ export async function POST(request: NextRequest) {
 
     const useFlatGraphicTrace = !isLineArt && (
       effectiveStyle === 'logo'
+      || thinInkLetteringAnchors !== null
       || (
         effectiveStyle === 'auto'
         && !autoSoftRenderedSource
@@ -3715,9 +3737,31 @@ export async function POST(request: NextRequest) {
     captureAssignmentStage('after-dark-island-absorption', assignment);
 
     const preserveFlatColorDetails = useFlatGraphicTrace;
+    let sourceColorRampTrace = false;
+    let sourceColorRampDarkestIndex = -1;
+    let thinInkThreadOrder: string[] | null = null;
+    if (thinInkLetteringAnchors && useFlatGraphicTrace && preserveLogoDetailColors) {
+      const thinInkAssignment = classifyWhiteBackedThinInk(pixels, sourceAlphaMask, thinInkLetteringAnchors, w, h);
+      assignment.set(thinInkAssignment);
+      sourceColorRampTrace = true;
+      thinInkThreadOrder = orderThinInkThreads(thinInkLetteringAnchors, thinInkAssignment);
+    }
     if (useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors && !hasNativeTransparency) {
       dropOpaqueFlatLogoWhiteFabricPixels(assignment, w, h, paletteStats, isWhiteIdx);
+      const sourceRampAssignment = classifyFlatSourceColorRamps(pixels, alphaMask, palette, w, h);
+      if (sourceRampAssignment) {
+        assignment.set(sourceRampAssignment);
+        sourceColorRampTrace = true;
+        for (const color of sourceRampAssignment) {
+          if (color === 255) continue;
+          if (sourceColorRampDarkestIndex < 0
+            || paletteStats[color].luminance < paletteStats[sourceColorRampDarkestIndex].luminance) {
+            sourceColorRampDarkestIndex = color;
+          }
+        }
+      }
     }
+    captureAssignmentStage('after-source-color-ramps', assignment);
     // Palette merge protection: controls which colors survive createCartoonRenderPaletteMap
     const preserveCartoonDetails = getCartoonRenderProtectedColors(palette, assignedPixelCounts, totalOpaque);
     // Smoothing protection: wider — also protects dark chromatic shadow boundaries
@@ -4835,7 +4879,10 @@ export async function POST(request: NextRequest) {
 
       // User-selected flat logo palettes can still quantize antialias specks
       // into the wrong thread color. Apply the same component cleanup there.
-      if (preserveLogoDetailColors && (!usingProvidedColors || (hasUserProvidedColors && useFlatGraphicTrace))) {
+      if (sourceColorRampTrace && c === sourceColorRampDarkestIndex) {
+        removeSmallMaskComponents(mask, w, h, 1);
+        fillSmallMaskHoles(mask, w, h, 3);
+      } else if (preserveLogoDetailColors && (!usingProvidedColors || (hasUserProvidedColors && useFlatGraphicTrace))) {
         const minLogoComponentPixels = Math.max(16, Math.round(w * h * 0.00045));
         const minLogoWhiteComponentPixels = Math.max(16, Math.round(w * h * 0.000025));
         const minLogoAccentComponentPixels = Math.max(16, Math.round(w * h * 0.00008));
@@ -5408,6 +5455,13 @@ export async function POST(request: NextRequest) {
     }
 
     const activeColors = activeColorIndices.map(i => threadColors[i]);
+    const preferredThreadOrder = thinInkThreadOrder ?? (sourceColorRampTrace
+      ? inferFourColorBotanicalLayerOrder(activeColorIndices.map(index => ({
+        hex: threadColors[index],
+        hue: paletteStats[index].hue,
+        luminance: paletteStats[index].luminance,
+      })))
+      : null);
     if ((useCartoonRenderTrace || preserveLogoDetailColors) && pathGroups.some(group => group.markup.includes(`${EMBROIDERY_SVG_ATTR.threadColor}="${CARTOON_RENDER_HARDWARE_THREAD}"`))) {
       activeColors.push(CARTOON_RENDER_HARDWARE_THREAD);
     }
@@ -5438,8 +5492,14 @@ export async function POST(request: NextRequest) {
     const traceProfileAttribute = isFlatOutlinedIllustration
       ? ` ${EMBROIDERY_SVG_ATTR.traceProfile}="${EMBROIDERY_TRACE_PROFILE.flatOutlinedIllustration}"`
       : '';
+    const threadOrderAttribute = preferredThreadOrder
+      ? ` ${EMBROIDERY_SVG_ATTR.threadOrder}="${preferredThreadOrder.join(' ')}"`
+      : '';
+    const sourceColorRampAttribute = sourceColorRampTrace
+      ? ` ${EMBROIDERY_SVG_ATTR.sourceColorRamp}="true"`
+      : '';
     const svg = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg"${traceProfileAttribute}
+<svg xmlns="http://www.w3.org/2000/svg"${traceProfileAttribute}${threadOrderAttribute}${sourceColorRampAttribute}
      viewBox="0 0 ${w} ${h}">
 ${orderedPathGroups.map(group => group.markup).join('\n')}
 </svg>`;
@@ -5451,6 +5511,8 @@ ${orderedPathGroups.map(group => group.markup).join('\n')}
       detectedColors: activeColors,
       traceMode,
       recommendedStitchType,
+      sourceColorRampTrace,
+      preferredThreadOrder,
       // M-perc-7b step 4: expose perception verdict so the UI can show
       // a "Detected: <category>" badge. Always present in the response
       // shape; values may be undefined when the flag is off or the

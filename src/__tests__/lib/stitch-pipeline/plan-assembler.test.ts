@@ -5,6 +5,7 @@ import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import { RunningStitchElement } from '@/lib/processing/stitch-pipeline/elements/running-stitch';
 import { AuthoredRunningTextElement } from '@/lib/processing/stitch-pipeline/elements/authored-satin-text';
+import { segmentWithinFill } from '@/lib/processing/stitch-pipeline/route-geometry';
 
 // ---------------------------------------------------------------------------
 // Helper: create a mock StitchElement
@@ -71,6 +72,248 @@ describe('assemblePlan', () => {
     // All stitches merged into one block
     const stitchCmds = blocks[0].stitches.filter(s => s.cmd === STITCH);
     expect(stitchCmds).toHaveLength(4);
+  });
+
+  it('jumps rather than sewing a short gap between lettering objects', () => {
+    const blocks = assemblePlan([
+      mockElement([{ x: 0, y: 0, cmd: STITCH }, { x: 1, y: 0, cmd: STITCH }], '#000000'),
+      mockElement([{ x: 1.3, y: 0, cmd: STITCH }, { x: 2, y: 0, cmd: STITCH }], '#000000'),
+    ], { ...settings, letteringGraphics: true });
+
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === TRIM)).toBe(false);
+  });
+
+  it('does not jump between lettering objects that share an endpoint', () => {
+    const blocks = assemblePlan([
+      mockElement([{ x: 0, y: 0, cmd: STITCH }, { x: 1, y: 0, cmd: STITCH }], '#000000'),
+      mockElement([{ x: 1, y: 0, cmd: STITCH }, { x: 2, y: 0, cmd: STITCH }], '#000000'),
+    ], { ...settings, letteringGraphics: true });
+
+    expect(blocks[0].stitches.some(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM)).toBe(false);
+  });
+
+  it('reorders disconnected lettering objects to avoid trims without sewing between them', () => {
+    const endpoints = [
+      [[4, 16], [5, 19]], [[1, 15], [0, 12]], [[1, 18], [4, 18]],
+      [[8, 10], [9, 12]], [[14, 8], [14, 10]], [[7, 9], [5, 10]],
+      [[15, 6], [13, 9]],
+    ];
+    const blocks = assemblePlan(endpoints.map(([start, end]) => mockElement([
+      { x: start[0], y: start[1], cmd: STITCH },
+      { x: end[0], y: end[1], cmd: STITCH },
+    ], '#886644')), { ...settings, artworkStyle: 'logo', letteringGraphics: true });
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(3);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(6);
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === STITCH)).toHaveLength(14);
+  });
+
+  it('keeps an explicitly preserved lettering sequence within its color', () => {
+    const blocks = assemblePlan([0, 20, 2].map(x => mockElement([
+      { x, y: 0, cmd: STITCH }, { x: x + 1, y: 0, cmd: STITCH },
+    ], '#886644', false, undefined, true)), { ...settings, letteringGraphics: true });
+
+    expect(blocks[0].stitches.filter(stitch => stitch.cmd === STITCH)
+      .map(stitch => stitch.x)).toEqual([0, 1, 20, 21, 2, 3]);
+  });
+
+  it('sews lettering colors from the topmost SVG layer first', () => {
+    const elements = ['#9f7745', '#c37f04', '#5e720c', '#810220'].map((color, index) =>
+      mockElement([
+        { x: index * 10, y: 0, cmd: STITCH },
+        { x: index * 10 + 1, y: 0, cmd: STITCH },
+      ], color));
+    const blocks = assemblePlan(elements, { ...settings, letteringGraphics: true });
+
+    expect(blocks.map(block => block.color)).toEqual(['#810220', '#5e720c', '#c37f04', '#9f7745']);
+  });
+
+  it('uses short interior travel to reach a neighboring filled object without sewing over the gap', () => {
+    const first: StitchElement = {
+      type: 'fill-stitch', color: '#886644',
+      polylines: [[{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]],
+      digitize: () => [
+        { x: 1, y: 1, cmd: STITCH }, { x: 9, y: 8, cmd: STITCH }, { x: 9, y: 10, cmd: STITCH },
+      ],
+    };
+    const second: StitchElement = {
+      type: 'fill-stitch', color: '#886644',
+      polylines: [[{ x: 11, y: 0 }, { x: 21, y: 0 }, { x: 21, y: 10 }, { x: 11, y: 10 }]],
+      digitize: () => [
+        { x: 12, y: 0, cmd: STITCH }, { x: 12, y: 8, cmd: STITCH }, { x: 20, y: 10, cmd: STITCH },
+      ],
+    };
+    const stitches = assemblePlan([first, second], { ...settings, letteringGraphics: true })[0].stitches;
+
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
+    expect(stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
+    const jump = stitches.findIndex(stitch => stitch.cmd === JUMP);
+    expect(stitches[jump - 1]).toMatchObject({ x: 9, y: 8 });
+    expect(stitches[jump]).toMatchObject({ x: 12, y: 8 });
+    expect(stitches.filter(stitch => stitch.cmd === STITCH && stitch.x > 10 && stitch.x < 11)).toHaveLength(0);
+  });
+
+  it.each([[24, 0], [25, 1]])('caps sewn fill entry travel at 12 mm for start x=%s',
+    (startX, expectedTrims) => {
+      const previousContour = [
+        { x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 },
+      ];
+      const nextContour = [
+        { x: 11, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 10 }, { x: 11, y: 10 },
+      ];
+      const first: StitchElement = {
+        type: 'fill-stitch', color: '#886644', preserveSequence: true,
+        polylines: [previousContour],
+        digitize: () => [
+          { x: 9, y: 5, cmd: STITCH }, { x: 8, y: 8, cmd: STITCH },
+          { x: 5, y: 5, cmd: STITCH },
+        ],
+      };
+      const second: StitchElement = {
+        type: 'fill-stitch', color: '#886644', preserveSequence: true,
+        polylines: [nextContour],
+        digitize: () => [
+          { x: startX, y: 5, cmd: STITCH }, { x: 20, y: 8, cmd: STITCH },
+          { x: 12, y: 5, cmd: STITCH },
+        ],
+      };
+      const stitches = assemblePlan([first, second], {
+        ...settings, letteringGraphics: true, trimJumpDistanceMm: 3,
+      })[0].stitches;
+
+      expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(expectedTrims);
+      const jump = stitches.findIndex(stitch => stitch.cmd === JUMP);
+      if (expectedTrims === 0) {
+        expect(stitches[jump - 1]).toMatchObject({ x: 9, y: 5 });
+        expect(stitches[jump]).toMatchObject({ x: 12, y: 5 });
+        const previousEnd = stitches.findIndex(stitch => stitch.cmd === STITCH
+          && stitch.x === 5 && stitch.y === 5);
+        for (let index = previousEnd + 1; index < jump; index++) {
+          expect(segmentWithinFill(stitches[index - 1], stitches[index], [previousContour])).toBe(true);
+        }
+        const entryEnd = stitches.findIndex((stitch, index) => index > jump
+          && stitch.cmd === STITCH && stitch.x === startX && stitch.y === 5);
+        for (let index = jump + 2; index <= entryEnd; index++) {
+          expect(segmentWithinFill(stitches[index - 1], stitches[index], [nextContour])).toBe(true);
+        }
+      }
+    });
+
+  it('keeps a trim when an apparent fill exit would cut across a lettering counter', () => {
+    const first: StitchElement = {
+      type: 'fill-stitch', color: '#886644',
+      polylines: [
+        [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 10 }, { x: 0, y: 10 }],
+        [{ x: 3.5, y: 4 }, { x: 4.5, y: 4 }, { x: 4.5, y: 6 }, { x: 3.5, y: 6 }],
+      ],
+      digitize: () => [
+        { x: 5, y: 5, cmd: STITCH }, { x: 5, y: 7, cmd: STITCH },
+        { x: 3, y: 7, cmd: STITCH }, { x: 3, y: 5, cmd: STITCH },
+      ],
+    };
+    const second: StitchElement = {
+      type: 'fill-stitch', color: '#886644',
+      polylines: [[{ x: 7, y: 0 }, { x: 17, y: 0 }, { x: 17, y: 10 }, { x: 7, y: 10 }]],
+      digitize: () => [{ x: 7, y: 5, cmd: STITCH }, { x: 14, y: 5, cmd: STITCH }],
+    };
+    const stitches = assemblePlan([first, second], { ...settings, letteringGraphics: true })[0].stitches;
+
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(1);
+    expect(stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
+  });
+
+  it('orders same-color fill objects by safe transfers before raw endpoint distance', () => {
+    const fill = (outline: [number, number][], points: [number, number][]): StitchElement => ({
+      type: 'fill-stitch', color: '#886644',
+      polylines: [outline.map(([x, y]) => ({ x, y }))],
+      digitize: () => points.map(([x, y]) => ({ x, y, cmd: STITCH })),
+    });
+    const a = fill([[0, 0], [10, 0], [10, 10], [0, 10]], [[1, 1], [9, 8], [9, 10]]);
+    const b = fill([[11, 0], [21, 0], [21, 10], [11, 10]],
+      [[12, 0], [12, 8], [20, 8], [20, 10]]);
+    const c = fill([[11, 10], [21, 10], [21, 20], [11, 20]],
+      [[11, 11], [18, 11], [19, 10]]);
+    const stitches = assemblePlan([a, b, c], { ...settings, letteringGraphics: true })[0].stitches;
+
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
+    const starts = [1, 12, 11].map(x => stitches.findIndex(stitch => stitch.cmd === STITCH
+      && stitch.x === x && (x !== 11 || stitch.y === 11)));
+    expect(starts[0]).toBeLessThan(starts[1]);
+    expect(starts[2]).toBeGreaterThan(starts[0]);
+    expect(stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(2);
+  });
+
+  it('keeps a cycle of short-jump visits to one visit per object', () => {
+    const elements = [
+      mockElement([{ x: 0, y: 0, cmd: STITCH }, { x: 10, y: 0, cmd: STITCH }], '#886644'),
+      mockElement([{ x: 10.5, y: 0, cmd: STITCH }, { x: 20, y: 0, cmd: STITCH }], '#886644'),
+      mockElement([{ x: 20.5, y: 0, cmd: STITCH }, { x: 0.5, y: 0, cmd: STITCH }], '#886644'),
+    ];
+    const stitches = assemblePlan(elements, { ...settings, letteringGraphics: true,
+      trimJumpDistanceMm: 3 })[0].stitches;
+
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
+    for (const x of [0, 10, 10.5, 20, 20.5, 0.5]) {
+      expect(stitches.filter(stitch => stitch.cmd === STITCH && stitch.x === x)).toHaveLength(1);
+    }
+  });
+
+  it('prefers short geometry-safe chain links when several objects compete for them', () => {
+    const segments: [number, number, number, number][] = [
+      [8, 10, 4.5, 7.9], [6, 10, 7.1, 11.4], [17, 9, 14.8, 7.4],
+      [6, 13, 9.4, 11.1], [6, 9, 5.8, 8], [7, 18, 7.4, 15.3],
+      [13, 16, 14.3, 17.7], [4, 5, 3.5, 7.3], [10, 16, 13.4, 18.6],
+    ];
+    const elements = segments.map(([startX, startY, endX, endY]) => mockElement([
+      { x: startX, y: startY, cmd: STITCH },
+      { x: endX, y: endY, cmd: STITCH },
+    ], '#886644'));
+    const stitches = assemblePlan(elements, {
+      ...settings, letteringGraphics: true, trimJumpDistanceMm: 3, artworkStyle: 'logo',
+    })[0].stitches;
+
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(2);
+    expect(stitches.filter(stitch => stitch.cmd === STITCH)).toHaveLength(18);
+    for (let index = 1; index < stitches.length; index++) {
+      if (stitches[index].cmd !== JUMP || stitches[index - 1].cmd === TRIM) continue;
+      expect(Math.hypot(stitches[index].x - stitches[index - 1].x,
+        stitches[index].y - stitches[index - 1].y)).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('enters a neighboring fill around its counter before sewing the top rows', () => {
+    const previous: StitchElement = {
+      type: 'fill-stitch', color: '#886644', preserveSequence: true,
+      polylines: [[{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }, { x: 0, y: 12 }]],
+      digitize: () => [{ x: 1, y: 6, cmd: STITCH }, { x: 9, y: 6, cmd: STITCH }],
+    };
+    const nextContours = [
+      [{ x: 11, y: 0 }, { x: 24, y: 0 }, { x: 24, y: 12 }, { x: 11, y: 12 }],
+      [{ x: 15, y: 4 }, { x: 17, y: 4 }, { x: 17, y: 8 }, { x: 15, y: 8 }],
+    ];
+    const next: StitchElement = {
+      type: 'fill-stitch', color: '#886644', preserveSequence: true,
+      polylines: nextContours,
+      digitize: () => [
+        { x: 20, y: 6, cmd: STITCH }, { x: 20, y: 2, cmd: STITCH },
+        { x: 12, y: 2, cmd: STITCH }, { x: 12, y: 6, cmd: STITCH },
+      ],
+    };
+    const stitches = assemblePlan([previous, next], {
+      ...settings, letteringGraphics: true, trimJumpDistanceMm: 3,
+    })[0].stitches;
+
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
+    const jump = stitches.findIndex(stitch => stitch.cmd === JUMP);
+    expect(stitches[jump]).toMatchObject({ x: 12, y: 6 });
+    const topStart = stitches.findIndex((stitch, index) => index > jump
+      && stitch.cmd === STITCH && stitch.x === 20 && stitch.y === 6);
+    expect(topStart).toBeGreaterThan(jump + 1);
+    for (let index = jump + 2; index <= topStart; index++) {
+      expect(segmentWithinFill(stitches[index - 1], stitches[index], nextContours, 0.15)).toBe(true);
+    }
   });
 
   it('merges adjacent same-color blocks after render-layer ordering', () => {

@@ -2,6 +2,7 @@ import { FillStitchElement } from '@/lib/processing/stitch-pipeline/elements/fil
 import { JUMP, STITCH, TRIM } from '@/lib/processing/stitch-pipeline/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { Point } from '@/lib/processing/svg-path';
+import kitchenOrangeUnderlayAngle from './fixtures/kitchen-orange-underlay-angle.json';
 
 const settings = {
   ...DEFAULT_EMBROIDERY_SETTINGS,
@@ -92,6 +93,227 @@ describe('FillStitchElement', () => {
     const jumps = stitches.filter(s => s.cmd === JUMP);
 
     expect(jumps.length).toBeLessThan(20);
+  });
+
+  it('adds perpendicular lettering underlay within the same sewing run', () => {
+    const rectangle: Point[] = [
+      { x: 0, y: 0 }, { x: 12, y: 0 }, { x: 12, y: 8 }, { x: 0, y: 8 },
+    ];
+    const element = new FillStitchElement([rectangle], '#000', {
+      solidFill: true, respectHoles: true,
+    });
+    const fillSettings = {
+      ...settings, letteringGraphics: true, rowSpacing: 0.25, pullCompensation: 0,
+    };
+    const topOnly = element.digitize({ ...fillSettings, fillMethod: 'tatami' });
+    const withUnderlay = element.digitize({ ...fillSettings, fillMethod: 'tatami_underlay' });
+
+    expect(withUnderlay.filter(stitch => stitch.cmd === STITCH).length)
+      .toBeGreaterThan(topOnly.filter(stitch => stitch.cmd === STITCH).length);
+    expect(withUnderlay.filter(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM)).toHaveLength(0);
+    expect(withUnderlay[0]).toEqual(topOnly[0]);
+    expect(withUnderlay.at(-1)).toEqual(topOnly.at(-1));
+  });
+
+  it('keeps wide-object underlay covered without adding a trim or jump', () => {
+    const wideFill: Point[] = [
+      { x: 0, y: 0 }, { x: 55, y: 0 }, { x: 55, y: 12 }, { x: 0, y: 12 },
+    ];
+    const element = new FillStitchElement([wideFill], '#000', {
+      solidFill: true, respectHoles: true,
+    });
+    const fillSettings = {
+      ...settings, letteringGraphics: true, rowSpacing: 0.25, pullCompensation: 0,
+    };
+    const topOnly = element.digitize({ ...fillSettings, fillMethod: 'tatami' });
+    const withUnderlay = element.digitize({ ...fillSettings, fillMethod: 'tatami_underlay' });
+
+    expect(withUnderlay.length).toBeGreaterThan(topOnly.length + 400);
+    expect(withUnderlay.filter(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM)).toHaveLength(0);
+    expect(withUnderlay[0]).toEqual(topOnly[0]);
+    expect(withUnderlay.at(-1)).toEqual(topOnly.at(-1));
+  });
+
+  it('tilts underlay within a complex script contour when perpendicular rows break', () => {
+    // Simplified and translated from the four-contour orange script in the
+    // Kitchen logo; its 90-degree underlay has a break, while 80 degrees is continuous.
+    const contours: Point[][] = kitchenOrangeUnderlayAngle.map(contour =>
+      contour.map(([x, y]) => ({ x, y })));
+    const element = new FillStitchElement(contours, '#000', {
+      solidFill: true, respectHoles: true,
+    });
+    const fillSettings = { ...settings, letteringGraphics: true, rowSpacing: 0.25 };
+    const topOnly = element.digitize({ ...fillSettings, fillMethod: 'tatami' });
+    const withUnderlay = element.digitize({ ...fillSettings, fillMethod: 'tatami_underlay' });
+
+    expect(withUnderlay.length).toBeGreaterThan(topOnly.length + 300);
+    expect(withUnderlay.filter(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM)).toHaveLength(
+      topOnly.filter(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM).length,
+    );
+    expect(withUnderlay[0]).toEqual(topOnly[0]);
+    expect(withUnderlay.at(-1)).toEqual(topOnly.at(-1));
+  });
+
+  it('routes perpendicular underlay around a concave open gap', () => {
+    const concave: Point[] = [
+      { x: 0, y: 0 }, { x: 12, y: 0 }, { x: 12, y: 3 },
+      { x: 3, y: 3 }, { x: 3, y: 5 }, { x: 12, y: 5 },
+      { x: 12, y: 8 }, { x: 0, y: 8 },
+    ];
+    const element = new FillStitchElement([concave], '#000', {
+      solidFill: true, respectHoles: true,
+    });
+    const fillSettings = {
+      ...settings, letteringGraphics: true, rowSpacing: 0.25, pullCompensation: 0,
+    };
+    const topOnly = element.digitize({ ...fillSettings, fillMethod: 'tatami' });
+    const stitches = element.digitize({ ...fillSettings, fillMethod: 'tatami_underlay' });
+
+    expect(stitches.length).toBeGreaterThan(topOnly.length);
+    for (let index = 1; index < stitches.length; index++) {
+      if (stitches[index - 1].cmd !== STITCH || stitches[index].cmd !== STITCH) continue;
+      const middle = {
+        x: (stitches[index - 1].x + stitches[index].x) / 2,
+        y: (stitches[index - 1].y + stitches[index].y) / 2,
+      };
+      expect(middle.x > 3.1 && middle.y > 3.1 && middle.y < 4.9).toBe(false);
+    }
+  });
+
+  it.each([[1, 12], [4, 12], [1, 11.9]])('staggers lettering fill at scale %s and width %s', (scale, width) => {
+    const rectangle: Point[] = [
+      { x: 0, y: 0 }, { x: width * scale, y: 0 },
+      { x: width * scale, y: 4 * scale }, { x: 0, y: 4 * scale },
+    ];
+    const stitches = new FillStitchElement([rectangle], '#000', { solidFill: true }).digitize({
+      ...settings, letteringGraphics: true, rowSpacing: scale, fillStitchLength: 3 * scale,
+      pullCompensation: 0, stitchScaleCompensation: scale,
+    });
+    const rows = [0, 1, 2, 3].map(y => stitches.filter(s => s.cmd === STITCH && s.y === y * scale));
+    const interior = rows.map(row => row.map(s => s.x).filter(x => x > 0 && x < width * scale).sort((a, b) => a - b));
+    expect(new Set(interior.map(row => row.join(','))).size).toBe(4);
+    for (const row of rows) {
+      for (let i = 1; i < row.length; i++) {
+        const length = Math.abs(row[i].x - row[i - 1].x) / scale;
+        expect(length).toBeGreaterThanOrEqual(0.5 - 1e-8);
+        expect(length).toBeLessThanOrEqual(3 + 1e-8);
+      }
+    }
+  });
+
+  it.each([{ evenOddFill: true }, { respectHoles: true }])('routes around a counter with %s', fillMode => {
+    const outer: Point[] = [
+      { x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 },
+    ];
+    const hole: Point[] = [
+      { x: 4, y: 4 }, { x: 16, y: 4 }, { x: 16, y: 16 }, { x: 4, y: 16 },
+    ];
+    const stitches = new FillStitchElement([outer, hole], '#000', {
+      solidFill: true, ...fillMode, trimJumpDistance: 3,
+    }).digitize({ ...settings, letteringGraphics: true, rowSpacing: 0.25, pullCompensation: 0 });
+
+    expect(stitches.some(stitch => stitch.cmd === TRIM || stitch.cmd === JUMP)).toBe(false);
+    for (let i = 1; i < stitches.length; i++) {
+      if (stitches[i - 1].cmd !== STITCH || stitches[i].cmd !== STITCH) continue;
+      const from = stitches[i - 1];
+      const to = stitches[i];
+      const steps = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 0.1);
+      for (let step = 0; step <= steps; step++) {
+        const x = from.x + (to.x - from.x) * step / Math.max(steps, 1);
+        const y = from.y + (to.y - from.y) * step / Math.max(steps, 1);
+        expect(x > 4.01 && x < 15.99 && y > 4.01 && y < 15.99).toBe(false);
+      }
+    }
+  });
+
+  it('routes through the filled stem of a letter without crossing its open notch', () => {
+    // Simplified contour from the kitchen lettering benchmark. A straight
+    // connector between its scanline branches would cross the open notch.
+    const outline: Point[] = [
+      [7.8, 1.9], [0, 4], [0.3, 6.5], [2.6, 9.5], [5.3, 11], [6.1, 39.5],
+      [6.1, 66.8], [0, 69.1], [0.6, 74.1], [23.6, 73.9], [24.2, 68.6],
+      [22.3, 68.6], [19.7, 67.1], [19.1, 38.7], [22.1, 37.1], [28.1, 35.9],
+      [32.2, 37.8], [33.5, 68.1], [29.6, 68.5], [28.1, 71], [28.1, 73.4],
+      [45.1, 74.2], [51.6, 73.8], [52.2, 68.8], [46.6, 67.6], [46.6, 36.1],
+      [44.3, 32.5], [39.1, 27.6], [30.5, 26.9], [22.3, 29.5], [19.2, 31.7],
+      [18.6, 0.2], [7.8, 1.9],
+    ].map(([x, y]) => ({ x, y }));
+    const scale = 7.04;
+    const stitches = new FillStitchElement([outline], '#000', {
+      solidFill: true, evenOddFill: true, trimJumpDistance: 3 * scale,
+    }).digitize({
+      ...settings, letteringGraphics: true, rowSpacing: 0.25 * scale,
+      fillStitchLength: 3 * scale, pullCompensation: 0,
+      stitchScaleCompensation: scale,
+    });
+
+    expect(stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(0);
+    for (let index = 1; index < stitches.length; index++) {
+      const from = stitches[index - 1];
+      const to = stitches[index];
+      if (from.cmd !== STITCH || to.cmd !== STITCH) continue;
+      for (const fraction of [0.25, 0.5, 0.75]) {
+        const x = from.x + (to.x - from.x) * fraction;
+        const y = from.y + (to.y - from.y) * fraction;
+        expect(x > 24 && x < 29 && y > 10 && y < 25).toBe(false);
+      }
+    }
+  });
+
+  it('thins only sub-0.5 mm tracks and jumps between separate narrow islands', () => {
+    const strip = (x: number): Point[] => [
+      { x, y: 0 }, { x: x + 0.45, y: 0 },
+      { x: x + 0.45, y: 10 }, { x, y: 10 },
+    ];
+    const stitches = new FillStitchElement([strip(0), strip(2)], '#000', {
+      solidFill: true, evenOddFill: true, trimJumpDistance: 3,
+    }).digitize({ ...settings, letteringGraphics: true, rowSpacing: 0.25, pullCompensation: 0 });
+    const leftRows = new Set(stitches.filter(s => s.cmd === STITCH && s.x < 1).map(s => s.y));
+    expect(leftRows.size).toBeGreaterThan(15);
+    expect(leftRows.size).toBeLessThan(30); // 40 rows at full fill density
+    expect(stitches.some(s => s.cmd === JUMP)).toBe(true);
+    for (let i = 1; i < stitches.length; i++) {
+      if (stitches[i - 1].cmd !== STITCH || stitches[i].cmd !== STITCH) continue;
+      expect(stitches[i - 1].x < 1 && stitches[i].x > 1
+        || stitches[i - 1].x > 1 && stitches[i].x < 1).toBe(false);
+    }
+  });
+
+  it('uses a short jump between nearby islands without stitching over the gap', () => {
+    const left: Point[] = [
+      { x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 10 }, { x: 0, y: 10 },
+    ];
+    const right: Point[] = [
+      { x: 8, y: 0 }, { x: 14, y: 0 }, { x: 14, y: 10 }, { x: 8, y: 10 },
+    ];
+    const stitches = new FillStitchElement([left, right], '#000', {
+      solidFill: true, evenOddFill: true, trimJumpDistance: 3,
+    }).digitize({ ...settings, letteringGraphics: true, rowSpacing: 0.25, pullCompensation: 0 });
+
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
+    const jumpIndex = stitches.findIndex(stitch => stitch.cmd === JUMP);
+    expect(jumpIndex).toBeGreaterThan(0);
+    expect(Math.hypot(stitches[jumpIndex].x - stitches[jumpIndex - 1].x,
+      stitches[jumpIndex].y - stitches[jumpIndex - 1].y)).toBeLessThan(3);
+    for (let i = 1; i < stitches.length; i++) {
+      if (stitches[i - 1].cmd !== STITCH || stitches[i].cmd !== STITCH) continue;
+      expect((stitches[i - 1].x < 7 && stitches[i].x > 7)
+        || (stitches[i - 1].x > 7 && stitches[i].x < 7)).toBe(false);
+    }
+  });
+
+  it('respects a stricter trim threshold between islands', () => {
+    const left: Point[] = [
+      { x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 10 }, { x: 0, y: 10 },
+    ];
+    const right: Point[] = [
+      { x: 8, y: 0 }, { x: 14, y: 0 }, { x: 14, y: 10 }, { x: 8, y: 10 },
+    ];
+    const stitches = new FillStitchElement([left, right], '#000', {
+      solidFill: true, evenOddFill: true, trimJumpDistance: 1,
+    }).digitize({ ...settings, letteringGraphics: true, rowSpacing: 0.25, pullCompensation: 0 });
+
+    expect(stitches.some(stitch => stitch.cmd === TRIM)).toBe(true);
   });
 
   it('routes disjoint scanline spans as connected components instead of jumping every row', () => {
@@ -373,6 +595,28 @@ describe('FillStitchElement', () => {
 
     expect(stitches.some(stitch => stitch.cmd === JUMP)).toBe(true);
     expect(stitches.some(stitch => stitch.cmd === TRIM)).toBe(false);
+  });
+
+  it('avoids a dense terminal needle pair at a tapered fill tip without sewing to the next island', () => {
+    const tapered: Point[] = [
+      { x: 0, y: 0 }, { x: 18, y: 0 }, { x: 9, y: 10 },
+    ];
+    const separate: Point[] = [
+      { x: 30, y: 0 }, { x: 36, y: 0 }, { x: 36, y: 10 }, { x: 30, y: 10 },
+    ];
+    const stitches = new FillStitchElement([tapered, separate], '#000', {
+      solidFill: true, evenOddFill: true,
+    }).digitize({
+      ...settings, letteringGraphics: true, rowSpacing: 0.25,
+      pullCompensation: 0,
+    });
+
+    const jump = stitches.findIndex(stitch => stitch.cmd === JUMP);
+    expect(jump).toBeGreaterThan(0);
+    expect(stitches[jump - 1].cmd).toBe(STITCH);
+    expect(stitches[jump - 1].y).toBeCloseTo(9.75);
+    expect(stitches.slice(0, jump).filter(stitch => stitch.cmd === STITCH && Math.abs(stitch.y - 9.75) < 1e-8)).toHaveLength(1);
+    expect(stitches[jump].x).toBe(30);
   });
 
   it('handles multiple polygons including small ones', () => {

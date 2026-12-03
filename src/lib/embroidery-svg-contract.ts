@@ -5,6 +5,8 @@ export const EMBROIDERY_SVG_ATTR = {
   detailMode: 'data-detail-mode',
   stitchRole: 'data-stitch-role',
   threadColor: 'data-thread-color',
+  threadOrder: 'data-thread-order',
+  sourceColorRamp: 'data-source-color-ramp',
   solidFill: 'data-solid-fill',
   sparseFill: 'data-sparse-fill',
   lineArtFillOverlay: 'data-line-art-fill-overlay',

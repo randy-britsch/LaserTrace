@@ -1,4 +1,7 @@
 import { digitize, JUMP, STITCH, TRIM } from '@/lib/processing/stitch';
+import { encode } from '@/lib/processing/stitch-encoder';
+import { writePesV6 } from '@/lib/processing/pes-writer';
+import { readPes } from '@/lib/processing/embroidery-reader';
 import { flattenPath } from '@/lib/processing/svg-path';
 import type { EmbroiderySettings } from '@/lib/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
@@ -75,6 +78,21 @@ describe('digitize', () => {
     expect(colors).toContain('#00ff00');
   });
 
+  it('honors an explicit thread order from traced SVG metadata', () => {
+    const orderedSvg = `<svg width="80mm" height="80mm" viewBox="0 0 80 80"
+      data-thread-order="#b6c0a8 #eadecd #d8ba92 #4f7050">
+      <path d="M5 5 L15 5" fill="none" stroke="#4f7050"/>
+      <path d="M25 5 L35 5" fill="none" stroke="#d8ba92"/>
+      <path d="M45 5 L55 5" fill="none" stroke="#eadecd"/>
+      <path d="M65 5 L75 5" fill="none" stroke="#b6c0a8"/>
+    </svg>`;
+    const plan = digitize(orderedSvg, { ...settings, letteringGraphics: true });
+    expect(plan.blocks.map(block => block.color)).toEqual([
+      '#b6c0a8', '#eadecd', '#d8ba92', '#4f7050',
+    ]);
+    expect(plan.blocks.every(block => block.stitches.some(stitch => stitch.cmd === STITCH))).toBe(true);
+  });
+
   it('produces fill stitches for auto_fill mode', () => {
     const plan = digitize(FILLED_SVG, {
       ...settings,
@@ -84,6 +102,127 @@ describe('digitize', () => {
     });
     expect(plan.blocks).toHaveLength(1);
     expect(plan.stitchCount).toBeGreaterThan(10);
+  });
+
+  it('fills traced black lettering while preserving counters', () => {
+    const svg = `<svg width="30mm" height="20mm" viewBox="0 0 30 20">
+      <path fill="#000000" fill-rule="evenodd" d="M1 1H19V19H1Z M6 6H14V14H6Z"/>
+      <path fill="#c08000" d="M22 2H28V18H22Z"/>
+    </svg>`;
+    const plan = digitize(svg, {
+      ...settings,
+      stitchType: 'auto_fill',
+      artworkStyle: 'logo',
+      letteringGraphics: true,
+      rowSpacing: 0.25,
+      fillStitchLength: 3,
+      pullCompensation: 0,
+    }, { fitToHoop: false });
+    const black = plan.blocks.find(block => block.color === '#000000');
+    const stitches = black?.stitches.filter(stitch => stitch.cmd === STITCH) ?? [];
+    expect(stitches.length).toBeGreaterThan(150);
+    expect(stitches.some(stitch => stitch.x > 2 && stitch.x < 5 && stitch.y > 7 && stitch.y < 13)).toBe(true);
+    expect(stitches.some(stitch => stitch.x > 6.1 && stitch.x < 13.9 && stitch.y > 6.1 && stitch.y < 13.9)).toBe(false);
+    expect(plan.blocks.some(block => block.color === '#c08000' && block.stitches.some(stitch => stitch.cmd === STITCH))).toBe(true);
+  });
+
+  it('omits white background regions only when explicitly requested', () => {
+    const svg = `<svg width="30mm" height="20mm" viewBox="0 0 30 20">
+      <path fill="#ffffff" d="M1 1H9V9H1Z"/>
+      <path fill="#000000" d="M12 1H20V9H12Z"/>
+    </svg>`;
+    const options: EmbroiderySettings = {
+      ...settings, stitchType: 'auto_fill', letteringGraphics: true, rowSpacing: 0.4,
+    };
+    const kept = digitize(svg, options, { fitToHoop: false });
+    const omitted = digitize(svg, { ...options, letteringGraphicsOmitWhite: true }, { fitToHoop: false });
+    expect(kept.blocks.some(block => block.color === '#ffffff')).toBe(true);
+    expect(omitted.blocks.some(block => block.color === '#ffffff')).toBe(false);
+    expect(omitted.blocks.some(block => block.color === '#000000')).toBe(true);
+  });
+
+  it.each([80, 160])('preserves physical fill spacing in a %i mm PES', width => {
+    const svg = `<svg width="1000" height="1000" viewBox="0 0 1000 1000" data-source-color-ramp="true">
+      <path fill="#000000" d="M0 0H1000V1000H0Z"/>
+    </svg>`;
+    const plan = digitize(svg, {
+      ...settings,
+      stitchType: 'auto_fill',
+      artworkStyle: 'logo',
+      letteringGraphics: true,
+      hoopWidth: width,
+      hoopHeight: width,
+      rowSpacing: 0.25,
+      fillStitchLength: 3,
+      pullCompensation: 0,
+    });
+    const decoded = readPes(writePesV6(encode(plan)));
+    const sewn = decoded.blocks.flatMap(block => block.stitches.filter(stitch => stitch.cmd === STITCH));
+    const rows = [...new Set(sewn.map(stitch => Math.round(stitch.y * 10)))].sort((a, b) => a - b);
+    const gaps = rows.slice(1).map((row, index) => (row - rows[index]) / 10);
+    expect(Math.min(...sewn.map(stitch => stitch.x))).toBeGreaterThanOrEqual(5.9);
+    expect(Math.max(...sewn.map(stitch => stitch.x))).toBeLessThanOrEqual(width - 5.9);
+    expect(Math.max(...sewn.map(stitch => stitch.x)) - Math.min(...sewn.map(stitch => stitch.x))).toBeCloseTo(width - 12, 0);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(0.3);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0.2);
+    expect((rows.at(-1)! - rows[0]) / (10 * gaps.length)).toBeCloseTo(0.25, 2);
+  });
+
+  it('fits an unmarked lettering SVG to the requested hoop width', () => {
+    const svg = `<svg width="1000" height="1000" viewBox="0 0 1000 1000">
+      <path fill="#4f7050" d="M0 0H1000V1000H0Z"/>
+    </svg>`;
+    const plan = digitize(svg, {
+      ...settings, stitchType: 'auto_fill', artworkStyle: 'logo', letteringGraphics: true,
+      hoopWidth: 159, hoopHeight: 200, rowSpacing: 2, fillStitchLength: 3,
+    });
+    const sewn = plan.blocks.flatMap(block => block.stitches.filter(stitch => stitch.cmd === STITCH));
+    const xs = sewn.map(stitch => stitch.x);
+    expect(Math.min(...xs)).toBeCloseTo(0, 1);
+    expect(Math.max(...xs)).toBeCloseTo(159, 1);
+  });
+
+  it('routes a viewport-only SVG like the same artwork with physical dimensions', () => {
+    const paths = `<path fill="#526b02" d="M0 0H200V700H0Z"/>
+      <path fill="#526b02" d="M250 0H700V700H250Z"/>
+      <path fill="#526b02" d="M750 0H1000V700H750Z"/>`;
+    const raw = `<svg width="1000" height="700">${paths}</svg>`;
+    const sized = `<svg width="159mm" height="111.3mm" viewBox="0 0 1000 700">${paths}</svg>`;
+    const options = {
+      ...settings, stitchType: 'auto_fill' as const, artworkStyle: 'logo' as const,
+      letteringGraphics: true, hoopWidth: 159, hoopHeight: 200,
+      rowSpacing: 0.5, fillStitchLength: 3,
+    };
+    const rawPlan = digitize(raw, options);
+    const sizedPlan = digitize(sized, options);
+    const sewnWidth = (plan: typeof rawPlan) => {
+      const xs = plan.blocks.flatMap(block => block.stitches.filter(stitch => stitch.cmd === STITCH).map(stitch => stitch.x));
+      return Math.max(...xs) - Math.min(...xs);
+    };
+    expect(sewnWidth(rawPlan)).toBeCloseTo(sewnWidth(sizedPlan), 1);
+    expect(rawPlan.blocks[0].stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(
+      sizedPlan.blocks[0].stitches.filter(stitch => stitch.cmd === TRIM).length,
+    );
+    expect(Math.abs(rawPlan.stitchCount - sizedPlan.stitchCount)).toBeLessThan(5);
+  });
+
+  it.each([[80, 0], [160, 1]])('uses the physical trim threshold in a %i mm PES', (width, expectedTrims) => {
+    const svg = `<svg width="1000" height="1000" viewBox="0 0 1000 1000" data-source-color-ramp="true">
+      <path fill="#000000" fill-rule="evenodd" d="M0 0H400V1000H0Z M425 0H1000V1000H425Z"/>
+    </svg>`;
+    const plan = digitize(svg, {
+      ...settings, stitchType: 'auto_fill', artworkStyle: 'logo', letteringGraphics: true,
+      hoopWidth: width, hoopHeight: width, rowSpacing: 0.25, fillStitchLength: 3, pullCompensation: 0,
+    });
+    const decoded = readPes(writePesV6(encode(plan, { tieOn: false, tieOff: false, maxJumpLength: 120 })));
+    const stitches = decoded.blocks[0].stitches;
+    expect(stitches.filter(stitch => stitch.cmd === TRIM)).toHaveLength(expectedTrims);
+    const gapCenter = 6 + (width - 12) * 0.4125;
+    for (let i = 1; i < stitches.length; i++) {
+      if (stitches[i - 1].cmd !== STITCH || stitches[i].cmd !== STITCH) continue;
+      expect((stitches[i - 1].x < gapCenter && stitches[i].x > gapCenter)
+        || (stitches[i - 1].x > gapCenter && stitches[i].x < gapCenter)).toBe(false);
+    }
   });
 
   it('fill-stitches marked line-art overlays while using running stitch mode', () => {

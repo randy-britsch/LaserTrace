@@ -27,6 +27,7 @@ export interface EncoderSettings {
   tieOff: boolean;           // Insert tie-off stitches at end of each block
   lockTrimmedRuns: boolean;  // Experimental: lock each run on both sides of trims
   lockTrimmedRunsWhenPossible: boolean; // Lock sewable runs while preserving sub-0.5 mm details
+  followTrimLockPath: boolean; // Keep optional trim locks on the existing sewing path
 }
 
 const DEFAULT_MAX_TRAVEL_MM = 7.0;
@@ -42,6 +43,7 @@ export const DEFAULT_ENCODER_SETTINGS: EncoderSettings = {
   tieOff: true,
   lockTrimmedRuns: false,
   lockTrimmedRunsWhenPossible: false,
+  followTrimLockPath: false,
 };
 
 export interface EncodedStitch {
@@ -160,6 +162,8 @@ function lockTrimmedRuns(stitches: EncodedStitch[], cfg: EncoderSettings): Encod
   let lastSewn: EncodedStitch | null = null;
   let runStitches: EncodedStitch[] = [];
   let needsTieOn = true;
+  let tieOnAfterTrim = false;
+  let tieOnPrefixLength = 0;
 
   const append = (stitch: EncodedStitch) => {
     out.push(stitch);
@@ -169,20 +173,48 @@ function lockTrimmedRuns(stitches: EncodedStitch[], cfg: EncoderSettings): Encod
   const tieOff = () => {
     if (!cfg.tieOff || !lastSewn) return;
     const endpoint = lastSewn;
+    const adjacent = runStitches.at(-2);
+    const adjacentLength = adjacent ? Math.hypot(endpoint.x - adjacent.x, endpoint.y - adjacent.y) : 0;
+    // Optional path locks must stay on the final sewn segment. Following several
+    // tiny fill turns back and forth concentrates penetrations at a trim.
+    if (cfg.followTrimLockPath && !cfg.lockTrimmedRuns && adjacentLength + LOCK_BOUNDARY_EPSILON_MM < 0.5) return;
     const priorSewn = runStitches.slice(0, -1).reverse().find(stitch =>
       Math.hypot(endpoint.x - stitch.x, endpoint.y - stitch.y) + LOCK_BOUNDARY_EPSILON_MM >= 0.5);
     if (!priorSewn) {
       if (cfg.lockTrimmedRunsWhenPossible && !cfg.lockTrimmedRuns) return;
       throw new Error('Cannot place a tie-off lock on a sewing run without a stitch of at least 0.5 mm.');
     }
-    const length = Math.min(DEFAULT_LOCK_STITCH_MM, cfg.maxStitchLength, Math.hypot(lastSewn.x - priorSewn.x, lastSewn.y - priorSewn.y));
-    for (const stitch of generateTieOff(lastSewn.x, lastSewn.y, priorSewn.x, priorSewn.y, length)) append(stitch);
+    const length = Math.min(DEFAULT_LOCK_STITCH_MM, cfg.maxStitchLength,
+      cfg.followTrimLockPath && !cfg.lockTrimmedRuns ? adjacentLength
+        : Math.hypot(lastSewn.x - priorSewn.x, lastSewn.y - priorSewn.y));
+    const locks = cfg.followTrimLockPath && !cfg.lockTrimmedRuns
+      ? generatePathLock([endpoint, adjacent!], length, false)
+      : generateTieOff(lastSewn.x, lastSewn.y, priorSewn.x, priorSewn.y, length);
+    for (const stitch of locks) append(stitch);
   };
 
   for (let index = 0; index < stitches.length; index++) {
     const stitch = stitches[index];
     if (stitch.cmd === STITCH) {
+      const preceding = runStitches.at(-1);
+      if (needsTieOn && tieOnAfterTrim && preceding) {
+        tieOnPrefixLength += Math.hypot(stitch.x - preceding.x, stitch.y - preceding.y);
+      }
       if (needsTieOn && cfg.tieOn) {
+        const adjacent = stitches[index + 1];
+        const adjacentLength = adjacent?.cmd === STITCH
+          ? Math.hypot(adjacent.x - stitch.x, adjacent.y - stitch.y) : 0;
+        // After a trim, a tiny first step can precede a secure segment. Sew
+        // that short prefix once, then place the optional lock on the first
+        // suitable segment while still close to the run's start.
+        if (tieOnAfterTrim && cfg.lockTrimmedRunsWhenPossible && cfg.followTrimLockPath
+          && adjacent?.cmd === STITCH && adjacentLength + LOCK_BOUNDARY_EPSILON_MM < 0.5
+          && tieOnPrefixLength <= 1 && runStitches.length < 3) {
+          append(stitch);
+          runStitches.push(stitch);
+          lastSewn = stitch;
+          continue;
+        }
         let next: EncodedStitch | undefined;
         for (let cursor = index + 1; cursor < stitches.length && stitches[cursor].cmd === STITCH; cursor++) {
           if (Math.hypot(stitches[cursor].x - stitch.x, stitches[cursor].y - stitch.y)
@@ -195,12 +227,29 @@ function lockTrimmedRuns(stitches: EncodedStitch[], cfg: EncoderSettings): Encod
           if (!cfg.lockTrimmedRunsWhenPossible || cfg.lockTrimmedRuns) {
             throw new Error('Cannot place a tie-on lock on a sewing run without a stitch of at least 0.5 mm.');
           }
-        } else {
-          const length = Math.min(DEFAULT_LOCK_STITCH_MM, cfg.maxStitchLength, Math.hypot(next.x - stitch.x, next.y - stitch.y));
-          for (const lock of generateTieOn(stitch.x, stitch.y, next.x, next.y, length)) append(lock);
+        } else if ((!cfg.followTrimLockPath || cfg.lockTrimmedRuns
+          || adjacentLength + LOCK_BOUNDARY_EPSILON_MM >= 0.5)
+          && (runStitches.length === 0 || tieOnAfterTrim && tieOnPrefixLength <= 1)) {
+          const length = Math.min(DEFAULT_LOCK_STITCH_MM, cfg.maxStitchLength,
+            cfg.followTrimLockPath && !cfg.lockTrimmedRuns ? adjacentLength
+              : Math.hypot(next.x - stitch.x, next.y - stitch.y));
+          const locks = cfg.followTrimLockPath && !cfg.lockTrimmedRuns
+            ? generatePathLock([stitch, adjacent!], length, true)
+            : generateTieOn(stitch.x, stitch.y, next.x, next.y, length);
+          if (runStitches.length > 0) {
+            append(stitch);
+            runStitches.push(stitch);
+            lastSewn = stitch;
+            for (const lock of locks.slice(1)) append(lock);
+            needsTieOn = false;
+            tieOnAfterTrim = false;
+            continue;
+          }
+          for (const lock of locks) append(lock);
         }
       }
       needsTieOn = false;
+      tieOnAfterTrim = false;
       append(stitch);
       runStitches.push(stitch);
       lastSewn = stitch;
@@ -208,6 +257,10 @@ function lockTrimmedRuns(stitches: EncodedStitch[], cfg: EncoderSettings): Encod
       let nextIndex = index + 1;
       while (nextIndex < stitches.length && stitches[nextIndex].cmd === JUMP) nextIndex++;
       if (lastSewn && stitches[nextIndex]?.cmd !== STITCH) tieOff();
+      if (runStitches.length > 0) {
+        needsTieOn = false;
+        tieOnAfterTrim = false;
+      }
       insertJumps(out, x, y, stitch.x, stitch.y, cfg.maxJumpLength);
       x = stitch.x;
       y = stitch.y;
@@ -218,12 +271,35 @@ function lockTrimmedRuns(stitches: EncodedStitch[], cfg: EncoderSettings): Encod
       append({ x, y, cmd: stitch.cmd });
       lastSewn = null;
       runStitches = [];
-      if (stitch.cmd !== END) needsTieOn = true;
+      if (stitch.cmd !== END) {
+        needsTieOn = true;
+        tieOnAfterTrim = true;
+        tieOnPrefixLength = 0;
+      }
     } else {
       throw new Error(`Unsupported command ${stitch.cmd} in trimmed-run locking.`);
     }
   }
   return out;
+}
+
+function generatePathLock(path: EncodedStitch[], length: number, returnToStart: boolean): EncodedStitch[] {
+  const points: EncodedStitch[] = [path[0]];
+  let remaining = length;
+  for (let index = 1; index < path.length && remaining > 1e-9; index++) {
+    const from = path[index - 1];
+    const to = path[index];
+    const segmentLength = Math.hypot(to.x - from.x, to.y - from.y);
+    if (segmentLength <= 1e-9) continue;
+    const fraction = Math.min(1, remaining / segmentLength);
+    points.push({ x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction, cmd: STITCH });
+    remaining -= segmentLength * fraction;
+  }
+  const forward = points.slice(1);
+  const backward = points.slice(0, -1).reverse();
+  return returnToStart
+    ? [points[0], ...forward, ...backward, ...forward, ...backward]
+    : [...forward, ...backward, ...forward];
 }
 
 // ─── Stitch Splitting ───────────────────────────────────────────────────────
