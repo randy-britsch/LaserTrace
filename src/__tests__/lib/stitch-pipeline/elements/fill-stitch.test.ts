@@ -97,7 +97,7 @@ describe('FillStitchElement', () => {
 
   it('adds perpendicular lettering underlay within the same sewing run', () => {
     const rectangle: Point[] = [
-      { x: 0, y: 0 }, { x: 12, y: 0 }, { x: 12, y: 8 }, { x: 0, y: 8 },
+      { x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 16 }, { x: 0, y: 16 },
     ];
     const element = new FillStitchElement([rectangle], '#000', {
       solidFill: true, respectHoles: true,
@@ -115,9 +115,26 @@ describe('FillStitchElement', () => {
     expect(withUnderlay.at(-1)).toEqual(topOnly.at(-1));
   });
 
+  it.each([1, 4])('keeps narrow lettering top-fill-only in dense mode at scale %s', scale => {
+    const rectangle: Point[] = [
+      { x: 0, y: 0 }, { x: 12 * scale, y: 0 },
+      { x: 12 * scale, y: 8 * scale }, { x: 0, y: 8 * scale },
+    ];
+    const element = new FillStitchElement([rectangle], '#000', {
+      solidFill: true, respectHoles: true,
+    });
+    const fillSettings = {
+      ...settings, letteringGraphics: true, rowSpacing: 0.25 * scale,
+      fillStitchLength: 3 * scale, pullCompensation: 0,
+      stitchScaleCompensation: scale,
+    };
+    expect(element.digitize({ ...fillSettings, fillMethod: 'tatami_underlay' }))
+      .toEqual(element.digitize({ ...fillSettings, fillMethod: 'tatami' }));
+  });
+
   it('keeps wide-object underlay covered without adding a trim or jump', () => {
     const wideFill: Point[] = [
-      { x: 0, y: 0 }, { x: 55, y: 0 }, { x: 55, y: 12 }, { x: 0, y: 12 },
+      { x: 0, y: 0 }, { x: 55, y: 0 }, { x: 55, y: 20 }, { x: 0, y: 20 },
     ];
     const element = new FillStitchElement([wideFill], '#000', {
       solidFill: true, respectHoles: true,
@@ -154,7 +171,7 @@ describe('FillStitchElement', () => {
     expect(withUnderlay.at(-1)).toEqual(topOnly.at(-1));
   });
 
-  it('routes perpendicular underlay around a concave open gap', () => {
+  it('keeps narrow concave lettering top-fill-only without crossing its open gap', () => {
     const concave: Point[] = [
       { x: 0, y: 0 }, { x: 12, y: 0 }, { x: 12, y: 3 },
       { x: 3, y: 3 }, { x: 3, y: 5 }, { x: 12, y: 5 },
@@ -169,7 +186,7 @@ describe('FillStitchElement', () => {
     const topOnly = element.digitize({ ...fillSettings, fillMethod: 'tatami' });
     const stitches = element.digitize({ ...fillSettings, fillMethod: 'tatami_underlay' });
 
-    expect(stitches.length).toBeGreaterThan(topOnly.length);
+    expect(stitches).toEqual(topOnly);
     for (let index = 1; index < stitches.length; index++) {
       if (stitches[index - 1].cmd !== STITCH || stitches[index].cmd !== STITCH) continue;
       const middle = {
