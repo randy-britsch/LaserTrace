@@ -23,6 +23,197 @@ interface PrimaryPathRegion {
   pathData: string;
 }
 
+/** Classify opaque flat artwork against the source background-to-ink color ramps.
+ * Returns null when there is no dominant solid background or useful small palette.
+ */
+export function classifyFlatSourceColorRamps(
+  pixels: Uint8Array,
+  alphaMask: Uint8Array,
+  palette: readonly (readonly number[])[],
+  width: number,
+  height: number,
+): Uint8Array | null {
+  const pixelCount = alphaMask.length;
+  if (pixels.length < pixelCount * 3 || pixelCount !== width * height
+    || palette.length < 3 || palette.length > 16) return null;
+
+  // A solid background is the signal for this mode. Sampling avoids building a
+  // large histogram of anti-aliased edge colors on high-resolution artwork.
+  const sampleCounts = new Map<number, number>();
+  let sampled = 0;
+  for (let i = 0; i < pixelCount; i += 4) {
+    const offset = i * 3;
+    const rgb = (pixels[offset] << 16) | (pixels[offset + 1] << 8) | pixels[offset + 2];
+    sampleCounts.set(rgb, (sampleCounts.get(rgb) ?? 0) + 1);
+    sampled++;
+  }
+  let background = 0;
+  let backgroundCount = 0;
+  for (const [rgb, count] of sampleCounts) {
+    if (count > backgroundCount) {
+      background = rgb;
+      backgroundCount = count;
+    }
+  }
+  if (sampled === 0 || backgroundCount / sampled < 0.2) return null;
+  const bg = [(background >> 16) & 255, (background >> 8) & 255, background & 255];
+  // The standard logo cleanup already handles white fabric backgrounds. This
+  // path is for tinted paper, whose anti-alias ramps otherwise split pale ink.
+  if (Math.min(...bg) < 210 || Math.max(...bg) - Math.min(...bg) < 8) return null;
+  const candidateColors = palette.flatMap((color, index) => {
+    const delta = color.map((channel, c) => channel - bg[c]);
+    const lengthSq = delta.reduce((sum, value) => sum + value * value, 0);
+    return lengthSq > 35 * 35 ? [{ index, delta, lengthSq }] : [];
+  });
+  if (candidateColors.length < 3) return null;
+
+  const classify = (candidates: typeof candidateColors): Uint8Array => {
+    const result = new Uint8Array(pixelCount);
+    result.fill(255);
+    for (let i = 0; i < pixelCount; i++) {
+      if (alphaMask[i] < 128) continue;
+      const offset = i * 3;
+      const diff = [pixels[offset] - bg[0], pixels[offset + 1] - bg[1], pixels[offset + 2] - bg[2]];
+      let bestIndex = 255;
+      let bestScore = 450;
+      for (const candidate of candidates) {
+        const projection = diff.reduce((sum, value, channel) => sum + value * candidate.delta[channel], 0);
+        const opacity = Math.max(0, Math.min(1, projection / candidate.lengthSq));
+        if (opacity < 0.42) continue;
+        const residual = diff.reduce((sum, value, channel) =>
+          sum + (value - opacity * candidate.delta[channel]) ** 2, 0);
+        const score = residual + (1 - opacity) * 4;
+        if (score < bestScore) {
+          bestScore = score;
+          bestIndex = candidate.index;
+        }
+      }
+      result[i] = bestIndex;
+    }
+    return result;
+  };
+
+  const first = classify(candidateColors);
+  const counts = new Array(palette.length).fill(0);
+  let foreground = 0;
+  for (const color of first) {
+    if (color === 255) continue;
+    counts[color]++;
+    foreground++;
+  }
+  const minArea = Math.max(80, Math.ceil(foreground * 0.004));
+  const visited = new Uint8Array(pixelCount);
+  const queue = new Uint32Array(pixelCount);
+  const substantialArea = new Array(palette.length).fill(0);
+  for (let seed = 0; seed < pixelCount; seed++) {
+    const color = first[seed];
+    if (color === 255 || visited[seed]) continue;
+    let head = 0;
+    let tail = 1;
+    queue[0] = seed;
+    visited[seed] = 1;
+    while (head < tail) {
+      const index = queue[head++];
+      const x = index % width;
+      const y = Math.floor(index / width);
+      const neighbors = [x > 0 ? index - 1 : -1, x + 1 < width ? index + 1 : -1,
+        y > 0 ? index - width : -1, y + 1 < height ? index + width : -1];
+      for (const neighbor of neighbors) {
+        if (neighbor < 0 || visited[neighbor] || first[neighbor] !== color) continue;
+        visited[neighbor] = 1;
+        queue[tail++] = neighbor;
+      }
+    }
+    if (tail >= 20) substantialArea[color] += tail;
+  }
+  const retained = candidateColors.filter(({ index }) => counts[index] >= minArea
+    && substantialArea[index] >= minArea);
+  if (retained.length < 3 || retained.length > 8 || foreground < pixelCount * 0.01) return null;
+  const sourceModes = new Map<number, Map<number, number>>();
+  for (const { index } of retained) sourceModes.set(index, new Map());
+  for (let i = 0; i < pixelCount; i++) {
+    const histogram = sourceModes.get(first[i]);
+    if (!histogram) continue;
+    const offset = i * 3;
+    const rgb = (pixels[offset] << 16) | (pixels[offset + 1] << 8) | pixels[offset + 2];
+    histogram.set(rgb, (histogram.get(rgb) ?? 0) + 1);
+  }
+  const refined = retained.map(candidate => {
+    let sourceRgb = 0;
+    let modeCount = 0;
+    for (const [rgb, count] of sourceModes.get(candidate.index) ?? []) {
+      if (count > modeCount) {
+        sourceRgb = rgb;
+        modeCount = count;
+      }
+    }
+    if (modeCount < 30 || modeCount / counts[candidate.index] < 0.03) return candidate;
+    const color = [(sourceRgb >> 16) & 255, (sourceRgb >> 8) & 255, sourceRgb & 255];
+    const delta = color.map((channel, c) => channel - bg[c]);
+    const lengthSq = delta.reduce((sum, value) => sum + value * value, 0);
+    return lengthSq > 35 * 35 ? { ...candidate, delta, lengthSq } : candidate;
+  });
+  const result = classify(refined);
+  const retainedIndices = new Set(refined.map(({ index }) => index));
+  const darkestIndex = refined.reduce((best, candidate) => {
+    const brightness = palette[candidate.index].reduce((sum, channel) => sum + channel, 0);
+    return brightness < best.brightness ? { index: candidate.index, brightness } : best;
+  }, { index: -1, brightness: Infinity }).index;
+  for (let i = 0; i < pixelCount; i++) {
+    if (first[i] === 255 || retainedIndices.has(first[i]) || result[i] === 255) continue;
+    if (result[i] === darkestIndex) continue;
+    const x = i % width;
+    const y = Math.floor(i / width);
+    const color = result[i];
+    const adjacent = (x > 0 && first[i - 1] === color)
+      || (x + 1 < width && first[i + 1] === color)
+      || (y > 0 && first[i - width] === color)
+      || (y + 1 < height && first[i + width] === color);
+    if (!adjacent) result[i] = 255;
+  }
+  visited.fill(0);
+  for (let seed = 0; seed < pixelCount; seed++) {
+    const color = result[seed];
+    if (color === 255 || visited[seed]) continue;
+    let head = 0;
+    let tail = 1;
+    queue[0] = seed;
+    visited[seed] = 1;
+    while (head < tail) {
+      const index = queue[head++];
+      const x = index % width;
+      const y = Math.floor(index / width);
+      const neighbors = [x > 0 ? index - 1 : -1, x + 1 < width ? index + 1 : -1,
+        y > 0 ? index - width : -1, y + 1 < height ? index + width : -1];
+      for (const neighbor of neighbors) {
+        if (neighbor < 0 || visited[neighbor] || result[neighbor] !== color) continue;
+        visited[neighbor] = 1;
+        queue[tail++] = neighbor;
+      }
+    }
+    if (color !== darkestIndex && tail < 10) {
+      for (let i = 0; i < tail; i++) result[queue[i]] = 255;
+    }
+  }
+  return result;
+}
+
+/** Put foliage beneath petals, flower centers above petals, and dark ink last. */
+export function inferFourColorBotanicalLayerOrder(
+  colors: readonly { hex: string; hue: number | null; luminance: number }[],
+): string[] | null {
+  if (colors.length !== 4) return null;
+  const darkInk = colors.reduce((best, color) => color.luminance < best.luminance ? color : best);
+  const decoration = colors.filter(color => color !== darkInk);
+  const foliage = decoration.filter(color => color.hue !== null && color.hue >= 60 && color.hue <= 165);
+  const warm = decoration.filter(color => color.hue !== null && color.hue >= 10 && color.hue < 60)
+    .sort((a, b) => b.luminance - a.luminance);
+  if (foliage.length !== 1 || warm.length !== 2
+    || darkInk.luminance > foliage[0].luminance - 30
+    || warm[0].luminance < warm[1].luminance + 10) return null;
+  return [foliage[0].hex, warm[0].hex, warm[1].hex, darkInk.hex];
+}
+
 /** Merge a weak gradient shade only when a logo has one dominant, nearby hue. */
 export function collapseSubtleLogoGradient(
   assignment: Uint8Array,

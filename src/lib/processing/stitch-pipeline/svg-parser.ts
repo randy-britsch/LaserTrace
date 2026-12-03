@@ -27,6 +27,11 @@ const IDENTITY_TRANSFORM: SvgTransformMatrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f
 
 function normalizeColor(raw: string): string {
   const normalized = CSS_NAMED_COLORS[raw.toLowerCase()] ?? raw;
+  const rgb = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(normalized);
+  if (rgb) {
+    const channels = rgb.slice(1).map(channel => Math.min(255, Number(channel)));
+    return `#${channels.map(channel => channel.toString(16).padStart(2, '0')).join('')}`;
+  }
   const shortHex = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(normalized);
   return shortHex
     ? `#${shortHex[1]}${shortHex[1]}${shortHex[2]}${shortHex[2]}${shortHex[3]}${shortHex[3]}`.toLowerCase()
@@ -41,7 +46,13 @@ export function parseSvgGeometry(svgContent: string): SvgGeometry {
   const wMatch = attrs.match(/width\s*=\s*["']([\d.]+)\s*(mm|px|pt|in|cm|%)?["']/i);
   const hMatch = attrs.match(/height\s*=\s*["']([\d.]+)\s*(mm|px|pt|in|cm|%)?["']/i);
 
-  let vbX = 0, vbY = 0, vbW = 100, vbH = 100;
+  // SVGs without a viewBox use their viewport as the user-coordinate system.
+  // Inkscape exports can omit the viewBox while keeping pixel dimensions.
+  const viewportWidth = wMatch && wMatch[2] !== '%' ? Number(wMatch[1]) : undefined;
+  const viewportHeight = hMatch && hMatch[2] !== '%' ? Number(hMatch[1]) : undefined;
+  let vbX = 0, vbY = 0;
+  let vbW = viewportWidth && viewportWidth > 0 ? viewportWidth : 100;
+  let vbH = viewportHeight && viewportHeight > 0 ? viewportHeight : 100;
   if (vbMatch) {
     const parts = vbMatch[1].trim().split(/[\s,]+/).map(Number);
     if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
@@ -60,6 +71,16 @@ export function parseSvgGeometry(svgContent: string): SvgGeometry {
     offsetX: vbX,
     offsetY: vbY,
   };
+}
+
+export function readPreferredThreadOrder(svgContent: string): string[] | null {
+  const rootAttrs = svgContent.match(/<svg\b([^>]*)>/i)?.[1] ?? '';
+  const value = readAttribute(rootAttrs, EMBROIDERY_SVG_ATTR.threadOrder);
+  if (!value) return null;
+  const colors = value.trim().split(/\s+/).map(color => color.toLowerCase());
+  if (colors.length < 2 || colors.some(color => !/^#[0-9a-f]{6}$/.test(color))
+    || new Set(colors).size !== colors.length) return null;
+  return colors;
 }
 
 export function applySvgTransform(point: { x: number; y: number }, transform: SvgTransformMatrix): { x: number; y: number } {

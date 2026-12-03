@@ -95,6 +95,27 @@ describe('createElements', () => {
   ];
   const polylinesByPath: Point[][][] = [squarePolyline];
 
+  it('marks long lettering fill jumps for trimming before PES encoding', () => {
+    const left = squarePolyline[0];
+    const right = left.map(point => ({ x: point.x + 30, y: point.y }));
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill',
+      letteringGraphics: true,
+      rowSpacing: 0.25,
+      fillStitchLength: 3,
+      pullCompensation: 0,
+    };
+    const elements = createElements(
+      [{ d: 'M0 0 L10 0 L10 10 L0 10 Z M30 0 L40 0 L40 10 L30 10 Z', color: '#ff0000' }],
+      [[left, right]], settings, ['#ff0000'],
+    );
+    const commands = elements[0].digitize(settings).map(stitch => stitch.cmd);
+    const trim = commands.indexOf(TRIM);
+    expect(trim).toBeGreaterThan(-1);
+    expect(commands[trim + 1]).toBe(JUMP);
+  });
+
   it('creates RunningStitchElement when stitchType is running_stitch', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,

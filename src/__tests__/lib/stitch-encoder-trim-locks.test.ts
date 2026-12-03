@@ -101,6 +101,58 @@ describe('experimental lock stitches around trims', () => {
     expect(encoded.stitches.at(-1)).toEqual({ x: 4, y: 0, cmd: END });
   });
 
+  it('leaves a bent, sub-0.5 mm run boundary free of repeated lock penetrations', () => {
+    const input = plan([
+      { x: 0, y: 0, cmd: STITCH }, { x: 0.2, y: 0, cmd: STITCH },
+      { x: 0.2, y: 1, cmd: STITCH }, { x: 1, y: 1, cmd: STITCH },
+      { x: 1, y: 1.2, cmd: STITCH },
+    ]);
+    const encoded = encode(input, { lockTrimmedRunsWhenPossible: true, followTrimLockPath: true });
+    const decoded = readPes(writePesV6(encoded));
+    const sewn = decoded.blocks[0].stitches.filter(stitch => stitch.cmd === STITCH);
+    for (const [index, stitch] of sewn.entries()) {
+      expect(stitch.x === 0.2 || stitch.y === 0 || stitch.y === 1 || stitch.x === 1).toBe(true);
+      if (index > 0) {
+        expect(stitch.x === sewn[index - 1].x || stitch.y === sewn[index - 1].y).toBe(true);
+      }
+    }
+    expect(encoded.stitches.filter(stitch => stitch.cmd === STITCH)).toHaveLength(5);
+    expect(sewn.length).toBeLessThanOrEqual(5);
+  });
+
+  it('anchors a trimmed run on its first secure segment after a short prefix', () => {
+    const input = plan([
+      { x: 0, y: 0, cmd: STITCH }, { x: 3, y: 0, cmd: STITCH },
+      { x: 3, y: 0, cmd: TRIM }, { x: 10, y: 0, cmd: JUMP },
+      { x: 10, y: 0, cmd: STITCH }, { x: 10.3, y: 0, cmd: STITCH },
+      { x: 10.6, y: 0, cmd: STITCH }, { x: 11.6, y: 0, cmd: STITCH },
+    ]);
+    const encoded = encode(input, {
+      lockTrimmedRunsWhenPossible: true, followTrimLockPath: true,
+    });
+    const trim = encoded.stitches.findIndex(stitch => stitch.cmd === TRIM);
+    const nextRun = encoded.stitches.slice(trim + 2).filter(stitch => stitch.cmd === STITCH);
+
+    expect(nextRun.slice(0, 7).map(stitch => [stitch.x, stitch.y]))
+      .toEqual([[10, 0], [10.3, 0], [10.6, 0], [11.2, 0],
+        [10.6, 0], [11.2, 0], [10.6, 0]]);
+    expect(nextRun).toContainEqual(expect.objectContaining({ x: 11.6, y: 0 }));
+    expect(readPes(writePesV6(encoded)).blocks[0].stitches
+      .filter(stitch => stitch.cmd === TRIM)).toHaveLength(1);
+  });
+
+  it('locks an eligible lettering boundary along its first and last sewn segments', () => {
+    const input = plan([
+      { x: 0, y: 0, cmd: STITCH }, { x: 1, y: 0, cmd: STITCH },
+      { x: 1, y: 1, cmd: STITCH }, { x: 2, y: 1, cmd: STITCH },
+    ]);
+    const stitches = encode(input, { lockTrimmedRunsWhenPossible: true, followTrimLockPath: true }).stitches;
+    expect(stitches.slice(1, 5).map(stitch => [stitch.x, stitch.y]))
+      .toEqual([[0, 0], [0.6, 0], [0, 0], [0.6, 0]]);
+    expect(stitches.slice(-4, -1).map(stitch => [stitch.x, stitch.y]))
+      .toEqual([[1.4, 1], [2, 1], [1.4, 1]]);
+  });
+
   it('rejects unoriented locks independently when only tie-on or tie-off is enabled', () => {
     const input = plan([
       { x: 0, y: 0, cmd: STITCH },

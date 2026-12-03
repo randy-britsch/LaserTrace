@@ -208,11 +208,11 @@ function normalizeUrl(input: RequestInfo | URL): string {
   return String(input);
 }
 
-function installFetchMock(pipeline: TestPipeline, traceSvg = SVG_CONTENT) {
+function installFetchMock(pipeline: TestPipeline, traceSvg = SVG_CONTENT, sourceColorRampTrace = false) {
   const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = normalizeUrl(input);
     if (url.endsWith('/api/color-trace') || url.endsWith('/api/convert')) {
-      return makeJsonResponse({ success: true, svg: traceSvg, detectedColors: ['#111111'] });
+      return makeJsonResponse({ success: true, svg: traceSvg, detectedColors: ['#111111'], sourceColorRampTrace });
     }
     if (url.endsWith('/api/embroidery/analyze')) return makeJsonResponse(makeAnalyzeResponse(pipeline));
     if (url.endsWith('/api/embroidery/prepare')) return makeJsonResponse(makePrepareResponse());
@@ -652,6 +652,87 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     });
     expect(screen.getByText(/Using your manual classification/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download PES file' })).toBeEnabled();
+  });
+
+  it('uses the lettering treatment for both the preview and PES after an illustration classification', async () => {
+    const traceSvg = `<svg width="100mm" height="100mm" viewBox="0 0 100 100">
+      <path fill="#000000" fill-rule="evenodd" d="M10 10H90V90H10Z M30 30H70V70H30Z"/>
+    </svg>`;
+    const fetchMock = installFetchMock('flat-opaque-illustration', traceSvg);
+    const onStitchPlanChange = jest.fn();
+    renderExport('beta-ready', jest.fn(), onStitchPlanChange);
+
+    await screen.findByText(/Automatic: illustration/i);
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Lettering & graphics' }));
+
+    await waitFor(() => {
+      const traceCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
+      expect(traceCall).toBeTruthy();
+      const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
+      expect(body.artworkStyle).toBe('logo');
+      expect(body.traceProfile).toBeUndefined();
+    });
+    await waitFor(() => expect(previewSource()).toBe('legacy'));
+    await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(100));
+    expect(screen.getByRole('button', { name: 'Lettering & graphics' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Logo / brand' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText(/Short jumps between shapes may leave visible connecting threads/)).toBeInTheDocument();
+
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
+    await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
+    const exportedBlob = jest.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0] as Blob;
+    const exportedPlan = readPes(await blobToBytes(exportedBlob));
+    expect(exportedPlan.stitchCount).toBeGreaterThan(100);
+    const fillRows = [...new Set(exportedPlan.blocks.flatMap(block => block.stitches
+      .filter((stitch, index) => {
+        const previous = block.stitches[index - 1];
+        return stitch.cmd === 0 && previous?.cmd === 0 && stitch.y === previous.y
+          && Math.abs(stitch.x - previous.x) >= 1;
+      })
+      .map(stitch => Math.round(stitch.y * 10))))].sort((a, b) => a - b);
+    expect(fillRows.length).toBeGreaterThan(200);
+    expect((fillRows.at(-1)! - fillRows[0]) / (10 * (fillRows.length - 1))).toBeCloseTo(0.25, 2);
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Automatic' }));
+    expect(screen.getByRole('button', { name: 'Lettering & graphics' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('uses dense fill rows for tinted-paper lettering and keeps a later manual spacing edit', async () => {
+    const traceSvg = `<svg viewBox="0 0 100 100" data-thread-order="#b6c0a8 #eadecd #d8ba92 #4f7050" data-source-color-ramp="true">
+      <path fill="#4f7050" d="M10 60H90V80H10Z"/>
+      <path fill="#d8ba92" d="M72 12H82V22H72Z"/>
+      <path fill="#eadecd" d="M55 8H90V43H55Z"/>
+      <path fill="#b6c0a8" d="M10 10H40V40H10Z"/>
+    </svg>`;
+    const fetchMock = installFetchMock('logo-fill', traceSvg, true);
+    renderExport('beta-ready', jest.fn(), jest.fn());
+
+    await screen.findByText(/Automatic: logo/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Lettering & graphics' }));
+    await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Row Spacing (mm)' })).toHaveValue(0.2));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
+    await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
+    const exportedBlob = jest.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0] as Blob;
+    const exportedPlan = readPes(await blobToBytes(exportedBlob));
+    expect(exportedPlan.blocks.map(block => block.color)).toEqual([
+      '#b6c0a8', '#eadecd', '#d8ba92', '#4f7050',
+    ]);
+    const darkBlock = exportedPlan.blocks.at(-1)!;
+    const fillRows = [...new Set(darkBlock.stitches.filter((stitch, index) => {
+      const previous = darkBlock.stitches[index - 1];
+      return stitch.cmd === 0 && previous?.cmd === 0 && stitch.y === previous.y
+        && Math.abs(stitch.x - previous.x) >= 1;
+    }).map(stitch => Math.round(stitch.y * 10)))].sort((a, b) => a - b);
+    expect(fillRows.length).toBeGreaterThan(20);
+    expect((fillRows.at(-1)! - fillRows[0]) / (10 * (fillRows.length - 1))).toBeCloseTo(0.2, 1);
+
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Row Spacing (mm)' }), { target: { value: '0.3' } });
+    expect(screen.getByRole('spinbutton', { name: 'Row Spacing (mm)' })).toHaveValue(0.3);
+    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/color-trace'))).toBe(true);
   });
 
   it('lets the user override automatic treatment and then restore it', async () => {

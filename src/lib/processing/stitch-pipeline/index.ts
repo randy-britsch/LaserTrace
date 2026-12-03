@@ -9,6 +9,7 @@ import {
   extractPathsWithColors,
   orderSatinPathSubpaths,
   parseSvgGeometry,
+  readPreferredThreadOrder,
 } from './svg-parser';
 import { createElements, normalizePalette, hexLuminance } from './element-factory';
 import { assemblePlan, computePlanStats } from './plan-assembler';
@@ -21,6 +22,7 @@ import {
   EMBROIDERY_STITCH_ROLE,
   EMBROIDERY_SVG_ATTR,
   EMBROIDERY_TRACE_PROFILE,
+  hasEmbroiderySvgFlag,
 } from '../../embroidery-svg-contract';
 import { classifySatins } from '../../embroidery-v2/satin-classifier';
 import { svgToDesignIR } from '../../embroidery-v2/svg-to-ir';
@@ -88,6 +90,7 @@ export function digitize(
     throw new Error('Experimental rail satin requires plain traced satin.');
   }
   const geometry = parseSvgGeometry(svgContent);
+  const preferredThreadOrder = readPreferredThreadOrder(svgContent);
   const paths = extractPathsWithColors(svgContent);
   const replacementIndices = new Set<number>();
   for (const replacement of options.experimentalRailReplacements ?? []) {
@@ -102,7 +105,11 @@ export function digitize(
       replacementIndices.add(pathIndex);
     }
   }
-  const hoopMargin = paths.some(path => path.isText) ? TEXT_HOOP_MARGIN_MM : 0;
+  const rootSvgTag = svgContent.match(/<svg\b[^>]*>/i)?.[0] ?? '';
+  const hoopMargin = paths.some(path => path.isText)
+    ? TEXT_HOOP_MARGIN_MM
+    : settings.letteringGraphics && hasEmbroiderySvgFlag(rootSvgTag, EMBROIDERY_SVG_ATTR.sourceColorRamp)
+      ? 6 : 0;
   const palette = normalizePalette(settings.threadColors);
   if (palette.length === 0) palette.push('#111827');
 
@@ -133,6 +140,24 @@ export function digitize(
       ? orderSatinPathSubpaths(transformedPolylines)
       : transformedPolylines;
   });
+  // A viewport-only SVG has no physical scale for its paths. Fit its source
+  // geometry before digitizing so fill spacing, underlay, and routing limits
+  // are evaluated in the same millimetres as an explicitly sized SVG.
+  const hasViewBox = /<svg\b[^>]*\bviewBox\s*=/i.test(svgContent);
+  const rawBounds = computePolylineBounds(polylinesByPath);
+  const sourceScale = options.fitToHoop !== false && settings.letteringGraphics && !hasViewBox && rawBounds
+    ? Math.min(1, computeHoopScale(rawBounds, settings.hoopWidth, settings.hoopHeight, hoopMargin))
+    : 1;
+  if (sourceScale < 1) {
+    for (const polylines of polylinesByPath) {
+      for (const polyline of polylines) {
+        for (const point of polyline) {
+          point.x *= sourceScale;
+          point.y *= sourceScale;
+        }
+      }
+    }
+  }
   for (const replacement of options.experimentalRailReplacements ?? []) {
     const rails = replacement.sections.flatMap(section => [
       section.stations.map(station => station.left),
@@ -163,7 +188,7 @@ export function digitize(
     ? path
     : {
       ...path,
-      sourceOutlineWidth: path.sourceOutlineWidth * Math.sqrt(Math.abs(scaleX * scaleY)),
+      sourceOutlineWidth: path.sourceOutlineWidth * Math.sqrt(Math.abs(scaleX * scaleY)) * sourceScale,
     });
   const elementInputs = settings.automaticSatinConversion
     ? prepareAutomaticSatinPaths(svgContent, scaledPaths, polylinesByPath, settings.rowSpacing)
@@ -190,7 +215,8 @@ export function digitize(
       }
     }
     const blocks = assemblePlan(elements, eff, options.experimentalRunningStitch,
-      Boolean(options.experimentalSatinFallback || options.experimentalRailReplacements));
+      Boolean(options.experimentalSatinFallback || options.experimentalRailReplacements),
+      preferredThreadOrder ?? undefined);
     // The silhouette is only a fallback when no path produced outline stitches.
     const shouldAddCartoonEdgeBorder = false;
     const shouldAddEdgeBorder = Boolean(settings.outlineOnly) && blocks.length === 0;

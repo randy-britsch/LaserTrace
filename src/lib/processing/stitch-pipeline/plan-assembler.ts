@@ -3,6 +3,8 @@ import { STITCH, JUMP, TRIM } from './types';
 import type { EmbroiderySettings } from '../../types';
 import { hexLuminance, hexSaturation } from './element-factory';
 import { RunningStitchElement, type RunningStitchDigitizeOptions } from './elements/running-stitch';
+import type { Point } from '../svg-path';
+import { routeWithinFill, segmentWithinFill } from './route-geometry';
 
 const SMALL_LIGHT_DETAIL_LUMINANCE = 232;
 const SMALL_LIGHT_DETAIL_MAX_DIM = 10;
@@ -29,6 +31,77 @@ interface RoutableStitchObject {
   stitches: Stitch[];
   reversible: boolean;
   variants?: Stitch[][];
+  fillContours?: Point[][];
+}
+
+function shortInteriorTransfer(
+  previous: Stitch[],
+  next: Stitch[],
+  previousContours: Point[][],
+  nextContours: Point[][],
+  maxJump: number,
+  scale: number,
+  pullCompensation: number,
+): { exit: Stitch; entry: Stitch; entryRoute: Point[] } | null {
+  const end = previous[previous.length - 1];
+  const start = next[0];
+  if (end?.cmd !== STITCH || start?.cmd !== STITCH || maxJump <= 0) return null;
+  const maxExitTravel = 5 * scale;
+  const maxEntryTravel = 12 * scale;
+  if (Math.hypot(start.x - end.x, start.y - end.y)
+    > maxExitTravel + maxJump + maxEntryTravel) return null;
+  const candidates: { exit: Stitch; entry: Stitch; score: number }[] = [];
+  const exits = previous.filter(point => point.cmd === STITCH
+    && Math.hypot(point.x - end.x, point.y - end.y) <= maxExitTravel);
+  const entries = next.filter(point => point.cmd === STITCH
+    && Math.hypot(point.x - start.x, point.y - start.y) <= maxEntryTravel);
+  for (const exit of exits) {
+    const exitTravel = Math.hypot(exit.x - end.x, exit.y - end.y);
+    for (const entry of entries) {
+      const entryTravel = Math.hypot(entry.x - start.x, entry.y - start.y);
+      const gap = Math.hypot(entry.x - exit.x, entry.y - exit.y);
+      if (gap > maxJump || exitTravel + entryTravel > 17 * scale) continue;
+      const candidate = { exit, entry, score: exitTravel + entryTravel + gap };
+      if (candidates.length < 40) {
+        candidates.push(candidate);
+      } else {
+        let worst = 0;
+        for (let index = 1; index < candidates.length; index++) {
+          if (candidates[index].score > candidates[worst].score) worst = index;
+        }
+        if (candidate.score < candidates[worst].score) candidates[worst] = candidate;
+      }
+    }
+  }
+  candidates.sort((a, b) => a.score - b.score);
+  const allowance = Math.max(0.15 * scale, pullCompensation + 0.05 * scale);
+  for (const candidate of candidates) {
+    if (!segmentWithinFill(end, candidate.exit, previousContours, allowance)) continue;
+    const entryRoute = routeWithinFill(candidate.entry, start, nextContours, allowance);
+    if (!entryRoute) continue;
+    const routeLength = entryRoute.slice(1).reduce((total, point, index) =>
+      total + Math.hypot(point.x - entryRoute[index].x, point.y - entryRoute[index].y), 0);
+    if (routeLength > maxEntryTravel) continue;
+    return { ...candidate, entryRoute };
+  }
+  return null;
+}
+
+function appendTravelStitches(target: Stitch[], from: Stitch, to: Stitch, stitchLength: number): void {
+  const gap = Math.hypot(to.x - from.x, to.y - from.y);
+  if (gap <= 1e-8) return;
+  const steps = Math.ceil(gap / stitchLength);
+  for (let step = 1; step <= steps; step++) {
+    target.push({ x: from.x + (to.x - from.x) * step / steps,
+      y: from.y + (to.y - from.y) * step / steps, cmd: STITCH });
+  }
+}
+
+function appendRouteStitches(target: Stitch[], route: readonly Point[], stitchLength: number): void {
+  for (let index = 1; index < route.length; index++) {
+    appendTravelStitches(target, { ...route[index - 1], cmd: STITCH },
+      { ...route[index], cmd: STITCH }, stitchLength);
+  }
 }
 
 function splitContinuousRuns(stitches: Stitch[]): Stitch[][] {
@@ -76,6 +149,224 @@ function reorderNearestNeighbor(objects: RoutableStitchObject[]): Stitch[][] {
   }
 
   return bestOrder?.groups ?? objects.map((object) => object.stitches);
+}
+
+function improveLetteringOrder(
+  groups: Stitch[][],
+  trimLimit: number,
+  objectByStitches: Map<Stitch[], RoutableStitchObject>,
+  scale: number,
+  pullCompensation: number,
+): Stitch[][] {
+  if (groups.length < 3) return groups;
+  const order = groups.map((_, index) => index);
+  const first = groups.map(group => group.find(stitch => stitch.cmd === STITCH) ?? group[0]);
+  const last = groups.map(group => group.findLast(stitch => stitch.cmd === STITCH) ?? group[group.length - 1]);
+  const edgeCache = new Map<string, [number, number]>();
+  const edgeBetween = (from: number, to: number): [number, number] => {
+    const key = `${from}:${to}`;
+    const cached = edgeCache.get(key);
+    if (cached) return cached;
+    const a = last[from];
+    const b = first[to];
+    const gap = Math.hypot(a.x - b.x, a.y - b.y);
+    let result: [number, number] = [Number(gap > trimLimit), gap];
+    const previousContours = objectByStitches.get(groups[from])?.fillContours;
+    const nextContours = objectByStitches.get(groups[to])?.fillContours;
+    if (result[0] && previousContours && nextContours) {
+      const transfer = shortInteriorTransfer(groups[from], groups[to], previousContours,
+        nextContours, Math.min(trimLimit, 3 * scale), scale, pullCompensation);
+      if (transfer) {
+        result = [0, Math.hypot(a.x - transfer.exit.x, a.y - transfer.exit.y)
+          + Math.hypot(transfer.exit.x - transfer.entry.x, transfer.exit.y - transfer.entry.y)
+          + transfer.entryRoute.slice(1).reduce((total, point, index) =>
+            total + Math.hypot(point.x - transfer.entryRoute[index].x,
+              point.y - transfer.entryRoute[index].y), 0)];
+      }
+    }
+    edgeCache.set(key, result);
+    return result;
+  };
+  const edge = (sequence: number[], position: number): [number, number] => {
+    if (position <= 0 || position >= sequence.length) return [0, 0];
+    return edgeBetween(sequence[position - 1], sequence[position]);
+  };
+  const scoreSwap = (sequence: number[], left: number, right: number): [number, number] => {
+    const positions = new Set([left, left + 1, right, right + 1]);
+    let trimDelta = 0;
+    let travelDelta = 0;
+    for (const position of positions) {
+      const [trims, travel] = edge(sequence, position);
+      trimDelta -= trims;
+      travelDelta -= travel;
+    }
+    [sequence[left], sequence[right]] = [sequence[right], sequence[left]];
+    for (const position of positions) {
+      const [trims, travel] = edge(sequence, position);
+      trimDelta += trims;
+      travelDelta += travel;
+    }
+    [sequence[left], sequence[right]] = [sequence[right], sequence[left]];
+    return [trimDelta, travelDelta];
+  };
+  const improveSwaps = (sequence: number[]) => {
+    for (let pass = 0; pass < 12; pass++) {
+      let bestDelta: [number, number] = [0, 0];
+      let bestPair: [number, number] | null = null;
+      for (let firstIndex = 0; firstIndex < sequence.length - 1; firstIndex++) {
+        for (let secondIndex = firstIndex + 1; secondIndex < sequence.length; secondIndex++) {
+          const delta = scoreSwap(sequence, firstIndex, secondIndex);
+          if (delta[0] < bestDelta[0] || (delta[0] === bestDelta[0] && delta[1] < bestDelta[1] - 1e-8)) {
+            bestDelta = delta;
+            bestPair = [firstIndex, secondIndex];
+          }
+        }
+      }
+      if (!bestPair) break;
+      [sequence[bestPair[0]], sequence[bestPair[1]]] = [sequence[bestPair[1]], sequence[bestPair[0]]];
+    }
+  };
+  improveSwaps(order);
+  const scoreOrder = (candidate: number[]): [number, number] => {
+    let trims = 0;
+    let travel = 0;
+    for (let index = 1; index < candidate.length; index++) {
+      const edgeCost = edgeBetween(candidate[index - 1], candidate[index]);
+      trims += edgeCost[0];
+      travel += edgeCost[1];
+    }
+    return [trims, travel];
+  };
+  const improveRelocations = (sequence: number[]) => {
+    for (let pass = 0; pass < 12; pass++) {
+      let best = scoreOrder(sequence);
+      let bestMove: [number, number] | null = null;
+      for (let from = 0; from < sequence.length; from++) {
+        for (let to = 0; to < sequence.length; to++) {
+          if (from === to) continue;
+          const candidate = sequence.slice();
+          candidate.splice(to, 0, candidate.splice(from, 1)[0]);
+          const score = scoreOrder(candidate);
+          if (score[0] < best[0] || (score[0] === best[0] && score[1] < best[1] - 1e-8)) {
+            best = score;
+            bestMove = [from, to];
+          }
+        }
+      }
+      if (!bestMove) break;
+      sequence.splice(bestMove[1], 0, sequence.splice(bestMove[0], 1)[0]);
+    }
+  };
+  const improveReversals = (sequence: number[]) => {
+    for (let pass = 0; pass < 8; pass++) {
+      let best = scoreOrder(sequence);
+      let bestRange: [number, number] | null = null;
+      for (let start = 0; start < sequence.length - 1; start++) {
+        for (let end = start + 1; end < sequence.length; end++) {
+          const candidate = sequence.slice();
+          candidate.splice(start, end - start + 1, ...candidate.slice(start, end + 1).reverse());
+          const score = scoreOrder(candidate);
+          if (score[0] < best[0] || (score[0] === best[0] && score[1] < best[1] - 1e-8)) {
+            best = score;
+            bestRange = [start, end];
+          }
+        }
+      }
+      if (!bestRange) break;
+      sequence.splice(bestRange[0], bestRange[1] - bestRange[0] + 1,
+        ...sequence.slice(bestRange[0], bestRange[1] + 1).reverse());
+    }
+  };
+  improveRelocations(order);
+  improveReversals(order);
+  // A local swap can miss a chain of short, untrimmed jumps through many
+  // separate letters. Build an alternative from maximum matching of the
+  // geometry-safe transitions, then retain whichever order scores better.
+  if (groups.length > 80) return order.map(index => groups[index]);
+  const adjacency = groups.map((_, from) => groups.map((__, to) => to)
+    .filter(to => from !== to && edgeBetween(from, to)[0] === 0)
+    .sort((left, right) => edgeBetween(from, left)[1] - edgeBetween(from, right)[1]));
+  const sourceOrder = groups.map((_, index) => index)
+    .sort((left, right) => adjacency[left].length - adjacency[right].length);
+  const matchedRight = Array<number>(groups.length).fill(-1);
+  const match = (from: number, seen: boolean[]): boolean => {
+    for (const to of adjacency[from]) {
+      if (seen[to]) continue;
+      seen[to] = true;
+      if (matchedRight[to] < 0 || match(matchedRight[to], seen)) {
+        matchedRight[to] = from;
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const from of sourceOrder) {
+    match(from, Array<boolean>(groups.length).fill(false));
+  }
+  const successor = Array<number>(groups.length).fill(-1);
+  const predecessor = Array<number>(groups.length).fill(-1);
+  for (let to = 0; to < groups.length; to++) {
+    const from = matchedRight[to];
+    if (from >= 0) {
+      successor[from] = to;
+      predecessor[to] = from;
+    }
+  }
+  const visited = Array<boolean>(groups.length).fill(false);
+  for (let start = 0; start < groups.length; start++) {
+    if (visited[start]) continue;
+    const path: number[] = [];
+    const position = new Map<number, number>();
+    let current = start;
+    while (current >= 0 && !visited[current] && !position.has(current)) {
+      position.set(current, path.length);
+      path.push(current);
+      current = successor[current];
+    }
+    if (current >= 0 && position.has(current)) {
+      const cycle = path.slice(position.get(current));
+      const breakFrom = cycle.reduce((worst, from) =>
+        edgeBetween(from, successor[from])[1] > edgeBetween(worst, successor[worst])[1]
+          ? from : worst, cycle[0]);
+      predecessor[successor[breakFrom]] = -1;
+      successor[breakFrom] = -1;
+    }
+    for (const index of path) visited[index] = true;
+  }
+  const chains: number[][] = [];
+  for (let head = 0; head < groups.length; head++) {
+    if (predecessor[head] >= 0) continue;
+    const chain: number[] = [];
+    for (let index = head; index >= 0; index = successor[index]) chain.push(index);
+    chains.push(chain);
+  }
+  if (chains.reduce((count, chain) => count + chain.length, 0) !== groups.length) {
+    return order.map(index => groups[index]);
+  }
+  chains.sort((a, b) => first[a[0]].y - first[b[0]].y);
+  const matchedOrder = chains.shift()!;
+  while (chains.length > 0) {
+    const tail = matchedOrder[matchedOrder.length - 1];
+    let bestIndex = 0;
+    let bestCost = edgeBetween(tail, chains[0][0]);
+    for (let index = 1; index < chains.length; index++) {
+      const cost = edgeBetween(tail, chains[index][0]);
+      if (cost[0] < bestCost[0] || (cost[0] === bestCost[0] && cost[1] < bestCost[1])) {
+        bestIndex = index;
+        bestCost = cost;
+      }
+    }
+    matchedOrder.push(...chains.splice(bestIndex, 1)[0]);
+  }
+  improveSwaps(matchedOrder);
+  improveRelocations(matchedOrder);
+  improveReversals(matchedOrder);
+  const currentCost = scoreOrder(order);
+  const matchedCost = scoreOrder(matchedOrder);
+  const chosen = matchedCost[0] < currentCost[0]
+    || (matchedCost[0] === currentCost[0] && matchedCost[1] < currentCost[1])
+    ? matchedOrder : order;
+  return chosen.map(index => groups[index]);
 }
 
 function orientPreservedSequence(objects: RoutableStitchObject[]): Stitch[][] {
@@ -256,6 +547,7 @@ export function assemblePlan(
   settings: EmbroiderySettings,
   experimentalRunningStitch?: RunningStitchDigitizeOptions,
   disableDirectBridges = false,
+  preferredThreadOrder?: readonly string[],
 ): StitchBlock[] {
   const elementGroups = new Map<string, {
     colorKey: string;
@@ -309,6 +601,7 @@ export function assemblePlan(
         stitches,
         reversible: element.reversible === true,
         variants: variants && variants.length > 1 ? variants : undefined,
+        fillContours: element.type === 'fill-stitch' ? element.polylines : undefined,
       });
     }
   }
@@ -334,10 +627,11 @@ export function assemblePlan(
         }
       }
     }
-    const ordered = preserveSequence ? orientPreservedSequence(objects) : reorderNearestNeighbor(objects);
-    const merged: Stitch[] = [];
     const stitchScale = Math.max(1, settings.stitchScaleCompensation ?? 1);
-    const directBridgeGap = disableDirectBridges ? 0 : directBridgeMaxMm
+    const initialOrder = preserveSequence ? orientPreservedSequence(objects) : reorderNearestNeighbor(objects);
+    const merged: Stitch[] = [];
+    const preventDirectBridges = disableDirectBridges || settings.letteringGraphics === true;
+    const directBridgeGap = preventDirectBridges ? 0 : directBridgeMaxMm
       ?? (preserveSequence
       ? EMBROIDERY_TEXT_DIRECT_BRIDGE_MAX
       : settings.flatOutlinedIllustration
@@ -347,15 +641,22 @@ export function assemblePlan(
       ? Infinity
       : settings.flatOutlinedIllustration
       ? 10 * stitchScale
-      : settings.artworkStyle === 'cartoon_render' ? 12 * stitchScale : 3;
+      : settings.artworkStyle === 'cartoon_render' ? 12 * stitchScale
+      : settings.letteringGraphics ? 3 * stitchScale : 3;
     const configuredTrimGap = settings.trimJumpDistanceMm;
     const trimGap = typeof configuredTrimGap === 'number' && Number.isFinite(configuredTrimGap) && configuredTrimGap >= 0
       ? Math.max(directBridgeGap, configuredTrimGap)
       : defaultTrimGap;
+    const objectByStitches = new Map(objects.map(object => [object.stitches, object]));
+    const ordered = settings.letteringGraphics && !preserveSequence
+      ? improveLetteringOrder(initialOrder, trimGap, objectByStitches, stitchScale, settings.pullCompensation)
+      : initialOrder;
+    let previousObject: RoutableStitchObject | undefined;
 
     for (let gi = 0; gi < ordered.length; gi++) {
       const group = ordered[gi];
       if (group.length === 0) continue;
+      const currentObject = objectByStitches.get(group);
 
       if (merged.length > 0) {
         const last = merged[merged.length - 1];
@@ -363,7 +664,16 @@ export function assemblePlan(
         const dx = first.x - last.x;
         const dy = first.y - last.y;
         const gap = Math.sqrt(dx * dx + dy * dy);
-        if (gap < directBridgeGap) {
+        const transfer = settings.letteringGraphics && previousObject?.fillContours && currentObject?.fillContours
+          && gap > trimGap
+          ? shortInteriorTransfer(previousObject.stitches, group, previousObject.fillContours,
+            currentObject.fillContours, Math.min(trimGap, 3 * stitchScale), stitchScale, settings.pullCompensation)
+          : null;
+        if (transfer) {
+          appendTravelStitches(merged, last, transfer.exit, 2.5 * stitchScale);
+          merged.push({ ...transfer.entry, cmd: JUMP });
+          appendRouteStitches(merged, transfer.entryRoute, 2.5 * stitchScale);
+        } else if ((settings.letteringGraphics && gap <= 1e-8) || gap < directBridgeGap) {
           // Tiny gap: bridge directly without a jump.
         } else if (gap > trimGap) {
           merged.push({ x: first.x, y: first.y, cmd: TRIM });
@@ -374,6 +684,7 @@ export function assemblePlan(
       }
 
       appendStitches(merged, group);
+      previousObject = currentObject;
     }
 
     if (merged.length === 0) continue;
@@ -383,7 +694,7 @@ export function assemblePlan(
       e => e.color.toLowerCase() === colorKey,
     )?.color ?? colorKey;
 
-    const connectorMax = disableDirectBridges ? 0 : settings.flatOutlinedIllustration
+    const connectorMax = preventDirectBridges ? 0 : settings.flatOutlinedIllustration
       ? FLAT_OUTLINED_ILLUSTRATION_CONNECTOR_MAX
       : settings.artworkStyle === 'cartoon_render'
         ? CARTOON_RENDER_SHORT_TRAVEL_MAX
@@ -407,7 +718,19 @@ export function assemblePlan(
 
   // Sort regular fills light-to-dark, then top-stitch tiny light details
   // before the darkest outlines/details finish the design.
-  if (blocks.length > 1) {
+  if (preferredThreadOrder && preferredThreadOrder.length >= 2 && blocks.length > 1) {
+    const rank = new Map(preferredThreadOrder.map((color, index) => [color.toLowerCase(), index]));
+    blocks.sort((a, b) => {
+      const aRank = rank.get(a.color.toLowerCase());
+      const bRank = rank.get(b.color.toLowerCase());
+      if (aRank !== undefined && bRank !== undefined) return aRank - bRank;
+      if (aRank !== undefined) return -1;
+      if (bRank !== undefined) return 1;
+      return compareBlocksByLayer(a, b, settings);
+    });
+  } else if (settings.letteringGraphics && blocks.length > 1) {
+    blocks.reverse();
+  } else if (blocks.length > 1) {
     blocks.sort((a, b) => compareBlocksByLayer(a, b, settings));
   }
 
