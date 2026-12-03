@@ -23,6 +23,12 @@ export async function analyzeEmbroideryImage(imageBuffer: Buffer): Promise<Embro
 
 export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): EmbroideryAnalysis {
   const { detectedType, recommendedPipeline, confidence, classificationReason } = classifyEmbroideryMetrics(metrics);
+  const recommendedLetteringGraphics = recommendedPipeline === 'logo-fill'
+    && (classificationReason === 'logo-signals'
+      || classificationReason === 'detailed-transparent-logo'
+      || classificationReason === 'flat-chromatic-print-on-white'
+      || classificationReason === 'pale-graphic-on-white')
+    && isMultiLineLetteringGraphics(metrics);
   const paleGraphic = isPaleGraphicOnWhite(metrics);
   const flatPrint = classificationReason === 'flat-chromatic-print-on-white';
   const stitchMetrics = paleGraphic || flatPrint ? {
@@ -41,6 +47,7 @@ export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): Embro
   return {
     detectedType,
     recommendedPipeline,
+    recommendedLetteringGraphics,
     confidence,
     classificationReason,
     image: {
@@ -67,6 +74,17 @@ export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): Embro
       warnings,
     },
   };
+}
+
+function isMultiLineLetteringGraphics(metrics: EmbroideryImageMetrics): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
+  return (metrics.letteringRowBandCount ?? 0) >= 5
+    && Math.max(metrics.connectedComponentCount, metrics.subjectComponentCount ?? 0) >= 35
+    && aspectRatio >= 0.65
+    && aspectRatio <= 1.1
+    && (metrics.hasTransparentBackground || (metrics.nearWhiteRatio ?? 0) >= 0.65)
+    && metrics.edgeDensity >= 0.035
+    && metrics.edgeDensity <= 0.3;
 }
 
 export function classifyEmbroideryMetrics(
@@ -674,6 +692,44 @@ function isGradientWordmarkLogo(
   );
 }
 
+function countSeparatedForegroundBands(mask: Uint8Array, width: number, height: number): number {
+  const minRowPixels = Math.max(6, Math.round(width * 0.04));
+  const minBandHeight = Math.max(7, Math.round(height * 0.025));
+  const splitGap = Math.max(4, Math.round(height * 0.018));
+  const rowCounts = new Uint16Array(height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) rowCounts[y] += mask[y * width + x];
+  }
+
+  let bands = 0;
+  let start = -1;
+  let last = -1;
+  const addBand = () => {
+    if (start < 0 || last - start + 1 < minBandHeight) return;
+    let occupiedColumns = 0;
+    for (let x = 0; x < width; x++) {
+      for (let y = start; y <= last; y++) {
+        if (!mask[y * width + x]) continue;
+        occupiedColumns++;
+        break;
+      }
+    }
+    if (occupiedColumns >= width * 0.45) bands++;
+  };
+
+  for (let y = 0; y < height; y++) {
+    if (rowCounts[y] < minRowPixels) continue;
+    if (start < 0) start = y;
+    else if (y - last > splitGap) {
+      addBand();
+      start = y;
+    }
+    last = y;
+  }
+  addBand();
+  return bands;
+}
+
 async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<EmbroideryImageMetrics> {
   const image = sharp(imageBuffer, { failOn: 'none' }).rotate();
   const metadata = await image.metadata();
@@ -806,6 +862,14 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
   const isMostlyMonochrome = validPixels > 0 ? lowSatCount / validPixels >= 0.85 : true;
   const nearWhiteRatio = validPixels > 0 ? nearWhiteCount / validPixels : 0;
   const hasTransparentBackground = hasAlpha && pixelCount > 0 && transparentCount / pixelCount >= 0.08;
+  let letteringRowBandCount: number | undefined;
+  if (hasTransparentBackground) {
+    const foreground = new Uint8Array(pixelCount);
+    for (let i = 0; i < pixelCount; i++) {
+      if (data[i * 4 + 3] >= MIN_OPAQUE_ALPHA) foreground[i] = 1;
+    }
+    letteringRowBandCount = countSeparatedForegroundBands(foreground, sampleWidth, sampleHeight);
+  }
 
   // White paper and subtle JPEG/PNG background noise should not turn a small,
   // flat illustration into a "photo". Reuse the trace's edge-connected white
@@ -843,6 +907,7 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
     subjectTinyDetailScore = computeTinyDetailScore(subject, sampleWidth, sampleHeight);
     subjectFlatColorShare = shares.slice(0, 4).reduce((sum, count) => sum + count, 0) / Math.max(1, subjectPixels);
     subjectEffectiveColorCount = shares.filter(count => count / Math.max(1, subjectPixels) >= DOMINANT_COLOR_MIN_SHARE).length;
+    letteringRowBandCount = countSeparatedForegroundBands(subject, sampleWidth, sampleHeight);
   }
 
   const chromaticForegroundRatio = chromaticForegroundCount / Math.max(1, pixelCount);
@@ -884,6 +949,7 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
     subjectTinyDetailScore,
     subjectFlatColorShare,
     subjectEffectiveColorCount,
+    letteringRowBandCount,
   };
 }
 

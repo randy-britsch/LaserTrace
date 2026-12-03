@@ -27,6 +27,25 @@ function makeMetrics(overrides: Partial<EmbroideryImageMetrics> = {}): Embroider
 }
 
 describe('embroidery analyzer classifier', () => {
+  it('recommends lettering-safe routing for separated rows of transparent text shapes', async () => {
+    const colors = ['#5c000a', '#284b24', '#1a3a75'];
+    const drawRows = (rowCount: number) => Array.from({ length: rowCount }, (_, row) =>
+      Array.from({ length: 8 }, (_, column) =>
+        `<rect x="${10 + column * 38}" y="${15 + row * 58}" width="22" height="25" fill="${colors[(row + column) % 3]}"/>`,
+      ).join(''),
+    ).join('');
+    const image = (rows: number) => sharp(Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="384">${drawRows(rows)}</svg>`,
+    )).png().toBuffer();
+
+    const quote = await analyzeEmbroideryImage(await image(6));
+    expect(quote.recommendedPipeline).toBe('logo-fill');
+    expect(quote.recommendedLetteringGraphics).toBe(true);
+
+    const compactLogo = await analyzeEmbroideryImage(await image(2));
+    expect(compactLogo.recommendedLetteringGraphics).toBe(false);
+  });
+
   it('routes multicolor flat lettering on white to individual logo fills', () => {
     const metrics = makeMetrics({
       width: 1120,

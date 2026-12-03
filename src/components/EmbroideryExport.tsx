@@ -1340,6 +1340,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
   const applyPipelineRecommendation = (
     pipeline: EmbroideryPipelineRecommendation,
+    letteringGraphics = false,
   ) => {
     setAnalysisChoice('recommended');
     clearActivePreset();
@@ -1359,11 +1360,19 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     }
 
     if (pipeline === 'logo-fill') {
+      if (letteringGraphics) userEditedRowSpacing.current = false;
       setSettings((current) => ({
         ...current,
         artworkStyle: 'logo',
         stitchType: 'auto_fill',
         perceptionCategoryHint: 'logo',
+        letteringGraphics,
+        ...(letteringGraphics ? {
+          rowSpacing: 0.25,
+          fillStitchLength: 3,
+          outlineOnly: false,
+          automaticSatinConversion: false,
+        } : {}),
       }));
       return;
     }
@@ -1476,6 +1485,14 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
       setAnalysis(data.analysis);
       setAnalysisError(null);
+      if (
+        (data.analysis.recommendedPipeline === 'logo-fill'
+          || data.analysis.recommendedPipeline === 'patch-simplified'
+          || data.analysis.recommendedPipeline === 'line-running')
+        && !userEditedStitchType.current
+      ) {
+        applyPipelineRecommendation(data.analysis.recommendedPipeline, data.analysis.recommendedLetteringGraphics);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not analyze image for embroidery.';
       setAnalysisError(message);
@@ -1491,7 +1508,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       void handleAnalyzeForEmbroidery();
       return;
     }
-    applyPipelineRecommendation(analysis.recommendedPipeline);
+    applyPipelineRecommendation(analysis.recommendedPipeline, analysis.recommendedLetteringGraphics);
   };
 
   useEffect(() => {
@@ -1542,7 +1559,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             || resolvedAnalysis.recommendedPipeline === 'line-running')
           && !userEditedStitchType.current
         ) {
-          applyPipelineRecommendation(resolvedAnalysis.recommendedPipeline);
+          applyPipelineRecommendation(resolvedAnalysis.recommendedPipeline, resolvedAnalysis.recommendedLetteringGraphics);
         }
       } catch (error) {
         if (!cancelled) {
@@ -2932,6 +2949,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   // render a visible source indicator and a debug panel (inputs + reason + action).
   const previewDiagnostics = useMemo<PreviewDiagnostics>(() => {
     const { diagnosis, detectedFamily } = previewDiagnosis;
+    const letteringTreatment = settings.letteringGraphics === true;
     const isLogoFlat = detectedFamily === 'logo-flat';
     const isPatchPreview = modernPatchPreview !== null;
     const isSourceFaithfulLineArtPreview = sourceFaithfulLineArtPreview !== null;
@@ -2939,8 +2957,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       && !canContinueWithLogoPath(analysis)
       && analysisChoice !== 'continue'
       && analysisChoice !== 'override';
-    const status: PreviewDiagnostics['status'] = isManualReview ? 'blocked' : isPatchPreview ? 'modern-patch' : isSourceFaithfulLineArtPreview ? 'source-faithful-line-art' : diagnosis.status;
-    const reason = isPatchPreview
+    const status: PreviewDiagnostics['status'] = letteringTreatment ? 'legacy' : isManualReview ? 'blocked' : isPatchPreview ? 'modern-patch' : isSourceFaithfulLineArtPreview ? 'source-faithful-line-art' : diagnosis.status;
+    const reason = letteringTreatment
+      ? 'Lettering & graphics uses the lettering-safe stitch plan for preview and machine export.'
+      : isPatchPreview
       ? 'Patch illustration uses the cartoon color-trace preview instead of the legacy stitch renderer.'
       : isSourceFaithfulLineArtPreview
         ? 'Line-art architecture preview renders the same trim-safe source-ink stitch plan used for machine export.'
@@ -2951,7 +2971,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       : isLogoFlat && autoModernPreviewError && diagnosis.status === 'legacy'
         ? `Automatic logo-flat preview failed: ${autoModernPreviewError}`
         : diagnosis.reason;
-    const actionNeeded = isManualReview
+    const actionNeeded = letteringTreatment
+      ? null
+      : isManualReview
       ? null
       : isPatchPreview
       ? null
@@ -2966,8 +2988,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       status,
       reason,
       actionNeeded,
-      recommendedPipeline: analysis?.recommendedPipeline ?? 'unknown',
-      detectedFamily: detectedFamily ?? 'unknown',
+      recommendedPipeline: letteringTreatment ? 'lettering-graphics' : analysis?.recommendedPipeline ?? 'unknown',
+      detectedFamily: letteringTreatment ? 'lettering-graphics' : detectedFamily ?? 'unknown',
       betaVerdict: logoFlatBetaVerdict,
       modernOptIn: modernExportEnabled,
       modernPreviewAvailable: sourceFaithfulLineArtPreview !== null || (!showTextOverlay && (modernLogoFlatPreview !== null || modernPatchPreview !== null)),
@@ -2978,6 +3000,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   }, [
     previewDiagnosis,
     analysis,
+    settings.letteringGraphics,
     analysisChoice,
     logoFlatBetaVerdict,
     modernExportEnabled,
@@ -3901,7 +3924,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                       : analysis?.recommendedPipeline === 'manual-review'
                         ? 'Choose a treatment to continue'
                         : analysis
-                          ? `Automatic: ${analysis.detectedType} (${Math.round(analysis.confidence * 100)}% confidence)`
+                          ? `Automatic: ${analysis.recommendedLetteringGraphics ? 'lettering & graphics' : analysis.detectedType} (${Math.round(analysis.confidence * 100)}% confidence)`
                           : 'Automatic detection'}
                   </p>
                 </div>
@@ -3994,8 +4017,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             {analysis && (
               <div className="mt-3 space-y-2 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <p className="text-text-secondary">Detected type: <span className="font-semibold text-foreground">{analysis.detectedType}</span></p>
-                  <p className="text-text-secondary">Recommended pipeline: <span className="font-semibold text-foreground">{pipelineLabel(analysis.recommendedPipeline)}</span></p>
+                  <p className="text-text-secondary">Detected type: <span className="font-semibold text-foreground">{analysis.recommendedLetteringGraphics ? 'lettering & graphics' : analysis.detectedType}</span></p>
+                  <p className="text-text-secondary">Recommended pipeline: <span className="font-semibold text-foreground">{analysis.recommendedLetteringGraphics ? 'Lettering & graphics' : pipelineLabel(analysis.recommendedPipeline)}</span></p>
                   <p className="text-text-secondary">Stitchability score: <span className="font-semibold text-foreground">{analysis.stitchability.score}/100</span></p>
                   <p className="text-text-secondary">Recommended minimum width: <span className="font-semibold text-foreground">{analysis.stitchability.recommendedMinWidthMm} mm</span></p>
                 </div>
@@ -4013,7 +4036,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
                 <div className="flex flex-wrap gap-2">
                   <button
-                    onClick={() => applyPipelineRecommendation(analysis.recommendedPipeline)}
+                    onClick={() => applyPipelineRecommendation(analysis.recommendedPipeline, analysis.recommendedLetteringGraphics)}
                     disabled={analysis.recommendedPipeline === 'manual-review'}
                     className="px-2.5 py-1 text-[11px] font-semibold rounded border border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-60 disabled:cursor-not-allowed dark:border-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
                   >
