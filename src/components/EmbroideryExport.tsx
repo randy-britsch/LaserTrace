@@ -1389,7 +1389,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const applyPipelineRecommendation = (
     pipeline: EmbroideryPipelineRecommendation,
     letteringGraphics = false,
-    transparentBackground = analysis?.image.hasTransparentBackground ?? false,
+    transparentBackground = analysis?.image?.hasTransparentBackground ?? false,
   ) => {
     setAnalysisChoice('recommended');
     clearActivePreset();
@@ -1469,7 +1469,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         perceptionCategoryHint: 'logo',
         rowSpacing: 0.25,
         fillStitchLength: 3,
-        fillMethod: analysis?.image.hasTransparentBackground ? 'tatami_underlay' : 'tatami',
+        fillMethod: analysis?.image?.hasTransparentBackground ? 'tatami_underlay' : 'tatami',
         outlineOnly: false,
         automaticSatinConversion: false,
       }));
@@ -1544,7 +1544,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         && !userEditedStitchType.current
       ) {
         applyPipelineRecommendation(data.analysis.recommendedPipeline, data.analysis.recommendedLetteringGraphics,
-          data.analysis.image.hasTransparentBackground);
+          data.analysis.image?.hasTransparentBackground ?? false);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not analyze image for embroidery.';
@@ -1613,7 +1613,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
           && !userEditedStitchType.current
         ) {
           applyPipelineRecommendation(resolvedAnalysis.recommendedPipeline, resolvedAnalysis.recommendedLetteringGraphics,
-            resolvedAnalysis.image.hasTransparentBackground);
+            resolvedAnalysis.image?.hasTransparentBackground ?? false);
         }
       } catch (error) {
         if (!cancelled) {
@@ -2628,7 +2628,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     const digitizeSettings = effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload);
     if (settings.letteringGraphics) {
       return digitizeLetteringGraphics(svgForDigitize, digitizeSettings, requestedDesignWidthMm,
-        letteringWhiteBackground, analysis?.image.hasTransparentBackground ?? false);
+        letteringWhiteBackground, analysis?.image?.hasTransparentBackground ?? false);
     }
     if (useTracedSatin) {
       return digitizeSatinTracedLines(svgForDigitize, digitizeSettings, analysis, satinDesignWidthMm);
@@ -3720,7 +3720,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         : showTextOverlay && fallbackExportSvg
           ? settings.letteringGraphics
             ? digitizeLetteringGraphics(fallbackExportSvg, settings, requestedDesignWidthMm,
-                letteringWhiteBackground, analysis?.image.hasTransparentBackground ?? false)
+                letteringWhiteBackground, analysis?.image?.hasTransparentBackground ?? false)
             : digitizeWithNormalPesRouting(fallbackExportSvg, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload))
           : stitchPlan;
     if (!fallbackPlan) return;
