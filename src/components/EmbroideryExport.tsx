@@ -4469,13 +4469,13 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                         aria-label="Embroidery fill method"
                       >
                         <option value="tatami">Tatami fill</option>
-                        <option value="tatami_underlay">Dense tatami + perpendicular underlay</option>
+                        <option value="tatami_underlay">Tatami + broad-shape underlay</option>
                       </select>
                       <p className="text-[10px] text-text-muted mt-0.5">
                         {settings.letteringGraphics
-                          ? 'Small lettering uses top fill without underlay by default. Add underlay only if test-sewing shows it is needed.'
+                          ? 'Small lettering stays evenly filled in both modes. The second option adds underlay only to broad shapes that can contain it.'
                           : useModernLogoPathPreview && !settings.automaticSatinConversion
-                          ? 'Dense top rows and a sparse perpendicular underlay. Preview and machine export use the same choice.'
+                          ? 'Top rows and sparse perpendicular underlay. Preview and machine export use the same choice.'
                           : 'Fill methods are available for filled logos using the modern preview and export.'}
                       </p>
                     </div>

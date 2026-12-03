@@ -39,6 +39,22 @@ function polygonArea(points: readonly Point[]): number {
   return area / 2;
 }
 
+function hasBroadUnderlayFootprint(polygons: readonly Point[][], minDimension: number): boolean {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const polygon of polygons) {
+    for (const point of polygon) {
+      minX = Math.min(minX, point.x);
+      maxX = Math.max(maxX, point.x);
+      minY = Math.min(minY, point.y);
+      maxY = Math.max(maxY, point.y);
+    }
+  }
+  return maxX - minX >= minDimension && maxY - minY >= minDimension;
+}
+
 function pointInPolygon(point: Point, polygon: readonly Point[]): boolean {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
@@ -937,8 +953,12 @@ export class FillStitchElement implements StitchElement {
     }
 
     const topFill = stitches.filter(s => Number.isFinite(s.x) && Number.isFinite(s.y));
+    // Perpendicular underlay on small lettering can double its coverage while
+    // neighboring letters remain top-fill-only when their route is disconnected.
+    // Reserve it for shapes with room in both dimensions for a covered layer.
     if (settings.letteringGraphics && settings.fillMethod === 'tatami_underlay'
       && this.options.solidFill && this.options.respectHoles && tooSmall.length === 0
+      && hasBroadUnderlayFootprint(closedPolygons, 14 * scale)
       && groupContoursWithHoles(closedPolygons).length === 1 && topFill[0]?.cmd === STITCH) {
       const allowance = Math.max(0.15 * scale, pullComp + 0.05 * scale);
       const perpendicular = (this.options.fillAngleDeg ?? 0) + 90;

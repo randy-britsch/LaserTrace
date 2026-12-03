@@ -744,7 +744,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(screen.getByRole('combobox', { name: 'Embroidery fill method' })).toHaveValue('tatami');
   });
 
-  it('keeps narrow lettering free of automatic underlay while allowing an explicit fill choice', async () => {
+  it('keeps narrow lettering evenly filled when dense tatami is selected', async () => {
     const traceSvg = `<svg width="100mm" height="100mm" viewBox="0 0 100 100">
       <path fill="#5c000a" d="M20 20H32V28H20Z"/>
     </svg>`;
@@ -762,15 +762,16 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     const topOnlyBlob = jest.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0] as Blob;
     const topOnlyPesCount = readPes(await blobToBytes(topOnlyBlob)).stitchCount;
 
+    const previousPlans = onStitchPlanChange.mock.calls.length;
     fireEvent.change(fillMethod, { target: { value: 'tatami_underlay' } });
-    await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount)
-      .toBeGreaterThan(topOnlyCount + 50));
+    await waitFor(() => expect(onStitchPlanChange.mock.calls.length).toBeGreaterThan(previousPlans));
+    expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBe(topOnlyCount);
     expect(fillMethod).toHaveValue('tatami_underlay');
     const previousExports = jest.mocked(URL.createObjectURL).mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(previousExports + 1));
     const withUnderlayBlob = jest.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0] as Blob;
-    expect(readPes(await blobToBytes(withUnderlayBlob)).stitchCount).toBeGreaterThan(topOnlyPesCount + 50);
+    expect(readPes(await blobToBytes(withUnderlayBlob)).stitchCount).toBe(topOnlyPesCount);
   });
 
   it('uses dense fill rows for tinted-paper lettering and keeps a later manual spacing edit', async () => {
