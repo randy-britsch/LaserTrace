@@ -727,8 +727,10 @@ describe('EmbroideryExport logo-flat preview routing', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Logo / brand' }));
     await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
+    expect(screen.getByRole('combobox', { name: 'Embroidery fill method' })).toHaveValue('tatami_underlay');
     fireEvent.click(screen.getByRole('button', { name: 'Automatic' }));
     await waitFor(() => expect(previewSource()).toBe('legacy'));
+    expect(screen.getByRole('combobox', { name: 'Embroidery fill method' })).toHaveValue('tatami');
   });
 
   it('keeps narrow lettering free of automatic underlay while allowing an explicit fill choice', async () => {

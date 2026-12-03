@@ -1367,10 +1367,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         stitchType: 'auto_fill',
         perceptionCategoryHint: 'logo',
         letteringGraphics,
+        fillMethod: letteringGraphics ? 'tatami' : 'tatami_underlay',
         ...(letteringGraphics ? {
           rowSpacing: 0.25,
           fillStitchLength: 3,
-          fillMethod: 'tatami',
           outlineOnly: false,
           automaticSatinConversion: false,
         } : {}),
@@ -1432,6 +1432,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         artworkStyle: 'logo',
         stitchType: 'auto_fill',
         perceptionCategoryHint: 'logo',
+        fillMethod: 'tatami_underlay',
       }));
       return;
     }
