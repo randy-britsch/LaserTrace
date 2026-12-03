@@ -1367,6 +1367,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         stitchType: 'auto_fill',
         perceptionCategoryHint: 'logo',
         letteringGraphics,
+        fillMethod: letteringGraphics ? 'tatami' : 'tatami_underlay',
         ...(letteringGraphics ? {
           rowSpacing: 0.25,
           fillStitchLength: 3,
@@ -1419,6 +1420,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         perceptionCategoryHint: 'logo',
         rowSpacing: 0.25,
         fillStitchLength: 3,
+        fillMethod: 'tatami',
         outlineOnly: false,
         automaticSatinConversion: false,
       }));
@@ -1430,6 +1432,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         artworkStyle: 'logo',
         stitchType: 'auto_fill',
         perceptionCategoryHint: 'logo',
+        fillMethod: 'tatami_underlay',
       }));
       return;
     }
@@ -4423,7 +4426,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                         id="embroidery-fill-method"
                         value={settings.fillMethod ?? 'tatami'}
                         onChange={(event) => update('fillMethod', event.target.value as NonNullable<EmbroiderySettings['fillMethod']>)}
-                        disabled={!useModernLogoPathPreview || Boolean(settings.automaticSatinConversion)}
+                        disabled={(!useModernLogoPathPreview && !settings.letteringGraphics) || Boolean(settings.automaticSatinConversion)}
                         className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
                         aria-label="Embroidery fill method"
                       >
@@ -4431,7 +4434,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                         <option value="tatami_underlay">Dense tatami + perpendicular underlay</option>
                       </select>
                       <p className="text-[10px] text-text-muted mt-0.5">
-                        {useModernLogoPathPreview && !settings.automaticSatinConversion
+                        {settings.letteringGraphics
+                          ? 'Small lettering uses top fill without underlay by default. Add underlay only if test-sewing shows it is needed.'
+                          : useModernLogoPathPreview && !settings.automaticSatinConversion
                           ? 'Dense top rows and a sparse perpendicular underlay. Preview and machine export use the same choice.'
                           : 'Fill methods are available for filled logos using the modern preview and export.'}
                       </p>
