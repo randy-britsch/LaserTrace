@@ -39,7 +39,7 @@ const COMPACT_DIRECT_LOGO_SVG = `<svg viewBox="0 0 100 100"><g fill-rule="evenod
 const PATCH_FILLED_SVG = '<svg viewBox="0 0 100 100"><path d="M10 10 L90 10 L90 90 L10 90 Z" fill="#111111" data-trace-mode="cartoon_render" data-fill-mode="solid"/></svg>';
 const MODERN_COMPARE_PREVIEW_SVG = '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g id="coordinate-preview"><path d="M0 0 L20 20"/></g></svg>';
 
-type TestPipeline = 'logo-fill' | 'line-running' | 'patch-simplified' | 'manual-review' | 'flat-opaque-character' | 'flat-opaque-illustration';
+type TestPipeline = 'logo-fill' | 'lettering-graphics' | 'line-running' | 'patch-simplified' | 'manual-review' | 'flat-opaque-character' | 'flat-opaque-illustration';
 
 function makeAnalyzeResponse(recommendedPipeline: TestPipeline, recommendedLetteringGraphics = false, transparentBackground = false) {
   const manualReviewWarning = 'This rendered transparent character has too much hair/shadow texture for automatic PES export. Use a simplified embroidery-ready image or manual digitizing.';
@@ -49,7 +49,7 @@ function makeAnalyzeResponse(recommendedPipeline: TestPipeline, recommendedLette
     analysis: {
       detectedType: recommendedPipeline === 'logo-fill'
         ? 'logo'
-        : recommendedPipeline === 'patch-simplified' || flatPatchReason
+        : recommendedPipeline === 'lettering-graphics' || recommendedPipeline === 'patch-simplified' || flatPatchReason
           ? 'illustration'
           : recommendedPipeline === 'manual-review'
             ? 'illustration'
@@ -209,11 +209,11 @@ function normalizeUrl(input: RequestInfo | URL): string {
   return String(input);
 }
 
-function installFetchMock(pipeline: TestPipeline, traceSvg = SVG_CONTENT, sourceColorRampTrace = false, recommendedLetteringGraphics = false, transparentBackground = false) {
+function installFetchMock(pipeline: TestPipeline, traceSvg = SVG_CONTENT, sourceColorRampTrace = false, recommendedLetteringGraphics = false, transparentBackground = false, detectedColors = ['#111111']) {
   const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = normalizeUrl(input);
     if (url.endsWith('/api/color-trace') || url.endsWith('/api/convert')) {
-      return makeJsonResponse({ success: true, svg: traceSvg, detectedColors: ['#111111'], sourceColorRampTrace });
+      return makeJsonResponse({ success: true, svg: traceSvg, detectedColors, sourceColorRampTrace });
     }
     if (url.endsWith('/api/embroidery/analyze')) return makeJsonResponse(makeAnalyzeResponse(pipeline, recommendedLetteringGraphics, transparentBackground));
     if (url.endsWith('/api/embroidery/prepare')) return makeJsonResponse(makePrepareResponse());
@@ -776,6 +776,34 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     await screen.findByText(/Automatic: lettering & graphics/i);
     expect(screen.getByRole('combobox', { name: 'Embroidery fill method' }))
       .toHaveValue('tatami_underlay');
+  });
+
+  it('automatically shows transparent multicolor lettering as lettering, with a legacy four-color fill', async () => {
+    const traceSvg = `<svg width="100mm" height="100mm" viewBox="0 0 100 100">
+      <path fill="#cd8b05" d="M10 10H40V30H10Z"/>
+      <path fill="#850120" d="M60 10H90V30H60Z"/>
+      <path fill="#b38d57" d="M10 60H40V80H10Z"/>
+      <path fill="#647c12" d="M60 60H90V80H60Z"/>
+    </svg>`;
+    installFetchMock('lettering-graphics', traceSvg, false, true, true,
+      ['#cd8b05', '#850120', '#b38d57', '#647c12']);
+    const onStitchPlanChange = jest.fn();
+    const onPreviewDiagnosticsChange = jest.fn();
+    renderExport('beta-ready', jest.fn(), onStitchPlanChange, undefined, onPreviewDiagnosticsChange);
+
+    await screen.findByText(/Automatic: lettering & graphics/i);
+    expect(screen.getByText(/Detected type:/).textContent).toContain('lettering & graphics');
+    expect(screen.getByText(/Recommended pipeline:/).textContent).toContain('Lettering & graphics');
+    expect(screen.getByRole('combobox', { name: 'Embroidery fill method' }))
+      .toHaveValue('tatami_underlay');
+    expect(screen.getByRole('combobox', { name: 'Artwork style' }))
+      .toHaveDisplayValue('Lettering & graphics (crisp color regions)');
+    await waitFor(() => expect(previewSource()).toBe('legacy'));
+    await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(100));
+    expect(new Set(onStitchPlanChange.mock.calls.at(-1)?.[0]?.blocks.map((block: { color: string }) => block.color)).size)
+      .toBe(4);
+    expect(onPreviewDiagnosticsChange.mock.calls.at(-1)?.[0]?.detectedFamily).toBe('lettering-graphics');
+    expect(onPreviewDiagnosticsChange.mock.calls.at(-1)?.[0]?.recommendedPipeline).toBe('lettering-graphics');
   });
 
   it('keeps narrow lettering evenly filled when dense tatami is selected', async () => {

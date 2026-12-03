@@ -27,6 +27,59 @@ function makeMetrics(overrides: Partial<EmbroideryImageMetrics> = {}): Embroider
 }
 
 describe('embroidery analyzer classifier', () => {
+  it('recognizes separated light multicolor lettering on transparency', async () => {
+    const colors = ['#b38e56', '#cc8a03', '#627a0f', '#85001f'];
+    const image = (rowCount: number) => {
+      const rows = Array.from({ length: rowCount }, (_, row) =>
+        Array.from({ length: 10 }, (_, column) =>
+          `<rect x="${10 + column * 31}" y="${12 + row * 76}" width="20" height="28" fill="${colors[(row + column) % 4]}"/>`,
+        ).join(''),
+      ).join('');
+      return sharp(Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="400">${rows}</svg>`,
+      )).png().toBuffer();
+    };
+
+    const lettering = await analyzeEmbroideryImage(await image(5));
+    expect(lettering.classificationReason).toBe('transparent-multicolor-lettering');
+    expect(lettering.detectedType).toBe('illustration');
+    expect(lettering.recommendedPipeline).toBe('lettering-graphics');
+    expect(lettering.recommendedLetteringGraphics).toBe(true);
+    expect(lettering.color.hasGradients).toBe(false);
+    expect(lettering.geometry.connectedComponentCount).toBeGreaterThanOrEqual(35);
+
+    const shortGraphic = await analyzeEmbroideryImage(await image(4));
+    expect(shortGraphic.recommendedLetteringGraphics).toBe(false);
+  });
+
+  it('routes the measured Kitchen palette metrics to lettering without promoting detailed gradients', () => {
+    const kitchen = makeMetrics({
+      width: 1120,
+      height: 1400,
+      hasAlpha: true,
+      hasTransparentBackground: true,
+      estimatedColorCount: 41,
+      hasGradients: true,
+      edgeDensity: 0.2037,
+      tinyDetailScore: 0,
+      connectedComponentCount: 5,
+      subjectComponentCount: 57,
+      letteringRowBandCount: 5,
+      dominantColorCount: 7,
+      largeFlatRegionRatio: 0.5427,
+      gradientScore: 0.694,
+      aspectRatio: 0.8,
+    });
+    const analysis = createEmbroideryAnalysis(kitchen);
+    expect(analysis.classificationReason).toBe('transparent-multicolor-lettering');
+    expect(analysis.detectedType).toBe('illustration');
+    expect(analysis.recommendedPipeline).toBe('lettering-graphics');
+    expect(analysis.recommendedLetteringGraphics).toBe(true);
+
+    expect(createEmbroideryAnalysis({ ...kitchen, gradientScore: 0.96 })
+      .recommendedLetteringGraphics).toBe(false);
+  });
+
   it('recommends lettering-safe routing for separated rows of transparent text shapes', async () => {
     const colors = ['#5c000a', '#284b24', '#1a3a75'];
     const drawRows = (rowCount: number) => Array.from({ length: rowCount }, (_, row) =>
@@ -39,7 +92,7 @@ describe('embroidery analyzer classifier', () => {
     )).png().toBuffer();
 
     const quote = await analyzeEmbroideryImage(await image(6));
-    expect(quote.recommendedPipeline).toBe('logo-fill');
+    expect(quote.recommendedPipeline).toBe('lettering-graphics');
     expect(quote.recommendedLetteringGraphics).toBe(true);
 
     const compactLogo = await analyzeEmbroideryImage(await image(2));

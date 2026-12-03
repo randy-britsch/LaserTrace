@@ -2,6 +2,7 @@ export type EmbroideryImageType = 'logo' | 'line-art' | 'illustration' | 'photo'
 
 export type EmbroideryPipelineRecommendation =
   | 'logo-fill'
+  | 'lettering-graphics'
   | 'line-running'
   | 'patch-simplified'
   | 'manual-review';

@@ -1209,6 +1209,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     switch (pipeline) {
       case 'logo-fill':
         return 'Logo Fill';
+      case 'lettering-graphics':
+        return 'Lettering & graphics';
       case 'line-running':
         return 'Line Running';
       case 'patch-simplified':
@@ -1408,16 +1410,17 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       return;
     }
 
-    if (pipeline === 'logo-fill') {
-      if (letteringGraphics) userEditedRowSpacing.current = false;
+    if (pipeline === 'logo-fill' || pipeline === 'lettering-graphics') {
+      const useLetteringTreatment = pipeline === 'lettering-graphics' || letteringGraphics;
+      if (useLetteringTreatment) userEditedRowSpacing.current = false;
       setSettings((current) => ({
         ...current,
         artworkStyle: 'logo',
         stitchType: 'auto_fill',
         perceptionCategoryHint: 'logo',
-        letteringGraphics,
-        fillMethod: letteringGraphics && !transparentBackground ? 'tatami' : 'tatami_underlay',
-        ...(letteringGraphics ? {
+        letteringGraphics: useLetteringTreatment,
+        fillMethod: useLetteringTreatment && !transparentBackground ? 'tatami' : 'tatami_underlay',
+        ...(useLetteringTreatment ? {
           rowSpacing: 0.25,
           fillStitchLength: 3,
           outlineOnly: false,
@@ -1539,6 +1542,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       setAnalysisError(null);
       if (
         (data.analysis.recommendedPipeline === 'logo-fill'
+          || data.analysis.recommendedPipeline === 'lettering-graphics'
           || data.analysis.recommendedPipeline === 'patch-simplified'
           || data.analysis.recommendedPipeline === 'line-running')
         && !userEditedStitchType.current
@@ -1608,6 +1612,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
         if (
           (resolvedAnalysis.recommendedPipeline === 'logo-fill'
+            || resolvedAnalysis.recommendedPipeline === 'lettering-graphics'
             || resolvedAnalysis.recommendedPipeline === 'patch-simplified'
             || resolvedAnalysis.recommendedPipeline === 'line-running')
           && !userEditedStitchType.current
@@ -4695,7 +4700,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                 >
                   <option value="auto">Auto-detect</option>
                   <option value="line_art">Line art (outlines, text, clean drawings)</option>
-                  <option value="logo">Logo / flat graphic (crisp regions)</option>
+                  <option value="logo">{settings.letteringGraphics
+                    ? 'Lettering & graphics (crisp color regions)'
+                    : 'Logo / flat graphic (crisp regions)'}</option>
                   <option value="cartoon_render">Cartoon render / plush character</option>
                   <option value="shaded">Shaded / photo (detailed texture)</option>
                 </select>

@@ -23,14 +23,16 @@ export async function analyzeEmbroideryImage(imageBuffer: Buffer): Promise<Embro
 
 export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): EmbroideryAnalysis {
   const { detectedType, recommendedPipeline, confidence, classificationReason } = classifyEmbroideryMetrics(metrics);
-  const recommendedLetteringGraphics = recommendedPipeline === 'logo-fill'
+  const recommendedLetteringGraphics = recommendedPipeline === 'lettering-graphics'
+    || (recommendedPipeline === 'logo-fill'
     && (classificationReason === 'logo-signals'
       || classificationReason === 'detailed-transparent-logo'
       || classificationReason === 'flat-chromatic-print-on-white'
       || classificationReason === 'pale-graphic-on-white')
-    && isMultiLineLetteringGraphics(metrics);
+    && isMultiLineLetteringGraphics(metrics));
   const paleGraphic = isPaleGraphicOnWhite(metrics);
-  const flatPrint = classificationReason === 'flat-chromatic-print-on-white';
+  const flatPrint = classificationReason === 'flat-chromatic-print-on-white'
+    || classificationReason === 'transparent-multicolor-lettering';
   const stitchMetrics = paleGraphic || flatPrint ? {
     ...metrics,
     estimatedColorCount: flatPrint ? metrics.dominantColorCount ?? metrics.estimatedColorCount
@@ -85,6 +87,16 @@ function isMultiLineLetteringGraphics(metrics: EmbroideryImageMetrics): boolean 
     && (metrics.hasTransparentBackground || (metrics.nearWhiteRatio ?? 0) >= 0.65)
     && metrics.edgeDensity >= 0.035
     && metrics.edgeDensity <= 0.3;
+}
+
+function isTransparentMulticolorLetteringGraphics(metrics: EmbroideryImageMetrics): boolean {
+  return metrics.hasTransparentBackground
+    && isMultiLineLetteringGraphics(metrics)
+    && (metrics.dominantColorCount ?? 0) >= 2
+    && (metrics.dominantColorCount ?? Infinity) <= 8
+    && (metrics.largeFlatRegionRatio ?? 0) >= 0.4
+    && (metrics.gradientScore ?? Infinity) <= 0.9
+    && metrics.estimatedColorCount <= 64;
 }
 
 export function classifyEmbroideryMetrics(
@@ -192,6 +204,15 @@ export function classifyEmbroideryMetrics(
       recommendedPipeline: 'manual-review',
       confidence: 0.84,
       classificationReason: 'over-detailed-transparent-render',
+    };
+  }
+
+  if (isTransparentMulticolorLetteringGraphics(metrics)) {
+    return {
+      detectedType: 'illustration',
+      recommendedPipeline: 'lettering-graphics',
+      confidence: 0.8,
+      classificationReason: 'transparent-multicolor-lettering',
     };
   }
 
@@ -863,12 +884,14 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
   const nearWhiteRatio = validPixels > 0 ? nearWhiteCount / validPixels : 0;
   const hasTransparentBackground = hasAlpha && pixelCount > 0 && transparentCount / pixelCount >= 0.08;
   let letteringRowBandCount: number | undefined;
+  let subjectComponentCount: number | undefined;
   if (hasTransparentBackground) {
     const foreground = new Uint8Array(pixelCount);
     for (let i = 0; i < pixelCount; i++) {
       if (data[i * 4 + 3] >= MIN_OPAQUE_ALPHA) foreground[i] = 1;
     }
     letteringRowBandCount = countSeparatedForegroundBands(foreground, sampleWidth, sampleHeight);
+    subjectComponentCount = countConnectedComponents(foreground, sampleWidth, sampleHeight);
   }
 
   // White paper and subtle JPEG/PNG background noise should not turn a small,
@@ -876,7 +899,6 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
   // background rule; enclosed cream petals remain foreground because their
   // blue channel falls below the background threshold.
   let subjectCoverage: number | undefined;
-  let subjectComponentCount: number | undefined;
   let subjectTinyDetailScore: number | undefined;
   let subjectFlatColorShare: number | undefined;
   let subjectEffectiveColorCount: number | undefined;

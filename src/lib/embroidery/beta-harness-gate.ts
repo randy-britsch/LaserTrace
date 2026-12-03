@@ -92,8 +92,9 @@ export function betaHarnessFamilyRoster(): BetaFamilyRosterEntry[] {
 
 /**
  * Map an analyze result to the fixture family used by the canonical beta gate.
- * Only `logo-fill` maps to the beta harness family; photo content maps to the
- * blocked-by-design manual-review family.
+ * Filled lettering uses the logo-flat technical family in the beta harness,
+ * while its visible preview and classification remain lettering & graphics.
+ * Photo content maps to the blocked-by-design manual-review family.
  */
 export function familyFromAnalysis(args: {
   recommendedPipeline: EmbroideryPipelineRecommendation;
@@ -101,6 +102,7 @@ export function familyFromAnalysis(args: {
 }): EmbroideryFixtureFamily {
   const { recommendedPipeline, detectedType } = args;
   if (recommendedPipeline === 'logo-fill') return 'logo-flat';
+  if (recommendedPipeline === 'lettering-graphics') return 'logo-flat';
   if (recommendedPipeline === 'line-running') return 'line-art';
   if (recommendedPipeline === 'patch-simplified') return 'patch-illustration';
   if (detectedType === 'photo') return 'photo-like-manual-review';

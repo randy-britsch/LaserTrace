@@ -43,7 +43,7 @@ function sanitizeHoop(value: unknown, fallback: number): number {
 function toClassificationMode(
   recommendation: EmbroideryPipelineRecommendation,
 ): EmbroideryObjectClassificationMode {
-  if (recommendation === 'logo-fill') return 'logo-fill';
+  if (recommendation === 'logo-fill' || recommendation === 'lettering-graphics') return 'logo-fill';
   if (recommendation === 'line-running') return 'line-running';
   if (recommendation === 'patch-simplified') return 'patch-simplified';
   return 'generic';
