@@ -293,7 +293,7 @@ function routeFillComponent(
   rowConnectorMax: number,
   trimJumpDistance: number,
   staggerMinLength: number,
-  interior: { polygons: Point[][]; bounds: FillBounds[]; edges: { a: Point; b: Point }[]; pullComp: number; strict?: boolean } | null,
+  interior: { polygons: Point[][]; bounds: FillBounds[]; edges: { a: Point; b: Point }[]; pullComp: number; strict?: boolean; scale?: number } | null,
 ): Stitch[] {
   const stitches: Stitch[] = [];
   const rows = new Map<number, FillRowSpan[]>();
@@ -328,16 +328,18 @@ function routeFillComponent(
       const previous = stitches[stitches.length - 1];
       const skippedRow = previousSpan && span.rowIndex - previousSpan.rowIndex > 1;
       const needsJump = previous && (distance(previous, target) > connectorMax || skippedRow);
+      const interiorScale = interior?.scale ?? 1;
       const unsafeUnderlayChord = interior?.strict && previous
-        && !segmentWithinFill(previous, target, interior.polygons, 0.15);
+        && !segmentWithinFill(previous, target, interior.polygons, 0.15 * interiorScale);
       // Search neighboring fill rows for a route around counters. Cap these
       // top-fill travels at 8 mm (or two stitch lengths) to avoid visible lines.
       if (unsafeUnderlayChord) {
-        const route = routeWithinFill(previous, target, interior.polygons, 0.15);
+        const route = routeWithinFill(previous, target, interior.polygons,
+          0.15 * interiorScale, 40 * interiorScale);
         const routeLength = route?.slice(1).reduce((sum, point, index) =>
           sum + distance(route[index], point), 0) ?? Infinity;
-        if (route && routeLength <= Math.max(6, distance(previous, target) * 3)) {
-          appendStitches(stitches, interiorRouteStitches(route, 2.5).slice(0, -1));
+        if (route && routeLength <= Math.max(6 * interiorScale, distance(previous, target) * 3)) {
+          appendStitches(stitches, interiorRouteStitches(route, 2.5 * interiorScale).slice(0, -1));
         } else {
           appendJumpToSpan(stitches, span, direction, 0, trimJumpDistance);
         }
@@ -594,12 +596,13 @@ function scanlineFillPolygons(
   interiorTravel: boolean = false,
   shortJumpDistance: number = 0,
   strictInteriorConnectors: boolean = false,
+  interiorScale: number = 1,
 ): Stitch[] {
   const normalizedAngle = ((fillAngleDeg % 180) + 180) % 180;
   if (normalizedAngle !== 0) {
     const angleRad = normalizedAngle * Math.PI / 180;
     const rotated = polygons.map(polygon => polygon.map(point => rotatePoint(point, -angleRad)));
-    return scanlineFillPolygons(rotated, rowSpacing, stitchLen, pullComp, minRowLen, 0, trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, strictInteriorConnectors)
+    return scanlineFillPolygons(rotated, rowSpacing, stitchLen, pullComp, minRowLen, 0, trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, strictInteriorConnectors, interiorScale)
       .map(stitch => ({ ...stitch, ...rotatePoint(stitch, angleRad) }));
   }
 
@@ -700,7 +703,7 @@ function scanlineFillPolygons(
     for (const track of tracks) {
       trackSpans.set(routeFillComponent(track, stitchLen, rowConnectorMax, trimJumpDistance, staggerMinLength,
         interiorTravel ? { polygons, bounds: polygonBounds, edges: allEdges, pullComp,
-          strict: strictInteriorConnectors } : null), track);
+          strict: strictInteriorConnectors, scale: interiorScale } : null), track);
     }
     const trackGroups = orderStitchGroupsNearest([...trackSpans.keys()]);
     let previousTrack: FillRowSpan[] | undefined;
@@ -857,6 +860,68 @@ function interiorRouteStitches(route: readonly Point[], stitchLen: number): Stit
   return result;
 }
 
+function collapseShortUnderlaySteps(stitches: readonly Stitch[], group: Point[][], scale: number): Stitch[] {
+  if (stitches.length < 3) return [...stitches];
+  const result = [stitches[0]];
+  for (let index = 1; index < stitches.length - 1; index++) {
+    const previous = result[result.length - 1];
+    const current = stitches[index];
+    const next = stitches[index + 1];
+    if (current.cmd === STITCH && previous.cmd === STITCH && next.cmd === STITCH
+      && distance(previous, current) < 0.5 * scale
+      && distance(previous, next) <= 2.5 * scale
+      && segmentWithinFill(previous, next, group, 0.15 * scale)) continue;
+    result.push(current);
+  }
+  result.push(stitches[stitches.length - 1]);
+  return result;
+}
+
+function addSafePerpendicularUnderlay(
+  group: Point[][],
+  topFill: Stitch[],
+  settings: EmbroiderySettings,
+  scale: number,
+  rowSpacing: number,
+  stitchLen: number,
+  pullComp: number,
+  minRowLen: number,
+  fillAngleDeg: number,
+  staggerMinLength: number,
+  shortJumpDistance: number,
+): Stitch[] {
+  // A small glyph can receive an extra layer while its neighbor cannot route
+  // one. Keep narrow shapes on the same top fill in either user-selected mode.
+  const minUnderlayDimension = settings.letteringGraphicsTransparentSource ? 0 : 14 * scale;
+  if (settings.fillMethod !== 'tatami_underlay'
+    || !hasBroadUnderlayFootprint(group, minUnderlayDimension)
+    || topFill[0]?.cmd !== STITCH) return topFill;
+
+  const allowance = Math.max(0.15 * scale, pullComp + 0.05 * scale);
+  const perpendicular = fillAngleDeg + 90;
+  const underlayAngles = group.length > 1
+    ? [perpendicular, perpendicular - 10]
+    : [perpendicular];
+  for (const angle of underlayAngles) {
+    const rawUnderlay = scanlineFillPolygons(group, rowSpacing * 3, stitchLen, 0,
+      minRowLen, angle, 3 * scale, staggerMinLength, true, shortJumpDistance, true, scale);
+    if (rawUnderlay.length < 2 || rawUnderlay.some(stitch => stitch.cmd !== STITCH)) continue;
+    const underlay = collapseShortUnderlaySteps(rawUnderlay, group, scale);
+    const opening = routeWithinFill(topFill[0], underlay[0], group, allowance, 60 * scale);
+    if (!opening) continue;
+    const closing = routeWithinFill(underlay[underlay.length - 1], topFill[0], group, allowance, 60 * scale);
+    if (!closing) continue;
+    const routeToUnderlay = interiorRouteStitches(opening, 2.5 * scale);
+    const routeToTop = interiorRouteStitches(closing, 2.5 * scale);
+    const combined = [topFill[0], ...routeToUnderlay.slice(0, -1), ...underlay,
+      ...routeToTop.slice(0, -1), ...topFill];
+    return combined.filter((stitch, index) => index === 0 || stitch.cmd !== STITCH
+      || combined[index - 1].cmd !== STITCH
+      || distance(stitch, combined[index - 1]) > 1e-8);
+  }
+  return topFill;
+}
+
 export class FillStitchElement implements StitchElement {
   type = 'fill-stitch';
 
@@ -915,13 +980,34 @@ export class FillStitchElement implements StitchElement {
 
     const stitches: Stitch[] = [];
     if (this.options.solidFill && this.options.evenOddFill) {
-      appendStitches(stitches, scanlineFillPolygons(closedPolygons, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance));
+      if (settings.letteringGraphics && settings.fillMethod === 'tatami_underlay'
+        && settings.letteringGraphicsTransparentSource && tooSmall.length === 0) {
+        for (const group of groupContoursWithHoles(closedPolygons, minHoleArea)) {
+          const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp,
+            minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance,
+            staggerMinLength, interiorTravel, shortJumpDistance);
+          const filledGroup = addSafePerpendicularUnderlay(group, groupStitches, settings, scale,
+            rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg ?? 0,
+            staggerMinLength, shortJumpDistance);
+          appendStitchGroup(stitches, filledGroup, this.options.trimBetweenGroups,
+            this.options.trimJumpDistance);
+        }
+      } else {
+        appendStitches(stitches, scanlineFillPolygons(closedPolygons, rowSpacing, stitchLen,
+          pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance,
+          staggerMinLength, interiorTravel, shortJumpDistance));
+      }
     } else if (this.options.solidFill && this.options.respectHoles) {
       // Hole-aware solid fill: group each outer island with its contained
       // holes so disjoint cartoon regions don't get scanline-paired together.
       for (const group of groupContoursWithHoles(closedPolygons, minHoleArea)) {
         const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance);
-        appendStitchGroup(stitches, groupStitches, this.options.trimBetweenGroups, this.options.trimJumpDistance);
+        const filledGroup = settings.letteringGraphics && tooSmall.length === 0
+          ? addSafePerpendicularUnderlay(group, groupStitches, settings, scale, rowSpacing,
+            stitchLen, pullComp, minRowLen, this.options.fillAngleDeg ?? 0,
+            staggerMinLength, shortJumpDistance)
+          : groupStitches;
+        appendStitchGroup(stitches, filledGroup, this.options.trimBetweenGroups, this.options.trimJumpDistance);
       }
     } else if (this.options.solidFill) {
       for (const closed of removeContainedSolidFillContours(closedPolygons)) {
@@ -952,39 +1038,6 @@ export class FillStitchElement implements StitchElement {
       }
     }
 
-    const topFill = stitches.filter(s => Number.isFinite(s.x) && Number.isFinite(s.y));
-    // Perpendicular underlay on small lettering can double its coverage while
-    // neighboring letters remain top-fill-only when their route is disconnected.
-    // Reserve it for shapes with room in both dimensions for a covered layer.
-    if (settings.letteringGraphics && settings.fillMethod === 'tatami_underlay'
-      && this.options.solidFill && this.options.respectHoles && tooSmall.length === 0
-      && hasBroadUnderlayFootprint(closedPolygons, 14 * scale)
-      && groupContoursWithHoles(closedPolygons).length === 1 && topFill[0]?.cmd === STITCH) {
-      const allowance = Math.max(0.15 * scale, pullComp + 0.05 * scale);
-      const perpendicular = (this.options.fillAngleDeg ?? 0) + 90;
-      // A slight tilt can keep a narrow script form connected where an
-      // exactly perpendicular scan splits it into separate sewing runs.
-      const underlayAngles = closedPolygons.length > 1
-        ? [perpendicular, perpendicular - 10]
-        : [perpendicular];
-      for (const angle of underlayAngles) {
-        const underlay = scanlineFillPolygons(closedPolygons, rowSpacing * 3, stitchLen, 0,
-          minRowLen, angle, 3 * scale, staggerMinLength, true, shortJumpDistance, true);
-        if (underlay.length < 2 || underlay.some(stitch => stitch.cmd !== STITCH)) continue;
-        const opening = routeWithinFill(topFill[0], underlay[0], closedPolygons, allowance, 60 * scale);
-        if (!opening) continue;
-        const closing = routeWithinFill(underlay[underlay.length - 1], topFill[0], closedPolygons, allowance, 60 * scale);
-        if (closing) {
-          const routeToUnderlay = interiorRouteStitches(opening, 2.5 * scale);
-          const routeToTop = interiorRouteStitches(closing, 2.5 * scale);
-          const combined = [topFill[0], ...routeToUnderlay.slice(0, -1), ...underlay,
-            ...routeToTop.slice(0, -1), ...topFill];
-          return combined.filter((stitch, index) => index === 0 || stitch.cmd !== STITCH
-            || combined[index - 1].cmd !== STITCH
-            || distance(stitch, combined[index - 1]) > 1e-8);
-        }
-      }
-    }
-    return topFill;
+    return stitches.filter(s => Number.isFinite(s.x) && Number.isFinite(s.y));
   }
 }

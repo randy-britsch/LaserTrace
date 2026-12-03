@@ -745,11 +745,13 @@ function digitizeLetteringGraphics(
   settings: EmbroiderySettings,
   designWidthMm: number | null,
   omitWhite: boolean,
+  transparentSource: boolean,
 ): StitchPlan {
   const plan = digitizeWithEngine(svg, {
     ...settings,
     engine: 'v1',
     letteringGraphicsOmitWhite: omitWhite,
+    letteringGraphicsTransparentSource: transparentSource,
     hoopWidth: designWidthMm == null
       ? settings.hoopWidth
       : Math.min(settings.hoopWidth, Math.max(10, designWidthMm)),
@@ -1387,6 +1389,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const applyPipelineRecommendation = (
     pipeline: EmbroideryPipelineRecommendation,
     letteringGraphics = false,
+    transparentBackground = analysis?.image?.hasTransparentBackground ?? false,
   ) => {
     setAnalysisChoice('recommended');
     clearActivePreset();
@@ -1413,7 +1416,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         stitchType: 'auto_fill',
         perceptionCategoryHint: 'logo',
         letteringGraphics,
-        fillMethod: letteringGraphics ? 'tatami' : 'tatami_underlay',
+        fillMethod: letteringGraphics && !transparentBackground ? 'tatami' : 'tatami_underlay',
         ...(letteringGraphics ? {
           rowSpacing: 0.25,
           fillStitchLength: 3,
@@ -1466,7 +1469,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         perceptionCategoryHint: 'logo',
         rowSpacing: 0.25,
         fillStitchLength: 3,
-        fillMethod: 'tatami',
+        fillMethod: analysis?.image?.hasTransparentBackground ? 'tatami_underlay' : 'tatami',
         outlineOnly: false,
         automaticSatinConversion: false,
       }));
@@ -1540,7 +1543,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
           || data.analysis.recommendedPipeline === 'line-running')
         && !userEditedStitchType.current
       ) {
-        applyPipelineRecommendation(data.analysis.recommendedPipeline, data.analysis.recommendedLetteringGraphics);
+        applyPipelineRecommendation(data.analysis.recommendedPipeline, data.analysis.recommendedLetteringGraphics,
+          data.analysis.image?.hasTransparentBackground ?? false);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not analyze image for embroidery.';
@@ -1608,7 +1612,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             || resolvedAnalysis.recommendedPipeline === 'line-running')
           && !userEditedStitchType.current
         ) {
-          applyPipelineRecommendation(resolvedAnalysis.recommendedPipeline, resolvedAnalysis.recommendedLetteringGraphics);
+          applyPipelineRecommendation(resolvedAnalysis.recommendedPipeline, resolvedAnalysis.recommendedLetteringGraphics,
+            resolvedAnalysis.image?.hasTransparentBackground ?? false);
         }
       } catch (error) {
         if (!cancelled) {
@@ -2622,7 +2627,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     if (!svgForDigitize) return null;
     const digitizeSettings = effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload);
     if (settings.letteringGraphics) {
-      return digitizeLetteringGraphics(svgForDigitize, digitizeSettings, requestedDesignWidthMm, letteringWhiteBackground);
+      return digitizeLetteringGraphics(svgForDigitize, digitizeSettings, requestedDesignWidthMm,
+        letteringWhiteBackground, analysis?.image?.hasTransparentBackground ?? false);
     }
     if (useTracedSatin) {
       return digitizeSatinTracedLines(svgForDigitize, digitizeSettings, analysis, satinDesignWidthMm);
@@ -3713,7 +3719,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         ? stitchPlan
         : showTextOverlay && fallbackExportSvg
           ? settings.letteringGraphics
-            ? digitizeLetteringGraphics(fallbackExportSvg, settings, requestedDesignWidthMm, letteringWhiteBackground)
+            ? digitizeLetteringGraphics(fallbackExportSvg, settings, requestedDesignWidthMm,
+                letteringWhiteBackground, analysis?.image?.hasTransparentBackground ?? false)
             : digitizeWithNormalPesRouting(fallbackExportSvg, effectiveDirectSvgEmbroiderySettings(settings, isDirectSvgUpload))
           : stitchPlan;
     if (!fallbackPlan) return;
@@ -4468,12 +4475,12 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                         className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
                         aria-label="Embroidery fill method"
                       >
-                        <option value="tatami">Tatami fill</option>
-                        <option value="tatami_underlay">Tatami + broad-shape underlay</option>
+                        <option value="tatami">Tatami (top fill only)</option>
+                        <option value="tatami_underlay">Tatami + supporting underlay</option>
                       </select>
                       <p className="text-[10px] text-text-muted mt-0.5">
                         {settings.letteringGraphics
-                          ? 'Small lettering stays evenly filled in both modes. The second option adds underlay only to broad shapes that can contain it.'
+                          ? 'Top fill only has no supporting layer. The second option adds contained support where each shape has a safe route; narrow shapes on white paper stay top-fill-only.'
                           : useModernLogoPathPreview && !settings.automaticSatinConversion
                           ? 'Top rows and sparse perpendicular underlay. Preview and machine export use the same choice.'
                           : 'Fill methods are available for filled logos using the modern preview and export.'}

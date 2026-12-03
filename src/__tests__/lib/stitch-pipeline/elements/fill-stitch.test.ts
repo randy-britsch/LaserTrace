@@ -115,6 +115,32 @@ describe('FillStitchElement', () => {
     expect(withUnderlay.at(-1)).toEqual(topOnly.at(-1));
   });
 
+  it.each([false, true])('underlays separate broad islands without sewing across their open gap (even-odd: %s)', evenOddFill => {
+    const left: Point[] = [
+      { x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 16 }, { x: 0, y: 16 },
+    ];
+    const right: Point[] = left.map(point => ({ x: point.x + 50, y: point.y }));
+    const element = new FillStitchElement([left, right], '#000', {
+      solidFill: true, respectHoles: true, evenOddFill, trimBetweenGroups: true, trimJumpDistance: 3,
+    });
+    const fillSettings = {
+      ...settings, letteringGraphics: true, letteringGraphicsTransparentSource: true,
+      rowSpacing: 0.25, pullCompensation: 0,
+    };
+    const topOnly = element.digitize({ ...fillSettings, fillMethod: 'tatami' });
+    const withUnderlay = element.digitize({ ...fillSettings, fillMethod: 'tatami_underlay' });
+
+    expect(withUnderlay.filter(stitch => stitch.cmd === STITCH).length)
+      .toBeGreaterThan(topOnly.filter(stitch => stitch.cmd === STITCH).length + 100);
+    expect(withUnderlay.filter(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM).length)
+      .toBeLessThanOrEqual(topOnly.filter(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM).length + 2);
+    for (let index = 1; index < withUnderlay.length; index++) {
+      if (withUnderlay[index - 1].cmd !== STITCH || withUnderlay[index].cmd !== STITCH) continue;
+      const middleX = (withUnderlay[index - 1].x + withUnderlay[index].x) / 2;
+      expect(middleX > 20.1 && middleX < 49.9).toBe(false);
+    }
+  });
+
   it.each([1, 4])('keeps narrow lettering top-fill-only in dense mode at scale %s', scale => {
     const rectangle: Point[] = [
       { x: 0, y: 0 }, { x: 12 * scale, y: 0 },
