@@ -100,6 +100,25 @@ describe('POST /api/embroidery/analyze', () => {
     expect(data.analysis.image.hasTransparentBackground).toBe(true);
   });
 
+  it('classifies transparent multicolor text rows as lettering and graphics', async () => {
+    const colors = ['#b38e56', '#cc8a03', '#627a0f', '#85001f'];
+    const rows = Array.from({ length: 5 }, (_, row) =>
+      Array.from({ length: 10 }, (_, column) =>
+        `<rect x="${10 + column * 31}" y="${12 + row * 76}" width="20" height="28" fill="${colors[(row + column) % 4]}"/>`,
+      ).join(''),
+    ).join('');
+    const png = await sharp(Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="400">${rows}</svg>`,
+    )).png().toBuffer();
+    const res = await POST(buildRequest({ imageData: `data:image/png;base64,${png.toString('base64')}` }));
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.analysis.detectedType).toBe('illustration');
+    expect(data.analysis.recommendedPipeline).toBe('lettering-graphics');
+    expect(data.analysis.recommendedLetteringGraphics).toBe(true);
+  });
+
   it('classifies line-art sample as line-running', async () => {
     const imageData = await createLineArtDataUrl();
     const res = await POST(buildRequest({ imageData }));
