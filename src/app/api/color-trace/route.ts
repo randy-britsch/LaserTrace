@@ -993,6 +993,55 @@ function detectSingleInkArtwork(
   return { mask, color, components };
 }
 
+function inferOpaqueBoldPaletteFromSource(
+  pixels: Uint8Array,
+  alphaMask: Uint8Array,
+): string[] | null {
+  const buckets = new Map<number, { count: number; r: number; g: number; b: number }>();
+  let foreground = 0;
+  for (let index = 0; index < alphaMask.length; index++) {
+    if (alphaMask[index] < ALPHA_THRESHOLD) continue;
+    const r = pixels[index * 3];
+    const g = pixels[index * 3 + 1];
+    const b = pixels[index * 3 + 2];
+    const spread = Math.max(r, g, b) - Math.min(r, g, b);
+    const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+    if ((luminance >= 235 && spread < 45) || (luminance >= 200 && spread < 25)) continue;
+    foreground++;
+    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    const bucket = buckets.get(key) ?? { count: 0, r: 0, g: 0, b: 0 };
+    bucket.count++;
+    bucket.r += r;
+    bucket.g += g;
+    bucket.b += b;
+    buckets.set(key, bucket);
+  }
+  if (foreground < 500) return null;
+
+  const cores: [number, number, number][] = [];
+  for (const bucket of [...buckets.values()]
+    .filter(candidate => candidate.count >= Math.max(100, foreground * 0.005))
+    .sort((a, b) => b.count - a.count)) {
+    const rgb = [bucket.r, bucket.g, bucket.b]
+      .map(sum => Math.round(sum / bucket.count)) as [number, number, number];
+    const stats = getColorStats(...rgb);
+    if (cores.some(core => {
+      const other = getColorStats(...core);
+      return colorDistanceSq(...rgb, ...core) < 55 * 55
+        || (stats.hue !== null && other.hue !== null
+          && stats.saturation >= 0.2 && other.saturation >= 0.2
+          && hueDistance(stats.hue, other.hue) <= 18
+          && Math.abs(stats.luminance - other.luminance) < 32)
+        || (stats.saturation < 0.12 && other.saturation < 0.12
+          && Math.abs(stats.luminance - other.luminance) < 35);
+    })) continue;
+    cores.push(rgb);
+  }
+  return cores.length >= 3 && cores.length <= 6
+    ? cores.map(rgb => `#${rgb.map(channel => channel.toString(16).padStart(2, '0')).join('')}`)
+    : null;
+}
+
 async function traceOpaqueBoldLettering(
   pixels: Uint8Array,
   alphaMask: Uint8Array,
@@ -1009,7 +1058,14 @@ async function traceOpaqueBoldLettering(
     whiteMinRatio: CARTOON_RENDER_WHITE_MIN_RATIO,
     maxColors: 13,
   });
-  const inferred = inferFlatMultiInkLogoPalette(rawColors, pixels, alphaMask);
+  const logoPalette = inferFlatMultiInkLogoPalette(rawColors, pixels, alphaMask);
+  const sourcePalette = inferOpaqueBoldPaletteFromSource(pixels, alphaMask);
+  const hasNeutralInk = (palette: string[] | null): boolean => Boolean(palette?.some(color => {
+    const stats = getColorStats(...hexToRgb(color));
+    return stats.saturation < 0.12 && stats.luminance < 200;
+  }));
+  const inferred = sourcePalette && hasNeutralInk(sourcePalette) && !hasNeutralInk(logoPalette)
+    ? sourcePalette : logoPalette ?? sourcePalette;
   if (!inferred) return null;
 
   // Nearby shades of one ink are usually raster shading, not extra thread
