@@ -190,7 +190,15 @@ export function digitize(
       ...path,
       sourceOutlineWidth: path.sourceOutlineWidth * Math.sqrt(Math.abs(scaleX * scaleY)) * sourceScale,
     });
-  const elementInputs = settings.automaticSatinConversion
+  // The classifier measures regions in SVG physical units. A traced image
+  // supplies only a pixel viewBox, so its apparent millimeter widths are
+  // arbitrary and can yield pathological satin on a few tiny fragments.
+  const rootAttributes = svgContent.match(/<svg\b([^>]*)>/i)?.[1] ?? '';
+  const hasPhysicalDimension = (name: 'width' | 'height') =>
+    new RegExp(`(?:^|\\s)${name}\\s*=\\s*["'][\\d.]+\\s*(?:mm|cm|in|pt)["']`, 'i')
+      .test(rootAttributes);
+  const canClassifySatin = hasPhysicalDimension('width') && hasPhysicalDimension('height');
+  const elementInputs = settings.automaticSatinConversion && canClassifySatin
     ? prepareAutomaticSatinPaths(svgContent, scaledPaths, polylinesByPath, settings.rowSpacing)
     : { paths: scaledPaths, polylinesByPath };
   const buildBlocks = (scale: number): { blocks: StitchBlock[]; borderColor: string; fragments: ExperimentalSatinFragment[]; outcomes: ExperimentalSatinPathOutcome[] } => {

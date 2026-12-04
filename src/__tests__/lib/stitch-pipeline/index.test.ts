@@ -551,6 +551,19 @@ describe('digitize (integration)', () => {
     expect(plan.stitchCount).toBeLessThan(2000);
   });
 
+  it('does not classify pixel-viewBox image traces as physical satin columns', () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+      <path d="M 20 48.5 L 80 48.5 L 80 51.5 L 20 51.5 Z"
+        fill="#000000" data-fill-mode="sparse" data-stitch-role="fill-region" />
+    </svg>`;
+    const settings = { ...DEFAULT_EMBROIDERY_SETTINGS, stitchType: 'auto_fill' as const,
+      hoopWidth: 100, hoopHeight: 100 };
+    const ordinary = digitize(svg, { ...settings, automaticSatinConversion: false });
+    const optIn = digitize(svg, { ...settings, automaticSatinConversion: true });
+
+    expect(optIn.blocks).toEqual(ordinary.blocks);
+  });
+
   it('routes adjacent automatic satin regions together without forced trims or jumps', () => {
     const paths = Array.from({ length: 8 }, (_, index) => {
       const x = 10 + index * 20.2;
