@@ -987,7 +987,8 @@ function detectSingleInkArtwork(
   }
   const components = collectForegroundComponents(mask, { width, height })
     .filter(component => component.area >= 20);
-  if (components.length < 8 || components.length > 100) return null;
+  // A multi-line quote can contain well over 100 separate letters and dots.
+  if (components.length < 8 || components.length > 240) return null;
   const color = `#${core.map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('')}`;
   return { mask, color, components };
 }

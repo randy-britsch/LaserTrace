@@ -27,6 +27,45 @@ function makeMetrics(overrides: Partial<EmbroideryImageMetrics> = {}): Embroider
 }
 
 describe('embroidery analyzer classifier', () => {
+  it('fills a wide monochrome quote with many separate letters on white paper', () => {
+    const quote = createEmbroideryAnalysis(makeMetrics({
+      width: 1400,
+      height: 872,
+      estimatedColorCount: 90,
+      dominantColors: ['#fefefe', '#ffffff', '#fdfdfd'],
+      isMostlyMonochrome: true,
+      edgeDensity: 0.2483,
+      tinyDetailScore: 1,
+      connectedComponentCount: 339,
+      largeFlatRegionRatio: 0.9006,
+      nearWhiteRatio: 0.8082,
+      subjectCoverage: 0.1936,
+      subjectComponentCount: 137,
+      subjectTinyDetailScore: 0.9195,
+      subjectFlatColorShare: 0.8345,
+      subjectEffectiveColorCount: 6,
+      letteringRowBandCount: 3,
+    }));
+
+    expect(quote.detectedType).toBe('illustration');
+    expect(quote.recommendedPipeline).toBe('lettering-graphics');
+    expect(quote.recommendedLetteringGraphics).toBe(true);
+    expect(quote.classificationReason).toBe('opaque-monochrome-lettering');
+    expect(quote.color.estimatedColorCount).toBe(6);
+
+    const singleRow = classifyEmbroideryMetrics(makeMetrics({
+      nearWhiteRatio: 0.8082,
+      isMostlyMonochrome: true,
+      edgeDensity: 0.2483,
+      subjectCoverage: 0.1936,
+      subjectComponentCount: 137,
+      subjectFlatColorShare: 0.8345,
+      subjectEffectiveColorCount: 6,
+      letteringRowBandCount: 1,
+    }));
+    expect(singleRow.classificationReason).not.toBe('opaque-monochrome-lettering');
+  });
+
   it('recognizes separated light multicolor lettering on transparency', async () => {
     const colors = ['#b38e56', '#cc8a03', '#627a0f', '#85001f'];
     const image = (rowCount: number) => {
