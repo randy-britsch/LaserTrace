@@ -295,6 +295,8 @@ function safeNarrowTrackSatin(
   spans: FillRowSpan[],
   polygons: Point[][],
   scale: number,
+  reverse = false,
+  swapRails = false,
 ): Stitch[] | null {
   if (spans.length < 8 || spans.length > 500) return null;
   const ordered = spans.slice().sort((a, b) => a.rowIndex - b.rowIndex);
@@ -308,36 +310,54 @@ function safeNarrowTrackSatin(
 
   const first = ordered[0];
   const last = ordered[ordered.length - 1];
+  const centerRows = reverse ? ordered.slice().reverse() : ordered;
+  const satinRows = centerRows.slice().reverse();
   const leftEdge = (span: FillRowSpan) => span.xMin + 0.08 * scale;
   const rightEdge = (span: FillRowSpan) => span.xMax - 0.08 * scale;
+  const railX = (span: FillRowSpan, right: boolean) =>
+    right !== swapRails ? rightEdge(span) : leftEdge(span);
   // A scanline can lie exactly on the shape's top edge. Keep the satin rail
   // slightly inside so the first cross stitch is certifiably within fill.
   const satinY = (span: FillRowSpan) => span === first
     ? span.y + 0.08 * scale : span === last ? span.y - 0.08 * scale : span.y;
   const satinPoints: Point[] = [
-    { x: leftEdge(last), y: satinY(last) },
-    { x: rightEdge(last), y: satinY(last) },
+    { x: railX(satinRows[0], false), y: satinY(satinRows[0]) },
+    { x: railX(satinRows[0], true), y: satinY(satinRows[0]) },
   ];
   let rightSide = true;
-  for (let offset = 1; offset < ordered.length; offset++) {
-    const index = ordered.length - 1 - offset;
-    const span = ordered[index];
+  for (const span of satinRows.slice(1)) {
     rightSide = !rightSide;
-    satinPoints.push({ x: rightSide ? rightEdge(span) : leftEdge(span), y: satinY(span) });
+    satinPoints.push({ x: railX(span, rightSide), y: satinY(span) });
   }
-  satinPoints.push({ x: rightSide ? leftEdge(first) : rightEdge(first), y: satinY(first) });
+  const finish = satinRows[satinRows.length - 1];
+  satinPoints.push({ x: railX(finish, !rightSide), y: satinY(finish) });
 
-  const centerPoints: Point[] = [{ x: (first.xMin + first.xMax) / 2, y: first.y }];
-  for (const span of ordered.slice(1)) {
-    const point = { x: (span.xMin + span.xMax) / 2, y: span.y };
-    if (distance(centerPoints[centerPoints.length - 1], point) >= 2.5 * scale) centerPoints.push(point);
+  const allCenters = centerRows.map(span => ({ x: (span.xMin + span.xMax) / 2, y: span.y }));
+  const centerPoints: Point[] = [allCenters[0]];
+  for (let index = 1; index < allCenters.length; index++) {
+    const lastKept = centerPoints[centerPoints.length - 1];
+    const next = allCenters[index];
+    if (distance(lastKept, next) < 2.5 * scale
+      && segmentWithinFill(lastKept, next, polygons, 0.15 * scale)) continue;
+    const previous = allCenters[index - 1];
+    if (!pointsEqual(lastKept, previous)) centerPoints.push(previous);
+    if (!segmentWithinFill(centerPoints[centerPoints.length - 1], next, polygons, 0.15 * scale)) return null;
   }
-  const lastCenter = { x: (last.xMin + last.xMax) / 2, y: last.y };
+  const lastCenter = allCenters[allCenters.length - 1];
   if (!pointsEqual(centerPoints[centerPoints.length - 1], lastCenter)) centerPoints.push(lastCenter);
+  if (centerPoints.some((point, index) => index > 0
+    && distance(point, centerPoints[index - 1]) < 0.5 * scale)) return null;
   const path = [...centerPoints, ...satinPoints];
   const endpointAllowance = 0.15 * scale;
+  const grid = 0.1 * scale;
+  const rounded = (point: Point): Point => ({
+    x: Math.round(point.x / grid) * grid,
+    y: Math.round(point.y / grid) * grid,
+  });
   for (let index = 1; index < path.length; index++) {
-    if (!segmentWithinFill(path[index - 1], path[index], polygons, endpointAllowance)) return null;
+    if (!segmentWithinFill(path[index - 1], path[index], polygons, endpointAllowance)
+      || !segmentWithinFill(rounded(path[index - 1]), rounded(path[index]),
+        polygons, endpointAllowance)) return null;
   }
   const stitches: Stitch[] = [{ ...path[0], cmd: STITCH }];
   for (let index = 1; index < path.length; index++) {
@@ -353,7 +373,96 @@ function safeNarrowTrackSatin(
       });
     }
   }
+  for (let index = 1; index < stitches.length; index++) {
+    if (!segmentWithinFill(rounded(stitches[index - 1]), rounded(stitches[index]),
+      polygons, endpointAllowance)) return null;
+  }
   return stitches;
+}
+
+/** Split only at a terminal width transition. The join must be a short sewn
+ * connector within the same filled contour; otherwise keep the original fill.
+ */
+function safeTerminalSatin(
+  spans: FillRowSpan[],
+  stitchLen: number,
+  rowConnectorMax: number,
+  trimJumpDistance: number,
+  staggerMinLength: number,
+  interior: { polygons: Point[][]; bounds: FillBounds[]; edges: { a: Point; b: Point }[]; pullComp: number; strict?: boolean; scale?: number; narrowSatin?: boolean },
+): Stitch[] | null {
+  const ordered = spans.slice().sort((a, b) => a.rowIndex - b.rowIndex);
+  if (ordered.length < 16) return null;
+  const scale = interior.scale ?? 1;
+  const eligible = (span: FillRowSpan) => {
+    const width = span.xMax - span.xMin;
+    return width >= 0.4 * scale && width <= 8 * scale;
+  };
+  let prefixEnd = 0;
+  while (prefixEnd < ordered.length && eligible(ordered[prefixEnd])
+    && (prefixEnd === 0 || ordered[prefixEnd].rowIndex - ordered[prefixEnd - 1].rowIndex === 1)) prefixEnd++;
+  let suffixStart = ordered.length;
+  while (suffixStart > 0 && eligible(ordered[suffixStart - 1])
+    && (suffixStart === ordered.length
+      || ordered[suffixStart].rowIndex - ordered[suffixStart - 1].rowIndex === 1)) suffixStart--;
+
+  const candidates = [
+    { satinRows: ordered.slice(0, prefixEnd), fillRows: ordered.slice(prefixEnd), reverse: true },
+    { satinRows: ordered.slice(suffixStart), fillRows: ordered.slice(0, suffixStart), reverse: false },
+  ].filter(candidate => candidate.satinRows.length >= 8 && candidate.fillRows.length >= 8)
+    .sort((a, b) => b.satinRows.length - a.satinRows.length);
+  let baseline: Stitch[] | null = null;
+  const originalFill = () => {
+    baseline ??= routeFillComponent(spans, stitchLen, rowConnectorMax,
+      trimJumpDistance, staggerMinLength, { ...interior, narrowSatin: false });
+    return baseline;
+  };
+  const commandCount = (path: Stitch[], command: number) =>
+    path.filter(stitch => stitch.cmd === command).length;
+  const shortCount = (path: Stitch[]) => path.slice(1).filter((stitch, index) =>
+    stitch.cmd === STITCH && path[index].cmd === STITCH
+    && distance(path[index], stitch) < 0.5 * scale).length;
+  const maxUntrimmedJump = (path: Stitch[]) => {
+    let maximum = 0;
+    let trimmed = false;
+    for (let index = 0; index < path.length; index++) {
+      const stitch = path[index];
+      if (stitch.cmd === TRIM) trimmed = true;
+      else if (stitch.cmd === JUMP && index > 0 && !trimmed) {
+        maximum = Math.max(maximum, distance(path[index - 1], stitch));
+      } else if (stitch.cmd === STITCH) trimmed = false;
+    }
+    return maximum;
+  };
+  for (const candidate of candidates) {
+    let fill: Stitch[] | null = null;
+    for (const swapRails of [false, true]) {
+      const satin = safeNarrowTrackSatin(candidate.satinRows, interior.polygons,
+        scale, candidate.reverse, swapRails);
+      if (!satin) continue;
+      fill ??= routeFillComponent(candidate.fillRows, stitchLen, rowConnectorMax,
+        trimJumpDistance, staggerMinLength, { ...interior, narrowSatin: false });
+      if (fill.length === 0) continue;
+      const first = candidate.reverse ? satin : fill;
+      const second = candidate.reverse ? fill : satin;
+      const from = first[first.length - 1];
+      const to = second[0];
+      const grid = 0.1 * scale;
+      const rounded = (point: Point): Point => ({ x: Math.round(point.x / grid) * grid,
+        y: Math.round(point.y / grid) * grid });
+      if (from.cmd !== STITCH || to.cmd !== STITCH || distance(from, to) > 4 * scale
+        || !segmentWithinFill(from, to, interior.polygons, 0.15 * scale)
+        || !segmentWithinFill(rounded(from), rounded(to), interior.polygons, 0.15 * scale)) continue;
+      const joined = [...first, { ...to, cmd: STITCH }, ...second.slice(1)];
+      const ordinary = originalFill();
+      if (commandCount(joined, TRIM) > commandCount(ordinary, TRIM)
+        || commandCount(joined, JUMP) > commandCount(ordinary, JUMP)
+        || maxUntrimmedJump(joined) > maxUntrimmedJump(ordinary) + 0.1 * scale
+        || shortCount(joined) >= shortCount(ordinary)) continue;
+      return joined;
+    }
+  }
+  return null;
 }
 
 function routeFillComponent(
@@ -367,6 +476,9 @@ function routeFillComponent(
   if (interior?.narrowSatin) {
     const satin = safeNarrowTrackSatin(spans, interior.polygons, interior.scale ?? 1);
     if (satin) return satin;
+    const terminal = safeTerminalSatin(spans, stitchLen, rowConnectorMax,
+      trimJumpDistance, staggerMinLength, interior);
+    if (terminal) return terminal;
   }
   const stitches: Stitch[] = [];
   const rows = new Map<number, FillRowSpan[]>();

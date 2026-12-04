@@ -88,6 +88,66 @@ describe('FillStitchElement', () => {
     }
   });
 
+  it('joins a terminal satin stroke to a broader fill without crossing its counter or adding trims', () => {
+    const outer: Point[] = [
+      { x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 12 },
+      { x: 10, y: 12 }, { x: 10, y: 20 }, { x: 0, y: 20 },
+    ];
+    const counter: Point[] = [
+      { x: 4, y: 14 }, { x: 7, y: 14 }, { x: 7, y: 18 }, { x: 4, y: 18 },
+    ];
+    const element = new FillStitchElement([outer, counter], '#000', {
+      solidFill: true, respectHoles: true,
+    });
+    const fillSettings = { ...settings, letteringGraphics: true, rowSpacing: 0.25,
+      pullCompensation: 0, fillMethod: 'tatami' as const };
+    const ordinary = element.digitize({ ...fillSettings, automaticSatinConversion: false });
+    const optIn = element.digitize({ ...fillSettings, automaticSatinConversion: true });
+    const shortCount = (stitches: typeof optIn) => stitches.slice(1).filter((stitch, index) =>
+      stitch.cmd === STITCH && stitches[index].cmd === STITCH
+      && Math.hypot(stitch.x - stitches[index].x, stitch.y - stitches[index].y) < 0.5).length;
+
+    expect(shortCount(optIn)).toBeLessThan(shortCount(ordinary));
+    expect(optIn.filter(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM))
+      .toHaveLength(0);
+    for (let index = 1; index < optIn.length; index++) {
+      if (optIn[index - 1].cmd !== STITCH || optIn[index].cmd !== STITCH) continue;
+      const a = optIn[index - 1];
+      const b = optIn[index];
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.1));
+      for (let step = 1; step < steps; step++) {
+        const x = a.x + (b.x - a.x) * step / steps;
+        const y = a.y + (b.y - a.y) * step / steps;
+        expect(x > 4 && x < 7 && y > 14 && y < 18).toBe(false);
+      }
+    }
+  });
+
+  it('can enter a narrow terminal stroke after the broad fill without a new jump', () => {
+    const outer: Point[] = [
+      { x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 8 },
+      { x: 3, y: 8 }, { x: 3, y: 20 }, { x: 0, y: 20 },
+    ];
+    const element = new FillStitchElement([outer], '#000', { solidFill: true, respectHoles: true });
+    const fillSettings = { ...settings, letteringGraphics: true, rowSpacing: 0.25,
+      pullCompensation: 0 };
+    const ordinary = element.digitize({ ...fillSettings, automaticSatinConversion: false });
+    const optIn = element.digitize({ ...fillSettings, automaticSatinConversion: true });
+    expect(optIn.length).toBeLessThan(ordinary.length);
+    expect(optIn.filter(stitch => stitch.cmd === JUMP || stitch.cmd === TRIM))
+      .toHaveLength(0);
+    for (let index = 1; index < optIn.length; index++) {
+      const a = optIn[index - 1];
+      const b = optIn[index];
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.1));
+      for (let step = 1; step < steps; step++) {
+        const x = a.x + (b.x - a.x) * step / steps;
+        const y = a.y + (b.y - a.y) * step / steps;
+        expect(x > 3 && y > 8).toBe(false);
+      }
+    }
+  });
+
   it('keeps broad fill unchanged when narrow-stroke satin is enabled', () => {
     const rectangle: Point[] = [
       { x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 16 }, { x: 0, y: 16 },
