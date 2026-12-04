@@ -775,6 +775,36 @@ describe('POST /api/color-trace', () => {
     expect(group).not.toContain('fill="none"');
   });
 
+  it('keeps a long monochrome quote as one ink beyond 100 letter components', async () => {
+    const width = 400;
+    const height = 330;
+    const pixels = Buffer.alloc(width * height * 4, 255);
+    for (let row = 0; row < 12; row++) {
+      for (let column = 0; column < 13; column++) {
+        for (let y = 8 + row * 26; y < 27 + row * 26; y++) {
+          for (let x = 8 + column * 30; x < 25 + column * 30; x++) {
+            const index = (y * width + x) * 4;
+            pixels[index] = 16;
+            pixels[index + 1] = 16;
+            pixels[index + 2] = 16;
+          }
+        }
+      }
+    }
+    const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
+    const response = await POST(buildRequest({
+      imageData: `data:image/png;base64,${buffer.toString('base64')}`,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+    const group = getThreadGroup(data.svg, '#101010');
+    const paths = group.match(/<path[^>]*data-stitch-role="fill-region"[^>]*>/g) ?? [];
+
+    expect(response.status).toBe(200);
+    expect(data.detectedColors).toEqual(['#101010']);
+    expect(paths).toHaveLength(156);
+  });
+
   it('collapses dark-gray wordmark edge aliases while preserving a chromatic logo accent', async () => {
     const imageData = await createBlackHeavyLogoImageDataUrl();
     const response = await POST(buildRequest({ imageData, artworkStyle: 'logo' }));

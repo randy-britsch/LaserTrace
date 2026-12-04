@@ -32,7 +32,8 @@ export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): Embro
     && isMultiLineLetteringGraphics(metrics));
   const paleGraphic = isPaleGraphicOnWhite(metrics);
   const flatPrint = classificationReason === 'flat-chromatic-print-on-white'
-    || classificationReason === 'transparent-multicolor-lettering';
+    || classificationReason === 'transparent-multicolor-lettering'
+    || classificationReason === 'opaque-monochrome-lettering';
   const stitchMetrics = paleGraphic || flatPrint ? {
     ...metrics,
     estimatedColorCount: flatPrint ? metrics.dominantColorCount ?? metrics.estimatedColorCount
@@ -140,6 +141,15 @@ export function classifyEmbroideryMetrics(
       recommendedPipeline: 'logo-fill',
       confidence: 0.78,
       classificationReason: 'opaque-monochrome-wordmark-logo',
+    };
+  }
+
+  if (isOpaqueMonochromeQuoteLettering(metrics)) {
+    return {
+      detectedType: 'illustration',
+      recommendedPipeline: 'lettering-graphics',
+      confidence: 0.82,
+      classificationReason: 'opaque-monochrome-lettering',
     };
   }
 
@@ -544,6 +554,23 @@ function isOpaqueMonochromeWordmarkLogo(metrics: EmbroideryImageMetrics): boolea
     && metrics.dominantColors.length >= 2
     && metrics.dominantColors.every(isNearBlackWhiteOrGrey)
   );
+}
+
+function isOpaqueMonochromeQuoteLettering(metrics: EmbroideryImageMetrics): boolean {
+  const coverage = metrics.subjectCoverage ?? 0;
+  return !metrics.hasTransparentBackground
+    && metrics.isMostlyMonochrome
+    && !metrics.hasGradients
+    && (metrics.nearWhiteRatio ?? 0) >= 0.72
+    && (metrics.letteringRowBandCount ?? 0) >= 3
+    && (metrics.subjectComponentCount ?? 0) >= 65
+    && (metrics.subjectComponentCount ?? Infinity) <= 350
+    && coverage >= 0.06
+    && coverage <= 0.35
+    && (metrics.subjectFlatColorShare ?? 0) >= 0.7
+    && (metrics.subjectEffectiveColorCount ?? Infinity) <= 8
+    && metrics.edgeDensity >= 0.1
+    && metrics.edgeDensity <= 0.35;
 }
 
 function isNearBlackWhiteOrGrey(hex: string): boolean {

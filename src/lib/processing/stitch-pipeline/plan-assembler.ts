@@ -238,15 +238,41 @@ function improveLetteringOrder(
     return [trims, travel];
   };
   const improveRelocations = (sequence: number[]) => {
+    const link = (from: number | undefined, to: number | undefined): [number, number] =>
+      from === undefined || to === undefined ? [0, 0] : edgeBetween(from, to);
     for (let pass = 0; pass < 12; pass++) {
-      let best = scoreOrder(sequence);
+      const current = scoreOrder(sequence);
+      let best = current;
       let bestMove: [number, number] | null = null;
       for (let from = 0; from < sequence.length; from++) {
         for (let to = 0; to < sequence.length; to++) {
           if (from === to) continue;
-          const candidate = sequence.slice();
-          candidate.splice(to, 0, candidate.splice(from, 1)[0]);
-          const score = scoreOrder(candidate);
+          const moved = sequence[from];
+          const before = from < to
+            ? [
+                link(sequence[from - 1], moved), link(moved, sequence[from + 1]),
+                link(sequence[to], sequence[to + 1]),
+              ]
+            : [
+                link(sequence[from - 1], moved), link(moved, sequence[from + 1]),
+                link(sequence[to - 1], sequence[to]),
+              ];
+          const after = from < to
+            ? [
+                link(sequence[from - 1], sequence[from + 1]), link(sequence[to], moved),
+                link(moved, sequence[to + 1]),
+              ]
+            : [
+                link(sequence[from - 1], sequence[from + 1]), link(sequence[to - 1], moved),
+                link(moved, sequence[to]),
+              ];
+          let trimDelta = 0;
+          let travelDelta = 0;
+          for (let index = 0; index < 3; index++) {
+            trimDelta += after[index][0] - before[index][0];
+            travelDelta += after[index][1] - before[index][1];
+          }
+          const score: [number, number] = [current[0] + trimDelta, current[1] + travelDelta];
           if (score[0] < best[0] || (score[0] === best[0] && score[1] < best[1] - 1e-8)) {
             best = score;
             bestMove = [from, to];
@@ -259,13 +285,34 @@ function improveLetteringOrder(
   };
   const improveReversals = (sequence: number[]) => {
     for (let pass = 0; pass < 8; pass++) {
-      let best = scoreOrder(sequence);
+      const current = scoreOrder(sequence);
+      let best = current;
       let bestRange: [number, number] | null = null;
+      const reverseTrimPrefix = new Array<number>(sequence.length).fill(0);
+      const reverseTravelPrefix = new Array<number>(sequence.length).fill(0);
+      for (let index = 1; index < sequence.length; index++) {
+        const forward = edgeBetween(sequence[index - 1], sequence[index]);
+        const backward = edgeBetween(sequence[index], sequence[index - 1]);
+        reverseTrimPrefix[index] = reverseTrimPrefix[index - 1] + backward[0] - forward[0];
+        reverseTravelPrefix[index] = reverseTravelPrefix[index - 1] + backward[1] - forward[1];
+      }
       for (let start = 0; start < sequence.length - 1; start++) {
         for (let end = start + 1; end < sequence.length; end++) {
-          const candidate = sequence.slice();
-          candidate.splice(start, end - start + 1, ...candidate.slice(start, end + 1).reverse());
-          const score = scoreOrder(candidate);
+          let trimDelta = reverseTrimPrefix[end] - reverseTrimPrefix[start];
+          let travelDelta = reverseTravelPrefix[end] - reverseTravelPrefix[start];
+          if (start > 0) {
+            const before = edgeBetween(sequence[start - 1], sequence[start]);
+            const after = edgeBetween(sequence[start - 1], sequence[end]);
+            trimDelta += after[0] - before[0];
+            travelDelta += after[1] - before[1];
+          }
+          if (end + 1 < sequence.length) {
+            const before = edgeBetween(sequence[end], sequence[end + 1]);
+            const after = edgeBetween(sequence[start], sequence[end + 1]);
+            trimDelta += after[0] - before[0];
+            travelDelta += after[1] - before[1];
+          }
+          const score: [number, number] = [current[0] + trimDelta, current[1] + travelDelta];
           if (score[0] < best[0] || (score[0] === best[0] && score[1] < best[1] - 1e-8)) {
             best = score;
             bestRange = [start, end];
