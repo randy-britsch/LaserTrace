@@ -188,7 +188,7 @@ interface ColorTraceRequest {
   hoopWidth: number;
   hoopHeight: number;
   artworkStyle?: 'auto' | 'line_art' | 'logo' | 'cartoon_render' | 'shaded';
-  traceProfile?: 'flat-outlined-illustration';
+  traceProfile?: 'flat-outlined-illustration' | 'opaque-bold-lettering';
   debugAssignmentStages?: boolean;
   /**
    * Optional perception-category hint supplied by the user (“I know
@@ -991,6 +991,102 @@ function detectSingleInkArtwork(
   if (components.length < 8 || components.length > 240) return null;
   const color = `#${core.map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('')}`;
   return { mask, color, components };
+}
+
+async function traceOpaqueBoldLettering(
+  pixels: Uint8Array,
+  alphaMask: Uint8Array,
+  width: number,
+  height: number,
+  deps: { sharp: SharpModule; potrace: PotraceModule },
+  requestedColors?: string[],
+): Promise<{ svg: string; colors: string[] } | null> {
+  const rawColors = extractDominantColors(pixels, width * height, alphaMask, {
+    mergeThreshold: LOGO_DETAIL_COLOR_MERGE_THRESHOLD,
+    preserveCharacterDetails: true,
+    preserveLogoAccents: true,
+    preferBrightBaseColors: true,
+    whiteMinRatio: CARTOON_RENDER_WHITE_MIN_RATIO,
+    maxColors: 13,
+  });
+  const inferred = inferFlatMultiInkLogoPalette(rawColors, pixels, alphaMask);
+  if (!inferred) return null;
+
+  // Nearby shades of one ink are usually raster shading, not extra thread
+  // colors. Keep distinct blue inks when their brightness differs materially.
+  const cores: string[] = [];
+  for (const color of inferred) {
+    const stats = getColorStats(...hexToRgb(color));
+    if (cores.some(existing => {
+      const other = getColorStats(...hexToRgb(existing));
+      return stats.hue !== null && other.hue !== null
+        && hueDistance(stats.hue, other.hue) <= 18
+        && Math.abs(stats.luminance - other.luminance) < 25;
+    })) continue;
+    cores.push(color);
+  }
+  if (cores.length < 3 || cores.length > 6) return null;
+  const validRequested = requestedColors?.filter(color => /^#[0-9a-f]{6}$/i.test(color));
+  if (validRequested?.length && validRequested.length !== cores.length) return null;
+
+  const coreRgb = cores.map(hexToRgb);
+  const masks = cores.map(() => Buffer.alloc(width * height, 255));
+  for (let index = 0; index < width * height; index++) {
+    if (alphaMask[index] < ALPHA_THRESHOLD) continue;
+    const r = pixels[index * 3];
+    const g = pixels[index * 3 + 1];
+    const b = pixels[index * 3 + 2];
+    const spread = Math.max(r, g, b) - Math.min(r, g, b);
+    const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+    if ((luminance >= 235 && spread < 45) || (luminance >= 200 && spread < 25)) continue;
+
+    let nearest = 0;
+    let bestDistance = Infinity;
+    for (let color = 0; color < coreRgb.length; color++) {
+      const distance = colorDistanceSq(r, g, b, ...coreRgb[color]);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        nearest = color;
+      }
+    }
+    masks[nearest][index] = 0;
+  }
+
+  const groups = masks.map((mask, index) => ({
+    mask,
+    color: validRequested?.[index] ?? cores[index],
+    components: collectForegroundComponents(mask, { width, height })
+      .filter(component => component.area >= Math.max(24, Math.round(width * height * 0.00006))),
+  })).filter(group => group.components.length > 0);
+  if (groups.length < 3) return null;
+  groups.sort((a, b) => a.components[0].minY - b.components[0].minY
+    || a.components[0].minX - b.components[0].minX);
+
+  const markup: string[] = [];
+  for (const [colorIndex, group] of groups.entries()) {
+    const paths: string[] = [];
+    for (const component of group.components) {
+      const cropped = createCroppedForegroundComponentMask(group.mask, { width, height }, component.seedIndex);
+      const traced = await traceMaskPathsWithPotrace(cropped.mask, group.color,
+        { width: cropped.width, height: cropped.height },
+        { turdSize: 4, alphaMax: 0.9, optTolerance: 0.2 }, deps,
+        {
+          id: `src-fill-${colorIndex}-${component.minY}-${component.minX}-${component.area}`,
+          role: EMBROIDERY_SOURCE_REGION_ROLE.fill,
+          fillRatio: 1,
+          seedIndex: component.seedIndex,
+        },
+        { x: cropped.offsetX, y: cropped.offsetY });
+      paths.push(...traced.map(path => markStitchRolePath(
+        colorizePath(path, group.color, EMBROIDERY_FILL_MODE.solid),
+        EMBROIDERY_STITCH_ROLE.fillRegion)));
+    }
+    markup.push(`<g id="color-${colorIndex}" ${EMBROIDERY_SVG_ATTR.threadColor}="${group.color}">\n${paths.join('\n')}\n</g>`);
+  }
+  return {
+    svg: `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">\n${markup.join('\n')}\n</svg>`,
+    colors: groups.map(group => group.color),
+  };
 }
 
 function moveForegroundComponentToMasks(
@@ -3070,6 +3166,25 @@ export async function POST(request: NextRequest) {
       if (alphaMask[i] < ALPHA_THRESHOLD) transparentCount++;
     }
     const hasNativeTransparency = hasAlpha && transparentCount / (w * h) > 0.01;
+
+    if (body.traceProfile === 'opaque-bold-lettering' && requestedStyle === 'logo'
+      && !hasNativeTransparency && !body.textMasks?.length) {
+      const lettering = await traceOpaqueBoldLettering(pixels, alphaMask, w, h,
+        { sharp, potrace }, body.threadColors);
+      if (lettering) {
+        return NextResponse.json({
+          success: true,
+          svg: lettering.svg,
+          colorCount: lettering.colors.length,
+          detectedColors: lettering.colors,
+          traceMode: 'flat_graphic',
+          recommendedStitchType: 'auto_fill',
+          perceptionCategory: 'logo',
+          perceptionConfidence: 1,
+          perceptionSource: 'requested',
+        });
+      }
+    }
 
     if (requestedStyle === 'logo' && !hasNativeTransparency && !isFlatOutlinedIllustration
       && !body.threadColors?.length) {

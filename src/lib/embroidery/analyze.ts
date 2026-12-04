@@ -34,9 +34,11 @@ export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): Embro
   const flatPrint = classificationReason === 'flat-chromatic-print-on-white'
     || classificationReason === 'transparent-multicolor-lettering'
     || classificationReason === 'opaque-monochrome-lettering';
-  const stitchMetrics = paleGraphic || flatPrint ? {
+  const boldPrint = classificationReason === 'opaque-bold-lettering';
+  const stitchMetrics = paleGraphic || flatPrint || boldPrint ? {
     ...metrics,
-    estimatedColorCount: flatPrint ? metrics.dominantColorCount ?? metrics.estimatedColorCount
+    estimatedColorCount: boldPrint ? metrics.subjectEffectiveColorCount ?? metrics.estimatedColorCount
+      : flatPrint ? metrics.dominantColorCount ?? metrics.estimatedColorCount
       : metrics.subjectEffectiveColorCount ?? metrics.estimatedColorCount,
     hasGradients: flatPrint ? false : metrics.hasGradients,
     tinyDetailScore: metrics.subjectTinyDetailScore ?? metrics.tinyDetailScore,
@@ -150,6 +152,15 @@ export function classifyEmbroideryMetrics(
       recommendedPipeline: 'lettering-graphics',
       confidence: 0.82,
       classificationReason: 'opaque-monochrome-lettering',
+    };
+  }
+
+  if (isOpaqueBoldMulticolorLettering(metrics)) {
+    return {
+      detectedType: 'illustration',
+      recommendedPipeline: 'lettering-graphics',
+      confidence: 0.78,
+      classificationReason: 'opaque-bold-lettering',
     };
   }
 
@@ -573,6 +584,29 @@ function isOpaqueMonochromeQuoteLettering(metrics: EmbroideryImageMetrics): bool
     && metrics.edgeDensity <= 0.35;
 }
 
+function isOpaqueBoldMulticolorLettering(metrics: EmbroideryImageMetrics): boolean {
+  const coverage = metrics.subjectCoverage ?? 0;
+  return !metrics.hasTransparentBackground
+    && metrics.isMostlyMonochrome === false
+    && (metrics.nearWhiteRatio ?? 0) >= 0.55
+    && (metrics.bakedCheckerboardScore ?? 0) < 0.1
+    && coverage >= 0.3
+    && coverage <= 0.5
+    && (metrics.subjectComponentCount ?? 0) >= 20
+    && (metrics.subjectComponentCount ?? Infinity) <= 80
+    && (metrics.subjectTinyDetailScore ?? 1) <= 0.3
+    && (metrics.subjectFlatColorShare ?? 0) >= 0.6
+    && (metrics.subjectEffectiveColorCount ?? Infinity) <= 10
+    && (metrics.chromaticForegroundRatio ?? 0) >= 0.2
+    && (metrics.chromaticSolidInteriorRatio ?? 0) >= 0.65
+    && (metrics.largeFlatRegionRatio ?? 0) >= 0.6
+    && (metrics.gradientScore ?? 1) <= 0.55
+    && metrics.edgeDensity >= 0.1
+    && metrics.edgeDensity <= 0.25
+    && aspectRatioForMetrics(metrics) >= 0.85
+    && aspectRatioForMetrics(metrics) <= 1.2;
+}
+
 function isNearBlackWhiteOrGrey(hex: string): boolean {
   const match = hex.match(/^#?([0-9a-f]{6})$/i);
   if (!match) return false;
@@ -929,7 +963,7 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
   let subjectTinyDetailScore: number | undefined;
   let subjectFlatColorShare: number | undefined;
   let subjectEffectiveColorCount: number | undefined;
-  if (!hasTransparentBackground && nearWhiteRatio >= 0.7) {
+  if (!hasTransparentBackground && nearWhiteRatio >= 0.55) {
     const rgb = new Uint8Array(pixelCount * 3);
     for (let i = 0; i < pixelCount; i++) {
       rgb.set(data.subarray(i * 4, i * 4 + 3), i * 3);
