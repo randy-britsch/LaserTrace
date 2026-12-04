@@ -675,10 +675,13 @@ function scanlineFillPolygons(
   const normalizedAngle = ((fillAngleDeg % 180) + 180) % 180;
   if (narrowSatin && normalizedAngle === 0 && polygons.length === 1) {
     const points = polygons[0];
-    const minX = Math.min(...points.map(point => point.x));
-    const maxX = Math.max(...points.map(point => point.x));
-    const minY = Math.min(...points.map(point => point.y));
-    const maxY = Math.max(...points.map(point => point.y));
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const point of points) {
+      minX = Math.min(minX, point.x);
+      maxX = Math.max(maxX, point.x);
+      minY = Math.min(minY, point.y);
+      maxY = Math.max(maxY, point.y);
+    }
     const width = maxX - minX;
     const height = maxY - minY;
     if (height >= 0.4 * interiorScale && height <= 8 * interiorScale
