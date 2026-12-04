@@ -2269,6 +2269,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         if (analysis?.classificationReason === 'flat-opaque-illustration' && !useLogoPathFallback) {
           body.traceProfile = 'flat-outlined-illustration';
         }
+        if (analysis?.classificationReason === 'opaque-bold-lettering' && settings.letteringGraphics) {
+          body.traceProfile = 'opaque-bold-lettering';
+        }
         if (userEditedColorsRef.current && hasMultipleThreadColors(settings.threadColors)) {
           body.threadColors = settings.threadColors;
         }
@@ -3450,6 +3453,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         };
         if (useSourceFaithfulIllustrationExport && exportAnalysis?.classificationReason === 'flat-opaque-illustration') {
           traceBody.traceProfile = 'flat-outlined-illustration';
+        }
+        if (exportAnalysis?.classificationReason === 'opaque-bold-lettering' && settings.letteringGraphics) {
+          traceBody.traceProfile = 'opaque-bold-lettering';
         }
         const traceRes = await fetch('/api/color-trace', {
           method: 'POST',

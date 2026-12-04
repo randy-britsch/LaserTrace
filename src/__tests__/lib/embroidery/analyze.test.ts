@@ -27,6 +27,41 @@ function makeMetrics(overrides: Partial<EmbroideryImageMetrics> = {}): Embroider
 }
 
 describe('embroidery analyzer classifier', () => {
+  it('routes bold multicolor lettering on white to the lettering preview', () => {
+    const metrics = makeMetrics({
+      width: 1254,
+      height: 1254,
+      aspectRatio: 1,
+      estimatedColorCount: 331,
+      hasGradients: true,
+      edgeDensity: 0.1777,
+      connectedComponentCount: 31,
+      largeFlatRegionRatio: 0.6888,
+      gradientScore: 0.5038,
+      nearWhiteRatio: 0.6113,
+      chromaticForegroundRatio: 0.3561,
+      chromaticSolidInteriorRatio: 0.7838,
+      subjectCoverage: 0.405,
+      subjectComponentCount: 32,
+      subjectTinyDetailScore: 0.2,
+      subjectFlatColorShare: 0.6576,
+      subjectEffectiveColorCount: 8,
+      letteringRowBandCount: 1,
+    });
+    const analysis = createEmbroideryAnalysis(metrics);
+    expect(analysis.detectedType).toBe('illustration');
+    expect(analysis.recommendedPipeline).toBe('lettering-graphics');
+    expect(analysis.recommendedLetteringGraphics).toBe(true);
+    expect(analysis.classificationReason).toBe('opaque-bold-lettering');
+    expect(analysis.color.estimatedColorCount).toBe(8);
+    expect(analysis.color.hasGradients).toBe(true);
+
+    expect(createEmbroideryAnalysis({ ...metrics, subjectTinyDetailScore: 0.8 })
+      .classificationReason).not.toBe('opaque-bold-lettering');
+    expect(createEmbroideryAnalysis({ ...metrics, nearWhiteRatio: 0.4 })
+      .classificationReason).not.toBe('opaque-bold-lettering');
+  });
+
   it('fills a wide monochrome quote with many separate letters on white paper', () => {
     const quote = createEmbroideryAnalysis(makeMetrics({
       width: 1400,
