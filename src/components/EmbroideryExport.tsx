@@ -4462,7 +4462,15 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                   </label>
                   <select
                     value={settings.stitchType}
-                    onChange={(e) => { userEditedStitchType.current = true; update('stitchType', e.target.value as EmbroiderySettings['stitchType']); }}
+                    onChange={(e) => {
+                      userEditedStitchType.current = true;
+                      clearActivePreset();
+                      const stitchType = e.target.value as EmbroiderySettings['stitchType'];
+                      setSettings(current => ({ ...current, stitchType,
+                        automaticSatinConversion: stitchType === 'auto_fill_outline'
+                          ? false : current.automaticSatinConversion }));
+                      setLastResult(null);
+                    }}
                     className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
                     aria-label="Embroidery stitch plan"
                   >
@@ -4472,7 +4480,11 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                       </option>
                     ))}
                   </select>
-                  <p className="text-[10px] text-text-muted mt-0.5">{selectedStitchType.hint}</p>
+                  <p className="text-[10px] text-text-muted mt-0.5">
+                    {settings.stitchType === 'auto_fill_outline' && settings.automaticSatinConversion
+                      ? 'Automatic satin takes priority: eligible narrow regions use satin; other regions use fill. The extra satin outline is omitted to avoid overlapping layers.'
+                      : selectedStitchType.hint}
+                  </p>
                   {!useTracedSatin && !settings.outlineOnly && settings.stitchType !== 'running_stitch' && (
                     <div className="mt-3">
                       <label htmlFor="embroidery-fill-method" className="text-xs font-medium text-text-secondary block mb-1">
@@ -4535,7 +4547,18 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                         <input
                           type="checkbox"
                           checked={settings.automaticSatinConversion ?? false}
-                          onChange={(e) => update('automaticSatinConversion', e.target.checked)}
+                          onChange={(e) => {
+                            clearActivePreset();
+                            const enabled = e.target.checked;
+                            if (enabled && settings.stitchType === 'auto_fill_outline') {
+                              userEditedStitchType.current = true;
+                            }
+                            setSettings(current => ({ ...current,
+                              automaticSatinConversion: enabled,
+                              stitchType: enabled && current.stitchType === 'auto_fill_outline'
+                                ? 'auto_fill' : current.stitchType }));
+                            setLastResult(null);
+                          }}
                           className="w-3.5 h-3.5 rounded border-border-subtle text-accent focus:ring-accent/40 accent-indigo-500"
                           aria-label="Automatically convert eligible satin regions"
                         />
@@ -4544,7 +4567,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                         </span>
                       </label>
                       <p className="text-[10px] text-text-muted mt-0.5 ml-[22px]">
-                        Eligible narrow fills convert individually; other regions keep standard routing.
+                        Eligible narrow fills use a single satin pass. This switches Fill + satin outline to Auto fill so the border does not add a second layer.
                       </p>
                       <label className="flex items-center gap-2 mt-2 cursor-pointer group">
                         <input
