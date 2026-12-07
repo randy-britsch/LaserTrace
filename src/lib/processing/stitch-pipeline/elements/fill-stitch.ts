@@ -91,7 +91,7 @@ function removeContainedSolidFillContours(polygons: Point[][]): Point[][] {
   );
 }
 
-function groupContoursWithHoles(polygons: Point[][], minHoleArea: number = 0): Point[][][] {
+export function groupContoursWithHoles(polygons: Point[][], minHoleArea: number = 0): Point[][][] {
   const areas = polygons.map(poly => Math.abs(polygonArea(poly)));
   const parents = polygons.map((poly, index) => {
     let parentIndex = -1;
