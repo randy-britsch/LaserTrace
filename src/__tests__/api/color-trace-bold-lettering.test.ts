@@ -44,3 +44,38 @@ it('traces bold white-backed multicolor print without filling letter counters or
   expect(pixel(370, 230)).not.toEqual([255, 255, 255]);
   expect(pixel(100, 380)).not.toEqual([255, 255, 255]);
 });
+
+it('keeps neutral utensil inks alongside three bright lettering inks', async () => {
+  const source = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500">
+    <rect width="500" height="500" fill="white"/>
+    <path d="M30 60h80v180H30z M48 85h12v105H48z M78 85h12v105H78z" fill="#777777" fill-rule="evenodd"/>
+    <path d="M390 60h80v180h-80z M410 85h40v110h-40z" fill="#080808" fill-rule="evenodd"/>
+    <path d="M150 60h200v95H150z" fill="#d40505"/>
+    <path d="M150 185h200v95H150z" fill="#087a08"/>
+    <path d="M60 325h380v105H60z" fill="#e2a900"/>
+  </svg>`)).png().toBuffer();
+  const response = await POST(new NextRequest('http://localhost/api/color-trace', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      imageData: `data:image/png;base64,${source.toString('base64')}`,
+      hoopWidth: 100, hoopHeight: 100, artworkStyle: 'logo',
+      traceProfile: 'opaque-bold-lettering',
+    }),
+  }));
+  const trace = await response.json();
+  expect(response.status).toBe(200);
+  expect(trace.detectedColors).toHaveLength(5);
+  expect(trace.detectedColors).not.toContain('#ffffff');
+  const { data, info } = await sharp(Buffer.from(trace.svg)).flatten({ background: '#ffffff' })
+    .raw().toBuffer({ resolveWithObject: true });
+  const pixel = (x: number, y: number) => Array.from(data.subarray((y * info.width + x) * 3, (y * info.width + x) * 3 + 3));
+  expect(pixel(40, 70)[0]).toBeGreaterThan(50);
+  expect(pixel(40, 70)[0]).toBeLessThan(170);
+  expect(pixel(420, 70)[0]).toBeLessThan(40);
+  expect(pixel(55, 120)).toEqual([255, 255, 255]);
+  expect(pixel(420, 120)).toEqual([255, 255, 255]);
+  expect(pixel(250, 100)).not.toEqual([255, 255, 255]);
+  expect(pixel(250, 225)).not.toEqual([255, 255, 255]);
+  expect(pixel(250, 360)).not.toEqual([255, 255, 255]);
+});
