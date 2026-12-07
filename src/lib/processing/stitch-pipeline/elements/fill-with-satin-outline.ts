@@ -53,17 +53,22 @@ function insetRailPair(
     });
     const outer = at(edgeInset);
     if (!segmentWithinFill(point, outer, group)) continue;
-    let low = edgeInset;
-    let high = edgeInset + OUTLINE_WIDTH_MM * scale;
-    if (segmentWithinFill(outer, at(high), group)) low = high;
-    else {
-      for (let attempt = 0; attempt < 4; attempt++) {
+    // Opposite sides of a narrow stroke share its width instead of each
+    // laying a full-width border across the same center.
+    const probeDepth = 2 * (edgeInset + OUTLINE_WIDTH_MM * scale);
+    let insideDepth = probeDepth;
+    if (!segmentWithinFill(outer, at(probeDepth), group)) {
+      let low = edgeInset;
+      let high = probeDepth;
+      for (let attempt = 0; attempt < 7; attempt++) {
         const middle = (low + high) / 2;
         if (segmentWithinFill(outer, at(middle), group)) low = middle;
         else high = middle;
       }
+      insideDepth = low;
     }
-    if (low - edgeInset >= MIN_OUTLINE_WIDTH_MM * scale) return [outer, at(low)];
+    const innerDepth = Math.min(edgeInset + OUTLINE_WIDTH_MM * scale, insideDepth / 2);
+    if (innerDepth - edgeInset >= MIN_OUTLINE_WIDTH_MM * scale) return [outer, at(innerDepth)];
   }
   return null;
 }
@@ -82,7 +87,6 @@ function insetSatinOutline(polylines: Point[][], scale: number): Stitch[] {
         const next = samples[(sampleIndex + 1) % samples.length];
         const tangentLength = Math.hypot(next.x - previous.x, next.y - previous.y);
         if (tangentLength < 0.001) {
-          needsJump = true;
           continue;
         }
         const pair = insetRailPair(samples[sampleIndex], {
@@ -90,12 +94,13 @@ function insetSatinOutline(polylines: Point[][], scale: number): Stitch[] {
           y: (next.x - previous.x) / tangentLength,
         }, group, scale);
         if (!pair) {
-          needsJump = true;
           continue;
         }
         for (const point of pair) {
           const prior = stitches[stitches.length - 1];
-          if (prior && (needsJump || (prior.cmd === STITCH && !segmentWithinFill(prior, point, group)))) {
+          if (prior && (needsJump || (prior.cmd === STITCH
+            && (Math.hypot(prior.x - point.x, prior.y - point.y) > 2 * scale
+              || !segmentWithinFill(prior, point, group))))) {
             stitches.push({ x: point.x, y: point.y, cmd: JUMP });
           }
           stitches.push({ x: point.x, y: point.y, cmd: STITCH });
@@ -125,13 +130,37 @@ export class FillWithSatinOutlineElement implements StitchElement {
   ) {}
 
   digitize(settings: EmbroiderySettings): Stitch[] {
-    const fill = new FillStitchElement(this.polylines, this.color, this.fillOptions).digitize(settings);
     // Automatic satin converts eligible parts of this fill into a single satin
     // treatment. Adding the perimeter pass would stitch those areas twice.
-    if (settings.automaticSatinConversion) return fill;
+    if (settings.automaticSatinConversion) {
+      return new FillStitchElement(this.polylines, this.color, this.fillOptions).digitize(settings);
+    }
+    const groups = groupContoursWithHoles(this.polylines);
+    if (groups.length > 1) {
+      const stitches: Stitch[] = [];
+      for (const group of groups) {
+        const groupStitches = new FillWithSatinOutlineElement(group, this.color, this.fillOptions)
+          .digitize(settings);
+        if (groupStitches.length === 0) continue;
+        if (stitches.length > 0) {
+          stitches.push({ x: groupStitches[0].x, y: groupStitches[0].y, cmd: JUMP });
+        }
+        for (const stitch of groupStitches) stitches.push(stitch);
+      }
+      return stitches;
+    }
     // The pipeline digitizes in source coordinates, then fits stitches to the hoop.
     // Convert physical millimetres to source units before sampling the perimeter.
-    const outline = insetSatinOutline(this.polylines, settings.stitchScaleCompensation ?? 1);
+    const scale = settings.stitchScaleCompensation ?? 1;
+    const outline = insetSatinOutline(this.polylines, scale);
+    // The satin owns the complete edge band. Tatami only covers the remaining
+    // center, so narrow lettering cannot receive a full fill underneath it.
+    const fill = new FillStitchElement(this.polylines, this.color, {
+      ...this.fillOptions,
+      edgeClearance: outline.length > 0
+        ? (OUTER_EDGE_INSET_MM + OUTLINE_WIDTH_MM) * scale
+        : undefined,
+    }).digitize(settings);
 
     if (fill.length === 0) return outline;
     if (outline.length === 0) return fill;
