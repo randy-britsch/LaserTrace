@@ -1,4 +1,6 @@
 import { FillWithSatinOutlineElement } from '@/lib/processing/stitch-pipeline/elements/fill-with-satin-outline';
+import { FillStitchElement } from '@/lib/processing/stitch-pipeline/elements/fill-stitch';
+import { segmentWithinFill } from '@/lib/processing/stitch-pipeline/route-geometry';
 import { JUMP, STITCH } from '@/lib/processing/stitch-pipeline/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { Point } from '@/lib/processing/svg-path';
@@ -10,6 +12,12 @@ const square: Point[][] = [[
   { x: 0, y: 20 },
   { x: 0, y: 0 },
 ]];
+
+function outlineOf(polylines: Point[][], settings = DEFAULT_EMBROIDERY_SETTINGS) {
+  const fillLength = new FillStitchElement(polylines, '#202020').digitize(settings).length;
+  return new FillWithSatinOutlineElement(polylines, '#202020')
+    .digitize(settings).slice(fillLength + 1);
+}
 
 describe('FillWithSatinOutlineElement', () => {
   it('produces fill + JUMP + outline when both fill and outline have stitches', () => {
@@ -50,5 +58,62 @@ describe('FillWithSatinOutlineElement', () => {
     expect(el.type).toBe('fill-with-satin-outline');
     expect(el.polylines).toBe(square);
     expect(el.color).toBe('#abcdef');
+  });
+
+  it('keeps the satin border inside adjacent letter shapes and preserves their gap', () => {
+    const left: Point[][] = [[
+      { x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 12 }, { x: 0, y: 12 }, { x: 0, y: 0 },
+    ]];
+    const right: Point[][] = [[
+      { x: 5, y: 0 }, { x: 9, y: 0 }, { x: 9, y: 12 }, { x: 5, y: 12 }, { x: 5, y: 0 },
+    ]];
+    const leftOutline = outlineOf(left).filter(stitch => stitch.cmd === STITCH);
+    const rightOutline = outlineOf(right).filter(stitch => stitch.cmd === STITCH);
+    expect(leftOutline.length).toBeGreaterThan(30);
+    expect(rightOutline.length).toBeGreaterThan(30);
+    expect(Math.max(...leftOutline.map(stitch => stitch.x))).toBeLessThanOrEqual(4);
+    expect(Math.min(...rightOutline.map(stitch => stitch.x))).toBeGreaterThanOrEqual(5);
+  });
+
+  it('keeps an enclosed letter counter open and never sews satin across it', () => {
+    const ring: Point[][] = [square[0], [
+      { x: 7, y: 7 }, { x: 13, y: 7 }, { x: 13, y: 13 }, { x: 7, y: 13 }, { x: 7, y: 7 },
+    ]];
+    const outline = outlineOf(ring);
+    expect(outline.filter(stitch => stitch.cmd === STITCH).length).toBeGreaterThan(50);
+    for (let index = 1; index < outline.length; index++) {
+      if (outline[index].cmd !== STITCH || outline[index - 1].cmd !== STITCH) continue;
+      expect(segmentWithinFill(outline[index - 1], outline[index], ring)).toBe(true);
+    }
+    for (const stitch of outline.filter(stitch => stitch.cmd === STITCH)) {
+      expect(stitch.x < 7 || stitch.x > 13 || stitch.y < 7 || stitch.y > 13).toBe(true);
+    }
+  });
+
+  it('scales satin width and advance with the hoop fit', () => {
+    const large = square.map(contour => contour.map(point => ({ x: point.x * 10, y: point.y * 10 })));
+    const settings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchScaleCompensation: 10,
+      rowSpacing: DEFAULT_EMBROIDERY_SETTINGS.rowSpacing * 10,
+      fillStitchLength: DEFAULT_EMBROIDERY_SETTINGS.fillStitchLength * 10,
+      pullCompensation: DEFAULT_EMBROIDERY_SETTINGS.pullCompensation * 10,
+    };
+    const smallOutline = outlineOf(square).filter(stitch => stitch.cmd === STITCH);
+    const largeOutline = outlineOf(large, settings).filter(stitch => stitch.cmd === STITCH);
+    expect(largeOutline.length).toBeGreaterThan(smallOutline.length * 0.8);
+    expect(largeOutline.length).toBeLessThan(smallOutline.length * 1.2);
+    expect(Math.min(...largeOutline.map(stitch => stitch.x))).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...largeOutline.map(stitch => stitch.x))).toBeLessThanOrEqual(200);
+  });
+
+  it('jumps between separate objects rather than sewing across their gap', () => {
+    const separated: Point[][] = [square[0], square[0].map(point => ({ x: point.x + 30, y: point.y }))];
+    const outline = outlineOf(separated);
+    expect(outline.some(stitch => stitch.cmd === JUMP)).toBe(true);
+    for (let index = 1; index < outline.length; index++) {
+      if (outline[index].cmd !== STITCH || outline[index - 1].cmd !== STITCH) continue;
+      expect(Math.abs(outline[index].x - outline[index - 1].x)).toBeLessThan(10);
+    }
   });
 });
