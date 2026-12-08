@@ -542,25 +542,6 @@ describe('EmbroideryExport', () => {
     });
   });
 
-  it('keeps automatic satin conversion and the layered satin outline mutually exclusive', () => {
-    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
-
-    const stitchPlan = screen.getByLabelText('Embroidery stitch plan');
-    const automaticSatin = screen.getByRole('checkbox', {
-      name: 'Automatically convert eligible satin regions',
-    });
-    fireEvent.change(stitchPlan, { target: { value: 'auto_fill_outline' } });
-    expect(stitchPlan).toHaveValue('auto_fill_outline');
-
-    fireEvent.click(automaticSatin);
-    expect(automaticSatin).toBeChecked();
-    expect(stitchPlan).toHaveValue('auto_fill');
-
-    fireEvent.change(stitchPlan, { target: { value: 'auto_fill_outline' } });
-    expect(stitchPlan).toHaveValue('auto_fill_outline');
-    expect(automaticSatin).not.toBeChecked();
-  });
-
   it('shows lettering controls without artwork stitch-plan controls in text-only mode', () => {
     render(<EmbroideryExport svgContent={null} defaultOpen />);
 

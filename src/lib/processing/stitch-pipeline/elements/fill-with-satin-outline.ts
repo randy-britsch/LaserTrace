@@ -126,9 +126,6 @@ export class FillWithSatinOutlineElement implements StitchElement {
 
   digitize(settings: EmbroiderySettings): Stitch[] {
     const fill = new FillStitchElement(this.polylines, this.color, this.fillOptions).digitize(settings);
-    // Automatic satin converts eligible parts of this fill into a single satin
-    // treatment. Adding the perimeter pass would stitch those areas twice.
-    if (settings.automaticSatinConversion) return fill;
     // The pipeline digitizes in source coordinates, then fits stitches to the hoop.
     // Convert physical millimetres to source units before sampling the perimeter.
     const outline = insetSatinOutline(this.polylines, settings.stitchScaleCompensation ?? 1);

@@ -1,7 +1,7 @@
 import { FillWithSatinOutlineElement } from '@/lib/processing/stitch-pipeline/elements/fill-with-satin-outline';
 import { FillStitchElement } from '@/lib/processing/stitch-pipeline/elements/fill-stitch';
 import { segmentWithinFill } from '@/lib/processing/stitch-pipeline/route-geometry';
-import { JUMP, STITCH, TRIM } from '@/lib/processing/stitch-pipeline/types';
+import { JUMP, STITCH } from '@/lib/processing/stitch-pipeline/types';
 import { DEFAULT_EMBROIDERY_SETTINGS } from '@/lib/types';
 import type { Point } from '@/lib/processing/svg-path';
 
@@ -29,29 +29,6 @@ describe('FillWithSatinOutlineElement', () => {
     const stitchCmds = stitches.filter(s => s.cmd === STITCH);
     expect(stitchCmds.length).toBeGreaterThan(0);
     expect(jumps.length).toBeGreaterThanOrEqual(1);
-  });
-
-  it('uses one fill treatment when automatic satin conversion is selected', () => {
-    const settings = {
-      ...DEFAULT_EMBROIDERY_SETTINGS,
-      letteringGraphics: true,
-      automaticSatinConversion: true,
-      rowSpacing: 0.25,
-      pullCompensation: 0,
-    };
-    const narrow: Point[][] = [[
-      { x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 20 }, { x: 0, y: 20 }, { x: 0, y: 0 },
-    ]];
-    const fillOptions = { solidFill: true, respectHoles: true };
-    const singlePass = new FillWithSatinOutlineElement(narrow, '#202020', fillOptions).digitize(settings);
-    const convertedFill = new FillStitchElement(narrow, '#202020', fillOptions).digitize(settings);
-    const layered = new FillWithSatinOutlineElement(narrow, '#202020', fillOptions)
-      .digitize({ ...settings, automaticSatinConversion: false });
-
-    expect(singlePass).toEqual(convertedFill);
-    expect(singlePass.length).toBeLessThan(layered.length);
-    expect(singlePass.filter(stitch => stitch.cmd === JUMP)).toHaveLength(0);
-    expect(singlePass.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
   });
 
   it('returns just the outline when fill produces no stitches (degenerate polygon)', () => {
