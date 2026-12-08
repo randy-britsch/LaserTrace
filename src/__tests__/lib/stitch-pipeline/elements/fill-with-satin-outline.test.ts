@@ -90,6 +90,28 @@ describe('FillWithSatinOutlineElement', () => {
     }
   });
 
+  it('routes an interrupted satin edge inside the shape without crossing its open notch', () => {
+    const neck: Point[][] = [[
+      { x: 0, y: 0 }, { x: 12, y: 0 }, { x: 12, y: 3 },
+      { x: 7, y: 3 }, { x: 7, y: 7 }, { x: 12, y: 7 },
+      { x: 12, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 7 },
+      { x: 5, y: 7 }, { x: 5, y: 3 }, { x: 0, y: 3 },
+    ]];
+    const settings = { ...DEFAULT_EMBROIDERY_SETTINGS, rowSpacing: 0.5 };
+    const fill = new FillStitchElement(neck, '#202020').digitize(settings);
+    const combined = new FillWithSatinOutlineElement(neck, '#202020').digitize(settings);
+
+    expect(combined.filter(stitch => stitch.cmd === STITCH).length)
+      .toBeGreaterThan(fill.filter(stitch => stitch.cmd === STITCH).length);
+    // The fill's pull compensation may deliberately extend past the contour.
+    // Inspect the new satin travel, including its transition from the fill.
+    for (let index = fill.length + 1; index < combined.length; index++) {
+      if (combined[index].cmd === STITCH && combined[index - 1].cmd === STITCH) {
+        expect(segmentWithinFill(combined[index - 1], combined[index], neck)).toBe(true);
+      }
+    }
+  });
+
   it('scales satin width and advance with the hoop fit', () => {
     const large = square.map(contour => contour.map(point => ({ x: point.x * 10, y: point.y * 10 })));
     const settings = {
