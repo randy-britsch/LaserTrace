@@ -58,7 +58,7 @@ export const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; 
   {
     value: 'auto_fill_outline',
     label: 'Fill + satin outline',
-    hint: 'Inset satin covers supported edges; shapes with incomplete satin coverage use tatami fill to avoid gaps.',
+    hint: 'Inset satin covers the edges and narrow strokes; tatami fills only the remaining centers.',
   },
   {
     value: 'outline_light_fill',
