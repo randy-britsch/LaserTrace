@@ -8,8 +8,6 @@ import { routeWithinFill, segmentWithinFill } from '../route-geometry';
 export interface FillStitchOptions {
   solidFill?: boolean;
   sparseFill?: boolean;
-  /** Keep top-fill rows this far from every contour when a satin border owns the edge. */
-  edgeClearance?: number;
   minPolygonArea?: number;
   // For sub-millimeter cartoon details (pupils, mouth flecks) the normal
   // density floors (rowSpacing >= 0.1mm, stitchLen >= 0.5mm, row skipped if
@@ -771,112 +769,6 @@ function nearestSpanEndpoints(
   return best;
 }
 
-/** X interval where a horizontal row lies within `radius` of one contour edge. */
-function edgeClearanceInterval(
-  edge: { a: Point; b: Point }, y: number, radius: number,
-): [number, number] | null {
-  const { a, b } = edge;
-  if (y < Math.min(a.y, b.y) - radius || y > Math.max(a.y, b.y) + radius) return null;
-  const intervals: Array<[number, number]> = [];
-  for (const point of [a, b]) {
-    const vertical = y - point.y;
-    if (Math.abs(vertical) <= radius) {
-      const horizontal = Math.sqrt(Math.max(0, radius * radius - vertical * vertical));
-      intervals.push([point.x - horizontal, point.x + horizontal]);
-    }
-  }
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const lengthSquared = dx * dx + dy * dy;
-  if (lengthSquared > 1e-12) {
-    let low = -Infinity;
-    let high = Infinity;
-    const clip = (first: number, second: number) => {
-      low = Math.max(low, Math.min(first, second));
-      high = Math.min(high, Math.max(first, second));
-    };
-    const rowOffset = y - a.y;
-    if (Math.abs(dx) > 1e-9) {
-      clip(a.x - dy * rowOffset / dx,
-        a.x + (lengthSquared - dy * rowOffset) / dx);
-    } else if (dy * rowOffset < 0 || dy * rowOffset > lengthSquared) {
-      high = -Infinity;
-    }
-    if (Math.abs(dy) > 1e-9) {
-      const tolerance = radius * Math.sqrt(lengthSquared);
-      clip(a.x + (dx * rowOffset - tolerance) / dy,
-        a.x + (dx * rowOffset + tolerance) / dy);
-    } else if (Math.abs(dx * rowOffset) > radius * Math.sqrt(lengthSquared)) {
-      high = -Infinity;
-    }
-    if (low <= high && Number.isFinite(low) && Number.isFinite(high)) {
-      intervals.push([low, high]);
-    }
-  }
-  if (intervals.length === 0) return null;
-  return [Math.min(...intervals.map(interval => interval[0])),
-    Math.max(...intervals.map(interval => interval[1]))];
-}
-
-function pointSegmentDistanceSquared(point: Point, a: Point, b: Point): number {
-  const dx = b.x - a.x, dy = b.y - a.y;
-  const lengthSquared = dx * dx + dy * dy;
-  const t = lengthSquared > 0
-    ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared)) : 0;
-  const offsetX = point.x - a.x - t * dx;
-  const offsetY = point.y - a.y - t * dy;
-  return offsetX * offsetX + offsetY * offsetY;
-}
-
-function segmentEntersEdgeBand(
-  from: Point, to: Point, edges: readonly { a: Point; b: Point }[], clearance: number,
-): boolean {
-  const clearanceSquared = clearance * clearance;
-  for (const { a, b } of edges) {
-    if (Math.max(from.x, to.x) + clearance < Math.min(a.x, b.x)
-      || Math.max(a.x, b.x) + clearance < Math.min(from.x, to.x)
-      || Math.max(from.y, to.y) + clearance < Math.min(a.y, b.y)
-      || Math.max(a.y, b.y) + clearance < Math.min(from.y, to.y)) continue;
-    const abX = to.x - from.x, abY = to.y - from.y;
-    const cdX = b.x - a.x, cdY = b.y - a.y;
-    const denominator = abX * cdY - abY * cdX;
-    if (Math.abs(denominator) > 1e-10) {
-      const acX = a.x - from.x, acY = a.y - from.y;
-      const t = (acX * cdY - acY * cdX) / denominator;
-      const u = (acX * abY - acY * abX) / denominator;
-      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return true;
-    }
-    if (pointSegmentDistanceSquared(from, a, b) < clearanceSquared
-      || pointSegmentDistanceSquared(to, a, b) < clearanceSquared
-      || pointSegmentDistanceSquared(a, from, to) < clearanceSquared
-      || pointSegmentDistanceSquared(b, from, to) < clearanceSquared) return true;
-  }
-  return false;
-}
-
-/** Travel through a satin-owned edge band without adding top-fill stitches. */
-function removeEdgeBandConnectors(
-  stitches: readonly Stitch[], polygons: readonly Point[][], clearance: number,
-  trimJumpDistance: number,
-): Stitch[] {
-  const edges = polygons.flatMap(contour => contour.slice(1)
-    .map((point, index) => ({ a: contour[index], b: point })));
-  const result: Stitch[] = [];
-  for (const stitch of stitches) {
-    const previous = result[result.length - 1];
-    if (stitch.cmd === STITCH && previous?.cmd === STITCH
-      && segmentEntersEdgeBand(previous, stitch, edges, clearance - 1e-6)) {
-      if (distance(previous, stitch) > trimJumpDistance) {
-        result.push({ x: previous.x, y: previous.y, cmd: TRIM });
-      }
-      result.push({ ...stitch, cmd: JUMP });
-    } else {
-      result.push(stitch);
-    }
-  }
-  return result;
-}
-
 function scanlineFillPolygons(
   polygons: Point[][],
   rowSpacing: number,
@@ -891,7 +783,6 @@ function scanlineFillPolygons(
   strictInteriorConnectors: boolean = false,
   interiorScale: number = 1,
   narrowSatin: boolean = false,
-  edgeClearance: number = 0,
 ): Stitch[] {
   const normalizedAngle = ((fillAngleDeg % 180) + 180) % 180;
   if (narrowSatin && normalizedAngle === 0 && polygons.length === 1) {
@@ -911,14 +802,14 @@ function scanlineFillPolygons(
       const rotated = polygons.map(polygon => polygon.map(point => rotatePoint(point, -angleRad)));
       return scanlineFillPolygons(rotated, rowSpacing, stitchLen, pullComp, minRowLen, 0,
         trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance,
-        strictInteriorConnectors, interiorScale, true, edgeClearance)
+        strictInteriorConnectors, interiorScale, true)
         .map(stitch => ({ ...stitch, ...rotatePoint(stitch, angleRad) }));
     }
   }
   if (normalizedAngle !== 0) {
     const angleRad = normalizedAngle * Math.PI / 180;
     const rotated = polygons.map(polygon => polygon.map(point => rotatePoint(point, -angleRad)));
-    return scanlineFillPolygons(rotated, rowSpacing, stitchLen, pullComp, minRowLen, 0, trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, strictInteriorConnectors, interiorScale, narrowSatin, edgeClearance)
+    return scanlineFillPolygons(rotated, rowSpacing, stitchLen, pullComp, minRowLen, 0, trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, strictInteriorConnectors, interiorScale, narrowSatin)
       .map(stitch => ({ ...stitch, ...rotatePoint(stitch, angleRad) }));
   }
 
@@ -974,15 +865,14 @@ function scanlineFillPolygons(
 
     intersections.sort((a, b) => a - b);
     const currentRow: FillRowSpan[] = [];
-    const previousRow = connectedRows[connectedRows.length - 1] ?? [];
-    const edgeCuts = edgeClearance > 0
-      ? allEdges.map(edge => edgeClearanceInterval(edge, y, edgeClearance))
-        .filter((interval): interval is [number, number] => interval !== null)
-        .sort((a, b) => a[0] - b[0])
-      : [];
-    const addSpan = (xMin: number, xMax: number) => {
-      if (xMax - xMin < minRowLen) return;
+
+    for (let i = 0; i + 1 < intersections.length; i += 2) {
+      const xMin = intersections[i] - pullComp;
+      const xMax = intersections[i + 1] + pullComp;
+      const rowLen = Math.abs(xMax - xMin);
+      if (rowLen < minRowLen) continue;
       const span: FillRowSpan = { id: components.add(), y, rowIndex, xMin, xMax };
+      const previousRow = connectedRows[connectedRows.length - 1] ?? [];
       for (const previousSpan of previousRow) {
         if (spansOverlap(span, previousSpan, overlapTolerance)) {
           components.union(span.id, previousSpan.id);
@@ -990,24 +880,6 @@ function scanlineFillPolygons(
       }
       currentRow.push(span);
       rowSpans.push(span);
-    };
-
-    for (let i = 0; i + 1 < intersections.length; i += 2) {
-      const xMin = intersections[i] - pullComp;
-      const xMax = intersections[i + 1] + pullComp;
-      if (edgeCuts.length === 0) {
-        addSpan(xMin, xMax);
-        continue;
-      }
-      let cursor = xMin;
-      for (const [cutStart, cutEnd] of edgeCuts) {
-        if (cutEnd <= cursor) continue;
-        if (cutStart >= xMax) break;
-        addSpan(cursor, Math.min(cutStart, xMax));
-        cursor = Math.max(cursor, cutEnd);
-        if (cursor >= xMax) break;
-      }
-      addSpan(cursor, xMax);
     }
 
     if (currentRow.length > 0 || interiorTravel) connectedRows.push(currentRow);
@@ -1036,13 +908,9 @@ function scanlineFillPolygons(
     const tracks = splitSpansIntoTracks(component, overlapTolerance);
     const trackSpans = new Map<Stitch[], FillRowSpan[]>();
     for (const track of tracks) {
-      const trackStitches = routeFillComponent(track, stitchLen, rowConnectorMax, trimJumpDistance, staggerMinLength,
+      trackSpans.set(routeFillComponent(track, stitchLen, rowConnectorMax, trimJumpDistance, staggerMinLength,
         interiorTravel ? { polygons, bounds: polygonBounds, edges: allEdges, pullComp,
-          strict: strictInteriorConnectors, scale: interiorScale, narrowSatin } : null);
-      // An eroded center can leave one- or two-needle flecks at tight corners.
-      // The satin border already owns those corners; a tiny fill run adds bulk.
-      if (edgeClearance > 0 && trackStitches.filter(stitch => stitch.cmd === STITCH).length < 3) continue;
-      trackSpans.set(trackStitches, track);
+          strict: strictInteriorConnectors, scale: interiorScale, narrowSatin } : null), track);
     }
     const trackGroups = orderStitchGroupsNearest([...trackSpans.keys()]);
     let previousTrack: FillRowSpan[] | undefined;
@@ -1082,7 +950,6 @@ function scanlineFillPolygons(
       }
       previousTrack = track;
     }
-    if (componentStitches.length === 0) continue;
     componentGroups.push(componentStitches);
     if (firstSpan && previousTrack) {
       componentInfo.set(componentStitches, {
@@ -1229,7 +1096,6 @@ function addSafePerpendicularUnderlay(
   fillAngleDeg: number,
   staggerMinLength: number,
   shortJumpDistance: number,
-  edgeClearance: number = 0,
 ): Stitch[] {
   // A small glyph can receive an extra layer while its neighbor cannot route
   // one. Keep narrow shapes on the same top fill in either user-selected mode.
@@ -1245,8 +1111,7 @@ function addSafePerpendicularUnderlay(
     : [perpendicular];
   for (const angle of underlayAngles) {
     const rawUnderlay = scanlineFillPolygons(group, rowSpacing * 3, stitchLen, 0,
-      minRowLen, angle, 3 * scale, staggerMinLength, true, shortJumpDistance, true, scale,
-      false, edgeClearance);
+      minRowLen, angle, 3 * scale, staggerMinLength, true, shortJumpDistance, true, scale);
     if (rawUnderlay.length < 2 || rawUnderlay.some(stitch => stitch.cmd !== STITCH)) continue;
     const underlay = collapseShortUnderlaySteps(rawUnderlay, group, scale);
     const opening = routeWithinFill(topFill[0], underlay[0], group, allowance, 60 * scale);
@@ -1283,7 +1148,6 @@ export class FillStitchElement implements StitchElement {
     const minRowLen = tiny ? 0.15 : 0.4;
     const pullComp = settings.pullCompensation;
     const scale = settings.stitchScaleCompensation ?? 1;
-    const edgeClearance = Math.max(0, this.options.edgeClearance ?? 0);
     const staggerMinLength = settings.letteringGraphics ? 0.5 * scale : 0;
     const interiorTravel = settings.letteringGraphics === true;
     const configuredTrimDistance = settings.trimJumpDistanceMm;
@@ -1329,10 +1193,10 @@ export class FillStitchElement implements StitchElement {
           const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp,
             minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance,
             staggerMinLength, interiorTravel, shortJumpDistance, false, scale,
-            settings.automaticSatinConversion === true, edgeClearance);
+            settings.automaticSatinConversion === true);
           const filledGroup = addSafePerpendicularUnderlay(group, groupStitches, settings, scale,
             rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg ?? 0,
-            staggerMinLength, shortJumpDistance, edgeClearance);
+            staggerMinLength, shortJumpDistance);
           appendStitchGroup(stitches, filledGroup, this.options.trimBetweenGroups,
             this.options.trimJumpDistance);
         }
@@ -1340,45 +1204,37 @@ export class FillStitchElement implements StitchElement {
         appendStitches(stitches, scanlineFillPolygons(closedPolygons, rowSpacing, stitchLen,
           pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance,
           staggerMinLength, interiorTravel, shortJumpDistance, false, scale,
-          settings.automaticSatinConversion === true, edgeClearance));
+          settings.automaticSatinConversion === true));
       }
     } else if (this.options.solidFill && this.options.respectHoles) {
       // Hole-aware solid fill: group each outer island with its contained
       // holes so disjoint cartoon regions don't get scanline-paired together.
       for (const group of groupContoursWithHoles(closedPolygons, minHoleArea)) {
-        const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, false, scale, settings.automaticSatinConversion === true, edgeClearance);
+        const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, false, scale, settings.automaticSatinConversion === true);
         const filledGroup = settings.letteringGraphics && tooSmall.length === 0
           ? addSafePerpendicularUnderlay(group, groupStitches, settings, scale, rowSpacing,
             stitchLen, pullComp, minRowLen, this.options.fillAngleDeg ?? 0,
-            staggerMinLength, shortJumpDistance, edgeClearance)
+            staggerMinLength, shortJumpDistance)
           : groupStitches;
         appendStitchGroup(stitches, filledGroup, this.options.trimBetweenGroups, this.options.trimJumpDistance);
       }
     } else if (this.options.solidFill) {
       for (const closed of removeContainedSolidFillContours(closedPolygons)) {
-        const group = scanlineFillPolygons([closed], rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, false, scale, settings.automaticSatinConversion === true, edgeClearance);
+        const group = scanlineFillPolygons([closed], rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, false, scale, settings.automaticSatinConversion === true);
         appendStitchGroup(stitches, group, this.options.trimBetweenGroups);
       }
     } else if (this.options.sparseFill && this.options.respectHoles) {
       for (const group of groupContoursWithHoles(closedPolygons, minHoleArea)) {
-        const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, 0, false, 0, false, 1, false, edgeClearance);
+        const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance);
         appendStitchGroup(stitches, groupStitches, this.options.trimBetweenGroups, this.options.trimJumpDistance);
       }
     } else if (this.options.sparseFill) {
       for (const closed of removeContainedSolidFillContours(closedPolygons)) {
-        const group = scanlineFillPolygons([closed], rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, 0, false, 0, false, 1, false, edgeClearance);
+        const group = scanlineFillPolygons([closed], rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance);
         appendStitchGroup(stitches, group, this.options.trimBetweenGroups);
       }
     } else {
-      appendStitches(stitches, scanlineFillPolygons(closedPolygons, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, 0, false, 0, false, 1, false, edgeClearance));
-    }
-
-    if (edgeClearance > 0 && stitches.length > 1) {
-      const safeFill = removeEdgeBandConnectors(stitches, closedPolygons,
-        Math.max(0, edgeClearance - 0.05 * scale),
-        (settings.trimJumpDistanceMm ?? 3) * scale);
-      stitches.length = 0;
-      appendStitches(stitches, safeFill);
+      appendStitches(stitches, scanlineFillPolygons(closedPolygons, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance));
     }
 
     // Handle polylines too small for fill — running stitch along outline

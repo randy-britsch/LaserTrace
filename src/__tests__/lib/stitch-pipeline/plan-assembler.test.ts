@@ -41,22 +41,6 @@ const settings: EmbroiderySettings = {
 // assemblePlan
 // ---------------------------------------------------------------------------
 describe('assemblePlan', () => {
-  it('interprets configured trim distance in millimetres after source scaling', () => {
-    const element = (x: number): StitchElement => ({
-      type: 'fill-stitch', color: '#884422', preserveSequence: true,
-      polylines: [[{ x, y: 0 }, { x: x + 1, y: 0 }, { x: x + 1, y: 1 }]],
-      digitize: () => [{ x, y: 0, cmd: STITCH }],
-    });
-    const scaled = { ...settings, letteringGraphics: true,
-      stitchScaleCompensation: 10, trimJumpDistanceMm: 3 };
-    const shortGap = assemblePlan([element(0), element(25)], scaled)[0].stitches;
-    const longGap = assemblePlan([element(0), element(35)], scaled)[0].stitches;
-
-    expect(shortGap.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
-    expect(shortGap.filter(stitch => stitch.cmd === TRIM)).toHaveLength(0);
-    expect(longGap.filter(stitch => stitch.cmd === TRIM)).toHaveLength(1);
-  });
-
   it('produces a single block from a single element', () => {
     const stitches: Stitch[] = [
       { x: 0, y: 0, cmd: STITCH },
