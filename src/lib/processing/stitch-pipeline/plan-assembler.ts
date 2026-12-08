@@ -692,7 +692,7 @@ export function assemblePlan(
       : settings.letteringGraphics ? 3 * stitchScale : 3;
     const configuredTrimGap = settings.trimJumpDistanceMm;
     const trimGap = typeof configuredTrimGap === 'number' && Number.isFinite(configuredTrimGap) && configuredTrimGap >= 0
-      ? Math.max(directBridgeGap, configuredTrimGap)
+      ? Math.max(directBridgeGap, configuredTrimGap * stitchScale)
       : defaultTrimGap;
     const objectByStitches = new Map(objects.map(object => [object.stitches, object]));
     const ordered = settings.letteringGraphics && !preserveSequence
