@@ -15,7 +15,7 @@ function insideEvenOdd(point: Point, contours: readonly (readonly Point[])[]): b
   return contours.reduce((inside, contour) => inside !== pointInsideContour(point, contour), false);
 }
 
-export function distanceToContour(point: Point, contour: readonly Point[]): number {
+function distanceToContour(point: Point, contour: readonly Point[]): number {
   let nearest = Infinity;
   for (let index = 0; index < contour.length; index++) {
     const a = contour[index];
