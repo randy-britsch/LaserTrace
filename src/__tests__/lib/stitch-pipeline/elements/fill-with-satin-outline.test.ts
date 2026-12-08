@@ -103,6 +103,37 @@ describe('FillWithSatinOutlineElement', () => {
     }
   });
 
+  it('keeps complete fill when a narrow shape has no reliable satin rail', () => {
+    const narrow: Point[][] = [[
+      { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 18 },
+      { x: 0, y: 18 }, { x: 0, y: 0 },
+    ]];
+    const settings = { ...DEFAULT_EMBROIDERY_SETTINGS,
+      rowSpacing: 0.25, pullCompensation: 0, fillMethod: 'tatami' as const };
+    const plainFill = new FillStitchElement(narrow, '#202020').digitize(settings);
+    const combined = new FillWithSatinOutlineElement(narrow, '#202020').digitize(settings);
+
+    expect(plainFill.filter(stitch => stitch.cmd === STITCH).length).toBeGreaterThan(0);
+    expect(combined).toEqual(plainFill);
+  });
+
+  it('keeps a narrow ring filled while its counter remains open', () => {
+    const ring: Point[][] = [square[0], [
+      { x: 1, y: 1 }, { x: 19, y: 1 },
+      { x: 19, y: 19 }, { x: 1, y: 19 }, { x: 1, y: 1 },
+    ]];
+    const settings = { ...DEFAULT_EMBROIDERY_SETTINGS,
+      rowSpacing: 0.25, pullCompensation: 0, fillMethod: 'tatami' as const };
+    const plainFill = new FillStitchElement(ring, '#202020').digitize(settings);
+    const combined = new FillWithSatinOutlineElement(ring, '#202020').digitize(settings);
+
+    expect(combined).toEqual(plainFill);
+    expect(combined.filter(stitch => stitch.cmd === STITCH).length).toBeGreaterThan(0);
+    for (const stitch of combined.filter(stitch => stitch.cmd === STITCH)) {
+      expect(stitch.x <= 1 || stitch.x >= 19 || stitch.y <= 1 || stitch.y >= 19).toBe(true);
+    }
+  });
+
   it('ends an interrupted satin loop at its gap instead of jumping back across it', () => {
     const neck: Point[][] = [[
       { x: 0, y: 0 }, { x: 12, y: 0 }, { x: 12, y: 3 },
