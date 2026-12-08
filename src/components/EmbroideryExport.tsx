@@ -10,6 +10,7 @@ import { addNarrowLineZigzag, connectShortLineArtJumps, insetStitchPlan } from '
 import { embroideryArtworkAspectRatio } from '@/lib/embroidery/object-adapter';
 import { digitizeSatinTracedLines } from '@/lib/embroidery/traced-line-satin';
 import { assessSmallSatinQuality } from '@/lib/embroidery/small-satin-quality';
+import { removeCoveredTinyRuns } from '@/lib/embroidery/covered-tiny-runs';
 import {
   readConversionResponse,
   type EmbroideryTraceProgress,
@@ -2667,9 +2668,12 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     const sizedPlan = useTracedSatin && satinDesignWidthMm != null
       ? fitPlanToHoopCanvas(basePlan, settings.hoopWidth, settings.hoopHeight, satinDesignWidthMm)
       : basePlan;
-    if (!userEditedColors) return sizedPlan;
-    return remapStitchPlanThreadColors(sizedPlan, settings.threadColors);
-  }, [basePlan, userEditedColors, settings.threadColors, settings.hoopWidth, settings.hoopHeight, satinDesignWidthMm, useTracedSatin]);
+    const visiblePlan = imageData && !isDirectSvgUpload && !importedPlan
+      ? removeCoveredTinyRuns(sizedPlan, settings.trimJumpDistanceMm)
+      : sizedPlan;
+    if (!userEditedColors) return visiblePlan;
+    return remapStitchPlanThreadColors(visiblePlan, settings.threadColors);
+  }, [basePlan, imageData, importedPlan, isDirectSvgUpload, userEditedColors, settings.threadColors, settings.trimJumpDistanceMm, settings.hoopWidth, settings.hoopHeight, satinDesignWidthMm, useTracedSatin]);
 
   const lineArtExportInputFingerprint = useMemo(() => JSON.stringify({
     imageHead: imageData?.slice(0, 96) ?? null,
