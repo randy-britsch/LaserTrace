@@ -7,6 +7,7 @@ import type {
 } from './types';
 import { detectLogoLikeSignals, type LogoDetectionSignals } from './logo-detection';
 import { detectEdgeBackground } from '../color-quantization';
+import { removeNoisyTranslucentFringe } from './alpha-artifact-cleanup';
 
 const SAMPLE_MAX_DIMENSION = 384;
 const ALPHA_OPAQUE_THRESHOLD = 245;
@@ -834,6 +835,8 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
+
+  if (hasAlpha) removeNoisyTranslucentFringe(data);
 
   const sampleWidth = info.width;
   const sampleHeight = info.height;

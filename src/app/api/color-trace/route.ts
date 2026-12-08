@@ -72,6 +72,7 @@ import {
 import { distance, flattenPath, parseSvgPath, type Point } from '@/lib/processing/svg-path';
 import { vectorize } from '@/lib/processing/vectorize';
 import { DEFAULT_SETTINGS } from '@/lib/types';
+import { removeNoisyTranslucentFringe } from '@/lib/embroidery/alpha-artifact-cleanup';
 import { resolveArtworkStyle, logPerceptionHeuristicDiscrepancy, type PerceptionCategoryHint } from './perception-classify';
 
 interface ColorStats {
@@ -3178,6 +3179,7 @@ export async function POST(request: NextRequest) {
       .toBuffer({ resolveWithObject: true });
 
     const rgbaPixels = new Uint8Array(rgbaData);
+    if (hasAlpha) removeNoisyTranslucentFringe(rgbaPixels);
 
     // Build an alpha mask and an RGB-only buffer (flattened onto white for opaque pixels)
     const alphaMask = new Uint8Array(w * h);
