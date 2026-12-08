@@ -8,6 +8,8 @@ const OUTLINE_WIDTH_MM = 1.2;
 const OUTER_EDGE_INSET_MM = 0.1;
 const MIN_OUTLINE_WIDTH_MM = 0.45;
 const OUTLINE_ADVANCE_MM = 0.4;
+const MIN_SATIN_SAMPLE_COVERAGE = 0.95;
+const MAX_UNCOVERED_SAMPLES = 1;
 
 function sampleClosedContour(contour: Point[], advance: number): Point[] {
   const ring = contour.length > 1 && Math.hypot(
@@ -91,65 +93,87 @@ function canBridgeSatinGap(from: Point, to: Point, group: Point[][], scale: numb
   return length <= 2 * scale || staysInSatinBand(from, to, group, scale);
 }
 
-function insetSatinOutline(polylines: Point[][], scale: number, preferredEntry?: Point): Stitch[] {
-  const stitches: Stitch[] = [];
+type SatinContour = { group: Point[][]; pairs: [Point, Point][] };
+
+function sampleSatinContours(polylines: Point[][], scale: number): SatinContour[] | null {
+  const contours: SatinContour[] = [];
   for (const group of groupContoursWithHoles(polylines)) {
     for (const contour of group) {
       const samples = sampleClosedContour(contour, OUTLINE_ADVANCE_MM * scale);
-      if (samples.length < 3) continue;
+      if (samples.length < 3) return null;
       const pairs: [Point, Point][] = [];
+      const valid: boolean[] = [];
       for (let sampleIndex = 0; sampleIndex < samples.length; sampleIndex++) {
         const previous = samples[(sampleIndex - 1 + samples.length) % samples.length];
         const next = samples[(sampleIndex + 1) % samples.length];
         const tangentLength = Math.hypot(next.x - previous.x, next.y - previous.y);
-        if (tangentLength < 0.001) continue;
+        if (tangentLength < 0.001) { valid.push(false); continue; }
         const pair = insetRailPair(samples[sampleIndex], {
           x: -(next.y - previous.y) / tangentLength,
           y: (next.x - previous.x) / tangentLength,
         }, group, scale);
+        valid.push(!!pair);
         if (pair) pairs.push(pair);
       }
-      if (pairs.length === 0) continue;
-
-      // Start after a gap that cannot be sewn. Ending there avoids a needless
-      // jump back to the first rail pair. On a continuous loop, close the pass.
-      const connections = pairs.map((pair, index) => {
-        const preceding = pairs[(index - 1 + pairs.length) % pairs.length];
-        return canBridgeSatinGap(preceding[1], pair[0], group, scale);
-      });
-      const breaks: number[] = [];
-      for (let index = 0; index < connections.length; index++) {
-        if (!connections[index]) breaks.push(index);
+      let longestMissing = 0;
+      let currentMissing = 0;
+      for (let index = 0; index < valid.length * 2; index++) {
+        currentMissing = valid[index % valid.length] ? 0 : currentMissing + 1;
+        longestMissing = Math.max(longestMissing, currentMissing);
       }
-      const candidates = breaks.length > 0 ? breaks : pairs.map((_, index) => index);
-      const entry = stitches.at(-1) ?? preferredEntry;
-      const start = entry ? candidates.reduce((best, index) =>
-        Math.hypot(pairs[index][0].x - entry.x, pairs[index][0].y - entry.y)
-          < Math.hypot(pairs[best][0].x - entry.x, pairs[best][0].y - entry.y)
-          ? index : best, candidates[0]) : candidates[0];
-      const count = pairs.length + (breaks.length === 0 ? 1 : 0);
-      for (let index = 0; index < count; index++) {
-        const pairIndex = (start + index) % pairs.length;
-        const pair = pairs[pairIndex];
-        for (const point of pair) {
-          const prior = stitches[stitches.length - 1];
-          if (prior) {
-            const canBridge = point === pair[0] && index > 0
-              ? connections[pairIndex] : canBridgeSatinGap(prior, point, group, scale);
-            if (!canBridge) {
-              stitches.push({ x: point.x, y: point.y, cmd: JUMP });
-            } else {
-              const length = Math.hypot(prior.x - point.x, prior.y - point.y);
-              const segments = Math.ceil(length / (2 * scale));
-              for (let part = 1; part < segments; part++) {
-                const t = part / segments;
-                stitches.push({ x: prior.x + (point.x - prior.x) * t,
-                  y: prior.y + (point.y - prior.y) * t, cmd: STITCH });
-              }
+      // The center fill reserves the edge for satin. If the rail cannot cover
+      // that edge, use one complete fill treatment for this shape.
+      if (pairs.length / samples.length < MIN_SATIN_SAMPLE_COVERAGE
+        || Math.min(longestMissing, samples.length) > MAX_UNCOVERED_SAMPLES) {
+        return null;
+      }
+      contours.push({ group, pairs });
+    }
+  }
+  return contours;
+}
+
+function insetSatinOutline(contours: SatinContour[], scale: number, preferredEntry?: Point): Stitch[] {
+  const stitches: Stitch[] = [];
+  for (const { group, pairs } of contours) {
+    // Start after a gap that cannot be sewn. Ending there avoids a needless
+    // jump back to the first rail pair. On a continuous loop, close the pass.
+    const connections = pairs.map((pair, index) => {
+      const preceding = pairs[(index - 1 + pairs.length) % pairs.length];
+      return canBridgeSatinGap(preceding[1], pair[0], group, scale);
+    });
+    const breaks: number[] = [];
+    for (let index = 0; index < connections.length; index++) {
+      if (!connections[index]) breaks.push(index);
+    }
+    const candidates = breaks.length > 0 ? breaks : pairs.map((_, index) => index);
+    const entry = stitches.at(-1) ?? preferredEntry;
+    const start = entry ? candidates.reduce((best, index) =>
+      Math.hypot(pairs[index][0].x - entry.x, pairs[index][0].y - entry.y)
+        < Math.hypot(pairs[best][0].x - entry.x, pairs[best][0].y - entry.y)
+        ? index : best, candidates[0]) : candidates[0];
+    const count = pairs.length + (breaks.length === 0 ? 1 : 0);
+    for (let index = 0; index < count; index++) {
+      const pairIndex = (start + index) % pairs.length;
+      const pair = pairs[pairIndex];
+      for (const point of pair) {
+        const prior = stitches[stitches.length - 1];
+        if (prior) {
+          const canBridge = point === pair[0] && index > 0
+            ? connections[pairIndex] : canBridgeSatinGap(prior, point, group, scale);
+          if (!canBridge) {
+            stitches.push({ x: point.x, y: point.y, cmd: JUMP });
+          } else {
+            const length = Math.hypot(prior.x - point.x, prior.y - point.y);
+            const segments = Math.ceil(length / (2 * scale));
+            for (let part = 1; part < segments; part++) {
+              const t = part / segments;
+              stitches.push({ x: prior.x + (point.x - prior.x) * t,
+                y: prior.y + (point.y - prior.y) * t, cmd: STITCH });
             }
           }
-          stitches.push({ x: point.x, y: point.y, cmd: STITCH });
         }
+        stitches.push({ x: point.x, y: point.y, cmd: STITCH });
       }
     }
   }
@@ -208,17 +232,18 @@ export class FillWithSatinOutlineElement implements StitchElement {
     // The pipeline digitizes in source coordinates, then fits stitches to the hoop.
     // Convert physical millimetres to source units before sampling the perimeter.
     const scale = settings.stitchScaleCompensation ?? 1;
+    const satinContours = sampleSatinContours(this.polylines, scale);
+    if (!satinContours || satinContours.length === 0) {
+      return new FillStitchElement(this.polylines, this.color, this.fillOptions).digitize(settings);
+    }
     // The satin owns the complete edge band. Tatami only covers the remaining
     // center, so narrow lettering cannot receive a full fill underneath it.
     const fill = new FillStitchElement(this.polylines, this.color, {
       ...this.fillOptions,
       edgeClearance: (OUTER_EDGE_INSET_MM + OUTLINE_WIDTH_MM) * scale,
     }).digitize(settings);
-    const outline = insetSatinOutline(this.polylines, scale, fill.at(-1));
+    const outline = insetSatinOutline(satinContours, scale, fill.at(-1));
 
-    if (outline.length === 0) {
-      return new FillStitchElement(this.polylines, this.color, this.fillOptions).digitize(settings);
-    }
     if (fill.length === 0) return outline;
 
     return joinStitches(fill, outline, this.polylines, scale);
