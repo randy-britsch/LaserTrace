@@ -17,8 +17,8 @@ function outlineOf(polylines: Point[][], settings = DEFAULT_EMBROIDERY_SETTINGS)
   const fillLength = new FillStitchElement(polylines, '#202020', {
     edgeClearance: 1.3 * (settings.stitchScaleCompensation ?? 1),
   }).digitize(settings).length;
-  return new FillWithSatinOutlineElement(polylines, '#202020')
-    .digitize(settings).slice(fillLength + 1);
+  const combined = new FillWithSatinOutlineElement(polylines, '#202020').digitize(settings);
+  return combined.slice(fillLength + (combined[fillLength]?.cmd === JUMP ? 1 : 0));
 }
 
 function distanceToEdge(point: Point, contours: Point[][]): number {
@@ -37,15 +37,19 @@ function distanceToEdge(point: Point, contours: Point[][]): number {
 }
 
 describe('FillWithSatinOutlineElement', () => {
-  it('produces fill + JUMP + outline when both fill and outline have stitches', () => {
+  it('joins fill to satin inside the edge band when a short safe route exists', () => {
     const el = new FillWithSatinOutlineElement(square, '#202020');
     const stitches = el.digitize(DEFAULT_EMBROIDERY_SETTINGS);
 
-    // Both phases produced output — must contain at least one JUMP joining them.
     const jumps = stitches.filter(s => s.cmd === JUMP);
     const stitchCmds = stitches.filter(s => s.cmd === STITCH);
     expect(stitchCmds.length).toBeGreaterThan(0);
-    expect(jumps.length).toBeGreaterThanOrEqual(1);
+    expect(jumps).toHaveLength(0);
+    for (let index = 1; index < stitches.length; index++) {
+      if (stitches[index].cmd === STITCH && stitches[index - 1].cmd === STITCH) {
+        expect(segmentWithinFill(stitches[index - 1], stitches[index], square)).toBe(true);
+      }
+    }
   });
 
   it('reserves the satin edge band instead of laying tatami under it', () => {
@@ -95,6 +99,25 @@ describe('FillWithSatinOutlineElement', () => {
     for (let index = 1; index < stitches.length; index++) {
       if (stitches[index].cmd === STITCH && stitches[index - 1].cmd === STITCH) {
         expect(segmentWithinFill(stitches[index - 1], stitches[index], narrow)).toBe(true);
+      }
+    }
+  });
+
+  it('ends an interrupted satin loop at its gap instead of jumping back across it', () => {
+    const neck: Point[][] = [[
+      { x: 0, y: 0 }, { x: 12, y: 0 }, { x: 12, y: 3 },
+      { x: 7, y: 3 }, { x: 7, y: 7 }, { x: 12, y: 7 },
+      { x: 12, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 7 },
+      { x: 5, y: 7 }, { x: 5, y: 3 }, { x: 0, y: 3 },
+    ]];
+    const settings = { ...DEFAULT_EMBROIDERY_SETTINGS,
+      rowSpacing: 0.5, fillMethod: 'tatami' as const };
+    const stitches = new FillWithSatinOutlineElement(neck, '#202020').digitize(settings);
+
+    expect(stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(1);
+    for (let index = 1; index < stitches.length; index++) {
+      if (stitches[index].cmd === STITCH && stitches[index - 1].cmd === STITCH) {
+        expect(segmentWithinFill(stitches[index - 1], stitches[index], neck)).toBe(true);
       }
     }
   });
@@ -224,6 +247,22 @@ describe('FillWithSatinOutlineElement', () => {
           y: center[index - 1].y + t * (center[index].y - center[index - 1].y),
         };
         expect(distanceToEdge(sample, ring)).toBeGreaterThanOrEqual(1.25);
+      }
+    }
+  });
+
+  it('connects neighboring satin contours through a narrow filled ring without crossing its counter', () => {
+    const ring: Point[][] = [square[0], [
+      { x: 1.5, y: 1.5 }, { x: 18.5, y: 1.5 },
+      { x: 18.5, y: 18.5 }, { x: 1.5, y: 18.5 }, { x: 1.5, y: 1.5 },
+    ]];
+    const stitches = new FillWithSatinOutlineElement(ring, '#202020')
+      .digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, rowSpacing: 0.4, fillMethod: 'tatami' });
+
+    expect(stitches.filter(stitch => stitch.cmd === JUMP)).toHaveLength(0);
+    for (let index = 1; index < stitches.length; index++) {
+      if (stitches[index].cmd === STITCH && stitches[index - 1].cmd === STITCH) {
+        expect(segmentWithinFill(stitches[index - 1], stitches[index], ring)).toBe(true);
       }
     }
   });
