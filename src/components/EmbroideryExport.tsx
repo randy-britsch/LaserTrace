@@ -1060,6 +1060,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const [showPaletteSelector, setShowPaletteSelector] = useState(false);
   const [showAnimated, setShowAnimated] = useState(false);
   const [importedPlan, setImportedPlan] = useState<StitchPlan | null>(initialPlan ?? null);
+  const [importedFileName, setImportedFileName] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [textRegions, setTextRegions] = useState<EditableTextRegion[]>([]);
@@ -2052,6 +2053,13 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const requestedTextSizeMm = (region: EditableTextRegion, isBelowImage: boolean): number | undefined => {
     if (typeof region.fontSizeMm === 'number' && Number.isFinite(region.fontSizeMm)) {
       return region.fontSizeMm;
+    }
+    // Embroidery lettering uses a physical height in millimeters whether it
+    // overlays detected text or sits below the source artwork. Keeping this
+    // value for OCR replacements prevents the stitch font from being scaled
+    // only by the raster OCR box height.
+    if (getFontOption(region.fontId).embroideryAssetPath && region.sizeMode && region.sizeMode !== 'auto') {
+      return getTextSizeOption(region.sizeMode).textOnlyFontSizeMm;
     }
     if (!isBelowImage || !region.sizeMode || region.sizeMode === 'auto') return undefined;
     return getTextSizeOption(region.sizeMode).textOnlyFontSizeMm;
@@ -3280,6 +3288,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       }
       if (imported) {
         setImportedPlan(imported);
+        setImportedFileName(file.name);
         setAutoModernPreview(null);
         setAutoModernPreviewExport(null);
         setAutoModernPreviewFingerprint(null);
@@ -3304,6 +3313,21 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   };
 
   const downloadInkstitchSvg = () => {
+    if (importedPlan && !showTextOverlay) {
+      const svg = stitchPlanToSvg(importedPlan);
+      const importedBaseName = importedFileName
+        ? importedFileName.replace(/\.[^.]+$/, '')
+        : fileName;
+      const blob = new Blob([svg], { type: 'image/svg+xml' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${safeFileName(importedBaseName)}-stitch-preview.svg`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+
     const svg = embroideryInputSvg;
     if (!svg) return;
 
@@ -5040,23 +5064,34 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
           )}
           <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
             {effectiveExportMode === 'direct' ? (
-              <button
-                onClick={downloadMachineFile}
-                disabled={(!stitchPlan && !imageData) || (stitchPlan?.stitchCount === 0 && !lineArtExportPlan?.stitchCount && !modernLogoFlatPreview?.stitchCount && !modernPatchPreview?.stitchCount) || isColorTracing || isRotatingImage || Boolean(rotationError) || (rotationRequested && !colorSvg) || Boolean(manualReviewExportReason) || !textArtworkReady || !smallSatinReviewComplete}
-                className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
-                aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
-                aria-describedby={smallSatinQualityWarning ? 'small-satin-quality-warning' : undefined}
-              >
-                {isColorTracing ? 'Preparing export...' : `Download .${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat : 'pes'}`}
-              </button>
+              <>
+                <button
+                  onClick={downloadMachineFile}
+                  disabled={(!stitchPlan && !imageData) || (stitchPlan?.stitchCount === 0 && !lineArtExportPlan?.stitchCount && !modernLogoFlatPreview?.stitchCount && !modernPatchPreview?.stitchCount) || isColorTracing || isRotatingImage || Boolean(rotationError) || (rotationRequested && !colorSvg) || Boolean(manualReviewExportReason) || !textArtworkReady || !smallSatinReviewComplete}
+                  className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 rounded-lg"
+                  aria-label={`Download ${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat.toUpperCase() : 'PES'} file`}
+                  aria-describedby={smallSatinQualityWarning ? 'small-satin-quality-warning' : undefined}
+                >
+                  {isColorTracing ? 'Preparing export...' : `Download .${['pes','dst','jef','vp3','exp'].includes(settings.targetFormat) ? settings.targetFormat : 'pes'}`}
+                </button>
+                {importedPlan && !showTextOverlay && (
+                  <button
+                    onClick={downloadInkstitchSvg}
+                    className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg"
+                    aria-label="Download stitch preview SVG"
+                  >
+                    Download Stitch Preview SVG
+                  </button>
+                )}
+              </>
             ) : (
               <button
                 onClick={downloadInkstitchSvg}
-                disabled={!embroideryInputSvg}
+                disabled={importedPlan && !showTextOverlay ? false : !embroideryInputSvg}
                 className="btn-lift px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 rounded-lg"
-                aria-label="Download Ink/Stitch SVG"
+                aria-label={importedPlan && !showTextOverlay ? 'Download stitch preview SVG' : 'Download Ink/Stitch SVG'}
               >
-                Download Ink/Stitch SVG
+                {importedPlan && !showTextOverlay ? 'Download Stitch Preview SVG' : 'Download Ink/Stitch SVG'}
               </button>
             )}
             {previewResult && (
@@ -5101,7 +5136,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               />
               {importedPlan && (
                 <button
-                  onClick={() => { setImportedPlan(null); setImportStatus(null); onColorSvgChange?.(colorSvg ?? null); }}
+                  onClick={() => { setImportedPlan(null); setImportedFileName(null); setImportStatus(null); onColorSvgChange?.(colorSvg ?? null); }}
                   className="text-[10px] text-red-500 hover:text-red-700 transition-colors whitespace-nowrap"
                 >
                   Clear import
@@ -5116,6 +5151,11 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                 className={`text-[10px] mt-1 ${importStatus.startsWith('Failed') || importStatus.startsWith('Unsupported') ? 'text-red-500' : 'text-emerald-600'}`}
               >
                 {importStatus}
+              </p>
+            )}
+            {importedPlan && (
+              <p className="text-[10px] text-text-muted mt-1">
+                The stitch preview SVG is for viewing stitch geometry; it does not retain editable satin settings or trim commands.
               </p>
             )}
           </div>

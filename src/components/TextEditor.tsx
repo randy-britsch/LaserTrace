@@ -89,10 +89,11 @@ function selectedTextSizeMode(
   region: EditableTextRegion,
   textOnlyMode: boolean,
   options = getRegionSizeOptions(textOnlyMode, region.fontId),
+  measuredHeightMm?: number,
 ): TextSizeMode | '' {
   if (options.length === 0) return '';
   if (options.some(option => option.value === region.sizeMode)) return region.sizeMode as TextSizeMode;
-  const currentSize = region.fontSizeMm ?? region.fontSize ?? region.bbox.height * 0.85;
+  const currentSize = measuredHeightMm ?? region.fontSizeMm ?? region.fontSize ?? region.bbox.height * 0.85;
   const nearest = options.reduce((best, option) => (
     Math.abs((option.textOnlyFontSizeMm ?? currentSize) - currentSize)
       < Math.abs((best.textOnlyFontSizeMm ?? currentSize) - currentSize)
@@ -283,6 +284,16 @@ export default function TextEditor({
     ? { w: hoopWidthForFit, h: hoopHeightForFit }
     : null;
 
+  function currentRegionHeightMm(region: EditableTextRegion): number {
+    if (typeof region.fontSizeMm === 'number' && Number.isFinite(region.fontSizeMm)) return region.fontSizeMm;
+    const selectedSize = getTextSizeOption(region.sizeMode).textOnlyFontSizeMm;
+    if (selectedSize !== undefined && region.sizeMode !== 'auto') return selectedSize;
+    if (!textOnlyMode && imageDims?.w && hoopWidthMm) {
+      return Math.max(0.1, region.bbox.height * 0.85 * hoopWidthMm / imageDims.w);
+    }
+    return Math.max(0.1, region.fontSize || region.bbox.height * 0.85);
+  }
+
   useEffect(() => {
     if (regions.length === 0) return;
 
@@ -349,7 +360,7 @@ export default function TextEditor({
         const supportedSizes = getFittingSizeOptions({ ...r, fontId }).length > 0
           ? getFittingSizeOptions({ ...r, fontId })
           : getSupportedTextSizeOptions(fontId);
-        const currentSize = r.fontSizeMm ?? getTextSizeOption(r.sizeMode).textOnlyFontSizeMm ?? 18;
+        const currentSize = currentRegionHeightMm(r);
         const nearest = supportedSizes.reduce((best, option) => (
           Math.abs((option.textOnlyFontSizeMm ?? currentSize) - currentSize)
             < Math.abs((best.textOnlyFontSizeMm ?? currentSize) - currentSize)
@@ -374,9 +385,7 @@ export default function TextEditor({
     const imageUnitsPerMm = !textOnlyMode && imageDims?.w && hoopWidthMm
       ? imageDims.w / Math.max(1, hoopWidthMm)
       : 1;
-    const currentFontSizeMm = region.fontSizeMm
-      ?? getTextSizeOption(region.sizeMode ?? 'auto').textOnlyFontSizeMm
-      ?? 18;
+    const currentFontSizeMm = currentRegionHeightMm(region);
     const widthScale = fontSizeMm / Math.max(0.001, currentFontSizeMm);
     const requestedWidth = Math.max(30, Math.round(region.bbox.width * widthScale));
     const hoopMargin = textOnlyMode && imageDims?.w ? TEXT_HOOP_MARGIN_MM : 0;
@@ -645,7 +654,9 @@ export default function TextEditor({
         const hoopLimited = hoopFitApplies
           && Boolean(textBounds && hoopDimensionsForFit && largestSupportedSizeMm !== undefined
             && hoopMaxSizeMm + 0.001 < largestSupportedSizeMm);
-        const selectedSizeMode = selectedTextSizeMode(region, textOnlyMode, sizeOptions);
+        const currentHeightMm = currentRegionHeightMm(region);
+        const fontOption = getFontOption(region.fontId);
+        const selectedSizeMode = selectedTextSizeMode(region, textOnlyMode, sizeOptions, currentHeightMm);
 
         return (
         <div
@@ -712,7 +723,7 @@ export default function TextEditor({
               />
             </div>
 
-            {textOnlyMode && (
+            {(textOnlyMode || isEmbroideryFont(region.fontId)) && (
               <div className="w-24">
                 <label className="text-xs text-gray-500 block mb-1">Height mm</label>
                 <input
@@ -720,7 +731,7 @@ export default function TextEditor({
                   min={getFontOption(region.fontId).minSizeMm}
                   max={hoopMaxSizeMm}
                   step={1}
-                  value={region.fontSizeMm ?? Math.round((region.fontSize || region.bbox.height * 0.85))}
+                  value={Math.round((region.fontSizeMm ?? currentRegionHeightMm(region)) * 10) / 10}
                   onChange={e => handleFontSizeChange(region.id, Number(e.target.value))}
                   disabled={!fitCheckReady || fitUnavailable}
                   className="w-full bg-gray-900 border border-gray-600 text-gray-200 px-2 py-1.5 rounded text-xs"
@@ -742,6 +753,11 @@ export default function TextEditor({
               {`The ${formatHoopSize(hoopDimensionsForFit)} hoop limits "${region.text}" to ${largestFittingSizeMm} mm tall. Larger sizes would exceed the safe stitching area; use a larger hoop or shorten the text.`}
             </p>
           )}
+          {isEmbroideryFont(region.fontId) && currentHeightMm + 0.001 < fontOption.minSizeMm && (
+            <p role="status" className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+              {`Detected lettering is about ${Math.round(currentHeightMm * 10) / 10} mm tall. ${fontOption.label} recommends at least ${fontOption.minSizeMm} mm; increase the height and check that the replacement clears nearby stitching.`}
+            </p>
+          )}
 
           <div className="mt-2 rounded border border-gray-700 bg-gray-100 px-3 py-2 overflow-hidden">
             <EmbroideryFontPreview
@@ -749,16 +765,16 @@ export default function TextEditor({
               text={region.text || 'Text preview'}
               fontId={region.fontId}
               color={region.textColor ?? defaultTextColor}
-              fontSizeMm={textOnlyMode ? region.fontSizeMm : undefined}
+              fontSizeMm={textOnlyMode || isEmbroideryFont(region.fontId) ? region.fontSizeMm : undefined}
               sizeMode={region.sizeMode}
               className="block w-full text-center text-gray-950"
               style={{
                 fontFamily: `"${fontFamilyForFontId(region.fontId)}", ${FONT_OPTIONS.find(f => f.id === region.fontId)?.style ?? 'cursive'}`,
                   filter: 'drop-shadow(0 0 1px #111827) drop-shadow(0 0 2px #111827)',
-                height: textOnlyMode && region.fontSizeMm
+                height: (textOnlyMode || isEmbroideryFont(region.fontId)) && region.fontSizeMm
                   ? Math.max(24, Math.min(60, Math.round(region.fontSizeMm * 1.25)))
                   : getTextSizeOption(region.sizeMode).previewFontSizePx * 1.25,
-                fontSize: textOnlyMode && region.fontSizeMm
+                fontSize: (textOnlyMode || isEmbroideryFont(region.fontId)) && region.fontSizeMm
                   ? Math.max(16, Math.min(52, Math.round(region.fontSizeMm * 1.1)))
                   : getTextSizeOption(region.sizeMode).previewFontSizePx,
                 lineHeight: 1.15,

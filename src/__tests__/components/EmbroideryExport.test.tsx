@@ -824,6 +824,42 @@ describe('EmbroideryExport', () => {
     expect(screen.getByText('Clear import')).toBeInTheDocument();
   });
 
+  it('downloads a stitch-preview SVG for an imported embroidery file in direct mode', async () => {
+    readPesMock.mockReturnValue(MINIMAL_STITCH_PLAN);
+    let downloadedFilename: string | null = null;
+    const originalCreateElement = document.createElement.bind(document);
+    jest.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const element = originalCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        Object.defineProperty(element, 'click', {
+          configurable: true,
+          value: jest.fn(() => {
+            downloadedFilename = (element as HTMLAnchorElement).download;
+          }),
+        });
+      }
+      return element;
+    });
+
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
+    const file = new File([new Uint8Array([1, 2, 3])], 'sample.pes', {
+      type: 'application/octet-stream',
+    });
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: jest.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer),
+    });
+    fireEvent.change(screen.getByLabelText('Import PES or DST file'), {
+      target: { files: [file] },
+    });
+
+    await screen.findByText('Clear import');
+    fireEvent.click(screen.getByRole('button', { name: 'Download stitch preview SVG' }));
+
+    expect(downloadedFilename).toBe('sample-stitch-preview.svg');
+    expect(URL.createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
+  });
+
   it('disables download when no SVG exists', () => {
     render(<EmbroideryExport svgContent={null} />);
 
