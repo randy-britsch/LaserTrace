@@ -865,6 +865,30 @@ describe('createElements', () => {
     expect(elements[0].type).toBe('fill-with-satin-outline');
   });
 
+  it('keeps overlapping traced fill regions filled in auto_fill_outline mode', () => {
+    const settings: EmbroiderySettings = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill_outline',
+      rowSpacing: 1,
+      fillStitchLength: 3,
+      pullCompensation: 0,
+    };
+    const overlappingContours: Point[][] = [
+      [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }],
+      [{ x: 5, y: 0 }, { x: 15, y: 0 }, { x: 15, y: 10 }, { x: 5, y: 10 }, { x: 5, y: 0 }],
+    ];
+    const elements = createElements(
+      [{ d: 'M0 0 H10 V10 H0 Z M5 0 H15 V10 H5 Z', color: '#ff0000', paintType: 'fill' }],
+      [overlappingContours],
+      settings,
+      ['#ff0000'],
+    );
+    const stitches = elements[0].digitize(settings);
+
+    expect(stitches.some(stitch => stitch.cmd === STITCH
+      && stitch.y > 4 && stitch.y < 6 && stitch.x > 6 && stitch.x < 9)).toBe(true);
+  });
+
   it('creates FillWithRunningOutlineElement when stitchType is outline_light_fill', () => {
     const settings: EmbroiderySettings = {
       ...DEFAULT_EMBROIDERY_SETTINGS,

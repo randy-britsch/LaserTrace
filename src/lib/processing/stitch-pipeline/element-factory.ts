@@ -1544,6 +1544,14 @@ export function createElements(
     const sparseFillScale = Math.max(1, settings.stitchScaleCompensation ?? 1);
     const fillOptions: FillStitchOptions = {
       solidFill: isSolidFillMode
+        // Selecting Fill + satin outline is an explicit request to sew filled
+        // areas. Generic traced fills often carry no fill-mode metadata; when
+        // left unmarked they were scan-converted together with even/odd
+        // semantics, which could cancel overlapping script strokes and leave
+        // only scattered satin edge fragments.
+        || (settings.stitchType === 'auto_fill_outline'
+          && path.paintType === 'fill'
+          && !effectiveSparseFillMode)
         || (isFillRegionRole && !effectiveSparseFillMode)
         || (isCartoonSolidFillPath && (!hasExplicitStitchRole || isFillRegionRole))
         || isDirectSvgSolidFillPath
@@ -1574,7 +1582,10 @@ export function createElements(
       // outer fill (e.g. the V-gap between legs inside a body-shadow shape).
       // Honor those holes during solid scanline fill instead of treating each
       // contour as an independent island.
-      respectHoles: isCartoonSolidFillPath || path.lineArtSourceInk === true || settings.letteringGraphics === true,
+      respectHoles: isCartoonSolidFillPath
+        || path.lineArtSourceInk === true
+        || settings.letteringGraphics === true
+        || settings.stitchType === 'auto_fill_outline',
       evenOddFill: path.fillRule === 'evenodd' || path.lineArtSourceInk === true,
       trimBetweenGroups: (shouldTrimCartoonTravel && !settings.flatOutlinedIllustration)
         || settings.letteringGraphics === true,
