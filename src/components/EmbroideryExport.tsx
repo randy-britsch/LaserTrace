@@ -2452,12 +2452,16 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         if (result.regions.length > 0) {
           const regions = result.regions.map(r => ({
             ...r,
+            origin: 'detected' as const,
             fontId: defaultFontForText(r.text),
             sizeMode: 'auto' as const,
             textColor: settings.threadColors[0] ?? '#000000',
             placement: 'image' as const,
           }));
-          setTextRegions(regions);
+          setTextRegions(current => [
+            ...regions,
+            ...current.filter(region => region.origin === 'manual'),
+          ]);
         }
       })
       .catch((err) => {
@@ -2628,7 +2632,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     setLineArtExportPlan(null);
     setLineArtExportPreview(null);
     setLineArtExportFingerprint(null);
-    setTextRegions(regions);
+    setTextRegions(regions.map(region => ({ ...region, origin: 'manual' as const })));
   };
 
   const previewResult = useMemo(() => {

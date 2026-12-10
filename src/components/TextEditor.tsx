@@ -17,6 +17,7 @@ import TextRegionOverlay from './TextRegionOverlay';
 import EmbroideryFontPreview from './EmbroideryFontPreview';
 
 export interface EditableTextRegion extends TextRegion {
+  origin?: 'manual' | 'detected';
   fontId?: string;
   sizeMode?: TextSizeMode;
   textColor?: string;
@@ -474,6 +475,7 @@ export default function TextEditor({
 
     const newRegion: EditableTextRegion = {
       id: `manual-text-${++manualIdCounter}`,
+      origin: 'manual',
       text: isTextOnly ? 'Text' : 'Your text here',
       confidence: 100,
       bbox: { x, y, width: regionW, height: regionH },
@@ -592,7 +594,17 @@ export default function TextEditor({
           {!textOnlyMode && (
             <button
               type="button"
-              onClick={handleAddBelow}
+              onClick={handleAddOnImage}
+              className="text-xs font-semibold text-purple-950 dark:text-purple-100 bg-white/80 dark:bg-purple-900/50 border border-purple-400 dark:border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
+              title="Add a text box yourself when OCR misses a line"
+            >
+              + Add Manually
+            </button>
+          )}
+          {!textOnlyMode && (
+            <button
+              type="button"
+              onClick={handleAddBelow
               className="text-xs font-semibold text-purple-950 dark:text-purple-100 bg-white/80 dark:bg-purple-900/50 border border-purple-400 dark:border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
             >
               + Add Below
@@ -616,7 +628,7 @@ export default function TextEditor({
       {imageData && (
         <div className="px-3 pt-3">
           <p className="text-[10px] text-gray-600 dark:text-gray-400 mb-1.5">
-            Drag boxes to cover old text. New text renders in the same position.
+            Drag boxes to cover old text. New text renders in the same position. If OCR misses a line, use + Add Manually and edit the new text box below.
           </p>
           <TextRegionOverlay
             imageData={imageData}
