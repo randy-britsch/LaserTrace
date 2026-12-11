@@ -34,7 +34,8 @@ export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): Embro
   const paleGraphic = isPaleGraphicOnWhite(metrics);
   const flatPrint = classificationReason === 'flat-chromatic-print-on-white'
     || classificationReason === 'transparent-multicolor-lettering'
-    || classificationReason === 'opaque-monochrome-lettering';
+    || classificationReason === 'opaque-monochrome-lettering'
+    || classificationReason === 'opaque-bold-multiline-lettering';
   const boldPrint = classificationReason === 'opaque-bold-lettering';
   const stitchMetrics = paleGraphic || flatPrint || boldPrint ? {
     ...metrics,
@@ -133,6 +134,7 @@ export function classifyEmbroideryMetrics(
   const antialiasedMonochromeLineArt = isAntialiasedMonochromeLineArt(metrics);
   const thinChromaticLineArt = isThinChromaticLineArt(metrics);
   const opaqueMonochromeWordmarkLogo = isOpaqueMonochromeWordmarkLogo(metrics);
+  const opaqueBoldMultilineLettering = isOpaqueBoldMultilineLettering(metrics);
 
   if (hasBakedCheckerboardBackground(metrics)) {
     return {
@@ -161,12 +163,14 @@ export function classifyEmbroideryMetrics(
     };
   }
 
-  if (isOpaqueMonochromeQuoteLettering(metrics)) {
+  if (isOpaqueMonochromeQuoteLettering(metrics) || opaqueBoldMultilineLettering) {
     return {
       detectedType: 'illustration',
       recommendedPipeline: 'lettering-graphics',
-      confidence: 0.82,
-      classificationReason: 'opaque-monochrome-lettering',
+      confidence: opaqueBoldMultilineLettering ? 0.84 : 0.82,
+      classificationReason: opaqueBoldMultilineLettering
+        ? 'opaque-bold-multiline-lettering'
+        : 'opaque-monochrome-lettering',
     };
   }
 
@@ -597,6 +601,27 @@ function isOpaqueMonochromeQuoteLettering(metrics: EmbroideryImageMetrics): bool
     && (metrics.subjectEffectiveColorCount ?? Infinity) <= 8
     && metrics.edgeDensity >= 0.1
     && metrics.edgeDensity <= 0.35;
+}
+
+function isOpaqueBoldMultilineLettering(metrics: EmbroideryImageMetrics): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
+  return !metrics.hasTransparentBackground
+    && metrics.isMostlyMonochrome
+    && !metrics.hasGradients
+    && (metrics.nearWhiteRatio ?? 0) >= 0.45
+    && (metrics.letteringRowBandCount ?? 0) >= 2
+    && (metrics.subjectComponentCount ?? 0) >= 8
+    && (metrics.subjectComponentCount ?? Infinity) <= 48
+    && (metrics.subjectCoverage ?? 0) >= 0.2
+    && (metrics.subjectCoverage ?? Infinity) <= 0.55
+    && (metrics.subjectTinyDetailScore ?? 1) <= 0.1
+    && (metrics.subjectFlatColorShare ?? 0) >= 0.88
+    && (metrics.subjectEffectiveColorCount ?? Infinity) <= 8
+    && metrics.edgeDensity >= 0.08
+    && metrics.edgeDensity <= 0.3
+    && aspectRatio >= 0.65
+    && aspectRatio <= 1.6
+    && Math.max(metrics.width, metrics.height) >= 250;
 }
 
 function isOpaqueBoldMulticolorLettering(metrics: EmbroideryImageMetrics): boolean {

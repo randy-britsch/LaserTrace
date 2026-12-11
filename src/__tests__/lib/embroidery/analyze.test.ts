@@ -101,6 +101,44 @@ describe('embroidery analyzer classifier', () => {
     expect(singleRow.classificationReason).not.toBe('opaque-monochrome-lettering');
   });
 
+  it('classifies bold two-row wording as lettering while preserving horizontal wordmark logos', () => {
+    const trophyHusbandMetrics = makeMetrics({
+      width: 1536,
+      height: 1024,
+      estimatedColorCount: 92,
+      dominantColors: ['#fefefe', '#ffffff', '#000000', '#010101'],
+      isMostlyMonochrome: true,
+      edgeDensity: 0.162,
+      tinyDetailScore: 0,
+      connectedComponentCount: 13,
+      dominantColorCount: 2,
+      largeFlatRegionRatio: 0.9513,
+      gradientScore: 0.0219,
+      textOrMarkLikeShapeCount: 13,
+      aspectRatio: 1.5,
+      nearWhiteRatio: 0.5539,
+      subjectCoverage: 0.4544,
+      subjectComponentCount: 13,
+      subjectTinyDetailScore: 0,
+      subjectFlatColorShare: 0.957,
+      subjectEffectiveColorCount: 6,
+      letteringRowBandCount: 2,
+    });
+
+    const lettering = classifyEmbroideryMetrics(trophyHusbandMetrics);
+    expect(lettering.recommendedPipeline).toBe('lettering-graphics');
+    expect(lettering.classificationReason).toBe('opaque-bold-multiline-lettering');
+
+    const singleLine = classifyEmbroideryMetrics({ ...trophyHusbandMetrics, letteringRowBandCount: 1 });
+    expect(singleLine.classificationReason).not.toBe('opaque-bold-multiline-lettering');
+
+    const horizontalWordmark = classifyEmbroideryMetrics({
+      ...trophyHusbandMetrics,
+      aspectRatio: 2.1,
+    });
+    expect(horizontalWordmark.classificationReason).toBe('opaque-monochrome-wordmark-logo');
+  });
+
   it('recognizes separated light multicolor lettering on transparency', async () => {
     const colors = ['#b38e56', '#cc8a03', '#627a0f', '#85001f'];
     const image = (rowCount: number) => {
