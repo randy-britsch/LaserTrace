@@ -30,6 +30,7 @@ interface TextEditorProps {
   enabled: boolean;
   onRegionsChange: (regions: EditableTextRegion[]) => void;
   onEnabledChange: (enabled: boolean) => void;
+  onTextEdited?: () => void;
   onDetectText?: () => void;
   textDetectionStatus?: 'idle' | 'detecting' | 'no-text' | 'error';
   imageDims?: { w: number; h: number } | null;
@@ -267,6 +268,7 @@ export default function TextEditor({
   enabled,
   onRegionsChange,
   onEnabledChange,
+  onTextEdited,
   onDetectText,
   textDetectionStatus = 'idle',
   imageDims,
@@ -348,6 +350,9 @@ export default function TextEditor({
   }
 
   function handleTextChange(regionId: string, newText: string) {
+    if (regions.some(region => region.id === regionId && region.text !== newText)) {
+      onTextEdited?.();
+    }
     onRegionsChange(
       regions.map(r => (r.id === regionId ? { ...r, text: newText } : r)),
     );

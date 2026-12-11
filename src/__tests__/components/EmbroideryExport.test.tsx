@@ -2289,12 +2289,15 @@ describe('EmbroideryExport', () => {
       />,
     );
 
-    // Wait for the initial trace and automatic OCR, then enable replacement.
+    // Wait for the initial trace and automatic OCR, then edit detected text.
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'Replace Text' }));
+    const textInput = screen.getByRole('textbox', { name: 'Region 1 text' });
+    fireEvent.change(textInput, { target: { value: 'WIFE' } });
+    fireEvent.blur(textInput);
+    await waitFor(() => expect(screen.getByDisplayValue('WIFE')).toBeInTheDocument());
 
-    // Wait for colorSvg to contain the merged text marker.
+    // Editing the detected text should activate replacement and update the preview.
     await waitFor(() => {
       const latest = colorSvgHistory.at(-1);
       expect(latest).toContain('data-text="true"');

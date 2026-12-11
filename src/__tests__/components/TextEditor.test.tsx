@@ -289,6 +289,29 @@ describe('TextEditor', () => {
     expect(onEnabledChange).toHaveBeenCalledWith(true);
   });
 
+  it('activates replacement when detected wording is edited', () => {
+    const onTextEdited = jest.fn();
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[mockRegions[1]]}
+        enabled={false}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+        onTextEdited={onTextEdited}
+      />,
+    );
+
+    const input = screen.getByRole('textbox', { name: 'Region 1 text' });
+    fireEvent.change(input, { target: { value: 'WIFE' } });
+    fireEvent.blur(input);
+
+    expect(onTextEdited).toHaveBeenCalledTimes(1);
+    expect(onRegionsChange).toHaveBeenCalledWith([
+      { ...mockRegions[1], text: 'WIFE' },
+    ]);
+  });
+
   it('retries text detection without inserting a blank manual region', async () => {
     const onDetectText = jest.fn();
     const onRegionsChange = jest.fn();

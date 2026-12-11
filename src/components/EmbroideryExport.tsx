@@ -3814,6 +3814,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       enabled={textReplaceEnabled}
       onRegionsChange={handleTextRegionsChange}
       onEnabledChange={setTextReplaceEnabled}
+      onTextEdited={() => setTextReplaceEnabled(true)}
       onDetectText={() => {
         setTextDetectionStatus('idle');
         setTextDetectionRequestId(current => current + 1);
