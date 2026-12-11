@@ -2131,6 +2131,47 @@ describe('EmbroideryExport', () => {
     expect(detectTextMock).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps manually added replacement text when OCR finishes without recognizing that line', async () => {
+    let resolveDetection!: (result: Awaited<ReturnType<typeof detectText>>) => void;
+    detectTextMock.mockReturnValueOnce(new Promise(resolve => {
+      resolveDetection = resolve;
+    }));
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        defaultOpen
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add Manually' }));
+    const manualText = await screen.findByRole('textbox', { name: 'Region 1 text' });
+    fireEvent.change(manualText, { target: { value: 'Elizabeth Jensen' } });
+    fireEvent.blur(manualText);
+    await waitFor(() => expect(detectTextMock).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      resolveDetection({
+        regions: [{
+          id: 'detected-line',
+          text: 'The kitchen',
+          confidence: 95,
+          bbox: { x: 20, y: 70, width: 100, height: 20 },
+          baseline: { x0: 20, y0: 88, x1: 120, y1: 88 },
+          fontSize: 17,
+        }],
+        imageWidth: 200,
+        imageHeight: 100,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Elizabeth Jensen')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('The kitchen')).toBeInTheDocument();
+    });
+  });
+
   it('clears enabled OCR text overlay when a different image is loaded', async () => {
     const { rerender } = render(
       <EmbroideryExport
