@@ -1418,7 +1418,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       setSettings((current) => ({
         ...current,
         artworkStyle: 'logo',
-        stitchType: 'auto_fill',
+        stitchType: useLetteringTreatment ? 'auto_fill_outline' : 'auto_fill',
         perceptionCategoryHint: 'logo',
         letteringGraphics: useLetteringTreatment,
         fillMethod: useLetteringTreatment && !transparentBackground ? 'tatami' : 'tatami_underlay',
@@ -1470,7 +1470,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       setSettings(current => ({
         ...current,
         artworkStyle: 'logo',
-        stitchType: 'auto_fill',
+        stitchType: 'auto_fill_outline',
         perceptionCategoryHint: 'logo',
         rowSpacing: 0.25,
         fillStitchLength: 3,

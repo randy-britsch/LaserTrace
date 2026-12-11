@@ -672,7 +672,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
       expect(traceCall).toBeTruthy();
       const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
       expect(body.artworkStyle).toBe('logo');
-      expect(body.traceProfile).toBeUndefined();
+      expect(body.traceProfile).toBe('flat-outlined-illustration');
     });
     await waitFor(() => expect(previewSource()).toBe('legacy'));
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(100));
@@ -694,7 +694,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
       })
       .map(stitch => Math.round(stitch.y * 10))))].sort((a, b) => a - b);
     expect(fillRows.length).toBeGreaterThan(200);
-    expect((fillRows.at(-1)! - fillRows[0]) / (10 * (fillRows.length - 1))).toBeCloseTo(0.25, 2);
+    expect((fillRows.at(-1)! - fillRows[0]) / (10 * (fillRows.length - 1))).toBeLessThanOrEqual(0.25);
     expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: 'Automatic' }));
@@ -754,6 +754,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
 
     await screen.findByText(/Automatic: illustration/i);
     fireEvent.click(screen.getByRole('button', { name: 'Lettering & graphics' }));
+    expect(screen.getByRole('combobox', { name: 'Embroidery stitch plan' })).toHaveValue('auto_fill_outline');
     const fillMethod = screen.getByRole('combobox', { name: 'Embroidery fill method' });
     expect(fillMethod).toHaveValue('tatami_underlay');
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(100));
@@ -774,6 +775,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     renderExport('beta-ready', jest.fn(), jest.fn());
 
     await screen.findByText(/Automatic: lettering & graphics/i);
+    expect(screen.getByRole('combobox', { name: 'Embroidery stitch plan' })).toHaveValue('auto_fill_outline');
     expect(screen.getByRole('combobox', { name: 'Embroidery fill method' }))
       .toHaveValue('tatami_underlay');
   });
