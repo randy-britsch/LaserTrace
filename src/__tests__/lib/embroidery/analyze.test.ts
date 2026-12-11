@@ -154,6 +154,41 @@ describe('embroidery analyzer classifier', () => {
       .recommendedLetteringGraphics).toBe(false);
   });
 
+  it('recognizes text-dense transparent art when tight line spacing merges broad text rows', () => {
+    const kitchen = makeMetrics({
+      width: 1121,
+      height: 1403,
+      hasAlpha: true,
+      hasTransparentBackground: true,
+      estimatedColorCount: 27,
+      hasGradients: true,
+      isMostlyMonochrome: false,
+      edgeDensity: 0.2081,
+      tinyDetailScore: 0.9783,
+      connectedComponentCount: 188,
+      dominantColorCount: 6,
+      largeFlatRegionRatio: 0.5356,
+      gradientScore: 0.6272,
+      aspectRatio: 0.799,
+      subjectComponentCount: 50,
+      letteringRowBandCount: 3,
+    });
+    const analysis = createEmbroideryAnalysis(kitchen);
+
+    expect(analysis.detectedType).toBe('illustration');
+    expect(analysis.recommendedPipeline).toBe('lettering-graphics');
+    expect(analysis.recommendedLetteringGraphics).toBe(true);
+    expect(analysis.classificationReason).toBe('transparent-multicolor-lettering');
+
+    const simpleRows = classifyEmbroideryMetrics({
+      ...kitchen,
+      connectedComponentCount: 40,
+      tinyDetailScore: 0.2,
+      subjectComponentCount: 40,
+    });
+    expect(simpleRows.recommendedPipeline).not.toBe('lettering-graphics');
+  });
+
   it('recommends lettering-safe routing for separated rows of transparent text shapes', async () => {
     const colors = ['#5c000a', '#284b24', '#1a3a75'];
     const drawRows = (rowCount: number) => Array.from({ length: rowCount }, (_, row) =>

@@ -93,9 +93,23 @@ function isMultiLineLetteringGraphics(metrics: EmbroideryImageMetrics): boolean 
     && metrics.edgeDensity <= 0.3;
 }
 
+function isDenseTransparentLetteringLayout(metrics: EmbroideryImageMetrics): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
+  return metrics.hasTransparentBackground
+    && (metrics.letteringRowBandCount ?? 0) >= 3
+    && metrics.connectedComponentCount >= 128
+    && (metrics.subjectComponentCount ?? 0) >= 35
+    && (metrics.subjectComponentCount ?? Infinity) <= 96
+    && metrics.tinyDetailScore >= 0.9
+    && aspectRatio >= 0.65
+    && aspectRatio <= 1.1
+    && metrics.edgeDensity >= 0.035
+    && metrics.edgeDensity <= 0.3;
+}
+
 function isTransparentMulticolorLetteringGraphics(metrics: EmbroideryImageMetrics): boolean {
   return metrics.hasTransparentBackground
-    && isMultiLineLetteringGraphics(metrics)
+    && (isMultiLineLetteringGraphics(metrics) || isDenseTransparentLetteringLayout(metrics))
     && (metrics.dominantColorCount ?? 0) >= 2
     && (metrics.dominantColorCount ?? Infinity) <= 8
     && (metrics.largeFlatRegionRatio ?? 0) >= 0.4
