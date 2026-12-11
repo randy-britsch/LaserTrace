@@ -604,7 +604,7 @@ export default function TextEditor({
           {!textOnlyMode && (
             <button
               type="button"
-              onClick={handleAddBelow
+              onClick={handleAddBelow}
               className="text-xs font-semibold text-purple-950 dark:text-purple-100 bg-white/80 dark:bg-purple-900/50 border border-purple-400 dark:border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
             >
               + Add Below
