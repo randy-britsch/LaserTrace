@@ -130,41 +130,31 @@ export default function Home() {
   const laserProfile: 'falcon' | 'general' = (
     laserInputs.laserType === 'falcon' || laserInputs.laserType === 'falcon2' || laserInputs.laserType === 'falcon2pro'
   ) ? 'falcon' : 'general';
-  /** Handle embroidery file import from the upload page (no image required). */
-  const handleEmbroideryImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  /** Handle embroidery files selected from the combined image and embroidery picker. */
+  const handleEmbroideryImport = useCallback(async (file: File) => {
     setDirectImportStatus(null);
     const ext = file.name.split('.').pop()?.toLowerCase();
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const data = new Uint8Array(reader.result as ArrayBuffer);
-        let plan: StitchPlan | null = null;
-        if (ext === 'pes') plan = readPes(data);
-        else if (ext === 'dst') plan = readDst(data);
-        if (plan && plan.stitchCount > 0) {
-          setDirectImportPlan(plan);
-          setDirectImportName(file.name.replace(/\.[^.]+$/, ''));
-          setEmbroideryPreview(stitchPlanToSvg(plan));
-          setEmbroideryStitchPlan(plan);
-          setEmbroideryModernPreview(null);
-          setEmbroideryPreviewDiagnostics(null);
-          setDirectImportStatus(`Imported ${file.name}: ${plan.stitchCount.toLocaleString()} stitches, ${plan.blocks.length} color(s)`);
-          setTextOnlyEmbroidery(false);
-          setWorkflowMode('embroidery');
-        } else {
-          setDirectImportStatus(plan ? 'Failed to import: this file contains no stitches.' : 'Unsupported file format.');
-        }
-      } catch {
-        setDirectImportStatus('Failed to read file — it may be corrupted or in an unsupported format.');
+    try {
+      const data = new Uint8Array(await file.arrayBuffer());
+      let plan: StitchPlan | null = null;
+      if (ext === 'pes') plan = readPes(data);
+      else if (ext === 'dst') plan = readDst(data);
+      if (plan && plan.stitchCount > 0) {
+        setDirectImportPlan(plan);
+        setDirectImportName(file.name.replace(/\.[^.]+$/, ''));
+        setEmbroideryPreview(stitchPlanToSvg(plan));
+        setEmbroideryStitchPlan(plan);
+        setEmbroideryModernPreview(null);
+        setEmbroideryPreviewDiagnostics(null);
+        setDirectImportStatus(`Imported ${file.name}: ${plan.stitchCount.toLocaleString()} stitches, ${plan.blocks.length} color(s)`);
+        setTextOnlyEmbroidery(false);
+        setWorkflowMode('embroidery');
+      } else {
+        setDirectImportStatus(plan ? 'Failed to import: this file contains no stitches.' : 'Unsupported file format.');
       }
-    };
-    reader.onerror = () => {
+    } catch {
       setDirectImportStatus('Failed to read file — it may be corrupted or in an unsupported format.');
-    };
-    reader.readAsArrayBuffer(file);
-    e.target.value = '';
+    }
   }, []);
 
   const handleImageSelected = useCallback((imageData: string, file: File, artworkHint?: 'logo') => {
@@ -440,8 +430,14 @@ export default function Home() {
           /* ── Upload State ──────────────────────────────────── */
           <div className="max-w-xl mx-auto mt-8 sm:mt-16 px-2 sm:px-0">
             <div className="animate-fade-up">
-              <ImageUpload onImageSelected={handleImageSelected} />
+              <ImageUpload onImageSelected={handleImageSelected} onEmbroideryFileSelected={handleEmbroideryImport} />
             </div>
+
+            {directImportStatus && (
+              <p role="status" aria-live="polite" className={`mt-3 text-center text-xs ${directImportStatus.startsWith('Failed') || directImportStatus.startsWith('Unsupported') ? 'text-red-500' : 'text-emerald-600'}`}>
+                {directImportStatus}
+              </p>
+            )}
 
             {uploadWarning && (
               <div role="alert" className="mt-4 p-3 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800/60 rounded-lg">
@@ -477,21 +473,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Direct embroidery file import */}
-            <div className="mt-4 text-center animate-fade-up delay-1">
-              <p className="text-xs text-text-muted mb-2">Have an embroidery file? Import it directly:</p>
-              <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-border-subtle bg-surface hover:border-accent/50 cursor-pointer transition-colors card-hover">
-                <svg className="w-4 h-4 text-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
-                <span className="text-xs text-text-muted">Import .pes or .dst</span>
-                <input type="file" accept=".pes,.dst" onChange={handleEmbroideryImport} className="hidden" />
-              </label>
-              {directImportStatus && (
-                <p role="status" aria-live="polite" className={`text-[10px] mt-2 ${directImportStatus.startsWith('Failed') || directImportStatus.startsWith('Unsupported') ? 'text-red-500' : 'text-emerald-600'}`}>
-                  {directImportStatus}
-                </p>
-              )}
-            </div>
-
             <div className="mt-4 text-center animate-fade-up delay-1">
               <p className="text-xs text-text-muted mb-2">No image? Create embroidery from lettering:</p>
               <button
@@ -509,7 +490,7 @@ export default function Home() {
                 How it works
               </h3>
               <ol className="text-xs text-text-secondary space-y-1 list-decimal list-inside">
-                <li>Upload an image (PNG, JPEG, WebP, BMP, or SVG — max 10 MB)</li>
+                <li>Upload an image (PNG, JPEG, WebP, BMP, or SVG — max 10 MB) or import an embroidery file (.PES or .DST) from the same picker</li>
                 <li>Choose a conversion mode for raster images — SVG uploads are ready to preview and download</li>
                 <li>LaserTrace checks image quality and auto-upscales low-resolution sources before tracing</li>
                 <li>Review the SVG preview, quality report, and stats (paths, nodes, processing time)</li>

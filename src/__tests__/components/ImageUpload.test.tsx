@@ -18,8 +18,8 @@ describe('ImageUpload', () => {
   it('should render the upload area', () => {
     render(<ImageUpload onImageSelected={jest.fn()} />);
 
-    expect(screen.getByText(/drop an image here/i)).toBeInTheDocument();
-    expect(screen.getByText(/PNG, JPEG, WebP, BMP, or SVG/i)).toBeInTheDocument();
+    expect(screen.getByText(/drop an image or embroidery file here/i)).toBeInTheDocument();
+    expect(screen.getByText(/PNG, JPEG, WebP, BMP, SVG, PES, or DST/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/paste a public image url/i)).toBeInTheDocument();
   });
 
@@ -29,7 +29,22 @@ describe('ImageUpload', () => {
     const input = container.querySelector('input[type="file"]');
     expect(input).toBeInTheDocument();
     expect(input).toHaveClass('hidden');
-    expect(input).toHaveAttribute('accept', 'image/png,image/jpeg,image/webp,image/bmp,image/svg+xml,.svg');
+    expect(input).toHaveAttribute('accept', 'image/png,image/jpeg,image/webp,image/bmp,image/svg+xml,.svg,.pes,.dst');
+  });
+
+  it.each(['design.pes', 'design.DST'])('routes %s to the embroidery importer', (fileName) => {
+    const onImageSelected = jest.fn();
+    const onEmbroideryFileSelected = jest.fn();
+    const { container } = render(
+      <ImageUpload onImageSelected={onImageSelected} onEmbroideryFileSelected={onEmbroideryFileSelected} />,
+    );
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['stitch data'], fileName, { type: 'application/octet-stream' });
+
+    fireEvent.change(input, { target: { files: [file] } });
+
+    expect(onEmbroideryFileSelected).toHaveBeenCalledWith(file);
+    expect(onImageSelected).not.toHaveBeenCalled();
   });
 
   it('should handle drag over state', () => {
@@ -61,7 +76,7 @@ describe('ImageUpload', () => {
     const file = new File(['test'], 'test.txt', { type: 'text/plain' });
     fireEvent.change(input, { target: { files: [file] } });
 
-    expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('PNG, JPEG, WebP, BMP, or SVG'));
+    expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('PNG, JPEG, WebP, BMP, SVG, PES, or DST'));
     expect(onSelected).not.toHaveBeenCalled();
 
     alertMock.mockRestore();

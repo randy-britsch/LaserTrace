@@ -5,6 +5,7 @@ import { inspectRasterUpload } from '@/lib/svg-upload';
 
 interface ImageUploadProps {
   onImageSelected: (imageData: string, file: File) => void;
+  onEmbroideryFileSelected?: (file: File) => void;
 }
 
 interface ImageUrlResponse {
@@ -15,7 +16,7 @@ interface ImageUrlResponse {
   error?: string;
 }
 
-export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
+export default function ImageUpload({ onImageSelected, onEmbroideryFileSelected }: ImageUploadProps) {
   const [dragActive, setDragActive] = useState(false);
   const [imageUrl, setImageUrl] = useState('');
   const [isUrlLoading, setIsUrlLoading] = useState(false);
@@ -23,10 +24,15 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
 
   const handleFile = useCallback(
     (file: File) => {
+      const extension = file.name.split('.').pop()?.toLowerCase();
+      if (extension === 'pes' || extension === 'dst') {
+        onEmbroideryFileSelected?.(file);
+        return;
+      }
       const isSvgFile = file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
       const validTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/svg+xml'];
       if (!validTypes.includes(file.type) && !isSvgFile) {
-        alert('Please upload a PNG, JPEG, WebP, BMP, or SVG image.');
+        alert('Please upload a PNG, JPEG, WebP, BMP, SVG, PES, or DST file.');
         return;
       }
       if (file.size > 10 * 1024 * 1024) {
@@ -46,7 +52,7 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
         reader.readAsDataURL(file);
       }
     },
-    [onImageSelected],
+    [onEmbroideryFileSelected, onImageSelected],
   );
 
   useEffect(() => {
@@ -142,7 +148,7 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
           role="status"
           className="pointer-events-none fixed inset-x-4 top-20 z-[60] mx-auto max-w-xl rounded-md border-2 border-dashed border-accent bg-surface/95 px-5 py-4 text-center text-sm font-semibold text-foreground shadow-lg"
         >
-          Release to upload image
+          Release to upload file
         </div>
       )}
       <div
@@ -159,10 +165,11 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
         <input
           id="file-input"
           type="file"
-          accept="image/png,image/jpeg,image/webp,image/bmp,image/svg+xml,.svg"
+          accept="image/png,image/jpeg,image/webp,image/bmp,image/svg+xml,.svg,.pes,.dst"
           className="hidden"
           onChange={(e) => {
             if (e.target.files?.[0]) handleFile(e.target.files[0]);
+            e.target.value = '';
           }}
         />
         <div className="space-y-3">
@@ -171,10 +178,10 @@ export default function ImageUpload({ onImageSelected }: ImageUploadProps) {
           </svg>
           <div>
             <p className="text-sm font-medium text-foreground">
-              Drop an image here, paste, or click to upload
+              Drop an image or embroidery file here, paste an image, or click to upload
             </p>
             <p className="text-xs text-text-muted mt-1">
-              PNG, JPEG, WebP, BMP, or SVG &bull; Max 10 MB
+              PNG, JPEG, WebP, BMP, SVG, PES, or DST &bull; Images max 10 MB
             </p>
             <p className="text-xs text-text-muted mt-2 leading-snug">
               Best results: PNG with a <span className="font-semibold">transparent background</span> and a small margin around the subject. Flat-color art works best; photographic cartoons may need the &ldquo;Logo&rdquo; trace style.
