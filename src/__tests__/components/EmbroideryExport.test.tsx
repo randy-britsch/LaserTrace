@@ -550,7 +550,7 @@ describe('EmbroideryExport', () => {
     expect(screen.queryByText('Highlights only')).not.toBeInTheDocument();
   });
 
-  it('keeps OCR idle while using convert tracing for raster fine line art auto-preview', async () => {
+  it('runs OCR while using convert tracing for raster fine line art auto-preview', async () => {
     const fetchMock = jest.fn((url: string, _init?: RequestInit) => {
       if (url === '/api/embroidery/analyze') {
         return Promise.resolve({
@@ -601,7 +601,7 @@ describe('EmbroideryExport', () => {
       expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/embroidery/analyze');
     }, { timeout: 6000 });
 
-    expect(detectTextMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(detectTextMock).toHaveBeenCalledTimes(1));
     await waitFor(() => {
       expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/convert');
     }, { timeout: 6000 });
@@ -2107,7 +2107,7 @@ describe('EmbroideryExport', () => {
     });
   });
 
-  it('keeps OCR idle until text replacement is requested', async () => {
+  it('detects text as soon as an image is loaded, then offers Replace Text', async () => {
     render(
       <EmbroideryExport
         svgContent={SVG_CONTENT}
@@ -2119,15 +2119,37 @@ describe('EmbroideryExport', () => {
     await waitFor(() => {
       expect(screen.getByText('Text Overlay')).toBeInTheDocument();
     });
-    expect(screen.getByText('+ Replace Text')).toBeInTheDocument();
     expect(screen.getByText('+ Add Below')).toBeInTheDocument();
-    expect(detectTextMock).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByText('+ Replace Text'));
 
     await waitFor(() => {
       expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Replace Text' })).toBeInTheDocument();
     });
+    expect(detectTextMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replace Text' }));
+    expect(screen.getByLabelText('Replace in embroidery')).toBeChecked();
+  });
+
+  it('reports an empty OCR result and still allows manual text entry', async () => {
+    detectTextMock.mockResolvedValueOnce({
+      regions: [],
+      imageWidth: 200,
+      imageHeight: 100,
+    });
+
+    render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        defaultOpen
+      />,
+    );
+
+    expect(await screen.findByText('No text was detected. Add a text region manually to continue.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Text Region' }));
+
+    expect(await screen.findByDisplayValue('Your text here')).toBeInTheDocument();
     expect(detectTextMock).toHaveBeenCalledTimes(1);
   });
 
@@ -2145,7 +2167,7 @@ describe('EmbroideryExport', () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add Manually' }));
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add Text Region' }));
     const manualText = await screen.findByRole('textbox', { name: 'Region 1 text' });
     fireEvent.change(manualText, { target: { value: 'Elizabeth Jensen' } });
     fireEvent.blur(manualText);
@@ -2181,10 +2203,10 @@ describe('EmbroideryExport', () => {
       />,
     );
 
-    fireEvent.click(screen.getByText('+ Replace Text'));
     await waitFor(() => {
       expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByRole('button', { name: 'Replace Text' }));
     expect(screen.getByLabelText('Replace in embroidery')).toBeChecked();
 
     detectTextMock.mockResolvedValueOnce({
@@ -2267,12 +2289,10 @@ describe('EmbroideryExport', () => {
       />,
     );
 
-    // Wait for first trace, then request OCR for text replacement.
+    // Wait for the initial trace and automatic OCR, then enable replacement.
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    fireEvent.click(screen.getByText('+ Replace Text'));
     await waitFor(() => expect(screen.getByDisplayValue('Test Text')).toBeInTheDocument());
-
-    // The OCR request enabled text replacement and triggers the text merge effect.
+    fireEvent.click(screen.getByRole('button', { name: 'Replace Text' }));
 
     // Wait for colorSvg to contain the merged text marker.
     await waitFor(() => {

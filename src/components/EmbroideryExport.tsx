@@ -1065,6 +1065,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [textRegions, setTextRegions] = useState<EditableTextRegion[]>([]);
   const [textReplaceEnabled, setTextReplaceEnabled] = useState(false);
+  const [textDetectionStatus, setTextDetectionStatus] = useState<'idle' | 'detecting' | 'no-text' | 'error'>('idle');
+  const [textDetectionRequestId, setTextDetectionRequestId] = useState(0);
   const [textOnlySvg, setTextOnlySvg] = useState<string | null>(null);
   const [ocrImageDims, setOcrImageDims] = useState<{ w: number; h: number } | null>(null);
   const [sourceImageDims, setSourceImageDims] = useState<{ source: string; w: number; h: number } | null>(null);
@@ -1158,6 +1160,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     if (imageChanged) {
       setTextRegions([]);
       setTextReplaceEnabled(false);
+      setTextDetectionStatus('idle');
+      setTextDetectionRequestId(0);
       setMergedSvg(null);
       setTextOnlySvg(null);
       setOcrImageDims(null);
@@ -2441,10 +2445,12 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     return () => { cancelled = true; };
   }, [imageData, isOpen]);
 
-  // Run OCR text detection only when text replacement is active.
+  // Detect wording as soon as an image is available so the editor can show
+  // Replace Text only when there are editable regions.
   useEffect(() => {
-    if (!imageData || !isOpen || !textReplaceEnabled) return;
+    if (!imageData) return;
     let cancelled = false;
+    setTextDetectionStatus('detecting');
 
     detectText(imageData)
       .then(result => {
@@ -2462,14 +2468,19 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             ...regions,
             ...current.filter(region => region.origin === 'manual'),
           ]);
+          setTextDetectionStatus('idle');
+        } else {
+          setTextDetectionStatus('no-text');
         }
       })
       .catch((err) => {
+        if (cancelled) return;
         console.warn('[text detection] OCR failed:', err);
+        setTextDetectionStatus('error');
       });
 
     return () => { cancelled = true; };
-  }, [imageData, isOpen, textReplaceEnabled]);
+  }, [imageData, textDetectionRequestId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -3803,6 +3814,11 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       enabled={textReplaceEnabled}
       onRegionsChange={handleTextRegionsChange}
       onEnabledChange={setTextReplaceEnabled}
+      onDetectText={() => {
+        setTextDetectionStatus('idle');
+        setTextDetectionRequestId(current => current + 1);
+      }}
+      textDetectionStatus={textDetectionStatus}
       imageDims={textOnlyEditorMode ? { w: settings.hoopWidth, h: settings.hoopHeight } : ocrImageDims}
       imageData={imageData}
       defaultTextColor={settings.threadColors[0] ?? '#000000'}

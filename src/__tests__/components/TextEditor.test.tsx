@@ -222,7 +222,7 @@ describe('TextEditor', () => {
     expect(lastCall[0].text).toBe('EST. 1919');
   });
 
-  it('renders clear add-region actions when regions is empty', () => {
+  it('renders separate manual add actions when regions is empty', () => {
     render(
       <TextEditor
         regions={[]}
@@ -271,6 +271,42 @@ describe('TextEditor', () => {
       origin: 'manual',
       text: 'Your text here',
     }));
+  });
+
+  it('shows Replace Text only after OCR has found editable regions', async () => {
+    const onEnabledChange = jest.fn();
+    render(
+      <TextEditor
+        regions={mockRegions}
+        enabled={false}
+        onRegionsChange={() => {}}
+        onEnabledChange={onEnabledChange}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Replace Text' }));
+
+    expect(onEnabledChange).toHaveBeenCalledWith(true);
+  });
+
+  it('retries text detection without inserting a blank manual region', async () => {
+    const onDetectText = jest.fn();
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[]}
+        enabled={false}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+        onDetectText={onDetectText}
+        textDetectionStatus="error"
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry Text Detection' }));
+
+    expect(onDetectText).toHaveBeenCalledTimes(1);
+    expect(onRegionsChange).not.toHaveBeenCalled();
   });
 
   it('automatically adds generic text when text-only embroidery starts', () => {

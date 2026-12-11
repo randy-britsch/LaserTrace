@@ -30,6 +30,8 @@ interface TextEditorProps {
   enabled: boolean;
   onRegionsChange: (regions: EditableTextRegion[]) => void;
   onEnabledChange: (enabled: boolean) => void;
+  onDetectText?: () => void;
+  textDetectionStatus?: 'idle' | 'detecting' | 'no-text' | 'error';
   imageDims?: { w: number; h: number } | null;
   imageData?: string | null;
   defaultTextColor?: string;
@@ -265,6 +267,8 @@ export default function TextEditor({
   enabled,
   onRegionsChange,
   onEnabledChange,
+  onDetectText,
+  textDetectionStatus = 'idle',
   imageDims,
   imageData,
   defaultTextColor = '#000000',
@@ -584,12 +588,21 @@ export default function TextEditor({
           )}
         </div>
         <div className="flex items-center gap-3">
+          {!textOnlyMode && textDetectionStatus === 'error' && (
+            <button
+              type="button"
+              onClick={() => onDetectText ? onDetectText() : onEnabledChange(true)}
+              className="text-xs font-semibold text-white bg-purple-700 border border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-600 transition-colors"
+            >
+              Retry Text Detection
+            </button>
+          )}
           {!textOnlyMode && (
             <button
               type="button"
               onClick={handleAddOnImage}
               className="text-xs font-semibold text-purple-950 dark:text-purple-100 bg-white/80 dark:bg-purple-900/50 border border-purple-400 dark:border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
-              title="Add a text box yourself when OCR misses a line"
+              title="Add a text box yourself when detection misses a line"
             >
               + Add Text Region
             </button>
@@ -603,6 +616,15 @@ export default function TextEditor({
               + Add Text
             </button>
           )}
+          {!textOnlyMode && regions.length > 0 && !enabled && (
+            <button
+              type="button"
+              onClick={() => onEnabledChange(true)}
+              className="text-xs font-semibold text-white bg-purple-700 border border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-600 transition-colors"
+            >
+              Replace Text
+            </button>
+          )}
           {!textOnlyMode && (
             <button
               type="button"
@@ -612,7 +634,7 @@ export default function TextEditor({
               + Add Below
             </button>
           )}
-          {regions.length > 0 && (
+          {regions.length > 0 && (textOnlyMode || enabled) && (
             <label className="flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-300 cursor-pointer">
               <input
                 type="checkbox"
@@ -630,8 +652,17 @@ export default function TextEditor({
       {imageData && (
         <div className="px-3 pt-3">
           <p className="text-[10px] text-gray-600 dark:text-gray-400 mb-1.5">
-            Drag boxes to cover old text. New text renders in the same position. If OCR misses a line, use + Add Manually and edit the new text box below.
+            {regions.length > 0
+              ? 'Drag boxes to cover old text. Edit the detected wording below; use + Add Text Region if detection missed a line.'
+              : 'Text detection starts automatically. Add a text region manually if no wording is found.'}
           </p>
+          {regions.length === 0 && textDetectionStatus && textDetectionStatus !== 'idle' && (
+            <p role="status" className="text-xs text-purple-300 mb-2">
+              {textDetectionStatus === 'detecting' && 'Looking for text…'}
+              {textDetectionStatus === 'no-text' && 'No text was detected. Add a text region manually to continue.'}
+              {textDetectionStatus === 'error' && 'Text detection failed. Try again or add a text region manually.'}
+            </p>
+          )}
           <TextRegionOverlay
             imageData={imageData}
             regions={regions}
