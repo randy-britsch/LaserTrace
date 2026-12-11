@@ -115,8 +115,10 @@ describe('text-renderer', () => {
   });
 
   describe('defaultFontForText', () => {
-    it('returns a validated satin font for mostly uppercase text', () => {
-      expect(defaultFontForText('EST. 1919')).toBe('inkstitch-medium-satin');
+    it('uses a bold satin font for uppercase display lettering', () => {
+      expect(defaultFontForText('TROPHY')).toBe('barstitch-bold-satin');
+      expect(defaultFontForText('HUSBAND')).toBe('barstitch-bold-satin');
+      expect(defaultFontForText('EST. 1919')).toBe('barstitch-bold-satin');
     });
 
     it('returns an authored script font for mixed-case temple captions', () => {

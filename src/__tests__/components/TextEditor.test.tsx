@@ -222,7 +222,7 @@ describe('TextEditor', () => {
     expect(lastCall[0].text).toBe('EST. 1919');
   });
 
-  it('renders empty-state with Add Text buttons when regions is empty', () => {
+  it('renders clear add-region actions when regions is empty', () => {
     render(
       <TextEditor
         regions={[]}
@@ -232,7 +232,8 @@ describe('TextEditor', () => {
       />,
     );
     expect(screen.getByText(/Add text to overlay/i)).toBeInTheDocument();
-    expect(screen.getByText('+ Replace Text')).toBeInTheDocument();
+    expect(screen.getByText('+ Add Text Region')).toBeInTheDocument();
+    expect(screen.queryByText('+ Replace Text')).not.toBeInTheDocument();
     expect(screen.getByText('+ Add Below')).toBeInTheDocument();
   });
 
@@ -247,8 +248,29 @@ describe('TextEditor', () => {
     );
 
     expect(screen.getByText('Text Overlay')).toHaveClass('text-purple-950');
-    expect(screen.getByText('+ Replace Text')).toHaveClass('font-semibold', 'text-purple-950');
+    expect(screen.getByText('+ Add Text Region')).toHaveClass('font-semibold', 'text-purple-950');
     expect(screen.getByText('+ Add Below')).toHaveClass('font-semibold', 'text-purple-950');
+  });
+
+  it('adds one clearly labeled manual region when text is missing from OCR', async () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={mockRegions}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: '+ Add Text Region' }));
+
+    expect(onRegionsChange).toHaveBeenCalledTimes(1);
+    expect(onRegionsChange.mock.calls[0][0]).toHaveLength(3);
+    expect(onRegionsChange.mock.calls[0][0][2]).toEqual(expect.objectContaining({
+      origin: 'manual',
+      text: 'Your text here',
+    }));
   });
 
   it('automatically adds generic text when text-only embroidery starts', () => {

@@ -183,6 +183,7 @@ function normalizeTextColor(color?: string): string {
 export function defaultFontForText(text: string): string {
   const trimmed = text.trim();
   if (looksLikeReadableScriptCaption(trimmed)) return 'auberge-small-satin';
+  if (/^[A-Z0-9\s.,'&-]+$/.test(trimmed) && /[A-Z]/.test(trimmed)) return 'barstitch-bold-satin';
   return 'inkstitch-medium-satin';
 }
 

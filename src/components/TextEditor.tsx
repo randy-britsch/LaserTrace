@@ -584,13 +584,6 @@ export default function TextEditor({
           )}
         </div>
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={handleAddOnImage}
-            className="text-xs font-semibold text-purple-950 dark:text-purple-100 bg-white/80 dark:bg-purple-900/50 border border-purple-400 dark:border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
-          >
-            {textOnlyMode ? '+ Add Text' : '+ Replace Text'}
-          </button>
           {!textOnlyMode && (
             <button
               type="button"
@@ -598,7 +591,16 @@ export default function TextEditor({
               className="text-xs font-semibold text-purple-950 dark:text-purple-100 bg-white/80 dark:bg-purple-900/50 border border-purple-400 dark:border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
               title="Add a text box yourself when OCR misses a line"
             >
-              + Add Manually
+              + Add Text Region
+            </button>
+          )}
+          {textOnlyMode && (
+            <button
+              type="button"
+              onClick={handleAddOnImage}
+              className="text-xs font-semibold text-purple-950 dark:text-purple-100 bg-white/80 dark:bg-purple-900/50 border border-purple-400 dark:border-purple-500 px-3 py-1 rounded-md shadow-sm hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
+            >
+              + Add Text
             </button>
           )}
           {!textOnlyMode && (
