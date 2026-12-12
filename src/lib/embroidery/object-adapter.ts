@@ -48,6 +48,7 @@ const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const SHORT_HEX_COLOR_RE = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i;
 const MIN_WIDE_OUTLINE_WIDTH_MM = 1.1;
 const MAX_OUTLINE_RUN_SPACING_MM = 0.45;
+const MAX_OUTLINE_MITER_RATIO = 2.5;
 
 export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObject[] {
   const geometry = readSvgGeometry(input.svgContent);
@@ -398,20 +399,16 @@ function expandWideSourceOutline(polylines: Point[][], widthMm: number): Array<P
 
   for (const polyline of polylines) {
     if (polyline.length < 2) continue;
+    const isClosed = polyline.length > 3 && samePoint(polyline[0], polyline[polyline.length - 1]);
+    const uniquePointCount = isClosed ? polyline.length - 1 : polyline.length;
     for (let passIndex = 0; passIndex < passCount; passIndex += 1) {
       const offset = (passIndex - (passCount - 1) / 2) * passSpacing;
       for (let pointIndex = 0; pointIndex < polyline.length; pointIndex += 1) {
         const point = polyline[pointIndex];
-        const previous = polyline[Math.max(0, pointIndex - 1)];
-        const next = polyline[Math.min(polyline.length - 1, pointIndex + 1)];
-        const tangentX = next.x - previous.x;
-        const tangentY = next.y - previous.y;
-        const tangentLength = Math.hypot(tangentX, tangentY);
-        const normalX = tangentLength > 0 ? -tangentY / tangentLength : 0;
-        const normalY = tangentLength > 0 ? tangentX / tangentLength : 0;
+        const normal = outlineOffsetNormal(polyline, pointIndex, uniquePointCount, isClosed, offset);
         expanded.push({
-          x: roundTo(point.x + normalX * offset, 3),
-          y: roundTo(point.y + normalY * offset, 3),
+          x: roundTo(point.x + normal.x, 3),
+          y: roundTo(point.y + normal.y, 3),
           ...(pointIndex === 0 ? { jump: true } : {}),
         });
       }
@@ -419,6 +416,56 @@ function expandWideSourceOutline(polylines: Point[][], widthMm: number): Array<P
   }
 
   return expanded;
+}
+
+function outlineOffsetNormal(
+  polyline: Point[],
+  pointIndex: number,
+  uniquePointCount: number,
+  isClosed: boolean,
+  offset: number,
+): Point {
+  const point = polyline[pointIndex];
+  const previousIndex = pointIndex === 0
+    ? (isClosed ? uniquePointCount - 1 : 0)
+    : pointIndex - 1;
+  const nextIndex = pointIndex === uniquePointCount && isClosed
+    ? 1
+    : pointIndex === polyline.length - 1
+      ? (isClosed ? 1 : polyline.length - 1)
+      : pointIndex + 1;
+  const previous = polyline[previousIndex];
+  const next = polyline[nextIndex];
+  const incoming = unitVector(point.x - previous.x, point.y - previous.y);
+  const outgoing = unitVector(next.x - point.x, next.y - point.y);
+
+  if (!incoming || !outgoing || pointIndex === 0 && !isClosed || pointIndex === polyline.length - 1 && !isClosed) {
+    const direction = incoming ?? outgoing;
+    return direction ? { x: -direction.y * offset, y: direction.x * offset } : { x: 0, y: 0 };
+  }
+
+  const incomingNormal = { x: -incoming.y, y: incoming.x };
+  const outgoingNormal = { x: -outgoing.y, y: outgoing.x };
+  const bisector = unitVector(
+    incomingNormal.x + outgoingNormal.x,
+    incomingNormal.y + outgoingNormal.y,
+  ) ?? incomingNormal;
+  const projection = Math.abs(bisector.x * outgoingNormal.x + bisector.y * outgoingNormal.y);
+  const miterLength = Math.min(
+    Math.abs(offset) / Math.max(projection, 1 / MAX_OUTLINE_MITER_RATIO),
+    Math.abs(offset) * MAX_OUTLINE_MITER_RATIO,
+  );
+  const sign = Math.sign(offset);
+  return { x: bisector.x * miterLength * sign, y: bisector.y * miterLength * sign };
+}
+
+function unitVector(x: number, y: number): Point | null {
+  const length = Math.hypot(x, y);
+  return length > 0 ? { x: x / length, y: y / length } : null;
+}
+
+function samePoint(a: Point, b: Point): boolean {
+  return Math.abs(a.x - b.x) < 1e-4 && Math.abs(a.y - b.y) < 1e-4;
 }
 
 function boundsForPathSources(paths: PathSource[], transform?: SvgMatrix): { x: number; y: number; width: number; height: number } | null {

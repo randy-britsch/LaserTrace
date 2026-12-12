@@ -65,6 +65,26 @@ describe('embroidery object adapter + classifier', () => {
     expect(Math.max(...rowCoordinates) - Math.min(...rowCoordinates)).toBeCloseTo(2.8);
   });
 
+  it('keeps parallel outline rows aligned through acute sail tips', () => {
+    const svg = '<svg viewBox="0 0 100 100"><path d="M 20 80 L 50 20 L 80 80 Z" fill="none" stroke="#25394b" data-source-region-role="outline" data-source-outline-width="1.4"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'logo-fill',
+    });
+    const rows: Array<Array<{ x: number; y: number; jump?: boolean }>> = [];
+    for (const point of objects[0].geometry.points ?? []) {
+      if (point.jump || rows.length === 0) rows.push([]);
+      rows[rows.length - 1].push(point);
+    }
+    const sailTips = rows.map((row) => row[1]);
+
+    expect(sailTips).toHaveLength(5);
+    expect(Math.max(...sailTips.map((point) => point.x)) - Math.min(...sailTips.map((point) => point.x))).toBeLessThan(0.01);
+    expect(Math.max(...sailTips.map((point) => point.y)) - Math.min(...sailTips.map((point) => point.y))).toBeGreaterThan(2.5);
+  });
+
   it('preserves source-region provenance from svg paths', () => {
     const svg = `<svg viewBox="0 0 100 100">
       <path d="M 0 0 L 40 0 L 40 40 L 0 40 Z" fill="#ff0000" ${EMBROIDERY_SVG_ATTR.sourceRegionId}="src-fill-red" ${EMBROIDERY_SVG_ATTR.sourceRegionRole}="${EMBROIDERY_SOURCE_REGION_ROLE.fill}"/>
