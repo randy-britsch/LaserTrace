@@ -45,6 +45,7 @@ export interface FillCommandsOptions {
   defaultFillAngleDeg: number;
   maxFillStitchLengthMm: number;
   fillEdgeMarginMm: number;
+  fillEdgeInsetMm?: number;
   pathAwareFill: boolean;
   /**
    * Logo-flat pipeline safeguard: SVG path coordinates arrive in source
@@ -144,6 +145,7 @@ export function generateFillCommands(
       ? clipPathDataToScanlineSegments(operation.geometry.pathData, {
           spacingMm,
           marginMm: options.fillEdgeMarginMm,
+          edgeInsetMm: options.fillEdgeInsetMm,
           targetBounds,
           fillRule,
           counterClearanceMm,
@@ -151,6 +153,7 @@ export function generateFillCommands(
       : clipPathDataToRotatedScanlineSegments(operation.geometry.pathData, {
           spacingMm,
           marginMm: options.fillEdgeMarginMm,
+          edgeInsetMm: options.fillEdgeInsetMm,
           angleDeg,
           targetBounds,
           fillRule,
@@ -464,6 +467,7 @@ function clipPathDataToRotatedScanlineSegments(
     center: Point2D;
     fillRule?: CompoundFillRule;
     counterClearanceMm?: number;
+    edgeInsetMm?: number;
     targetBounds?: {
       x: number;
       y: number;
@@ -489,6 +493,7 @@ function clipPathDataToRotatedScanlineSegments(
   const segments = generateClippedScanlineSegments(rotatedRings, {
     spacingMm: options.spacingMm,
     marginMm: options.marginMm,
+    edgeInsetMm: options.edgeInsetMm,
     fillRule,
   });
 

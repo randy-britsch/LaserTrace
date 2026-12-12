@@ -19,6 +19,7 @@ const DEFAULTS: Required<StitchCoordinateOptions> = {
   fillMethod: 'tatami',
   maxFillStitchLengthMm: 3,
   fillEdgeMarginMm: 0.2,
+  fillEdgeInsetMm: 0,
   maxSatinStitchWidthMm: 8,
   minSatinStitchWidthMm: 0.8,
   satinEdgeInsetMm: 0.1,
@@ -143,7 +144,16 @@ export function generateStitchCoordinates(
   plan: StitchPlan,
   options: StitchCoordinateOptions = {},
 ): StitchCoordinatePlan {
-  const cfg = { ...DEFAULTS, ...options };
+  const fillOperations = plan.operations.filter((operation) => operation.type === 'fill');
+  const fillColors = new Set(fillOperations.map((operation) => operation.colorHex?.toLowerCase() ?? ''));
+  const monochromeLogoFillInsetMm = options.logoFlatFill && fillOperations.length > 1 && fillColors.size === 1
+    ? 0.22
+    : 0;
+  const cfg = {
+    ...DEFAULTS,
+    ...options,
+    fillEdgeInsetMm: Math.max(options.fillEdgeInsetMm ?? 0, monochromeLogoFillInsetMm),
+  };
   const commands: NeedleCommand[] = [];
   const warnings: string[] = [];
 
@@ -548,6 +558,7 @@ function generateFillPoints(
     defaultFillAngleDeg: options.defaultFillAngleDeg,
     maxFillStitchLengthMm: options.maxFillStitchLengthMm,
     fillEdgeMarginMm: effectiveFillEdgeMarginMm,
+    fillEdgeInsetMm: options.fillEdgeInsetMm,
     pathAwareFill: effectivePathAwareFill,
     fitPathDataToBounds: options.logoFlatFill,
     compoundFillRule,
@@ -566,6 +577,7 @@ function generateFillPoints(
       defaultFillAngleDeg: options.defaultFillAngleDeg,
       maxFillStitchLengthMm: options.maxFillStitchLengthMm,
       fillEdgeMarginMm: effectiveFillEdgeMarginMm,
+      fillEdgeInsetMm: options.fillEdgeInsetMm,
       pathAwareFill: effectivePathAwareFill,
       fitPathDataToBounds: options.logoFlatFill,
       compoundFillRule,
@@ -586,6 +598,7 @@ function generateFillPoints(
       defaultFillAngleDeg: options.defaultFillAngleDeg,
       maxFillStitchLengthMm: options.maxFillStitchLengthMm,
       fillEdgeMarginMm: effectiveFillEdgeMarginMm,
+      fillEdgeInsetMm: options.fillEdgeInsetMm,
       pathAwareFill: effectivePathAwareFill,
       fitPathDataToBounds: options.logoFlatFill,
       compoundFillRule,
@@ -623,6 +636,7 @@ function generateFillPoints(
         defaultFillAngleDeg: options.defaultFillAngleDeg + 90,
         maxFillStitchLengthMm: options.maxFillStitchLengthMm,
         fillEdgeMarginMm: Math.max(0.3, effectiveFillEdgeMarginMm),
+        fillEdgeInsetMm: options.fillEdgeInsetMm,
         pathAwareFill: effectivePathAwareFill,
         fitPathDataToBounds: options.logoFlatFill,
         compoundFillRule,

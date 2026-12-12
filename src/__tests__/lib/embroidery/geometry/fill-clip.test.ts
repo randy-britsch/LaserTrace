@@ -11,6 +11,25 @@ describe('geometry/fill-clip', () => {
     expect(result.warnings.length).toBe(0);
   });
 
+  it('insets each row edge to preserve narrow gaps between adjacent monochrome fills', () => {
+    const result = clipPathDataToScanlineSegments('M 0 0 L 12 0 L 12 6 L 0 6 Z', {
+      spacingMm: 2,
+      edgeInsetMm: 0.22,
+    });
+
+    expect(result.segments[0]).toMatchObject({ x1: 0.22, x2: 11.78 });
+  });
+
+  it('keeps thin positive details intact when they are narrower than the inset', () => {
+    const result = clipPathDataToScanlineSegments('M 0 0 L 0.3 0 L 0.3 6 L 0 6 Z', {
+      spacingMm: 2,
+      edgeInsetMm: 0.22,
+    });
+
+    expect(result.segments.length).toBeGreaterThan(0);
+    expect(result.segments[0]).toMatchObject({ x1: 0, x2: 0.3 });
+  });
+
   it('clips standard arc commands', () => {
     const result = clipPathDataToScanlineSegments('M 0 0 A 5 5 0 0 1 10 0 Z', {
       spacingMm: 1,

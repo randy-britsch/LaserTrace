@@ -57,6 +57,32 @@ function stitchExtent(commands: ReturnType<typeof generateStitchCoordinates>['co
 }
 
 describe('generate-stitch-coordinates path-aware fill option', () => {
+  it('insets component fills in a monochrome logo plan so fine gaps stay open', () => {
+    const plan = planWithFill({ x: 10, y: 5, width: 20, height: 10 });
+    plan.operations.push({
+      ...plan.operations[0],
+      id: 'fill-2',
+      objectId: 'obj-2',
+      geometry: {
+        pathData: 'M 0 0 L 20 0 L 20 10 L 0 10 Z',
+        bounds: { x: 50, y: 5, width: 20, height: 10 },
+      },
+    });
+
+    const coords = generateStitchCoordinates(plan, {
+      logoFlatFill: true,
+      pathAwareFill: true,
+      defaultFillSpacingMm: 2,
+      defaultFillAngleDeg: 0,
+      fillEdgeMarginMm: 0,
+      maxFillStitchLengthMm: 3,
+    });
+    const bounds = stitchExtent(coords.commands);
+
+    expect(bounds.minX).toBeGreaterThan(10);
+    expect(bounds.maxX).toBeLessThan(70);
+  });
+
   it('adds clipped perpendicular underlay before the tatami top fill', () => {
     const plan = planWithFill(
       { x: 0, y: 0, width: 30, height: 20 },

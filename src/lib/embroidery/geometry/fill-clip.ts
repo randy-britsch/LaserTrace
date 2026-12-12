@@ -23,6 +23,7 @@ export interface FillClipResult {
 export interface FillClipOptions extends FlattenPathOptions {
   spacingMm: number;
   marginMm?: number;
+  edgeInsetMm?: number;
   /** Optional millimeter-space bounds used to fit source SVG rings before clipping. */
   targetBounds?: {
     x: number;
@@ -56,6 +57,7 @@ export function clipPathDataToScanlineSegments(
   const segments = generateClippedScanlineSegments(clippedRings, {
     spacingMm: options.spacingMm,
     marginMm: options.marginMm,
+    edgeInsetMm: options.edgeInsetMm,
     fillRule,
   });
 

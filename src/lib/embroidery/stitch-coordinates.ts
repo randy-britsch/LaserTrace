@@ -53,6 +53,7 @@ export interface StitchCoordinateOptions {
   fillMethod?: 'tatami' | 'tatami_underlay';
   maxFillStitchLengthMm?: number;
   fillEdgeMarginMm?: number;
+  fillEdgeInsetMm?: number;
   maxSatinStitchWidthMm?: number;
   minSatinStitchWidthMm?: number;
   satinEdgeInsetMm?: number;

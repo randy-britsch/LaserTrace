@@ -76,11 +76,14 @@ export function generateClippedScanlineSegments(
   options: {
     spacingMm: number;
     marginMm?: number;
+    /** Inset both ends of each fill row to keep adjacent regions from closing fine gaps. */
+    edgeInsetMm?: number;
     fillRule?: CompoundFillRule;
   },
 ): ScanlineSegment[] {
   const spacing = Math.max(0.05, options.spacingMm);
   const margin = Math.max(0, options.marginMm ?? 0);
+  const edgeInset = Math.max(0, options.edgeInsetMm ?? 0);
   const fillRule: CompoundFillRule = options.fillRule ?? 'independent';
 
   const allPoints = rings.flat();
@@ -112,11 +115,18 @@ export function generateClippedScanlineSegments(
 
     rowSegments.sort((a, b) => a.x1 - b.x1 || a.x2 - b.x2);
 
-    segments.push(...rowSegments.map((segment) => ({
-      y: roundTo(segment.y, 6),
-      x1: roundTo(segment.x1, 6),
-      x2: roundTo(segment.x2, 6),
-    })));
+    segments.push(...rowSegments.flatMap((segment) => {
+      // Keep narrow positive details intact; inset wider regions only, so this
+      // safeguard does not erase fine foreground marks along with their gaps.
+      const applyInset = segment.x2 - segment.x1 > edgeInset * 2;
+      const x1 = segment.x1 + (applyInset ? edgeInset : 0);
+      const x2 = segment.x2 - (applyInset ? edgeInset : 0);
+      return [{
+        y: roundTo(segment.y, 6),
+        x1: roundTo(x1, 6),
+        x2: roundTo(x2, 6),
+      }];
+    }));
 
     y += spacing;
   }
