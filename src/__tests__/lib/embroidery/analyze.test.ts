@@ -425,6 +425,27 @@ describe('embroidery analyzer classifier', () => {
     expect(result.classificationReason).toBe('opaque-white-background-logo');
   });
 
+  it('routes flat monochrome silhouette marks despite antialias color noise', () => {
+    const result = classifyEmbroideryMetrics(makeMetrics({
+      width: 1254,
+      height: 1254,
+      estimatedColorCount: 72,
+      isMostlyMonochrome: true,
+      edgeDensity: 0.0473,
+      tinyDetailScore: 0.5,
+      connectedComponentCount: 2,
+      dominantColorCount: 2,
+      largeFlatRegionRatio: 0.9,
+      gradientScore: 0.05,
+      aspectRatio: 1,
+      nearWhiteRatio: 0.8,
+    }));
+
+    expect(result.detectedType).toBe('logo');
+    expect(result.recommendedPipeline).toBe('logo-fill');
+    expect(result.classificationReason).toBe('opaque-monochrome-silhouette-mark');
+  });
+
   it('classifies monochrome edge-heavy images as line-running', () => {
     const result = classifyEmbroideryMetrics(makeMetrics({
       estimatedColorCount: 2,

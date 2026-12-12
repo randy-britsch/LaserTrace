@@ -163,6 +163,15 @@ export function classifyEmbroideryMetrics(
     };
   }
 
+  if (isOpaqueMonochromeSilhouetteMark(metrics)) {
+    return {
+      detectedType: 'logo',
+      recommendedPipeline: 'logo-fill',
+      confidence: 0.78,
+      classificationReason: 'opaque-monochrome-silhouette-mark',
+    };
+  }
+
   if (isOpaqueMonochromeQuoteLettering(metrics) || opaqueBoldMultilineLettering) {
     return {
       detectedType: 'illustration',
@@ -405,6 +414,27 @@ function isOpaqueWhiteBackgroundLogo(
     && aspectRatio <= 1.4
     && metrics.width <= 1200
     && metrics.height <= 1200
+  );
+}
+
+function isOpaqueMonochromeSilhouetteMark(metrics: EmbroideryImageMetrics): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
+  return (
+    !metrics.hasTransparentBackground
+    && metrics.isMostlyMonochrome
+    && !metrics.hasGradients
+    && (metrics.nearWhiteRatio ?? 0) >= 0.65
+    && metrics.estimatedColorCount <= 96
+    && (metrics.dominantColorCount ?? Infinity) <= 4
+    && (metrics.largeFlatRegionRatio ?? 0) >= 0.82
+    && (metrics.gradientScore ?? 1) <= 0.12
+    && metrics.edgeDensity >= 0.03
+    && metrics.edgeDensity <= 0.11
+    && metrics.tinyDetailScore <= 0.7
+    && metrics.connectedComponentCount <= 8
+    && aspectRatio >= 0.75
+    && aspectRatio <= 1.35
+    && Math.max(metrics.width, metrics.height) >= 600
   );
 }
 
