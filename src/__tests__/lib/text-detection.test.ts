@@ -22,6 +22,19 @@ describe('text-detection', () => {
       expect(result[0].text).toBe('Hello');
     });
 
+    it('filters short mixed letter-number OCR fragments while keeping plausible text', () => {
+      const words = [
+        { text: '4S', confidence: 98, bbox: { x0: 10, y0: 10, x1: 32, y1: 30 }, baseline: { x0: 10, y0: 28, x1: 32, y1: 28 } },
+        { text: 'XL', confidence: 92, bbox: { x0: 40, y0: 10, x1: 68, y1: 30 }, baseline: { x0: 40, y0: 28, x1: 68, y1: 28 } },
+        { text: '2024', confidence: 90, bbox: { x0: 80, y0: 10, x1: 120, y1: 30 }, baseline: { x0: 80, y0: 28, x1: 120, y1: 28 } },
+      ];
+
+      const result = filterAndGroupWords(words, 200, 100);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].text).toBe('XL 2024');
+    });
+
     it('groups words on the same line into one region', () => {
       const words = [
         { text: 'Laie,', confidence: 88, bbox: { x0: 20, y0: 70, x1: 60, y1: 90 }, baseline: { x0: 20, y0: 88, x1: 60, y1: 88 } },

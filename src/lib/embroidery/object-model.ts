@@ -17,6 +17,7 @@ export interface EmbroideryObject {
     sourceRegionId?: string;
     sourceRegionIds?: string[];
     sourceRegionRole?: EmbroiderySvgSourceRegionRole;
+    sourceOutlineWidthMm?: number;
     /** Source path was open before SVG fill semantics closed it for rendering. */
     openFillInLineArt?: boolean;
   };

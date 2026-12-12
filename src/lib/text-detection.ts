@@ -35,7 +35,8 @@ export function filterAndGroupWords(
   const filtered = words.filter(
     w => w.confidence >= MIN_CONFIDENCE
       && w.text.trim().length > 1
-      && /[a-zA-Z0-9]/.test(w.text),
+      && /[a-zA-Z0-9]/.test(w.text)
+      && !isAmbiguousShortAlphaNumericToken(w.text),
   );
 
   if (filtered.length === 0) return [];
@@ -101,6 +102,11 @@ export function filterAndGroupWords(
   regions.forEach((r, i) => { r.id = `text-region-${i}`; });
 
   return regions;
+}
+
+function isAmbiguousShortAlphaNumericToken(text: string): boolean {
+  const token = text.trim().replace(/[^a-z0-9]/gi, '');
+  return token.length === 2 && /[a-z]/i.test(token) && /\d/.test(token);
 }
 
 export async function detectText(imageDataUrl: string): Promise<TextDetectionResult> {

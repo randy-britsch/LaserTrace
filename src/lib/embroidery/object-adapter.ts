@@ -29,6 +29,7 @@ interface PathSource {
   sourceRegionId?: string;
   sourceRegionIds?: string[];
   sourceRegionRole?: EmbroiderySvgSourceRegionRole;
+  sourceOutlineWidth?: number;
   sourceKind: EmbroideryObject['source']['kind'];
   wasOpenBeforePaintClosure?: boolean;
   points?: Point[];
@@ -45,6 +46,8 @@ interface SvgMatrix {
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const SHORT_HEX_COLOR_RE = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i;
+const MIN_WIDE_OUTLINE_WIDTH_MM = 1.1;
+const MAX_OUTLINE_RUN_SPACING_MM = 0.45;
 
 export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObject[] {
   const geometry = readSvgGeometry(input.svgContent);
@@ -73,6 +76,9 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
     analysis: input.analysis,
     scaleMm,
   });
+  const transformScale = globalPathTransform
+    ? Math.sqrt(Math.abs(globalPathTransform.a * globalPathTransform.d - globalPathTransform.b * globalPathTransform.c))
+    : 1;
 
   const baseObjects = paths.map((path, index) => {
     const boundsPx = estimatePathBounds(path.d, globalPathTransform);
@@ -87,8 +93,8 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
       bounds,
       isClosed,
     });
-    const centerlinePoints = path.sourceKind === 'centerline'
-      ? flattenPath(path.d).flatMap((polyline, polylineIndex) => polyline.map((point, pointIndex) => {
+    const centerlinePolylines = path.sourceKind === 'centerline'
+      ? flattenPath(path.d).map((polyline) => polyline.map((point) => {
         const x = globalPathTransform
           ? globalPathTransform.a * point.x + globalPathTransform.c * point.y + globalPathTransform.e
           : point.x;
@@ -98,12 +104,25 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
         return {
           x: roundTo(offsetX + x * scale, 3),
           y: roundTo(offsetY + y * scale, 3),
-          ...(pointIndex === 0 && (
-            polylineIndex > 0
-            || path.sourceRegionRole === EMBROIDERY_SOURCE_REGION_ROLE.outline
-          ) ? { jump: true } : {}),
         };
       }))
+      : undefined;
+    const sourceOutlineWidthMm = path.sourceOutlineWidth === undefined
+      ? undefined
+      : roundTo(path.sourceOutlineWidth * transformScale * scale, 3);
+    const centerlinePoints = centerlinePolylines
+      ? input.mode === 'logo-fill'
+        && path.sourceRegionRole === EMBROIDERY_SOURCE_REGION_ROLE.outline
+        && sourceOutlineWidthMm !== undefined
+        && sourceOutlineWidthMm >= MIN_WIDE_OUTLINE_WIDTH_MM
+        ? expandWideSourceOutline(centerlinePolylines, sourceOutlineWidthMm)
+        : centerlinePolylines.flatMap((polyline, polylineIndex) => polyline.map((point, pointIndex) => ({
+            ...point,
+            ...(pointIndex === 0 && (
+              polylineIndex > 0
+              || path.sourceRegionRole === EMBROIDERY_SOURCE_REGION_ROLE.outline
+            ) ? { jump: true } : {}),
+          })))
       : undefined;
 
     const baseObject: EmbroideryObject = {
@@ -114,6 +133,7 @@ export function adaptSvgToEmbroideryObjects(input: AdapterInput): EmbroideryObje
         sourceRegionId: path.sourceRegionId,
         sourceRegionIds: path.sourceRegionIds,
         sourceRegionRole: path.sourceRegionRole,
+        sourceOutlineWidthMm,
         openFillInLineArt: lineArtRecoveryEnabled && path.wasOpenBeforePaintClosure || undefined,
       },
       role: 'review',
@@ -219,6 +239,7 @@ function extractPathSources(svg: string): PathSource[] {
         sourceRegionId: readSourceRegionId(pathAttrs),
         sourceRegionIds: readSourceRegionIds(pathAttrs),
         sourceRegionRole: readSourceRegionRole(pathAttrs),
+        sourceOutlineWidth: readSourceOutlineWidth(pathAttrs),
         sourceKind: textId && !textIsClosed ? 'centerline' : sourceKind,
       });
     }
@@ -248,6 +269,7 @@ function extractPathSources(svg: string): PathSource[] {
       sourceRegionId: readSourceRegionId(attrs),
       sourceRegionIds: readSourceRegionIds(attrs),
       sourceRegionRole: readSourceRegionRole(attrs),
+      sourceOutlineWidth: readSourceOutlineWidth(attrs),
       sourceKind: textId && !textIsClosed ? 'centerline' : sourceKind,
     });
   }
@@ -362,6 +384,41 @@ function readSourceRegionRole(attrs: string): EmbroiderySvgSourceRegionRole | un
   return Object.values(EMBROIDERY_SOURCE_REGION_ROLE).includes(role as EmbroiderySvgSourceRegionRole)
     ? role as EmbroiderySvgSourceRegionRole
     : undefined;
+}
+
+function readSourceOutlineWidth(attrs: string): number | undefined {
+  const width = Number(readAttribute(attrs, EMBROIDERY_SVG_ATTR.sourceOutlineWidth));
+  return Number.isFinite(width) && width > 0 ? width : undefined;
+}
+
+function expandWideSourceOutline(polylines: Point[][], widthMm: number): Array<Point & { jump?: boolean }> {
+  const passCount = Math.max(3, Math.min(9, Math.ceil(widthMm / MAX_OUTLINE_RUN_SPACING_MM) + 1));
+  const passSpacing = widthMm / (passCount - 1);
+  const expanded: Array<Point & { jump?: boolean }> = [];
+
+  for (const polyline of polylines) {
+    if (polyline.length < 2) continue;
+    for (let passIndex = 0; passIndex < passCount; passIndex += 1) {
+      const offset = (passIndex - (passCount - 1) / 2) * passSpacing;
+      for (let pointIndex = 0; pointIndex < polyline.length; pointIndex += 1) {
+        const point = polyline[pointIndex];
+        const previous = polyline[Math.max(0, pointIndex - 1)];
+        const next = polyline[Math.min(polyline.length - 1, pointIndex + 1)];
+        const tangentX = next.x - previous.x;
+        const tangentY = next.y - previous.y;
+        const tangentLength = Math.hypot(tangentX, tangentY);
+        const normalX = tangentLength > 0 ? -tangentY / tangentLength : 0;
+        const normalY = tangentLength > 0 ? tangentX / tangentLength : 0;
+        expanded.push({
+          x: roundTo(point.x + normalX * offset, 3),
+          y: roundTo(point.y + normalY * offset, 3),
+          ...(pointIndex === 0 ? { jump: true } : {}),
+        });
+      }
+    }
+  }
+
+  return expanded;
 }
 
 function boundsForPathSources(paths: PathSource[], transform?: SvgMatrix): { x: number; y: number; width: number; height: number } | null {

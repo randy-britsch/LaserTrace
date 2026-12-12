@@ -1,6 +1,7 @@
 import { classifyEmbroideryObject } from '@/lib/embroidery/object-classifier';
 import { adaptSvgToEmbroideryObjects, embroideryArtworkAspectRatio } from '@/lib/embroidery/object-adapter';
 import { createStitchPlan } from '@/lib/embroidery/plan-stitches';
+import { generateStitchCoordinates } from '@/lib/embroidery/generate-coordinates';
 import { summarizeEmbroideryObjects } from '@/lib/embroidery/stitchability';
 import { EMBROIDERY_SOURCE_REGION_ROLE, EMBROIDERY_SVG_ATTR } from '@/lib/embroidery-svg-contract';
 import type { EmbroideryObject } from '@/lib/embroidery/object-model';
@@ -39,6 +40,29 @@ describe('embroidery object adapter + classifier', () => {
     expect(objects[0].id).toBe('obj-1');
     expect(objects[0].geometry.bounds.width).toBeGreaterThan(0);
     expect(objects[0].geometry.bounds.height).toBeGreaterThan(0);
+  });
+
+  it('uses measured logo outline width to sew broad source outlines as parallel runs', () => {
+    const svg = '<svg viewBox="0 0 500 500"><path d="M 100 100 L 400 100" fill="none" stroke="#25394b" data-source-region-role="outline" data-source-outline-width="14"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'logo-fill',
+    });
+
+    expect(objects).toHaveLength(1);
+    expect(objects[0].source.sourceOutlineWidthMm).toBeCloseTo(2.8);
+    expect(objects[0].geometry.points?.filter((point) => point.jump)).toHaveLength(8);
+
+    const plan = createStitchPlan(objects, { classificationMode: 'logo-fill' });
+    const stitches = generateStitchCoordinates(plan).commands
+      .filter((command) => command.type === 'stitch');
+    const distinctRows = new Set(stitches.map((command) => command.y.toFixed(3)));
+    const rowCoordinates = [...distinctRows].map(Number);
+
+    expect(rowCoordinates).toHaveLength(8);
+    expect(Math.max(...rowCoordinates) - Math.min(...rowCoordinates)).toBeCloseTo(2.8);
   });
 
   it('preserves source-region provenance from svg paths', () => {

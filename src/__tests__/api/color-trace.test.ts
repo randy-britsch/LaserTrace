@@ -11,6 +11,7 @@ import {
   shouldDiscardBroadSourceInkComponent,
 } from '@/lib/color-trace-helpers';
 import { flattenPath } from '@/lib/processing/svg-path';
+import { adaptSvgToEmbroideryObjects } from '@/lib/embroidery/object-adapter';
 
 jest.mock('potrace', () => ({
   trace: jest.fn((_input, _options, callback) => {
@@ -1295,6 +1296,20 @@ describe('POST /api/color-trace', () => {
       return points.some(point => point.x >= 315 && point.x <= 410 && point.y >= 60 && point.y <= 160);
     });
     expect(sunRingCenterlined).toBe(true);
+
+    const embroideryObjects = adaptSvgToEmbroideryObjects({
+      svgContent: data.svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      mode: 'logo-fill',
+    });
+    const wideSourceOutlines = embroideryObjects.filter((object) => (
+      object.source.kind === 'centerline'
+      && object.source.sourceRegionRole === 'outline'
+      && (object.source.sourceOutlineWidthMm ?? 0) >= 1.1
+    ));
+    expect(wideSourceOutlines.length).toBeGreaterThan(0);
+    expect(wideSourceOutlines.every((object) => (object.geometry.points?.filter((point) => point.jump).length ?? 0) >= 3)).toBe(true);
   });
 
   it('collapses saturated logo anti-alias shades within each hue family', async () => {
