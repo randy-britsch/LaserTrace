@@ -776,6 +776,41 @@ describe('POST /api/color-trace', () => {
     expect(group).not.toContain('fill="none"');
   });
 
+  it('preserves a connected monochrome silhouette through the detailed single-ink trace', async () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
+      <rect width="320" height="320" fill="#fff"/>
+      <path fill="#000" d="M160 18 L176 78 H190 V96 H204 V120 H220 V292 H100 V120 H116 V96 H130 V78 Z"/>
+      <rect fill="#fff" x="150" y="120" width="20" height="34" rx="10"/>
+      <rect fill="#fff" x="122" y="164" width="10" height="24" rx="5"/>
+      <rect fill="#fff" x="188" y="164" width="10" height="24" rx="5"/>
+      <rect fill="#fff" x="150" y="168" width="20" height="52" rx="10"/>
+      <rect fill="#fff" x="122" y="202" width="10" height="30" rx="5"/>
+      <rect fill="#fff" x="188" y="202" width="10" height="30" rx="5"/>
+      <rect fill="#fff" x="122" y="246" width="10" height="30" rx="5"/>
+      <rect fill="#fff" x="188" y="246" width="10" height="30" rx="5"/>
+    </svg>`;
+    const buffer = await sharp(Buffer.from(svg)).png().toBuffer();
+    const response = await POST(buildRequest({
+      imageData: `data:image/png;base64,${buffer.toString('base64')}`,
+      artworkStyle: 'logo',
+    }));
+    const data = await response.json();
+    const group = getThreadGroup(data.svg, '#000000');
+    const paths = group.match(/<path[^>]*data-stitch-role="fill-region"[^>]*>/g) ?? [];
+    const potrace = jest.requireMock('potrace') as { trace: jest.Mock };
+
+    expect(response.status).toBe(200);
+    expect(data.traceMode).toBe('flat_graphic');
+    expect(data.detectedColors).toEqual(['#000000']);
+    expect(paths).toHaveLength(1);
+    expect(paths[0]).toContain('data-fill-mode="solid"');
+    expect(potrace.trace).toHaveBeenLastCalledWith(
+      expect.any(Buffer),
+      expect.objectContaining({ turdSize: 1, alphaMax: 0.6, optTolerance: 0.08 }),
+      expect.any(Function),
+    );
+  });
+
   it('keeps a long monochrome quote as one ink beyond 100 letter components', async () => {
     const width = 400;
     const height = 330;

@@ -1399,6 +1399,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     letteringGraphics = false,
     transparentBackground = analysis?.image?.hasTransparentBackground ?? false,
   ) => {
+    userSelectedTreatmentForImage.current = null;
     setAnalysisChoice('recommended');
     clearActivePreset();
     setSettings(current => ({ ...current, letteringGraphics: false }));
@@ -1465,6 +1466,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   };
 
   const applyManualArtworkClassification = (classification: ManualArtworkClassification) => {
+    userSelectedTreatmentForImage.current = imageData ?? null;
     clearActivePreset();
     setAnalysisChoice('override');
     setLastResult(null);
@@ -1523,6 +1525,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const handleAnalyzeForEmbroidery = async () => {
     if (!imageData || isAnalyzing) return;
 
+    userSelectedTreatmentForImage.current = null;
     setAnalysisError(null);
     setIsAnalyzing(true);
     setAnalysisChoice('none');
@@ -1552,6 +1555,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
           || data.analysis.recommendedPipeline === 'patch-simplified'
           || data.analysis.recommendedPipeline === 'line-running')
         && !userEditedStitchType.current
+        && userSelectedTreatmentForImage.current !== imageData
       ) {
         applyPipelineRecommendation(data.analysis.recommendedPipeline, data.analysis.recommendedLetteringGraphics,
           data.analysis.image?.hasTransparentBackground ?? false);
@@ -1622,6 +1626,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             || resolvedAnalysis.recommendedPipeline === 'patch-simplified'
             || resolvedAnalysis.recommendedPipeline === 'line-running')
           && !userEditedStitchType.current
+          && userSelectedTreatmentForImage.current !== imageData
         ) {
           applyPipelineRecommendation(resolvedAnalysis.recommendedPipeline, resolvedAnalysis.recommendedLetteringGraphics,
             resolvedAnalysis.image?.hasTransparentBackground ?? false);
@@ -2032,6 +2037,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
   const userEditedStitchType = useRef(false);
   const autoDetectedForImage = useRef<string | null>(null);
+  const userSelectedTreatmentForImage = useRef<string | null>(null);
   const settingsBeforePreset = useRef<EmbroiderySettings | null>(null);
   const userEditedColorsBeforePreset = useRef(false);
   // Latest-value ref synced from state, so async effects see the user's

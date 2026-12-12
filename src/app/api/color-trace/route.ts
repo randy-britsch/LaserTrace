@@ -988,8 +988,9 @@ function detectSingleInkArtwork(
   }
   const components = collectForegroundComponents(mask, { width, height })
     .filter(component => component.area >= 20);
-  // A multi-line quote can contain well over 100 separate letters and dots.
-  if (components.length < 8 || components.length > 240) return null;
+  // Single connected silhouettes (like buildings) are valid single-ink art too;
+  // requiring several disconnected glyphs drops their crisp binary trace path.
+  if (components.length === 0 || components.length > 240) return null;
   const color = `#${core.map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('')}`;
   return { mask, color, components };
 }
@@ -3255,7 +3256,7 @@ export async function POST(request: NextRequest) {
             cropped.mask,
             singleInk.color,
             { width: cropped.width, height: cropped.height },
-            { turdSize: 3, alphaMax: 0.95, optTolerance: 0.28 },
+            { turdSize: 1, alphaMax: 0.6, optTolerance: 0.08 },
             { sharp, potrace },
             {
               id: `src-fill-${singleInk.color.slice(1)}-${component.minY}-${component.minX}-${component.area}`,

@@ -4,7 +4,7 @@
 
 import React, { StrictMode } from 'react';
 import { TextEncoder } from 'util';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import EmbroideryExport from '@/components/EmbroideryExport';
 import { readPes } from '@/lib/processing/embroidery-reader';
@@ -706,6 +706,36 @@ describe('EmbroideryExport logo-flat preview routing', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Automatic' }));
     expect(screen.getByRole('button', { name: 'Lettering & graphics' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('keeps a manual treatment selected when automatic analysis finishes afterward', async () => {
+    const traceSvg = '<svg viewBox="0 0 100 100"><path fill="#111111" d="M10 10H90V90H10Z"/></svg>';
+    let resolveAnalyze: ((response: ReturnType<typeof makeJsonResponse>) => void) | null = null;
+    const fetchMock = jest.fn((input: RequestInfo | URL) => {
+      const url = normalizeUrl(input);
+      if (url.endsWith('/api/embroidery/analyze')) {
+        return new Promise<ReturnType<typeof makeJsonResponse>>((resolve) => { resolveAnalyze = resolve; });
+      }
+      if (url.endsWith('/api/color-trace') || url.endsWith('/api/convert')) {
+        return Promise.resolve(makeJsonResponse({ success: true, svg: traceSvg, detectedColors: ['#111111'] }));
+      }
+      return Promise.resolve(makeJsonResponse({ success: true }));
+    });
+    Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
+    renderExport('beta-ready', jest.fn(), jest.fn());
+
+    await waitFor(() => expect(resolveAnalyze).toBeInstanceOf(Function));
+    fireEvent.click(screen.getByRole('button', { name: 'Lettering & graphics' }));
+    expect(screen.getByRole('button', { name: 'Lettering & graphics' })).toHaveAttribute('aria-pressed', 'true');
+
+    await act(async () => {
+      resolveAnalyze?.(makeJsonResponse(makeAnalyzeResponse('logo-fill')));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Lettering & graphics' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('combobox', { name: 'Embroidery stitch plan' })).toHaveValue('auto_fill_outline');
+    });
   });
 
   it('automatically uses lettering-safe preview and PES for a multi-line quote recommendation', async () => {
