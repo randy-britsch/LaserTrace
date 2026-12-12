@@ -110,9 +110,8 @@ export default function PreviewPanel({
     : embroideryStitchPlan
       ? 'legacy'
       : 'none';
-  const showWhiteThreadContrast = renderedSource === 'source-faithful-line-art'
-    && isNearWhiteHexColor(fabricColor)
-    && Boolean(embroideryModernPreview?.svg.includes('stroke="#ffffff"'));
+  const showWhiteThreadContrast = isNearWhiteHexColor(fabricColor)
+    && Boolean(embroideryModernPreview?.svg.match(/stroke=["']#ffffff["']/i));
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
