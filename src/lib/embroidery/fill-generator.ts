@@ -61,6 +61,7 @@ export interface FillCommandsOptions {
   compoundFillRule?: CompoundFillRule;
   preserveSmallDetails?: boolean;
   preserveLargeThinStrokes?: boolean;
+  preserveCounterOutlines?: boolean;
   preserveExteriorOutline?: boolean;
   outlineOnly?: boolean;
 }
@@ -236,7 +237,15 @@ export function generateFillCommands(
           skipCounterParentRings: fillRule !== 'independent',
         })
       : [];
-    const points = [...fillPoints, ...outlinePoints, ...filledDetailPoints, ...detailPoints, ...largeStrokePoints];
+    const counterOutlinePoints = options.preserveCounterOutlines
+      && !options.preserveExteriorOutline
+      ? negativeSpaceOutlinePoints(operation.geometry.pathData, {
+          targetBounds,
+          maxStitchLengthMm: Math.min(0.6, options.maxFillStitchLengthMm),
+          maxRings: 64,
+        })
+      : [];
+    const points = [...fillPoints, ...outlinePoints, ...filledDetailPoints, ...detailPoints, ...largeStrokePoints, ...counterOutlinePoints];
 
     if (points.some((point) => !Number.isFinite(point.x) || !Number.isFinite(point.y))) {
       const fallback = generateFillStitches({
@@ -266,6 +275,7 @@ export function generateFillCommands(
         ...(filledDetailPoints.length > 0 ? [`Filled ${countJumpStarts(filledDetailPoints)} small logo detail row${countJumpStarts(filledDetailPoints) === 1 ? '' : 's'}.`] : []),
         ...(detailPoints.length > 0 ? [`Preserved ${countJumpStarts(detailPoints)} small logo detail outline${countJumpStarts(detailPoints) === 1 ? '' : 's'}.`] : []),
         ...(largeStrokePoints.length > 0 ? [`Preserved ${countJumpStarts(largeStrokePoints)} large thin logo stroke contour pass${countJumpStarts(largeStrokePoints) === 1 ? '' : 'es'}.`] : []),
+        ...(counterOutlinePoints.length > 0 ? [`Preserved ${countJumpStarts(counterOutlinePoints)} interior negative-space contour${countJumpStarts(counterOutlinePoints) === 1 ? '' : 's'}.`] : []),
       ]),
       strategy: 'path-aware',
     };
@@ -571,6 +581,28 @@ function smallDetailFillPoints(
     }
     return result.points;
   });
+}
+
+function negativeSpaceOutlinePoints(
+  pathData: string,
+  options: {
+    targetBounds?: { x: number; y: number; width: number; height: number };
+    maxStitchLengthMm: number;
+    maxRings: number;
+  },
+): Point2D[] {
+  const flatten = flattenSvgPathData(pathData);
+  const normalized = normalizeRings(flatten.rings);
+  const rings = options.targetBounds
+    ? fitRingsToBounds(normalized.rings, options.targetBounds)
+    : normalized.rings;
+  const counterRings = rings
+    .filter((ring) => isOddDepthCounterRing(ring, rings)
+      && Math.abs(signedArea(ring)) >= 0.08
+      && ringPerimeter(ring) >= 1.2)
+    .sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)))
+    .slice(0, options.maxRings);
+  return counterRings.flatMap((ring) => sampleRingOutline(ring, options.maxStitchLengthMm));
 }
 
 export function logoOutlinePoints(

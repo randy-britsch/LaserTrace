@@ -564,6 +564,7 @@ function generateFillPoints(
     compoundFillRule,
     preserveSmallDetails: preserveCompactLogoDetails,
     preserveLargeThinStrokes: options.logoFlatFill,
+    preserveCounterOutlines: options.logoFlatFill,
     preserveExteriorOutline: false,
   });
 
@@ -583,6 +584,7 @@ function generateFillPoints(
       compoundFillRule,
       preserveSmallDetails: preserveCompactLogoDetails,
       preserveLargeThinStrokes: options.logoFlatFill,
+      preserveCounterOutlines: options.logoFlatFill,
       preserveExteriorOutline: false,
     });
     fillSpacingMm = retrySpacing;
@@ -604,6 +606,7 @@ function generateFillPoints(
       compoundFillRule,
       preserveSmallDetails: preserveCompactLogoDetails,
       preserveLargeThinStrokes: options.logoFlatFill,
+      preserveCounterOutlines: options.logoFlatFill,
       preserveExteriorOutline: false,
     });
   }

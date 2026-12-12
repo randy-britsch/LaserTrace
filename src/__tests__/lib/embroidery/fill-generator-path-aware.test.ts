@@ -197,7 +197,7 @@ describe('fill-generator path-aware routing', () => {
     expect(firstWidth).toBeGreaterThan(lastWidth);
   });
 
-  it('fills preserved small logo details instead of only outlining them', () => {
+  it('outlines small negative-space details without filling them with thread', () => {
     const operation = makeFillOperation({
       geometry: {
         pathData: 'M 0 0 L 18 0 L 18 12 L 0 12 Z M 6 4 L 10 4 L 10 7 L 6 7 Z',
@@ -222,12 +222,39 @@ describe('fill-generator path-aware routing', () => {
       pathAwareFill: true,
       compoundFillRule: 'even-odd',
       preserveSmallDetails: true,
+      preserveCounterOutlines: true,
     });
 
     expect(withDetails.points.length).toBeGreaterThan(withoutDetails.points.length);
     expect(withDetails.warnings).toEqual(expect.arrayContaining([
-      expect.stringMatching(/Filled \d+ small logo detail rows?\./),
-      expect.stringMatching(/Preserved \d+ small logo detail outlines?\./),
+      expect.stringMatching(/Preserved \d+ interior negative-space contours?\./),
+    ]));
+  });
+
+  it('adds thread contours around interior negative-space details when enabled', () => {
+    const operation = makeFillOperation({
+      geometry: {
+        pathData: 'M 0 0 L 30 0 L 30 20 L 0 20 Z M 10 8 L 20 8 L 20 12 L 10 12 Z',
+        bounds: { x: 0, y: 0, width: 30, height: 20 },
+      },
+    });
+    const options = {
+      defaultFillSpacingMm: 0.5,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 2,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+      compoundFillRule: 'even-odd',
+    } as const;
+    const withoutCounter = generateFillCommands(operation, options);
+    const result = generateFillCommands(operation, {
+      ...options,
+      preserveCounterOutlines: true,
+    });
+
+    expect(result.points.length).toBeGreaterThan(withoutCounter.points.length);
+    expect(result.warnings).toEqual(expect.arrayContaining([
+      'Preserved 1 interior negative-space contour.',
     ]));
   });
 
@@ -323,6 +350,7 @@ describe('fill-generator path-aware routing', () => {
       fitPathDataToBounds: true,
       compoundFillRule: 'even-odd',
       preserveSmallDetails: true,
+      preserveCounterOutlines: true,
     });
 
     const detailJumps = result.points.filter((point) => point.jump);

@@ -20,6 +20,7 @@ import { toWriterInput } from './writer-input';
 import { writeDebugEmbroideryFile } from './coordinate-writer-adapter';
 import { estimateFillStitches } from './fill-safety';
 import type { StitchOperation } from './stitch-plan';
+import { compositeMonochromeSvgForEmbroidery } from './monochrome-svg-composite';
 
 export type EmbroideryComparisonFormat = 'dst' | 'pes' | 'jef' | 'vp3' | 'exp';
 
@@ -371,9 +372,12 @@ export async function runModernPipelineSafely(
   try {
     const widthMm = request.options?.widthMm ?? 100;
     const heightMm = request.options?.heightMm ?? 100;
+    const embroiderySvg = request.options?.classificationMode === 'logo-fill'
+      ? await compositeMonochromeSvgForEmbroidery(request.svg) ?? request.svg
+      : request.svg;
 
     const adaptedObjects = adaptSvgToEmbroideryObjects({
-      svgContent: request.svg,
+      svgContent: embroiderySvg,
       hoopWidthMm: widthMm,
       hoopHeightMm: heightMm,
       mode: request.options?.classificationMode,
