@@ -446,6 +446,35 @@ describe('embroidery analyzer classifier', () => {
     expect(result.classificationReason).toBe('opaque-monochrome-silhouette-mark');
   });
 
+  it('does not treat antialiased RGB noise in flat monochrome artwork as dozens of thread colors', () => {
+    const analysis = createEmbroideryAnalysis(makeMetrics({
+      width: 1086,
+      height: 1448,
+      estimatedColorCount: 74,
+      isMostlyMonochrome: true,
+      hasGradients: false,
+      edgeDensity: 0.0794,
+      tinyDetailScore: 0.4167,
+      connectedComponentCount: 13,
+      dominantColorCount: 2,
+      largeFlatRegionRatio: 0.9745,
+      gradientScore: 0.0115,
+      nearWhiteRatio: 0.6484,
+      subjectCoverage: 0.359,
+      subjectTinyDetailScore: 0,
+      subjectEffectiveColorCount: 5,
+      aspectRatio: 1086 / 1448,
+    }));
+
+    expect(analysis.detectedType).toBe('logo');
+    expect(analysis.recommendedPipeline).toBe('logo-fill');
+    expect(analysis.classificationReason).toBe('opaque-monochrome-silhouette-mark');
+    expect(analysis.color.estimatedColorCount).toBe(1);
+    expect(analysis.stitchability.warnings).not.toContain(
+      'High color count detected; reducing thread colors is recommended for cleaner stitching.',
+    );
+  });
+
   it('classifies monochrome edge-heavy images as line-running', () => {
     const result = classifyEmbroideryMetrics(makeMetrics({
       estimatedColorCount: 2,

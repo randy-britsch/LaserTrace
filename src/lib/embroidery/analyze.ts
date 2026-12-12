@@ -24,6 +24,7 @@ export async function analyzeEmbroideryImage(imageBuffer: Buffer): Promise<Embro
 
 export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): EmbroideryAnalysis {
   const { detectedType, recommendedPipeline, confidence, classificationReason } = classifyEmbroideryMetrics(metrics);
+  const monochromeFlatGraphic = isOpaqueMonochromeSilhouetteMark(metrics);
   const recommendedLetteringGraphics = recommendedPipeline === 'lettering-graphics'
     || (recommendedPipeline === 'logo-fill'
     && (classificationReason === 'logo-signals'
@@ -37,7 +38,15 @@ export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): Embro
     || classificationReason === 'opaque-monochrome-lettering'
     || classificationReason === 'opaque-bold-multiline-lettering';
   const boldPrint = classificationReason === 'opaque-bold-lettering';
-  const stitchMetrics = paleGraphic || flatPrint || boldPrint ? {
+  const stitchMetrics = monochromeFlatGraphic ? {
+    ...metrics,
+    // Quantized RGB bins count antialiased edge shades and slight channel noise as
+    // separate colors. Flat monochrome artwork uses one foreground thread color.
+    estimatedColorCount: 1,
+    hasGradients: false,
+    tinyDetailScore: metrics.subjectTinyDetailScore ?? metrics.tinyDetailScore,
+    connectedComponentCount: metrics.subjectComponentCount ?? metrics.connectedComponentCount,
+  } : paleGraphic || flatPrint || boldPrint ? {
     ...metrics,
     estimatedColorCount: boldPrint ? metrics.subjectEffectiveColorCount ?? metrics.estimatedColorCount
       : flatPrint ? metrics.dominantColorCount ?? metrics.estimatedColorCount
@@ -423,17 +432,20 @@ function isOpaqueMonochromeSilhouetteMark(metrics: EmbroideryImageMetrics): bool
     !metrics.hasTransparentBackground
     && metrics.isMostlyMonochrome
     && !metrics.hasGradients
-    && (metrics.nearWhiteRatio ?? 0) >= 0.65
-    && metrics.estimatedColorCount <= 96
-    && (metrics.dominantColorCount ?? Infinity) <= 4
-    && (metrics.largeFlatRegionRatio ?? 0) >= 0.82
-    && (metrics.gradientScore ?? 1) <= 0.12
+    && (metrics.nearWhiteRatio ?? 0) >= 0.55
+    // Allow RGB antialiasing and generated-image channel noise to inflate the
+    // fine quantized count, while requiring a genuinely small coarse palette.
+    && metrics.estimatedColorCount <= 128
+    && (metrics.dominantColorCount ?? Infinity) <= 6
+    && (metrics.largeFlatRegionRatio ?? 0) >= 0.8
+    && (metrics.gradientScore ?? 1) <= 0.18
     && metrics.edgeDensity >= 0.03
-    && metrics.edgeDensity <= 0.11
-    && metrics.tinyDetailScore <= 0.7
-    && metrics.connectedComponentCount <= 8
-    && aspectRatio >= 0.75
-    && aspectRatio <= 1.35
+    && metrics.edgeDensity <= 0.18
+    && metrics.tinyDetailScore <= 0.75
+    && metrics.connectedComponentCount <= 32
+    && (metrics.letteringRowBandCount ?? 0) < 2
+    && aspectRatio >= 0.65
+    && aspectRatio <= 1.5
     && Math.max(metrics.width, metrics.height) >= 600
   );
 }
