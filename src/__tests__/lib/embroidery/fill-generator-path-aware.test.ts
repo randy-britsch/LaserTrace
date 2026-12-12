@@ -33,6 +33,30 @@ describe('fill-generator path-aware routing', () => {
     expect(result.warnings.length).toBe(0);
   });
 
+  it('widens tiny counters in tall dark silhouettes so details stay open at stitch scale', () => {
+    const result = generateFillCommands(makeFillOperation({
+      colorHex: '#111111',
+      geometry: {
+        pathData: 'M 0 0 L 50 0 L 50 72 L 0 72 Z M 20 2 L 20.3 2 L 20.3 8 L 20 8 Z',
+        bounds: { x: 0, y: 0, width: 50, height: 72 },
+      },
+    }), {
+      defaultFillSpacingMm: 0.4,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+      compoundFillRule: 'even-odd',
+    });
+
+    const pointsAtCounterCenterline = result.points.filter((point) => Math.abs(point.y - 5) < 1e-6);
+    const leftSide = pointsAtCounterCenterline.filter((point) => point.x < 20.3);
+    const rightSide = pointsAtCounterCenterline.filter((point) => point.x > 20.3);
+
+    expect(Math.max(...leftSide.map((point) => point.x))).toBeLessThanOrEqual(19.6);
+    expect(Math.min(...rightSide.map((point) => point.x))).toBeGreaterThanOrEqual(20.7);
+  });
+
   it('samples curved boundary travel without sewing every contour vertex', () => {
     const contour = Array.from({ length: 361 }, (_, index) => {
       const radians = index * Math.PI / 180;

@@ -137,7 +137,7 @@ export function generateFillCommands(
   if (options.pathAwareFill && operation.geometry.pathData) {
     const fillRule: CompoundFillRule = options.compoundFillRule ?? 'independent';
     const counterClearanceMm = fillRule === 'even-odd'
-      ? Math.min(0.15, spacingMm * 0.5)
+      ? Math.min(needsExtraDarkSilhouetteCounterClearance(operation) ? 0.4 : 0.15, spacingMm)
       : 0;
     const targetBounds = options.fitPathDataToBounds ? bounds : undefined;
     const clipped = isZeroDegreeFill(angleDeg)
@@ -453,6 +453,23 @@ function isZeroDegreeFill(angleDeg: number): boolean {
 
 function isPathAwareFatalWarning(warning: string): boolean {
   return warning.includes('Unsupported path command') || warning.includes('Unknown path command');
+}
+
+function needsExtraDarkSilhouetteCounterClearance(operation: StitchOperation): boolean {
+  const bounds = operation.geometry.bounds;
+  const hex = operation.colorHex?.match(/^#?([0-9a-f]{6})$/i)?.[1];
+  if (!bounds || !hex) return false;
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return luminance <= 60
+    && max - min <= 36
+    && Math.min(bounds.width, bounds.height) >= 18
+    && Math.max(bounds.width, bounds.height) >= 40
+    && bounds.height >= bounds.width * 1.4;
 }
 
 function clipPathDataToRotatedScanlineSegments(
