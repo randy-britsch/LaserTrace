@@ -399,9 +399,21 @@ describe('EmbroideryExport line-art preview clarity', () => {
     );
 
     await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));
+    fireEvent.click(screen.getByRole('button', { name: 'White on Cream' }));
+    await waitFor(() => {
+      expect(onModernPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+        svg: expect.stringContaining('fill="#f5f0e6"'),
+      }));
+    });
+
     fireEvent.click(screen.getByRole('button', { name: 'White on White' }));
 
-    await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));
+    await waitFor(() => {
+      expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art');
+      expect(onModernPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+        svg: expect.stringContaining('fill="#ffffff"'),
+      }));
+    });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Automatically convert eligible satin regions' }));
 
     await waitFor(() => expect(screen.getByTestId('embroidery-preview-source')).toHaveAttribute('data-preview-source', 'source-faithful-line-art'));

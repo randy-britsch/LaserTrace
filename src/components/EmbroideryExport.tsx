@@ -583,6 +583,44 @@ function remapStitchPlanThreadColors(
   };
 }
 
+export function remapModernPreviewThreadColors(
+  preview: EmbroideryModernPreview,
+  threadColors: string[],
+): EmbroideryModernPreview {
+  const targetColors = validThreadColors(threadColors);
+  if (targetColors.length === 0) return preview;
+
+  const threadColorAttribute = EMBROIDERY_SVG_ATTR.threadColor;
+  const threadColorPattern = new RegExp(`${threadColorAttribute}="(#[0-9a-f]{6})"`, 'gi');
+  const sourceColors = [...new Set(
+    [...preview.svg.matchAll(threadColorPattern)].map((match) => match[1].toLowerCase()),
+  )];
+  if (sourceColors.length === 0) {
+    const strokePattern = /stroke="(#[0-9a-f]{6})"/gi;
+    sourceColors.push(...new Set([...preview.svg.matchAll(strokePattern)].map((match) => match[1].toLowerCase())));
+  }
+  if (sourceColors.length === 0) return preview;
+
+  const colorMap = new Map(sourceColors.map((color, index) => [
+    color,
+    targetColors.length === 1 ? targetColors[0] : targetColors[index] ?? color,
+  ]));
+  let svg = preview.svg;
+  for (const [sourceColor, targetColor] of colorMap) {
+    if (sourceColor === targetColor.toLowerCase()) continue;
+    const escapedColor = sourceColor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    svg = svg
+      .replace(new RegExp(`(${threadColorAttribute}=")${escapedColor}(\")`, 'gi'), `$1${targetColor}$2`)
+      .replace(new RegExp(`(stroke=")${escapedColor}(\")`, 'gi'), `$1${targetColor}$2`);
+  }
+
+  return {
+    ...preview,
+    svg,
+    colorCount: new Set(colorMap.values()).size,
+  };
+}
+
 const CENTERLINE_TRACE_SETTINGS: ConversionSettings = {
   ...DEFAULT_SETTINGS,
   threshold: 210,
@@ -2717,9 +2755,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     runningStitchLength: settings.runningStitchLength,
     pullCompensation: settings.pullCompensation,
     threadColors: validThreadColors(settings.threadColors),
+    fabricColor: settings.fabricColor,
     textOverlay: showTextOverlay ? textRegionsKey : null,
     textOnly: textOnlyDesignActive,
-  }), [analysis, colorSvg, svgContent, imageData, settings.automaticSatinConversion, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors, showTextOverlay, textRegionsKey, textOnlyDesignActive]);
+  }), [analysis, colorSvg, svgContent, imageData, settings.automaticSatinConversion, settings.hoopWidth, settings.hoopHeight, settings.rowSpacing, settings.fillStitchLength, settings.runningStitchLength, settings.pullCompensation, settings.threadColors, settings.fabricColor, showTextOverlay, textRegionsKey, textOnlyDesignActive]);
 
   useEffect(() => {
     if (useTracedSatin || !isAntialiasedMonochromeLineArtAnalysis(analysis) || !imageData || !colorSvg) {
@@ -2757,6 +2796,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
           svg: renderCoordinatePreviewSvg(previewCoordinatePlan, {
             cropToStitches: false,
             includeJumpCommands: true,
+            fabricColor: settings.fabricColor,
           }).replace(/^<\?xml[^>]*\?>\s*/, ''),
           stitchCount: machineSafePlan.stitchCount,
           colorCount: Math.max(1, uniqueColors.size),
@@ -2986,10 +3026,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     if (!coordinatePlan) return null;
     if (!coordinatePlan.summary || coordinatePlan.summary.stitchCount <= 0) return null;
     // Strip the XML declaration so the SVG injects cleanly as HTML in the preview panel.
-    const svg = renderCoordinatePreviewSvg(coordinatePlan).replace(/^<\?xml[^>]*\?>\s*/, '');
+    const svg = renderCoordinatePreviewSvg(coordinatePlan, { fabricColor: settings.fabricColor }).replace(/^<\?xml[^>]*\?>\s*/, '');
     const colorCount = coordinatePlan.threadPalette?.length ?? 1;
     return { svg, stitchCount: coordinatePlan.summary.stitchCount, colorCount };
-  }, [coordinatePlan, settings.letteringGraphics]);
+  }, [coordinatePlan, settings.letteringGraphics, settings.fabricColor]);
   const modernLogoFlatPreview = settings.letteringGraphics ? null : coordinateModernLogoFlatPreview ?? autoModernPreview;
 
   const modernPatchPreview = useMemo<EmbroideryModernPreview | null>(() => {
@@ -3145,14 +3185,20 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     }
     if (modernPatchPreview) {
       setPreviewSource('modern-patch');
-      onModernPreviewChange?.(modernPatchPreview);
-      onColorSvgChange?.(modernPatchPreview.svg);
+      const displayPreview = userEditedColors
+        ? remapModernPreviewThreadColors(modernPatchPreview, settings.threadColors)
+        : modernPatchPreview;
+      onModernPreviewChange?.(displayPreview);
+      onColorSvgChange?.(displayPreview.svg);
       return;
     }
     if (sourceFaithfulLineArtPreview) {
       setPreviewSource('source-faithful-line-art');
-      onModernPreviewChange?.(sourceFaithfulLineArtPreview);
-      onColorSvgChange?.(sourceFaithfulLineArtPreview.svg);
+      const displayPreview = userEditedColors
+        ? remapModernPreviewThreadColors(sourceFaithfulLineArtPreview, settings.threadColors)
+        : sourceFaithfulLineArtPreview;
+      onModernPreviewChange?.(displayPreview);
+      onColorSvgChange?.(displayPreview.svg);
       return;
     }
     if (previewDiagnostics.status === 'blocked' && previewDiagnostics.recommendedPipeline === 'manual-review') {
@@ -3164,8 +3210,11 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     if (!showTextOverlay && previewDiagnosis.diagnosis.status === 'modern-logo-flat' && modernLogoFlatPreview) {
       setPreviewSource('modern-logo-flat');
       // Route the visible preview to the modern logo-flat output (SVG + counts).
-      onModernPreviewChange?.(modernLogoFlatPreview);
-      onColorSvgChange?.(modernLogoFlatPreview.svg);
+      const displayPreview = userEditedColors
+        ? remapModernPreviewThreadColors(modernLogoFlatPreview, settings.threadColors)
+        : modernLogoFlatPreview;
+      onModernPreviewChange?.(displayPreview);
+      onColorSvgChange?.(displayPreview.svg);
       return;
     }
     setPreviewSource('legacy');
@@ -3177,7 +3226,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       onColorSvgChange?.(embroideryInputSvg ?? null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [textOnlyDesignActive, showTextOverlay, textArtworkReady, embroideryInputSvg, stitchPlan, importedPlan, settings.automaticSatinConversion, useTracedSatin, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
+  }, [textOnlyDesignActive, showTextOverlay, textArtworkReady, embroideryInputSvg, stitchPlan, importedPlan, settings.automaticSatinConversion, settings.threadColors, userEditedColors, useTracedSatin, previewDiagnosis.diagnosis.status, previewDiagnostics.status, modernLogoFlatPreview, modernPatchPreview, sourceFaithfulLineArtPreview]);
 
   // Notify parent when fabric color changes
   useEffect(() => {

@@ -5,7 +5,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import EmbroideryExport, { designSizeInHoop, detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, renderRasterLineArtPreviewSvg, resizeImageForApi, rotateImageDataForEmbroidery, shouldUseModernLogoPathPreview, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg, usesLimitedRetracePesRouting, usesTracedSatinLines } from '@/components/EmbroideryExport';
+import EmbroideryExport, { designSizeInHoop, detectMonochromeLineArt, fitPlanToHoopCanvas, hasAuthoredEmbroideryLettering, hasMeasuredSourceOutlineWidths, remapModernPreviewThreadColors, renderRasterLineArtPreviewSvg, resizeImageForApi, rotateImageDataForEmbroidery, shouldUseModernLogoPathPreview, shouldUseSourceFaithfulIllustrationExport, splitAuthoredEmbroideryLetteringSvg, usesLimitedRetracePesRouting, usesTracedSatinLines } from '@/components/EmbroideryExport';
 import { detectText } from '@/lib/text-detection';
 import { renderTextToSvgPaths, defaultFontForText } from '@/lib/text-renderer';
 import { measureEmbroideryText } from '@/lib/embroidery-font-renderer';
@@ -36,6 +36,18 @@ function getTracingModeSelect() {
 }
 
 describe('authored embroidery lettering routing', () => {
+  it('remaps modern preview thread paths to the selected single thread color', () => {
+    const result = remapModernPreviewThreadColors({
+      svg: '<svg><path class="emb-running" stroke="#111111" data-thread-color="#111111" d="M0 0 L10 10"/></svg>',
+      stitchCount: 10,
+      colorCount: 1,
+    }, ['#ffffff']);
+
+    expect(result.svg).toContain('stroke="#ffffff"');
+    expect(result.svg).toContain('data-thread-color="#ffffff"');
+    expect(result.colorCount).toBe(1);
+  });
+
   it('restores a collapsed caption box within a 120 × 180 mm hoop', () => {
     const box = fitBelowImageCaptionBox(
       { x: 57.3, y: 138.9, width: 5.2, height: 1.1 },
