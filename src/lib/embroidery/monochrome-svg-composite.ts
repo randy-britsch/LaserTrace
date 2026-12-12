@@ -1,5 +1,6 @@
 const MAX_TRACE_DIMENSION = 2048;
-const MIN_SEPARATION_SCORE = 0.68;
+const MIN_SEPARATION_SCORE = 0.85;
+const MAX_MIDTONE_RATIO = 0.1;
 const MIN_FOREGROUND_RATIO = 0.005;
 const MAX_FOREGROUND_RATIO = 0.78;
 
@@ -55,7 +56,7 @@ export async function compositeMonochromeSvgForEmbroidery(svg: string): Promise<
   edgeSamples.sort((a, b) => a - b);
   const backgroundLuminance = edgeSamples[Math.floor(edgeSamples.length / 2)];
   const threshold = findOtsuThreshold(histogram);
-  if (!threshold || threshold.separation < MIN_SEPARATION_SCORE) return null;
+  if (!threshold || threshold.separation < MIN_SEPARATION_SCORE || threshold.midtoneRatio > MAX_MIDTONE_RATIO) return null;
 
   let foregroundIsDark: boolean;
   if (transparentCanvas) {
@@ -134,15 +135,17 @@ function isNeutralPaint(value: string): boolean {
   return Math.max(...channels) - Math.min(...channels) <= 8;
 }
 
-function findOtsuThreshold(histogram: Uint32Array): { value: number; separation: number } | null {
+function findOtsuThreshold(histogram: Uint32Array): { value: number; separation: number; midtoneRatio: number } | null {
   const total = histogram.reduce((sum, count) => sum + count, 0);
   if (total === 0) return null;
   let weightedTotal = 0;
   for (let value = 0; value < histogram.length; value += 1) weightedTotal += value * histogram[value];
   const mean = weightedTotal / total;
   let totalVariance = 0;
+  let midtoneCount = 0;
   for (let value = 0; value < histogram.length; value += 1) {
     totalVariance += histogram[value] * (value - mean) ** 2;
+    if (value >= 35 && value <= 220) midtoneCount += histogram[value];
   }
   if (totalVariance <= 0) return null;
 
@@ -163,7 +166,11 @@ function findOtsuThreshold(histogram: Uint32Array): { value: number; separation:
       bestValue = value;
     }
   }
-  return { value: bestValue, separation: bestVariance / totalVariance };
+  return {
+    value: bestValue,
+    separation: bestVariance / (totalVariance * total),
+    midtoneRatio: midtoneCount / total,
+  };
 }
 
 async function traceBinaryMask(png: Buffer): Promise<string | null> {

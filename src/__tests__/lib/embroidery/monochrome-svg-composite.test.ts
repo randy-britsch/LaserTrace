@@ -32,6 +32,11 @@ describe('compositeMonochromeSvgForEmbroidery', () => {
     await expect(compositeMonochromeSvgForEmbroidery(source)).resolves.toBeNull();
   });
 
+  it('leaves grayscale artwork with meaningful midtones unchanged', async () => {
+    const source = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="white"/><rect x="10" y="10" width="80" height="80" fill="#202020"/><rect x="25" y="25" width="50" height="50" fill="#888888"/></svg>`;
+    await expect(compositeMonochromeSvgForEmbroidery(source)).resolves.toBeNull();
+  });
+
   it('uses a dark canvas as fabric for light monochrome artwork', async () => {
     const source = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><rect width="100" height="100" fill="black"/><circle cx="50" cy="50" r="30" fill="white"/></svg>`;
     const result = await compositeMonochromeSvgForEmbroidery(source);
