@@ -155,24 +155,51 @@ export function createStitchPlan(
 }
 
 function alternateLogoFillAnglesByColor(operations: StitchOperation[]): void {
-  const colorAngles = new Map<string, number>();
+  const colorStyles = new Map<string, { angle: number; density: number }>();
   let colorIndex = 0;
 
+  // Use fill operations as the angle source, then apply that same angle and
+  // density to satin columns that the logo pipeline renders as path-aware fill.
+  // Otherwise adjacent regions in a one-color silhouette can change direction
+  // and apparent coverage solely because one was classified as satin.
   for (const operation of operations) {
     if (operation.type !== 'fill') continue;
     if (!operation.colorHex) continue;
     const colorKey = operation.colorHex.toLowerCase();
-    const existingAngle = colorAngles.get(colorKey);
-    if (typeof existingAngle === 'number') {
-      operation.stitchSettings.angleDeg = existingAngle;
-      continue;
-    }
+    if (colorStyles.has(colorKey)) continue;
 
     const baseAngle = normalizeFillAngle(operation.stitchSettings.angleDeg ?? 45);
     const angle = colorIndex % 2 === 0 ? baseAngle : normalizeFillAngle(baseAngle + 90);
-    colorAngles.set(colorKey, angle);
-    operation.stitchSettings.angleDeg = angle;
+    const density = Number.isFinite(operation.stitchSettings.density) && (operation.stitchSettings.density ?? 0) > 0
+      ? operation.stitchSettings.density as number
+      : 0.45;
+    colorStyles.set(colorKey, { angle, density });
     colorIndex++;
+  }
+
+  // Satin-only thread colors still get a stable logo fill style, but cannot
+  // rotate or change the density of a color that already has filled regions.
+  for (const operation of operations) {
+    if (operation.type !== 'satin' || !operation.colorHex) continue;
+    const colorKey = operation.colorHex.toLowerCase();
+    if (colorStyles.has(colorKey)) continue;
+    const angle = colorIndex % 2 === 0 ? 45 : 135;
+    const density = Number.isFinite(operation.stitchSettings.density) && (operation.stitchSettings.density ?? 0) > 0
+      ? operation.stitchSettings.density as number
+      : 0.45;
+    colorStyles.set(colorKey, { angle, density });
+    colorIndex++;
+  }
+
+  for (const operation of operations) {
+    if ((operation.type !== 'fill' && operation.type !== 'satin') || !operation.colorHex) continue;
+    const style = colorStyles.get(operation.colorHex.toLowerCase());
+    if (!style) continue;
+    operation.stitchSettings = {
+      ...operation.stitchSettings,
+      angleDeg: style.angle,
+      density: style.density,
+    };
   }
 }
 

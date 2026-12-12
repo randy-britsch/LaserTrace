@@ -51,6 +51,65 @@ describe('plan-stitches', () => {
     expect(plan.summary.runningCount).toBe(1);
   });
 
+  it.each([80, 160, 240])('keeps same-color logo fills and satin-classified regions consistent at %i mm', (designSize) => {
+    const scale = designSize / 160;
+    const plan = createStitchPlan([
+      obj({
+        id: 'upper-fill',
+        role: 'fill',
+        color: { hex: '#111111' },
+        geometry: {
+          pathData: `M 0 0 L ${80 * scale} 0 L ${80 * scale} ${70 * scale} L 0 ${70 * scale} Z`,
+          bounds: { x: 0, y: 0, width: 80 * scale, height: 70 * scale },
+          areaMm2: 5600 * scale * scale,
+          minWidthMm: 70 * scale,
+          maxWidthMm: 80 * scale,
+        },
+        stitch: { density: 0.48, stitchAngle: 45, underlay: true, pullCompensationMm: 0.2 },
+      }),
+      obj({
+        id: 'lower-satin',
+        role: 'satin',
+        color: { hex: '#111111' },
+        geometry: {
+          pathData: `M ${80 * scale} 0 L ${designSize} 0 L ${designSize} ${90 * scale} L ${80 * scale} ${90 * scale} Z`,
+          bounds: { x: 80 * scale, y: 0, width: 80 * scale, height: 90 * scale },
+          areaMm2: 7200 * scale * scale,
+          minWidthMm: 80 * scale,
+          maxWidthMm: 90 * scale,
+        },
+        stitch: { density: 0.45, stitchAngle: 90, underlay: true, pullCompensationMm: 0.25 },
+      }),
+      obj({
+        id: 'upper-detail-fill',
+        role: 'fill',
+        color: { hex: '#111111' },
+        geometry: {
+          pathData: `M 0 ${90 * scale} L ${30 * scale} ${90 * scale} L ${30 * scale} ${120 * scale} L 0 ${120 * scale} Z`,
+          bounds: { x: 0, y: 90 * scale, width: 30 * scale, height: 30 * scale },
+          areaMm2: 900 * scale * scale,
+          minWidthMm: 30 * scale,
+          maxWidthMm: 30 * scale,
+        },
+        stitch: { density: 0.42, stitchAngle: 90, underlay: true, pullCompensationMm: 0.2 },
+      }),
+    ], { classificationMode: 'logo-fill', groupByColor: true, widthMm: designSize, heightMm: designSize });
+
+    expect(plan.widthMm).toBe(designSize);
+    expect(plan.heightMm).toBe(designSize);
+
+    const fill = plan.operations.find((operation) => operation.objectId === 'upper-fill');
+    const satin = plan.operations.find((operation) => operation.type === 'satin' && operation.objectId === 'lower-satin');
+    const detailFill = plan.operations.find((operation) => operation.type === 'fill' && operation.objectId === 'upper-detail-fill');
+
+    expect(fill?.stitchSettings.angleDeg).toBe(45);
+    expect(satin?.stitchSettings.angleDeg).toBe(45);
+    expect(detailFill?.stitchSettings.angleDeg).toBe(45);
+    expect(fill?.stitchSettings.density).toBe(0.48);
+    expect(satin?.stitchSettings.density).toBe(0.48);
+    expect(detailFill?.stitchSettings.density).toBe(0.48);
+  });
+
   it('inserts color-change operations between colors', () => {
     const plan = createStitchPlan([
       obj({ id: 'a', role: 'fill', color: { hex: '#111111' } }),
