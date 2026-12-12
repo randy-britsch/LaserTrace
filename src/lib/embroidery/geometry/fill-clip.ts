@@ -76,9 +76,13 @@ export function clipPathDataToScanlineSegments(
 
 export function applyEvenOddCounterClearance(rings: Point[][], clearanceMm: number): Point[][] {
   if (clearanceMm <= 0 || rings.length < 2) return rings;
-  return rings.map((ring) => isOddDepthCounterRing(ring, rings)
-    ? offsetRingRadially(ring, ringContainmentProbe(ring), clearanceMm)
-    : ring);
+  return rings.map((ring) => {
+    if (!isOddDepthCounterRing(ring, rings)) return ring;
+    const thickness = estimateCounterThickness(ring);
+    if (thickness < 0.1) return ring;
+    const ringClearance = thickness <= 1.5 ? clearanceMm : Math.min(0.15, clearanceMm);
+    return offsetRingOutward(ring, ringClearance);
+  });
 }
 
 export function fitRingsToBounds(
@@ -169,15 +173,47 @@ function boundsCenter(ring: Point[]): Point {
   return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
 }
 
-function offsetRingRadially(ring: Point[], center: Point, offsetMm: number): Point[] {
-  return ring.map((point) => {
-    const dx = point.x - center.x;
-    const dy = point.y - center.y;
-    const length = Math.hypot(dx, dy);
-    if (length < 0.001) return point;
+function estimateCounterThickness(ring: Point[]): number {
+  let perimeter = 0;
+  for (let index = 0; index < ring.length; index++) {
+    const current = ring[index];
+    const next = ring[(index + 1) % ring.length];
+    perimeter += Math.hypot(next.x - current.x, next.y - current.y);
+  }
+  return (Math.abs(signedArea(ring)) * 2) / Math.max(perimeter, 1e-9);
+}
+
+function offsetRingOutward(ring: Point[], offsetMm: number): Point[] {
+  const closed = ring.length > 2
+    && Math.hypot(ring[0].x - ring[ring.length - 1].x, ring[0].y - ring[ring.length - 1].y) < 1e-6;
+  const vertices = closed ? ring.slice(0, -1) : ring;
+  if (vertices.length < 3) return ring;
+  const orientation = Math.sign(signedArea(ring)) || 1;
+  const offset = vertices.map((point, index) => {
+    const previous = vertices[(index - 1 + vertices.length) % vertices.length];
+    const next = vertices[(index + 1) % vertices.length];
+    const incoming = unitVector(point.x - previous.x, point.y - previous.y);
+    const outgoing = unitVector(next.x - point.x, next.y - point.y);
+    const incomingNormal = { x: incoming.y * orientation, y: -incoming.x * orientation };
+    const outgoingNormal = { x: outgoing.y * orientation, y: -outgoing.x * orientation };
+    const summedNormal = unitVector(
+      incomingNormal.x + outgoingNormal.x,
+      incomingNormal.y + outgoingNormal.y,
+    );
+    const denominator = summedNormal.x * incomingNormal.x + summedNormal.y * incomingNormal.y;
+    const miterLength = Math.abs(denominator) < 0.25
+      ? offsetMm
+      : Math.max(-offsetMm * 4, Math.min(offsetMm * 4, offsetMm / denominator));
     return {
-      x: point.x + (dx / length) * offsetMm,
-      y: point.y + (dy / length) * offsetMm,
+      x: point.x + summedNormal.x * miterLength,
+      y: point.y + summedNormal.y * miterLength,
     };
   });
+  if (closed) offset.push({ ...offset[0] });
+  return offset;
+}
+
+function unitVector(x: number, y: number): Point {
+  const length = Math.hypot(x, y);
+  return length > 1e-9 ? { x: x / length, y: y / length } : { x: 0, y: 0 };
 }

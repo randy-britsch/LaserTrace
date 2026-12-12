@@ -33,7 +33,7 @@ describe('fill-generator path-aware routing', () => {
     expect(result.warnings.length).toBe(0);
   });
 
-  it('widens tiny counters in tall dark silhouettes so details stay open at stitch scale', () => {
+  it('widens tiny counters in portrait artwork so details stay open at stitch scale', () => {
     const result = generateFillCommands(makeFillOperation({
       colorHex: '#111111',
       geometry: {
@@ -55,6 +55,57 @@ describe('fill-generator path-aware routing', () => {
 
     expect(Math.max(...leftSide.map((point) => point.x))).toBeLessThanOrEqual(19.6);
     expect(Math.min(...rightSide.map((point) => point.x))).toBeGreaterThanOrEqual(20.7);
+  });
+
+  it('preserves the same fine negative-space detail in wide colored artwork', () => {
+    const result = generateFillCommands(makeFillOperation({
+      colorHex: '#285f89',
+      geometry: {
+        pathData: 'M 0 0 L 72 0 L 72 50 L 0 50 Z M 30 20 L 30.3 20 L 30.3 28 L 30 28 Z',
+        bounds: { x: 0, y: 0, width: 72, height: 50 },
+      },
+    }), {
+      defaultFillSpacingMm: 0.4,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+      compoundFillRule: 'even-odd',
+    });
+
+    const pointsAtCounterCenterline = result.points.filter((point) => Math.abs(point.y - 24) < 1e-6);
+    const leftSide = pointsAtCounterCenterline.filter((point) => point.x < 30.3);
+    const rightSide = pointsAtCounterCenterline.filter((point) => point.x > 30.3);
+
+    expect(Math.max(...leftSide.map((point) => point.x))).toBeLessThanOrEqual(29.6);
+    expect(Math.min(...rightSide.map((point) => point.x))).toBeGreaterThanOrEqual(30.7);
+  });
+
+  it('gives fine counters more clearance while keeping large counters proportionate', () => {
+    const result = generateFillCommands(makeFillOperation({
+      geometry: {
+        pathData: 'M 0 0 L 72 0 L 72 50 L 0 50 Z M 10 20 L 10.3 20 L 10.3 28 L 10 28 Z M 30 20 L 38 20 L 38 30 L 30 30 Z',
+        bounds: { x: 0, y: 0, width: 72, height: 50 },
+      },
+    }), {
+      defaultFillSpacingMm: 0.4,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+      compoundFillRule: 'even-odd',
+    });
+
+    const pointsAtCounterCenterline = result.points.filter((point) => Math.abs(point.y - 24) < 1e-6);
+    const fineLeft = pointsAtCounterCenterline.filter((point) => point.x < 10.3);
+    const fineRight = pointsAtCounterCenterline.filter((point) => point.x > 10.3 && point.x < 30);
+    const largeLeft = pointsAtCounterCenterline.filter((point) => point.x > 30 && point.x < 38);
+    const largeRight = pointsAtCounterCenterline.filter((point) => point.x > 38);
+
+    expect(Math.max(...fineLeft.map((point) => point.x))).toBeLessThanOrEqual(9.6);
+    expect(Math.min(...fineRight.map((point) => point.x))).toBeGreaterThanOrEqual(10.7);
+    expect(Math.max(...largeLeft.map((point) => point.x))).toBeLessThanOrEqual(29.85);
+    expect(Math.min(...largeRight.map((point) => point.x))).toBeGreaterThanOrEqual(38.15);
   });
 
   it('samples curved boundary travel without sewing every contour vertex', () => {
