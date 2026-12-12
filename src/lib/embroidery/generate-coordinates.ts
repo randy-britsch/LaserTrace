@@ -154,6 +154,15 @@ export function generateStitchCoordinates(
     ...options,
     fillEdgeInsetMm: Math.max(options.fillEdgeInsetMm ?? 0, monochromeLogoFillInsetMm),
   };
+  const logoThreadColorsWithCompoundPaths = new Set<string>();
+  if (cfg.logoFlatFill && cfg.fillMethod === 'tatami_underlay') {
+    for (const operation of plan.operations) {
+      if ((operation.type !== 'fill' && operation.type !== 'satin') || !operation.colorHex || !operation.geometry.pathData) continue;
+      if (flattenSvgPathData(operation.geometry.pathData).rings.length > 1) {
+        logoThreadColorsWithCompoundPaths.add(operation.colorHex.toLowerCase());
+      }
+    }
+  }
   const commands: NeedleCommand[] = [];
   const warnings: string[] = [];
 
@@ -212,6 +221,7 @@ export function generateStitchCoordinates(
         generatedFillStitches,
         designAreaMm2,
         hasLaterOverlayFill(op, plan.operations.slice(operationIndex + 1), designAreaMm2),
+        logoThreadColorsWithCompoundPaths,
       );
       const pts = cfg.logoFlatFill ? omitSingleStitchFillRuns(generatedPoints) : generatedPoints;
       const needsJump = pts.length > 0 && !pts[0].jump
@@ -292,6 +302,7 @@ export function generateStitchCoordinates(
           generatedFillStitches,
           designAreaMm2,
           hasLaterOverlayFill(op, plan.operations.slice(operationIndex + 1), designAreaMm2),
+          logoThreadColorsWithCompoundPaths,
         );
         const usedBoundsFallback = warnings.slice(warningStart).some(warning => (
           warning.includes(`Operation ${op.id}: fill generated from bounds approximation.`)
@@ -488,6 +499,7 @@ function generateFillPoints(
   currentTotalFillStitches: number,
   designAreaMm2: number,
   hasOverlayFill: boolean,
+  logoThreadColorsWithCompoundPaths: ReadonlySet<string>,
 ): Point2D[] {
   const areaMm2 = Math.max(
     0,
@@ -615,12 +627,17 @@ function generateFillPoints(
     const hasOpenCounter = compoundFillRule === 'even-odd'
       && Boolean(operation.geometry.pathData)
       && flattenSvgPathData(operation.geometry.pathData ?? '').rings.length > 1;
+    const skipUnderlayForLogoThreadColor = options.logoFlatFill
+      && Boolean(operation.colorHex)
+      && logoThreadColorsWithCompoundPaths.has(operation.colorHex?.toLowerCase() ?? '');
     const underlayBudget = Math.min(
       perObjectCap - result.points.length,
       options.maxEstimatedFillStitchesTotal - currentTotalFillStitches - result.points.length,
       options.maxCoordinateCommands - currentTotalFillStitches - result.points.length,
     );
-    if (hasOpenCounter) {
+    if (skipUnderlayForLogoThreadColor && !hasOpenCounter) {
+      warnings.push(`Operation ${operation.id}: perpendicular underlay skipped for same-color logo regions to match a compound region with open counters.`);
+    } else if (hasOpenCounter) {
       warnings.push(`Operation ${operation.id}: perpendicular underlay skipped for a compound fill path to preserve open areas.`);
     } else if (underlayBudget <= 0 || (operation.geometry.pathData && result.strategy !== 'path-aware')) {
       warnings.push(`Operation ${operation.id}: perpendicular underlay skipped because safe shape clipping or stitch budget was unavailable.`);

@@ -129,6 +129,40 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(coords.warnings.some((warning) => warning.includes('underlay skipped'))).toBe(true);
   });
 
+  it('keeps same-color logo regions on one fill treatment when one region has an open counter', () => {
+    const plan = planWithFill(
+      { x: 10, y: 10, width: 40, height: 50 },
+      'M 0 0 L 40 0 L 40 50 L 0 50 Z M 12 15 L 28 15 L 28 35 L 12 35 Z',
+    );
+    plan.widthMm = 160;
+    plan.heightMm = 160;
+    plan.operations.push({
+      ...plan.operations[0],
+      id: 'fill-solid-2',
+      objectId: 'obj-2',
+      geometry: {
+        pathData: 'M 0 0 L 40 0 L 40 20 L 0 20 Z',
+        bounds: { x: 60, y: 90, width: 40, height: 20 },
+      },
+    });
+    const options = {
+      logoFlatFill: true,
+      pathAwareFill: true,
+      defaultFillSpacingMm: 1,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+    };
+    const tatami = generateStitchCoordinates(plan, { ...options, fillMethod: 'tatami' });
+    const withUnderlay = generateStitchCoordinates(plan, { ...options, fillMethod: 'tatami_underlay' });
+    const solidRegionStitches = (commands: typeof withUnderlay.commands) => commands.filter((command) => (
+      command.type === 'stitch' && command.sourceOperationId === 'fill-solid-2'
+    )).length;
+
+    expect(solidRegionStitches(withUnderlay.commands)).toBe(solidRegionStitches(tatami.commands));
+    expect(withUnderlay.warnings.some((warning) => warning.includes('same-color logo regions'))).toBe(true);
+  });
+
   it('keeps default behavior unchanged when pathAwareFill is omitted/false', () => {
     const plan = planWithFill();
     const omitted = generateStitchCoordinates(plan);
