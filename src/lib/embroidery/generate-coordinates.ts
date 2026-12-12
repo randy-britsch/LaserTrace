@@ -35,6 +35,37 @@ const DEFAULTS: Required<StitchCoordinateOptions> = {
 const LOGO_FLAT_EDGE_MARGIN_MM = 0.03;
 const LOGO_FILL_TRIM_JUMP_MM = 8;
 
+function normalizeLogoFlatFillOperations(
+  operations: StitchOperation[],
+  defaultFillAngleDeg: number,
+): StitchOperation[] {
+  const colorStyles = new Map<string, { angleDeg: number; density: number }>();
+  for (const operation of operations) {
+    if ((operation.type !== 'fill' && operation.type !== 'satin') || !operation.colorHex) continue;
+    const colorKey = operation.colorHex.toLowerCase();
+    if (colorStyles.has(colorKey)) continue;
+    const density = operation.stitchSettings.density;
+    colorStyles.set(colorKey, {
+      angleDeg: operation.stitchSettings.angleDeg ?? defaultFillAngleDeg,
+      density: typeof density === 'number' && Number.isFinite(density) && density > 0 ? density : 0.45,
+    });
+  }
+
+  return operations.map((operation) => {
+    if ((operation.type !== 'fill' && operation.type !== 'satin') || !operation.colorHex) return operation;
+    const style = colorStyles.get(operation.colorHex.toLowerCase());
+    if (!style) return operation;
+    return {
+      ...operation,
+      stitchSettings: {
+        ...operation.stitchSettings,
+        angleDeg: style.angleDeg,
+        density: style.density,
+      },
+    };
+  });
+}
+
 function omitSingleStitchFillRuns(points: Point2D[]): Point2D[] {
   const retained: Point2D[] = [];
   let runStart = 0;
@@ -154,9 +185,12 @@ export function generateStitchCoordinates(
     ...options,
     fillEdgeInsetMm: Math.max(options.fillEdgeInsetMm ?? 0, monochromeLogoFillInsetMm),
   };
+  const operations = cfg.logoFlatFill
+    ? normalizeLogoFlatFillOperations(plan.operations, cfg.defaultFillAngleDeg)
+    : plan.operations;
   const logoThreadColorsWithCompoundPaths = new Set<string>();
   if (cfg.logoFlatFill && cfg.fillMethod === 'tatami_underlay') {
-    for (const operation of plan.operations) {
+    for (const operation of operations) {
       if ((operation.type !== 'fill' && operation.type !== 'satin') || !operation.colorHex || !operation.geometry.pathData) continue;
       if (flattenSvgPathData(operation.geometry.pathData).rings.length > 1) {
         logoThreadColorsWithCompoundPaths.add(operation.colorHex.toLowerCase());
@@ -171,7 +205,7 @@ export function generateStitchCoordinates(
   let generatedFillStitches = 0;
   const designAreaMm2 = Math.max(1, plan.widthMm * plan.heightMm);
 
-  for (const [operationIndex, op] of plan.operations.entries()) {
+  for (const [operationIndex, op] of operations.entries()) {
     if (op.type === 'color-change' || op.type === 'trim' || op.type === 'stop' || op.type === 'jump') {
       commands.push({
         type: op.type,
@@ -220,7 +254,7 @@ export function generateStitchCoordinates(
         warnings,
         generatedFillStitches,
         designAreaMm2,
-        hasLaterOverlayFill(op, plan.operations.slice(operationIndex + 1), designAreaMm2),
+        hasLaterOverlayFill(op, operations.slice(operationIndex + 1), designAreaMm2),
         logoThreadColorsWithCompoundPaths,
       );
       const pts = cfg.logoFlatFill ? omitSingleStitchFillRuns(generatedPoints) : generatedPoints;
@@ -301,7 +335,7 @@ export function generateStitchCoordinates(
           warnings,
           generatedFillStitches,
           designAreaMm2,
-          hasLaterOverlayFill(op, plan.operations.slice(operationIndex + 1), designAreaMm2),
+          hasLaterOverlayFill(op, operations.slice(operationIndex + 1), designAreaMm2),
           logoThreadColorsWithCompoundPaths,
         );
         const usedBoundsFallback = warnings.slice(warningStart).some(warning => (

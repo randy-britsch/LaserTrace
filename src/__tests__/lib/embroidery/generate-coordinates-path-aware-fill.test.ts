@@ -129,20 +129,31 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     expect(coords.warnings.some((warning) => warning.includes('underlay skipped'))).toBe(true);
   });
 
-  it('keeps same-color logo regions on one fill treatment when one region has an open counter', () => {
+  it.each([80, 160, 240])('keeps same-color logo regions on one fill treatment at %i mm when one region has an open counter', (designSize) => {
     const plan = planWithFill(
       { x: 10, y: 10, width: 40, height: 50 },
       'M 0 0 L 40 0 L 40 50 L 0 50 Z M 12 15 L 28 15 L 28 35 L 12 35 Z',
     );
-    plan.widthMm = 160;
-    plan.heightMm = 160;
+    plan.widthMm = designSize;
+    plan.heightMm = designSize;
     plan.operations.push({
       ...plan.operations[0],
       id: 'fill-solid-2',
       objectId: 'obj-2',
+      stitchSettings: { density: 0.25, angleDeg: 90 },
       geometry: {
         pathData: 'M 0 0 L 40 0 L 40 20 L 0 20 Z',
         bounds: { x: 60, y: 90, width: 40, height: 20 },
+      },
+    });
+    plan.operations.push({
+      ...plan.operations[1],
+      id: 'fill-solid-3',
+      objectId: 'obj-3',
+      stitchSettings: { density: 0.9, angleDeg: 135 },
+      geometry: {
+        pathData: 'M 0 0 L 40 0 L 40 20 L 0 20 Z',
+        bounds: { x: 110, y: 90, width: 40, height: 20 },
       },
     });
     const options = {
@@ -153,13 +164,21 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
       maxFillStitchLengthMm: 3,
       fillEdgeMarginMm: 0,
     };
-    const tatami = generateStitchCoordinates(plan, { ...options, fillMethod: 'tatami' });
     const withUnderlay = generateStitchCoordinates(plan, { ...options, fillMethod: 'tatami_underlay' });
-    const solidRegionStitches = (commands: typeof withUnderlay.commands) => commands.filter((command) => (
-      command.type === 'stitch' && command.sourceOperationId === 'fill-solid-2'
+    const operationStitches = (commands: typeof withUnderlay.commands, operationId: string) => commands.filter((command) => (
+      command.type === 'stitch' && command.sourceOperationId === operationId
     )).length;
+    const operationDirection = (commands: typeof withUnderlay.commands, operationId: string) => {
+      const stitches = commands.filter((command) => command.type === 'stitch' && command.sourceOperationId === operationId).slice(0, 12);
+      const xs = stitches.map((command) => command.x);
+      const ys = stitches.map((command) => command.y);
+      return Math.max(...xs) - Math.min(...xs) > Math.max(...ys) - Math.min(...ys) ? 'horizontal' : 'vertical';
+    };
 
-    expect(solidRegionStitches(withUnderlay.commands)).toBe(solidRegionStitches(tatami.commands));
+    expect(operationStitches(withUnderlay.commands, 'fill-solid-2'))
+      .toBe(operationStitches(withUnderlay.commands, 'fill-solid-3'));
+    expect(operationDirection(withUnderlay.commands, 'fill-solid-2'))
+      .toBe(operationDirection(withUnderlay.commands, 'fill-solid-3'));
     expect(withUnderlay.warnings.some((warning) => warning.includes('same-color logo regions'))).toBe(true);
   });
 
