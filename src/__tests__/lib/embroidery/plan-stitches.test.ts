@@ -1,4 +1,5 @@
 import { createStitchPlan } from '@/lib/embroidery/plan-stitches';
+import { generateStitchCoordinates } from '@/lib/embroidery/generate-coordinates';
 import { sortEmbroideryObjectsForPlanning } from '@/lib/embroidery/plan-order';
 import type { EmbroideryObject } from '@/lib/embroidery/object-model';
 
@@ -108,6 +109,39 @@ describe('plan-stitches', () => {
     expect(fill?.stitchSettings.density).toBe(0.48);
     expect(satin?.stitchSettings.density).toBe(0.48);
     expect(detailFill?.stitchSettings.density).toBe(0.48);
+
+    const coordinates = generateStitchCoordinates(plan, {
+      logoFlatFill: true,
+      pathAwareFill: true,
+      defaultFillSpacingMm: 0.4,
+      defaultFillAngleDeg: 45,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+      minFillSpacingMm: 0.4,
+    });
+    const firstRowAngle = (operationId: string | undefined) => {
+      if (!operationId) return null;
+      let previous: { x: number; y: number } | null = null;
+      for (const command of coordinates.commands) {
+        if (command.type !== 'stitch' || command.sourceOperationId !== operationId) {
+          previous = null;
+          continue;
+        }
+        if (previous) {
+          let angle = Math.atan2(command.y - previous.y, command.x - previous.x) % Math.PI;
+          if (angle < 0) angle += Math.PI;
+          return angle;
+        }
+        previous = command;
+      }
+      return null;
+    };
+
+    const fillAngle = firstRowAngle(fill?.id);
+    const satinAngle = firstRowAngle(satin?.id);
+    expect(fillAngle).not.toBeNull();
+    expect(satinAngle).not.toBeNull();
+    expect(satinAngle).toBeCloseTo(fillAngle as number, 2);
   });
 
   it('inserts color-change operations between colors', () => {

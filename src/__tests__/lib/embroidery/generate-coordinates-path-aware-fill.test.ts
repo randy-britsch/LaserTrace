@@ -372,11 +372,17 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
     );
 
     const stitches = coords.commands.filter((command) => command.type === 'stitch');
-    const stitchesInCounter = stitches.filter((stitch) => stitch.x >= 17 && stitch.x <= 19 && stitch.y >= 7 && stitch.y <= 9);
+    const stitchesInsideCounter = stitches.filter((stitch) => stitch.x > 17.1 && stitch.x < 18.9 && stitch.y > 7.1 && stitch.y < 8.9);
+    const stitchesOnCounterOutline = stitches.filter((stitch) => (
+      stitch.x >= 17 && stitch.x <= 19 && stitch.y >= 7 && stitch.y <= 9
+      && (Math.abs(stitch.x - 17) < 0.1 || Math.abs(stitch.x - 19) < 0.1
+        || Math.abs(stitch.y - 7) < 0.1 || Math.abs(stitch.y - 9) < 0.1)
+    ));
     const stitchesInParent = stitches.filter((stitch) => stitch.x >= 16 && stitch.x <= 20 && stitch.y >= 6 && stitch.y <= 10);
 
     expect(stitchesInParent.length).toBeGreaterThan(0);
-    expect(stitchesInCounter).toHaveLength(0);
+    expect(stitchesInsideCounter).toHaveLength(0);
+    expect(stitchesOnCounterOutline.length).toBeGreaterThan(0);
   });
 
   it('jumps across a visible gap between adjacent letter spans instead of stitching through it', () => {
