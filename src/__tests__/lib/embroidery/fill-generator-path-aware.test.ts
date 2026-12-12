@@ -57,6 +57,29 @@ describe('fill-generator path-aware routing', () => {
     expect(Math.min(...rightSide.map((point) => point.x))).toBeGreaterThanOrEqual(20.7);
   });
 
+  it('widens a narrow negative-space notch open to the outer contour', () => {
+    const result = generateFillCommands(makeFillOperation({
+      geometry: {
+        pathData: 'M 0 0 L 12 0 L 12 10 L 12.3 10 L 12.3 0 L 30 0 L 30 20 L 0 20 Z',
+        bounds: { x: 0, y: 0, width: 30, height: 20 },
+      },
+    }), {
+      defaultFillSpacingMm: 0.4,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+      compoundFillRule: 'even-odd',
+    });
+
+    const pointsAtNotchCenterline = result.points.filter((point) => Math.abs(point.y - 5) < 1e-6);
+    const leftOfNotch = pointsAtNotchCenterline.filter((point) => point.x < 12.3);
+    const rightOfNotch = pointsAtNotchCenterline.filter((point) => point.x > 12.3);
+
+    expect(Math.max(...leftOfNotch.map((point) => point.x))).toBeLessThanOrEqual(11.6);
+    expect(Math.min(...rightOfNotch.map((point) => point.x))).toBeGreaterThanOrEqual(12.7);
+  });
+
   it('preserves the same fine negative-space detail in wide colored artwork', () => {
     const result = generateFillCommands(makeFillOperation({
       colorHex: '#285f89',
@@ -81,7 +104,7 @@ describe('fill-generator path-aware routing', () => {
     expect(Math.min(...rightSide.map((point) => point.x))).toBeGreaterThanOrEqual(30.7);
   });
 
-  it('gives fine counters more clearance while keeping large counters proportionate', () => {
+  it('applies stitch-scale clearance to fine and large counters', () => {
     const result = generateFillCommands(makeFillOperation({
       geometry: {
         pathData: 'M 0 0 L 72 0 L 72 50 L 0 50 Z M 10 20 L 10.3 20 L 10.3 28 L 10 28 Z M 30 20 L 38 20 L 38 30 L 30 30 Z',
@@ -104,8 +127,8 @@ describe('fill-generator path-aware routing', () => {
 
     expect(Math.max(...fineLeft.map((point) => point.x))).toBeLessThanOrEqual(9.6);
     expect(Math.min(...fineRight.map((point) => point.x))).toBeGreaterThanOrEqual(10.7);
-    expect(Math.max(...largeLeft.map((point) => point.x))).toBeLessThanOrEqual(29.85);
-    expect(Math.min(...largeRight.map((point) => point.x))).toBeGreaterThanOrEqual(38.15);
+    expect(Math.max(...largeLeft.map((point) => point.x))).toBeLessThanOrEqual(29.6);
+    expect(Math.min(...largeRight.map((point) => point.x))).toBeGreaterThanOrEqual(38.4);
   });
 
   it('samples curved boundary travel without sewing every contour vertex', () => {
