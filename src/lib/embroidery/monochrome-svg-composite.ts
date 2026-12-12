@@ -100,6 +100,7 @@ export async function compositeMonochromeSvgForEmbroidery(svg: string): Promise<
     raw: { width: info.width, height: info.height, channels: 1 },
   }).png().toBuffer();
   const tracedSvg = await traceBinaryMask(binaryPng);
+  if (!tracedSvg) return null;
   const pathData = tracedSvg.match(/<path\b[^>]*\bd=(['"])([\s\S]*?)\1/i)?.[2];
   if (!pathData) return null;
 
