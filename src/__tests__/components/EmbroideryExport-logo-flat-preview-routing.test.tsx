@@ -39,6 +39,13 @@ const COMPACT_DIRECT_LOGO_SVG = `<svg viewBox="0 0 100 100"><g fill-rule="evenod
 const PATCH_FILLED_SVG = '<svg viewBox="0 0 100 100"><path d="M10 10 L90 10 L90 90 L10 90 Z" fill="#111111" data-trace-mode="cartoon_render" data-fill-mode="solid"/></svg>';
 const MODERN_COMPARE_PREVIEW_SVG = '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g id="coordinate-preview"><path d="M0 0 L20 20"/></g></svg>';
 
+function getTracingModeSelect() {
+  const summary = screen.getByText('Advanced tracing options');
+  const details = summary.closest('details');
+  if (details && !details.open) fireEvent.click(summary);
+  return screen.getByLabelText('Tracing mode');
+}
+
 type TestPipeline = 'logo-fill' | 'lettering-graphics' | 'line-running' | 'patch-simplified' | 'manual-review' | 'flat-opaque-character' | 'flat-opaque-illustration';
 
 function makeAnalyzeResponse(recommendedPipeline: TestPipeline, recommendedLetteringGraphics = false, transparentBackground = false) {
@@ -571,7 +578,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     renderExport('beta-ready', jest.fn(), jest.fn(), jest.fn());
 
     await waitFor(() => expect(previewSource()).toBe('legacy'));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Artwork style' }), { target: { value: 'logo' } });
+    fireEvent.change(getTracingModeSelect(), { target: { value: 'logo' } });
 
     await waitFor(() => {
       const traceBodies = fetchMock.mock.calls
@@ -798,7 +805,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(screen.getByText(/Recommended pipeline:/).textContent).toContain('Lettering & graphics');
     expect(screen.getByRole('combobox', { name: 'Embroidery fill method' }))
       .toHaveValue('tatami_underlay');
-    expect(screen.getByRole('combobox', { name: 'Artwork style' }))
+    expect(getTracingModeSelect())
       .toHaveDisplayValue('Lettering & graphics (crisp color regions)');
     await waitFor(() => expect(previewSource()).toBe('legacy'));
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(100));

@@ -461,7 +461,7 @@ export type ArtworkStyle = 'auto' | 'line_art' | 'logo' | 'cartoon_render' | 'sh
 
 /**
  * User-facing perception-category hint (“I know what this picture is”).
- * Picked from the UI dropdown next to Artwork Style. When the user
+ * Picked from the Image category hint under Advanced tracing options. When the user
  * picks any value other than `'auto'` / `'other'`, the API short-
  * circuits the perception auto-classifier and uses this category
  * directly. See `PerceptionCategoryHint` in

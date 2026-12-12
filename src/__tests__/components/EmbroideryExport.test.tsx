@@ -28,6 +28,13 @@ const digitizeWithEngineMock = digitizeWithEngine as jest.MockedFunction<typeof 
 const readPesMock = readPes as jest.MockedFunction<typeof readPes>;
 const readDstMock = readDst as jest.MockedFunction<typeof readDst>;
 
+function getTracingModeSelect() {
+  const summary = screen.getByText('Advanced tracing options');
+  const details = summary.closest('details');
+  if (details && !details.open) fireEvent.click(summary);
+  return screen.getByLabelText('Tracing mode');
+}
+
 describe('authored embroidery lettering routing', () => {
   it('restores a collapsed caption box within a 120 × 180 mm hoop', () => {
     const box = fitBelowImageCaptionBox(
@@ -399,7 +406,7 @@ describe('EmbroideryExport', () => {
 
     const onStitchPlanChange = jest.fn();
     render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen onStitchPlanChange={onStitchPlanChange} />);
-    fireEvent.change(screen.getByLabelText('Artwork style'), { target: { value: 'line_art' } });
+    fireEvent.change(getTracingModeSelect(), { target: { value: 'line_art' } });
     fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), { target: { value: 'running_stitch' } });
     await waitFor(() => expect(digitizeWithEngineMock).toHaveBeenCalledWith(
       expect.any(String),
@@ -611,7 +618,10 @@ describe('EmbroideryExport', () => {
     render(<EmbroideryExport svgContent={MULTI_COLOR_SVG} defaultOpen />);
 
     expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('outline_light_fill');
-    expect(screen.getByLabelText('Artwork style')).toHaveValue('auto');
+    const advancedOptions = screen.getByText('Advanced tracing options').closest('details');
+    expect(advancedOptions).not.toHaveAttribute('open');
+    expect(getTracingModeSelect()).toHaveValue('auto');
+    expect(screen.getByLabelText('Image category hint')).toHaveValue('auto');
   });
 
   it('uses auto-fill for direct SVG uploads that are clearly filled artwork', async () => {
@@ -624,7 +634,7 @@ describe('EmbroideryExport', () => {
     render(<EmbroideryExport svgContent={filledArtworkSvg} defaultOpen />);
 
     await waitFor(() => expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill'));
-    expect(screen.getByLabelText('Artwork style')).toHaveValue('auto');
+    expect(getTracingModeSelect()).toHaveValue('auto');
   });
 
   it('uses auto-fill for direct SVG logos with a filled mark inside a filled badge', async () => {
@@ -636,7 +646,8 @@ describe('EmbroideryExport', () => {
     render(<EmbroideryExport svgContent={nestedLogoSvg} defaultOpen />);
 
     await waitFor(() => expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill'));
-    expect(screen.getByLabelText('Artwork style')).toHaveValue('logo');
+    expect(getTracingModeSelect()).toHaveValue('logo');
+    expect(screen.queryByLabelText('Image category hint')).not.toBeInTheDocument();
   });
 
   it('offers working logo fill methods in the main export settings', async () => {
@@ -660,7 +671,7 @@ describe('EmbroideryExport', () => {
     render(<EmbroideryExport svgContent={compactNestedLogoSvg} defaultOpen />);
 
     await waitFor(() => expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill'));
-    expect(screen.getByLabelText('Artwork style')).toHaveValue('logo');
+    expect(getTracingModeSelect()).toHaveValue('logo');
   });
 
   it('uses sparse fill settings for direct SVG auto-fill previews', async () => {
@@ -683,7 +694,7 @@ describe('EmbroideryExport', () => {
         }),
       );
     });
-    expect(screen.getByLabelText('Artwork style')).toHaveValue('auto');
+    expect(getTracingModeSelect()).toHaveValue('auto');
   });
 
   it('expands to show embroidery controls', () => {
@@ -748,7 +759,7 @@ describe('EmbroideryExport', () => {
     fireEvent.click(screen.getByRole('button', { name: 'White Line Art + Text' }));
 
     expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('running_stitch');
-    expect(screen.getByLabelText('Artwork style')).toHaveValue('line_art');
+    expect(getTracingModeSelect()).toHaveValue('line_art');
     await waitFor(() => {
       expect(digitizeWithEngineMock).toHaveBeenLastCalledWith(
         expect.any(String),
@@ -1166,7 +1177,7 @@ describe('EmbroideryExport', () => {
 
     render(<EmbroideryExport svgContent={nestedLogoSvg} fileName="byu-logo" defaultOpen />);
 
-    await waitFor(() => expect(screen.getByLabelText('Artwork style')).toHaveValue('logo'));
+    await waitFor(() => expect(getTracingModeSelect()).toHaveValue('logo'));
     fetchMock.mockClear();
 
     const downloadButton = screen.getByLabelText('Download PES file');
@@ -1852,7 +1863,7 @@ describe('EmbroideryExport', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     fetchMock.mockClear();
 
-    fireEvent.change(screen.getByLabelText('Artwork style'), {
+    fireEvent.change(getTracingModeSelect(), {
       target: { value: 'line_art' },
     });
 
@@ -1903,7 +1914,7 @@ describe('EmbroideryExport', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     fetchMock.mockClear();
 
-    fireEvent.change(screen.getByLabelText('Artwork style'), {
+    fireEvent.change(getTracingModeSelect(), {
       target: { value: 'line_art' },
     });
 
@@ -1951,7 +1962,7 @@ describe('EmbroideryExport', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     fetchMock.mockClear();
 
-    fireEvent.change(screen.getByLabelText('Artwork style'), {
+    fireEvent.change(getTracingModeSelect(), {
       target: { value: 'line_art' },
     });
 
@@ -2024,7 +2035,7 @@ describe('EmbroideryExport', () => {
     Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
 
     render(<EmbroideryExport svgContent={SVG_CONTENT} imageData="data:image/png;base64,abc" defaultOpen />);
-    fireEvent.change(screen.getByLabelText('Artwork style'), { target: { value: 'line_art' } });
+    fireEvent.change(getTracingModeSelect(), { target: { value: 'line_art' } });
     fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), { target: { value: 'satin_traced_lines' } });
     commitOriginalDesignWidth('40');
 
@@ -2065,7 +2076,7 @@ describe('EmbroideryExport', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     fetchMock.mockClear();
 
-    fireEvent.change(screen.getByLabelText('Artwork style'), {
+    fireEvent.change(getTracingModeSelect(), {
       target: { value: 'cartoon_render' },
     });
 
@@ -2075,7 +2086,7 @@ describe('EmbroideryExport', () => {
     expect(requestBody.artworkStyle).toBe('cartoon_render');
 
     fetchMock.mockClear();
-    fireEvent.change(screen.getByLabelText('Artwork style'), {
+    fireEvent.change(getTracingModeSelect(), {
       target: { value: 'logo' },
     });
 

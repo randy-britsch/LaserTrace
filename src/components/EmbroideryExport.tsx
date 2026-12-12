@@ -3074,7 +3074,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       : isLogoFlat && isGeneratingAutoModernPreview && diagnosis.status === 'legacy'
       ? 'Generating automatic logo-flat preview...'
       : isLogoFlat && autoModernPreviewError && diagnosis.status === 'legacy'
-        ? 'Adjust Artwork Style or run the manual Prepare → Create Stitch Plan → Generate Stitch Coordinates flow.'
+        ? 'Adjust the tracing mode in Advanced tracing options or run the manual Prepare → Create Stitch Plan → Generate Stitch Coordinates flow.'
         : diagnosis.actionNeeded;
     return {
       status,
@@ -4110,6 +4110,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                     Photo
                   </button>
                 </div>
+                <p className="mt-2 text-[10px] text-text-muted">
+                  This choice sets the recommended tracing approach and stitch plan. Use advanced tracing options only to override how the image is traced.
+                </p>
                 {analysisChoice === 'override' && (
                   <p className="mt-2 text-[11px] text-emerald-600 dark:text-emerald-400">Manual classification applied. The next trace/export will use these settings.</p>
                 )}
@@ -4172,10 +4175,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                 </div>
 
                 {analysisChoice === 'recommended' && (
-                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400">Applied recommended pipeline. You can still adjust Artwork Style and Stitch Plan below.</p>
+                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400">Applied recommended treatment. You can still change the Stitch Plan below or override tracing in Advanced tracing options.</p>
                 )}
                 {analysisChoice === 'manual' && (
-                  <p className="text-[11px] text-text-muted">Select your preferred Artwork Style and Stitch Plan below to override the recommendation.</p>
+                  <p className="text-[11px] text-text-muted">Choose a treatment above, then adjust the Stitch Plan or tracing options if needed.</p>
                 )}
                 {analysisChoice === 'continue' && (
                   <p className="text-[11px] text-text-muted">
@@ -4521,7 +4524,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                       </option>
                     ))}
                   </select>
-                  <p className="text-[10px] text-text-muted mt-0.5">{selectedStitchType.hint}</p>
+                  <p className="text-[10px] text-text-muted mt-0.5">
+                    The treatment sets the default; this changes how shapes are sewn. {selectedStitchType.hint}
+                  </p>
                   {!useTracedSatin && !settings.outlineOnly && settings.stitchType !== 'running_stitch' && (
                     <div className="mt-3">
                       <label htmlFor="embroidery-fill-method" className="text-xs font-medium text-text-secondary block mb-1">
@@ -4697,81 +4702,90 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-medium text-text-secondary block mb-1">
-                  Image type (optional hint)
-                </label>
-                <select
-                  value={settings.perceptionCategoryHint ?? 'auto'}
-                  onChange={(e) => {
-                    const hint = e.target.value as NonNullable<EmbroiderySettings['perceptionCategoryHint']>;
-                    clearActivePreset();
-                    setSettings(current => ({ ...current, perceptionCategoryHint: hint }));
-                    setLastResult(null);
-                  }}
-                  className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
-                  aria-label="Image type hint"
-                  data-testid="perception-category-hint"
-                >
-                  <option value="auto">Auto-detect</option>
-                  <option value="architecture">Architecture (buildings, temples, skylines)</option>
-                  <option value="logo">Logo / brand mark</option>
-                  <option value="cartoon">Cartoon / character</option>
-                  <option value="botanical">Botanical (flowers, leaves, plants)</option>
-                  <option value="figure">Figure (person, mascot, portrait)</option>
-                  <option value="other">Other / unsure</option>
-                </select>
-                <p className="text-[11px] text-text-secondary mt-1">
-                  Tell the trace engine what kind of picture this is. Skips auto-detection when set.
-                </p>
-              </div>
-
-              <div>
-                <label className="text-xs font-medium text-text-secondary block mb-1">
-                  Artwork Style
-                </label>
-                <select
-                  value={settings.artworkStyle}
-                  onChange={(e) => {
-                    const style = e.target.value as EmbroiderySettings['artworkStyle'];
-                    setSettings(current => ({ ...current, letteringGraphics: false }));
-                    if (style === 'line_art' && !userEditedStitchType.current && FILL_ONLY_TYPES.has(settings.stitchType)) {
-                      clearActivePreset();
-                      setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'outline_light_fill' }));
-                      setLastResult(null);
-                    } else if (style === 'logo' && !userEditedStitchType.current) {
-                      clearActivePreset();
-                      setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'auto_fill' }));
-                      setLastResult(null);
-                    } else if ((style === 'cartoon_render' || style === 'shaded') && !userEditedStitchType.current) {
-                      clearActivePreset();
-                      setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'outline_light_fill' }));
-                      setLastResult(null);
-                    } else {
-                      update('artworkStyle', style);
-                    }
-                  }}
-                  className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
-                  aria-label="Artwork style"
-                >
-                  <option value="auto">Auto-detect</option>
-                  <option value="line_art">Line art (outlines, text, clean drawings)</option>
-                  <option value="logo">{settings.letteringGraphics
-                    ? 'Lettering & graphics (crisp color regions)'
-                    : 'Logo / flat graphic (crisp regions)'}</option>
-                  <option value="cartoon_render">Cartoon render / plush character</option>
-                  <option value="shaded">Shaded / photo (detailed texture)</option>
-                </select>
-                <p className="text-[10px] text-text-muted mt-0.5">
-                  {settings.artworkStyle === 'auto'
-                    ? 'Automatically chooses line, logo, character, or shaded tracing.'
-                    : settings.artworkStyle === 'line_art'
-                    ? 'Centerline for outline stitches; fill tracing for filled lettering.'
-                    : settings.artworkStyle === 'logo'
-                    ? 'Keeps hard color edges and removes stray pixels.'
-                    : settings.artworkStyle === 'cartoon_render'
-                    ? 'Simplifies soft renders into larger stitchable color regions.'
-                    : 'Keeps more source texture for detailed images and photos.'}
-                </p>
+                <details className="rounded-lg border border-border-subtle bg-background/50">
+                  <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-text-secondary">
+                    Advanced tracing options
+                  </summary>
+                  <div className="space-y-3 px-3 pb-3">
+                    <p className="text-[10px] text-text-muted">
+                      The treatment above chooses these settings automatically. Change them only to override how the source is traced.
+                    </p>
+                    <div>
+                      <label className="text-xs font-medium text-text-secondary block mb-1">Tracing mode</label>
+                      <select
+                        value={settings.artworkStyle}
+                        onChange={(e) => {
+                          const style = e.target.value as EmbroiderySettings['artworkStyle'];
+                          setSettings(current => ({ ...current, letteringGraphics: false, perceptionCategoryHint: 'auto' }));
+                          if (style === 'line_art' && !userEditedStitchType.current && FILL_ONLY_TYPES.has(settings.stitchType)) {
+                            clearActivePreset();
+                            setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'outline_light_fill' }));
+                            setLastResult(null);
+                          } else if (style === 'logo' && !userEditedStitchType.current) {
+                            clearActivePreset();
+                            setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'auto_fill' }));
+                            setLastResult(null);
+                          } else if ((style === 'cartoon_render' || style === 'shaded') && !userEditedStitchType.current) {
+                            clearActivePreset();
+                            setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'outline_light_fill' }));
+                            setLastResult(null);
+                          } else {
+                            update('artworkStyle', style);
+                          }
+                        }}
+                        className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
+                        aria-label="Tracing mode"
+                      >
+                        <option value="auto">Auto-detect</option>
+                        <option value="line_art">Line art (outlines, text, clean drawings)</option>
+                        <option value="logo">{settings.letteringGraphics
+                          ? 'Lettering & graphics (crisp color regions)'
+                          : 'Logo / flat graphic (crisp regions)'}</option>
+                        <option value="cartoon_render">Cartoon render / plush character</option>
+                        <option value="shaded">Shaded / photo (detailed texture)</option>
+                      </select>
+                      <p className="text-[10px] text-text-muted mt-0.5">
+                        {settings.artworkStyle === 'auto'
+                          ? 'Automatically chooses line, logo, character, or shaded tracing.'
+                          : settings.artworkStyle === 'line_art'
+                          ? 'Centerline for outline stitches; fill tracing for filled lettering.'
+                          : settings.artworkStyle === 'logo'
+                          ? 'Keeps hard color edges and removes stray pixels.'
+                          : settings.artworkStyle === 'cartoon_render'
+                          ? 'Simplifies soft renders into larger stitchable color regions.'
+                          : 'Keeps more source texture for detailed images and photos.'}
+                      </p>
+                    </div>
+                    {settings.artworkStyle === 'auto' && (
+                      <div>
+                        <label className="text-xs font-medium text-text-secondary block mb-1">Image category hint</label>
+                        <select
+                          value={settings.perceptionCategoryHint ?? 'auto'}
+                          onChange={(e) => {
+                            const hint = e.target.value as NonNullable<EmbroiderySettings['perceptionCategoryHint']>;
+                            clearActivePreset();
+                            setSettings(current => ({ ...current, perceptionCategoryHint: hint }));
+                            setLastResult(null);
+                          }}
+                          className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
+                          aria-label="Image category hint"
+                          data-testid="perception-category-hint"
+                        >
+                          <option value="auto">Auto-detect</option>
+                          <option value="architecture">Architecture</option>
+                          <option value="logo">Logo / brand mark</option>
+                          <option value="cartoon">Cartoon / character</option>
+                          <option value="botanical">Botanical</option>
+                          <option value="figure">Figure / person</option>
+                          <option value="other">Other / unsure</option>
+                        </select>
+                        <p className="text-[10px] text-text-muted mt-0.5">
+                          This hint only affects automatic tracing and is hidden when a tracing mode is selected.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </details>
               </div>
 
               <div>
