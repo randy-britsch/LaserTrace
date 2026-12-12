@@ -573,7 +573,17 @@ function normalizeColor(color: string): string {
   if (shortHex) {
     return `#${shortHex[1]}${shortHex[1]}${shortHex[2]}${shortHex[2]}${shortHex[3]}${shortHex[3]}`;
   }
-  return HEX_COLOR_RE.test(value) ? value : '#111827';
+  if (HEX_COLOR_RE.test(value)) return value;
+
+  const rgb = value.match(/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i);
+  if (rgb) {
+    const channels = rgb.slice(1).map(Number);
+    if (channels.every((channel) => channel <= 255)) {
+      return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
+    }
+  }
+
+  return '#111827';
 }
 
 function resolvePathColor(fill: string | null, stroke: string | null, fallback: string): string {

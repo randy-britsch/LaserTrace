@@ -42,6 +42,20 @@ describe('embroidery object adapter + classifier', () => {
     expect(objects[0].geometry.bounds.height).toBeGreaterThan(0);
   });
 
+  it('parses Adobe-style rgb() SVG fills and removes a white page background', () => {
+    const svg = '<svg width="100" height="100"><path d="M 0 0 L 100 0 L 100 100 L 0 100 Z" fill="rgb(250,250,250)"/><path d="M 20 20 L 80 20 L 80 80 L 20 80 Z" fill="rgb(12, 34, 56)"/></svg>';
+    const objects = adaptSvgToEmbroideryObjects({
+      svgContent: svg,
+      hoopWidthMm: 100,
+      hoopHeightMm: 100,
+      fitArtworkToHoop: true,
+    });
+
+    expect(objects).toHaveLength(1);
+    expect(objects[0].color.hex).toBe('#0c2238');
+    expect(objects[0].geometry.bounds.width).toBeCloseTo(100);
+  });
+
   it('uses measured logo outline width to sew broad source outlines as parallel runs', () => {
     const svg = '<svg viewBox="0 0 500 500"><path d="M 100 100 L 400 100" fill="none" stroke="#25394b" data-source-region-role="outline" data-source-outline-width="14"/></svg>';
     const objects = adaptSvgToEmbroideryObjects({
