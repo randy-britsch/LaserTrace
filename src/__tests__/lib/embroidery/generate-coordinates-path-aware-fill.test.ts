@@ -130,9 +130,13 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
   });
 
   it.each([80, 160, 240])('keeps same-color logo regions on one fill treatment at %i mm when one region has an open counter', (designSize) => {
+    const compoundWidth = designSize * 0.85;
+    const compoundHeight = designSize * 0.55;
+    const smallWidth = designSize * 0.25;
+    const smallHeight = designSize * 0.2;
     const plan = planWithFill(
-      { x: 10, y: 10, width: 40, height: 50 },
-      'M 0 0 L 40 0 L 40 50 L 0 50 Z M 12 15 L 28 15 L 28 35 L 12 35 Z',
+      { x: designSize * 0.05, y: designSize * 0.05, width: compoundWidth, height: compoundHeight },
+      `M 0 0 L ${compoundWidth} 0 L ${compoundWidth} ${compoundHeight} L 0 ${compoundHeight} Z M ${compoundWidth * 0.3} ${compoundHeight * 0.25} L ${compoundWidth * 0.7} ${compoundHeight * 0.25} L ${compoundWidth * 0.7} ${compoundHeight * 0.75} L ${compoundWidth * 0.3} ${compoundHeight * 0.75} Z`,
     );
     plan.widthMm = designSize;
     plan.heightMm = designSize;
@@ -142,8 +146,8 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
       objectId: 'obj-2',
       stitchSettings: { density: 0.25, angleDeg: 90 },
       geometry: {
-        pathData: 'M 0 0 L 40 0 L 40 20 L 0 20 Z',
-        bounds: { x: 60, y: 90, width: 40, height: 20 },
+        pathData: `M 0 0 L ${smallWidth} 0 L ${smallWidth} ${smallHeight} L 0 ${smallHeight} Z`,
+        bounds: { x: designSize * 0.05, y: designSize * 0.72, width: smallWidth, height: smallHeight },
       },
     });
     plan.operations.push({
@@ -152,17 +156,18 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
       objectId: 'obj-3',
       stitchSettings: { density: 0.9, angleDeg: 135 },
       geometry: {
-        pathData: 'M 0 0 L 40 0 L 40 20 L 0 20 Z',
-        bounds: { x: 110, y: 90, width: 40, height: 20 },
+        pathData: `M 0 0 L ${smallWidth} 0 L ${smallWidth} ${smallHeight} L 0 ${smallHeight} Z`,
+        bounds: { x: designSize * 0.35, y: designSize * 0.72, width: smallWidth, height: smallHeight },
       },
     });
     const options = {
       logoFlatFill: true,
       pathAwareFill: true,
-      defaultFillSpacingMm: 1,
+      defaultFillSpacingMm: 0.4,
       defaultFillAngleDeg: 0,
-      maxFillStitchLengthMm: 3,
+      maxFillStitchLengthMm: 4,
       fillEdgeMarginMm: 0,
+      minFillSpacingMm: 0.25,
     };
     const withUnderlay = generateStitchCoordinates(plan, { ...options, fillMethod: 'tatami_underlay' });
     const operationStitches = (commands: typeof withUnderlay.commands, operationId: string) => commands.filter((command) => (
@@ -179,6 +184,7 @@ describe('generate-stitch-coordinates path-aware fill option', () => {
       .toBe(operationStitches(withUnderlay.commands, 'fill-solid-3'));
     expect(operationDirection(withUnderlay.commands, 'fill-solid-2'))
       .toBe(operationDirection(withUnderlay.commands, 'fill-solid-3'));
+    expect(withUnderlay.warnings.some((warning) => warning.includes('fill spacing unified'))).toBe(designSize >= 160);
     expect(withUnderlay.warnings.some((warning) => warning.includes('same-color logo regions'))).toBe(true);
   });
 

@@ -6,7 +6,7 @@ import type {
 } from './stitch-coordinates';
 import { generateFillCommands, generateInteriorFillConnector, type FillCommandsOptions, type Point2D } from './fill-generator';
 import { generateSatinStitches } from './satin-generator';
-import { evaluateFillSafety } from './fill-safety';
+import { estimateFillStitches, evaluateFillSafety } from './fill-safety';
 import { EMBROIDERY_SVG_ATTR } from '../embroidery-svg-contract';
 import { flattenSvgPathData } from './geometry/path-flatten';
 
@@ -64,6 +64,71 @@ function normalizeLogoFlatFillOperations(
       },
     };
   });
+}
+
+function resolveLogoFlatFillSpacingByColor(
+  operations: StitchOperation[],
+  options: Required<StitchCoordinateOptions>,
+  designAreaMm2: number,
+): Map<string, number> {
+  const spacingByColor = new Map<string, number>();
+  const fillOperations = operations.filter((operation) => operation.type === 'fill' || operation.type === 'satin');
+  for (const operation of fillOperations) {
+    if (!operation.colorHex) continue;
+    const colorKey = operation.colorHex.toLowerCase();
+    const areaMm2 = Math.max(0, (operation.geometry.bounds?.width ?? 0) * (operation.geometry.bounds?.height ?? 0));
+    const fillSpacingMm = resolveFillSpacing(operation, options.defaultFillSpacingMm);
+    const compactDenseLogoFillKind = operation.geometry.bounds
+      && typeof operation.stitchSettings.density === 'number'
+      && operation.stitchSettings.density >= 0.85
+      ? getCompactDenseLogoFillKind(operation.geometry.bounds, areaMm2, operation.colorHex)
+      : null;
+    const minFillSpacingMm = compactDenseLogoFillKind
+      ? Math.min(
+        options.minFillSpacingMm,
+        compactDenseLogoFillKind === 'accent' ? 0.22
+          : compactDenseLogoFillKind === 'large-dark-wordmark' || compactDenseLogoFillKind === 'large-saturated-wordmark' ? 0.3
+            : compactDenseLogoFillKind === 'dark-wordmark' ? 0.38
+              : 0.32,
+      )
+      : options.minFillSpacingMm;
+    const safety = evaluateFillSafety({
+      areaMm2,
+      fillSpacingMm,
+      maxFillStitchLengthMm: options.maxFillStitchLengthMm,
+      designAreaMm2,
+      colorHex: operation.colorHex,
+    }, {
+      maxEstimatedFillStitchesPerObject: options.maxEstimatedFillStitchesPerObject,
+      minFillSpacingMm,
+      backgroundLikeAreaRatio: 1.01,
+      reviewLightBackgroundFills: false,
+    });
+    spacingByColor.set(colorKey, Math.max(spacingByColor.get(colorKey) ?? 0, safety.adjustedSpacingMm ?? fillSpacingMm));
+  }
+
+  let estimatedTotal = fillOperations.reduce((total, operation) => {
+    const colorKey = operation.colorHex?.toLowerCase();
+    if (!colorKey) return total;
+    const areaMm2 = Math.max(0, (operation.geometry.bounds?.width ?? 0) * (operation.geometry.bounds?.height ?? 0));
+    return total + estimateFillStitches(areaMm2, spacingByColor.get(colorKey) ?? options.defaultFillSpacingMm, options.maxFillStitchLengthMm);
+  }, 0);
+  while (estimatedTotal > options.maxEstimatedFillStitchesTotal) {
+    const scale = estimatedTotal / options.maxEstimatedFillStitchesTotal;
+    for (const [colorKey, spacingMm] of spacingByColor) {
+      spacingByColor.set(colorKey, roundTo(spacingMm * scale, 3));
+    }
+    const nextEstimatedTotal = fillOperations.reduce((total, operation) => {
+      const colorKey = operation.colorHex?.toLowerCase();
+      if (!colorKey) return total;
+      const areaMm2 = Math.max(0, (operation.geometry.bounds?.width ?? 0) * (operation.geometry.bounds?.height ?? 0));
+      return total + estimateFillStitches(areaMm2, spacingByColor.get(colorKey) ?? options.defaultFillSpacingMm, options.maxFillStitchLengthMm);
+    }, 0);
+    if (nextEstimatedTotal >= estimatedTotal) break;
+    estimatedTotal = nextEstimatedTotal;
+  }
+
+  return spacingByColor;
 }
 
 function omitSingleStitchFillRuns(points: Point2D[]): Point2D[] {
@@ -188,6 +253,10 @@ export function generateStitchCoordinates(
   const operations = cfg.logoFlatFill
     ? normalizeLogoFlatFillOperations(plan.operations, cfg.defaultFillAngleDeg)
     : plan.operations;
+  const designAreaMm2 = Math.max(1, plan.widthMm * plan.heightMm);
+  const logoFlatFillSpacingByColor = cfg.logoFlatFill
+    ? resolveLogoFlatFillSpacingByColor(operations, cfg, designAreaMm2)
+    : new Map<string, number>();
   const logoThreadColorsWithCompoundPaths = new Set<string>();
   if (cfg.logoFlatFill && cfg.fillMethod === 'tatami_underlay') {
     for (const operation of operations) {
@@ -199,12 +268,20 @@ export function generateStitchCoordinates(
   }
   const commands: NeedleCommand[] = [];
   const warnings: string[] = [];
+  for (const [colorKey, spacingMm] of logoFlatFillSpacingByColor) {
+    const hasLooserRegion = operations.some((operation) => (
+      (operation.type === 'fill' || operation.type === 'satin')
+      && operation.colorHex?.toLowerCase() === colorKey
+      && resolveFillSpacing(operation, cfg.defaultFillSpacingMm) + 0.001 < spacingMm
+    ));
+    if (hasLooserRegion) {
+      warnings.push(`Thread color ${colorKey}: logo fill spacing unified to ${spacingMm.toFixed(2)} mm for consistent region coverage and stitch safety.`);
+    }
+  }
 
   let currentX = 0;
   let currentY = 0;
   let generatedFillStitches = 0;
-  const designAreaMm2 = Math.max(1, plan.widthMm * plan.heightMm);
-
   for (const [operationIndex, op] of operations.entries()) {
     if (op.type === 'color-change' || op.type === 'trim' || op.type === 'stop' || op.type === 'jump') {
       commands.push({
@@ -256,6 +333,7 @@ export function generateStitchCoordinates(
         designAreaMm2,
         hasLaterOverlayFill(op, operations.slice(operationIndex + 1), designAreaMm2),
         logoThreadColorsWithCompoundPaths,
+        logoFlatFillSpacingByColor,
       );
       const pts = cfg.logoFlatFill ? omitSingleStitchFillRuns(generatedPoints) : generatedPoints;
       const needsJump = pts.length > 0 && !pts[0].jump
@@ -337,6 +415,7 @@ export function generateStitchCoordinates(
           designAreaMm2,
           hasLaterOverlayFill(op, operations.slice(operationIndex + 1), designAreaMm2),
           logoThreadColorsWithCompoundPaths,
+          logoFlatFillSpacingByColor,
         );
         const usedBoundsFallback = warnings.slice(warningStart).some(warning => (
           warning.includes(`Operation ${op.id}: fill generated from bounds approximation.`)
@@ -534,6 +613,7 @@ function generateFillPoints(
   designAreaMm2: number,
   hasOverlayFill: boolean,
   logoThreadColorsWithCompoundPaths: ReadonlySet<string>,
+  logoFlatFillSpacingByColor: ReadonlyMap<string, number>,
 ): Point2D[] {
   const areaMm2 = Math.max(
     0,
@@ -542,6 +622,9 @@ function generateFillPoints(
       : 0,
   );
   let fillSpacingMm = resolveFillSpacing(operation, options.defaultFillSpacingMm);
+  if (options.logoFlatFill && operation.colorHex) {
+    fillSpacingMm = Math.max(fillSpacingMm, logoFlatFillSpacingByColor.get(operation.colorHex.toLowerCase()) ?? 0);
+  }
   const compactDenseLogoFillKind = options.logoFlatFill
     && operation.geometry.bounds
     && typeof operation.stitchSettings.density === 'number'
@@ -559,7 +642,7 @@ function generateFillPoints(
     maxFillStitchLengthMm: options.maxFillStitchLengthMm,
     designAreaMm2,
     colorHex: operation.colorHex,
-    currentTotalEstimatedStitches: currentTotalFillStitches,
+    currentTotalEstimatedStitches: options.logoFlatFill ? 0 : currentTotalFillStitches,
   }, {
     maxEstimatedFillStitchesPerObject: options.maxEstimatedFillStitchesPerObject,
     maxEstimatedFillStitchesTotal: options.maxEstimatedFillStitchesTotal,
@@ -636,7 +719,10 @@ function generateFillPoints(
     fillSpacingMm = retrySpacing;
   }
 
-  const remainingBudget = Math.max(1, options.maxEstimatedFillStitchesTotal - currentTotalFillStitches);
+  const remainingBudget = Math.max(
+    1,
+    options.maxEstimatedFillStitchesTotal - (options.logoFlatFill ? 0 : currentTotalFillStitches),
+  );
   if (result.points.length > remainingBudget) {
     const retrySpacing = roundTo(fillSpacingMm * (result.points.length / remainingBudget), 3);
     warnings.push(`Operation ${operation.id}: fill spacing increased to ${retrySpacing.toFixed(2)} mm to stay within the total coordinate budget.`);
