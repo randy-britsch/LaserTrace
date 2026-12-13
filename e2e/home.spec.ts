@@ -34,12 +34,12 @@ test.describe('Home page', () => {
     await expect(page.getByText(/Imported 14447\.pes:/)).toBeVisible({ timeout: 15000 });
   });
 
-  test('converts the Mountain Badge sample as a flat logo', async ({ page }) => {
+  test('converts the Mountain Badge sample with lettering and graphics treatment', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: /Mountain Badge/ }).click();
 
     await expect(page.getByTestId('embroidery-preview-stats')).toContainText('stitches', { timeout: 45000 });
     await expect(page.getByTestId('embroidery-blocked-preview')).toHaveCount(0);
-    await expect(page.getByText('Detected type: logo')).toBeVisible();
+    await expect(page.getByText('Detected type: lettering & graphics')).toBeVisible();
   });
 });
