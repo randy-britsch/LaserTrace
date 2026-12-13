@@ -1468,7 +1468,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         letteringGraphics: useLetteringTreatment,
         fillMethod: useLetteringTreatment && !transparentBackground ? 'tatami' : 'tatami_underlay',
         ...(useLetteringTreatment ? {
-          rowSpacing: 0.25,
+          rowSpacing: 0.2,
           fillStitchLength: 3,
           outlineOnly: false,
           automaticSatinConversion: false,
@@ -1518,7 +1518,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         artworkStyle: 'logo',
         stitchType: 'auto_fill_outline',
         perceptionCategoryHint: 'logo',
-        rowSpacing: 0.25,
+        rowSpacing: 0.2,
         fillStitchLength: 3,
         fillMethod: analysis?.image?.hasTransparentBackground ? 'tatami_underlay' : 'tatami',
         outlineOnly: false,
@@ -4594,7 +4594,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                       userEditedStitchType.current = true;
                       const stitchType = e.target.value as EmbroiderySettings['stitchType'];
                       if (stitchType === 'auto_fill_outline') {
-                        setSettings(current => ({ ...current, stitchType, rowSpacing: 0.3, fillStitchLength: 3 }));
+                        setSettings(current => ({ ...current, stitchType, rowSpacing: 0.2, fillStitchLength: 3 }));
                       } else {
                         update('stitchType', stitchType);
                       }

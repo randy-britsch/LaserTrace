@@ -76,7 +76,7 @@ describe('compare pipelines logo safety', () => {
         designWidthMm: 160,
         classificationMode: 'logo-fill',
         stitchType: 'auto_fill_outline',
-        rowSpacingMm: 0.3,
+        rowSpacingMm: 0.4,
         fillStitchLengthMm: 3,
         includePreviewSvg: true,
       },
@@ -87,7 +87,7 @@ describe('compare pipelines logo safety', () => {
     expect(response.pipelineDebug).toMatchObject({
       fillCount: 1,
       satinCount: 1,
-      warnings: [expect.stringContaining('Dense 0.3 mm fill with satin outlines')],
+      warnings: [expect.stringContaining('Dense 0.2 mm fill with satin outlines')],
     });
     expect(response.previewSvg).toContain('stroke="#000000"');
   });
