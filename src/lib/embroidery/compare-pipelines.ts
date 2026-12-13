@@ -23,6 +23,7 @@ import { writeDebugEmbroideryFile } from './coordinate-writer-adapter';
 import { estimateFillStitches } from './fill-safety';
 import type { StitchOperation } from './stitch-plan';
 import { compositeMonochromeSvgForEmbroidery } from './monochrome-svg-composite';
+import { validThreadColors } from '@/lib/thread-color-utils';
 
 export type EmbroideryComparisonFormat = 'dst' | 'pes' | 'jef' | 'vp3' | 'exp';
 
@@ -44,6 +45,7 @@ export interface EmbroideryPipelineComparisonRequest {
     fillStitchLengthMm?: number;
     fillMethod?: 'tatami' | 'tatami_underlay';
     fillAngleOverrideDeg?: number;
+    threadColors?: string[];
     enablePatchModernPreview?: boolean;
     patchPrep?: PatchPrepDebug;
     preparedFillCount?: number;
@@ -166,6 +168,31 @@ const LOGO_FLAT_FILL_SAFETY = {
 } as const;
 const LOGO_FLAT_BASE_FILL_DENSITY = 0.75;
 const LOGO_FLAT_DENSE_FILL_DENSITY = 1.05;
+
+function mapColorsToThreadPalette(sourceColors: string[], requestedColors: string[] | undefined): Map<string, string> {
+  const palette = validThreadColors(requestedColors ?? []);
+  if (palette.length === 0) return new Map();
+  const uniqueSourceColors = [...new Set(sourceColors.map((color) => color.toLowerCase()))];
+  return new Map(uniqueSourceColors.map((sourceColor, index) => [
+    sourceColor,
+    palette.length === 1 ? palette[0] : palette[index] ?? sourceColor,
+  ]));
+}
+
+function remapLegacyPlanThreadColors<T extends { blocks: Array<{ color: string }> }>(
+  plan: T,
+  requestedColors: string[] | undefined,
+): T {
+  const colorMap = mapColorsToThreadPalette(plan.blocks.map((block) => block.color), requestedColors);
+  if (colorMap.size === 0) return plan;
+  return {
+    ...plan,
+    blocks: plan.blocks.map((block) => ({
+      ...block,
+      color: colorMap.get(block.color.toLowerCase()) ?? block.color,
+    })),
+  };
+}
 
 function isCompactSaturatedLogoOperation(operation: StitchOperation): boolean {
   const bounds = operation.geometry.bounds;
@@ -361,10 +388,10 @@ export async function runLegacyPipelineSafely(
     const heightMm = request.options?.heightMm ?? 100;
     const settings = buildLegacySettings(request.format, widthMm, heightMm, request);
 
-    const stitchPlan = digitizeWithEngine(
+    const stitchPlan = remapLegacyPlanThreadColors(digitizeWithEngine(
       sizeSvgToDesignWidth(request.svg, request.options?.stitchType ? request.options.designWidthMm : undefined),
       settings,
-    );
+    ), request.options?.threadColors);
     const encoded = encode(stitchPlan);
     const bytes = writeLegacyBytes(request.format, encoded, widthMm, heightMm);
 
@@ -484,9 +511,22 @@ export async function runModernPipelineSafely(
     const patchPreparedObjects = patchPreviewEnabled
       ? request.options?.preparedObjects
       : undefined;
-    const objectsForPlan = Array.isArray(patchPreparedObjects) && patchPreparedObjects.length > 0
+    const originalObjectsForPlan = Array.isArray(patchPreparedObjects) && patchPreparedObjects.length > 0
       ? patchPreparedObjects
       : objects;
+    const colorMap = mapColorsToThreadPalette(
+      originalObjectsForPlan.map((object) => object.color.hex),
+      request.options?.threadColors,
+    );
+    const objectsForPlan = colorMap.size === 0
+      ? originalObjectsForPlan
+      : originalObjectsForPlan.map((object) => ({
+        ...object,
+        color: {
+          ...object.color,
+          hex: colorMap.get(object.color.hex.toLowerCase()) ?? object.color.hex,
+        },
+      }));
     objectSummary = objectCountByRole(objectsForPlan);
 
     const stitchPlan = createStitchPlan(objectsForPlan, {

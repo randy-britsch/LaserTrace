@@ -1,5 +1,5 @@
 import { adaptSvgToEmbroideryObjects } from '@/lib/embroidery/object-adapter';
-import { runModernPipelineSafely } from '@/lib/embroidery/compare-pipelines';
+import { runLegacyPipelineSafely, runModernPipelineSafely } from '@/lib/embroidery/compare-pipelines';
 import { readPes } from '@/lib/processing/embroidery-reader';
 
 const heartOnWhitePage = `<svg xmlns="http://www.w3.org/2000/svg" width="1201" height="1309" viewBox="0 0 1201 1309">
@@ -53,4 +53,34 @@ test('PES export keeps the requested design width inside the larger hoop', async
   const width = Math.max(...sewn.map(stitch => stitch.x)) - Math.min(...sewn.map(stitch => stitch.x));
   expect(width).toBeGreaterThan(47);
   expect(width).toBeLessThanOrEqual(50.5);
+}, 30_000);
+
+test('PES export uses the selected white thread color instead of the SVG source color', async () => {
+  const result = await runModernPipelineSafely({
+    svg: heartOnWhitePage.replaceAll('#e30101', '#111111'),
+    format: 'pes',
+    options: {
+      widthMm: 100,
+      heightMm: 180,
+      classificationMode: 'logo-fill',
+      fitArtworkToHoop: true,
+      designWidthMm: 50,
+      threadColors: ['#ffffff'],
+    },
+  });
+
+  expect(result.success).toBe(true);
+  const exportedPlan = readPes(Buffer.from(result.fileBase64 ?? '', 'base64'));
+  expect(exportedPlan.blocks.length).toBeGreaterThan(0);
+  expect(new Set(exportedPlan.blocks.map((block) => block.color.toLowerCase()))).toEqual(new Set(['#ffffff']));
+
+  const legacyResult = await runLegacyPipelineSafely({
+    svg: heartOnWhitePage.replaceAll('#e30101', '#111111'),
+    format: 'pes',
+    options: { widthMm: 100, heightMm: 180, threadColors: ['#ffffff'] },
+  });
+  expect(legacyResult.success).toBe(true);
+  const legacyExportedPlan = readPes(Buffer.from(legacyResult.fileBase64 ?? '', 'base64'));
+  expect(legacyExportedPlan.blocks.length).toBeGreaterThan(0);
+  expect(new Set(legacyExportedPlan.blocks.map((block) => block.color.toLowerCase()))).toEqual(new Set(['#ffffff']));
 }, 30_000);

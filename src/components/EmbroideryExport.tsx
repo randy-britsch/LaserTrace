@@ -1849,6 +1849,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             pathAwareFill: modernPathAwareFill,
             defaultFillAngleDeg: parsedModernFillAngle,
             fillMethod: settings.fillMethod ?? 'tatami',
+            threadColors: userEditedColors ? settings.threadColors : undefined,
             logoFlatFill: isLogoFlatFamily,
           },
         }),
@@ -2842,6 +2843,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     stitchType: settings.stitchType,
     rowSpacing: settings.rowSpacing,
     fillStitchLength: settings.fillStitchLength,
+    threadColors: userEditedColors ? settings.threadColors : null,
     format: autoModernPreviewFormat,
   }), [
     autoModernPreviewInput,
@@ -2859,6 +2861,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     settings.stitchType,
     settings.rowSpacing,
     settings.fillStitchLength,
+    settings.threadColors,
+    userEditedColors,
     autoModernPreviewFormat,
   ]);
 
@@ -2949,6 +2953,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               stitchType: settings.stitchType,
               rowSpacingMm: settings.rowSpacing,
               fillStitchLengthMm: settings.fillStitchLength,
+              threadColors: userEditedColorsRef.current ? settings.threadColors : undefined,
             },
           }),
         });
@@ -3631,7 +3636,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               blocks: [...artworkPlan.blocks, ...letteringPlan.blocks],
             }
           : artworkPlan;
-        const bytes = writePesV6(encode(combinedPlan, {
+        const colorCorrectedPlan = userEditedColorsRef.current
+          ? remapStitchPlanThreadColors(combinedPlan, settings.threadColors)
+          : combinedPlan;
+        const bytes = writePesV6(encode(colorCorrectedPlan, {
           maxJumpLength: PES_NATIVE_LIKE_MAX_JUMP_MM,
           lockTrimmedRuns: Boolean(letteringPlan),
           trimJumpDistance: modernArtworkSvg.includes(`${EMBROIDERY_SVG_ATTR.traceProfile}="${EMBROIDERY_TRACE_PROFILE.flatOutlinedIllustration}"`)
@@ -3674,6 +3682,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             stitchType: settings.stitchType,
             rowSpacingMm: settings.rowSpacing,
             fillStitchLengthMm: settings.fillStitchLength,
+            threadColors: userEditedColorsRef.current ? settings.threadColors : undefined,
           },
         }),
       });
