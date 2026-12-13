@@ -39,7 +39,6 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [uploadWarning, setUploadWarning] = useState<string | null>(null);
   const [embroideryOutputWarning, setEmbroideryOutputWarning] = useState<string | null>(null);
-  const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [workflowMode, setWorkflowMode] = useState<'laser' | 'embroidery'>('embroidery');
   const [deepReliefLayerCount, setDeepReliefLayerCount] = useState(4);
@@ -410,7 +409,7 @@ export default function Home() {
                 LaserTrace
               </h1>
               <p className="text-[11px] text-text-muted tracking-wide uppercase">
-                Image → Laser + Embroidery SVG
+                Image tools for laser &amp; embroidery
               </p>
             </div>
           </Link>
@@ -429,6 +428,9 @@ export default function Home() {
         {!originalImage && !svgContent && !directImportPlan && !textOnlyEmbroidery ? (
           /* ── Upload State ──────────────────────────────────── */
           <div className="max-w-xl mx-auto mt-8 sm:mt-16 px-2 sm:px-0">
+            <p className="mb-5 text-center text-sm text-text-muted">
+              Turn images into designs for laser projects or embroidery.
+            </p>
             <div className="animate-fade-up">
               <ImageUpload onImageSelected={handleImageSelected} onEmbroideryFileSelected={handleEmbroideryImport} />
             </div>
@@ -485,116 +487,21 @@ export default function Home() {
               </button>
             </div>
 
-            <div className="mt-8 p-4 bg-accent-soft rounded-xl border border-accent/10 animate-fade-up delay-2">
-              <h3 className="text-sm font-semibold text-accent mb-2" style={{ fontFamily: 'var(--font-display)' }}>
-                How it works
-              </h3>
-              <ol className="text-xs text-text-secondary space-y-1 list-decimal list-inside">
-                <li>Upload an image (PNG, JPEG, WebP, BMP, or SVG — max 10 MB) or import an embroidery file (.PES or .DST) from the same picker</li>
-                <li>Choose a conversion mode for raster images — SVG uploads are ready to preview and download</li>
-                <li>LaserTrace checks image quality and auto-upscales low-resolution sources before tracing</li>
-                <li>Review the SVG preview, quality report, and stats (paths, nodes, processing time)</li>
-                <li>If the result is too complex, click <strong>Optimize for Laser</strong> to auto-simplify</li>
-                <li>Download SVG — compatible with Inkscape, LightBurn, LaserGRBL, and xTool</li>
-                <li>For embroidery: export an Ink/Stitch SVG, open it in Inkscape, run Params, then save PES, DST, JEF, VP3, or another machine format</li>
-                <li>For advanced users: expand <strong>Fine-Tune &amp; Export</strong> to adjust settings, export G-code, or prepare embroidery files</li>
-              </ol>
-            </div>
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
-              <div className="card-hover p-3 bg-surface border border-blue-200 dark:border-blue-800/50 rounded-xl shadow-sm animate-fade-up delay-3">
-                <h4 className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
-                  Trace Image
-                </h4>
-                <p className="text-[10px] text-text-muted leading-relaxed">
-                  Default single-pass black &amp; white trace. Best for <strong>logos, text, clipart, and line art</strong>. Fine-Tune can switch this button to brightness multi-scan or Canny edge tracing.
+            <details className="mt-5 rounded-xl border border-border-subtle bg-surface animate-fade-up delay-2">
+              <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-foreground hover:text-accent">
+                Getting started with laser engraving
+              </summary>
+              <div className="border-t border-border-subtle px-4 py-3 text-xs text-text-secondary">
+                <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+                  <li>Upload an image, then trace it to create an SVG.</li>
+                  <li>Review the preview and simplify complex artwork if needed.</li>
+                  <li>Open the SVG in your laser software to set material, power, and speed.</li>
+                </ol>
+                <p className="mt-3 text-text-muted">
+                  Test on scrap material first. For embroidery, upload an image or PES/DST file to open its embroidery tools.
                 </p>
               </div>
-              <div className="card-hover p-3 bg-surface border border-rose-200 dark:border-rose-800/50 rounded-xl shadow-sm animate-fade-up delay-4">
-                <h4 className="text-xs font-bold text-rose-600 dark:text-rose-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
-                  Deep Relief
-                </h4>
-                <p className="text-[10px] text-text-muted leading-relaxed">
-                  4–12 color-coded depth layers with preset power/speed values. Use the slider to control detail: <strong>4 layers</strong> for fast 3D carving, <strong>12 layers</strong> for smooth photo-quality gradients. Deep Relief SVGs open as named layers in Inkscape&apos;s Layers panel.
-                </p>
-              </div>
-              <div className="card-hover p-3 bg-surface border border-amber-200 dark:border-amber-800/50 rounded-xl shadow-sm animate-fade-up delay-5">
-                <h4 className="text-xs font-bold text-amber-600 dark:text-amber-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
-                  Optimize for Laser
-                </h4>
-                <p className="text-[10px] text-text-muted leading-relaxed">
-                  Appears after a Trace Image if the result is complex (&gt;5,000 nodes or &gt;200 paths). <strong>Auto-reduces complexity</strong> by increasing simplification and despeckle — fewer nodes means faster, cleaner cuts.
-                </p>
-              </div>
-              <div className="card-hover p-3 bg-surface border border-indigo-200 dark:border-indigo-800/50 rounded-xl shadow-sm animate-fade-up delay-6">
-                <h4 className="text-xs font-bold text-indigo-600 dark:text-indigo-400 mb-1 tracking-wide uppercase" style={{ fontFamily: 'var(--font-display)', fontSize: '10px' }}>
-                  Embroidery
-                </h4>
-                <p className="text-[10px] text-text-muted leading-relaxed">
-                  Prepare an <strong>Ink/Stitch handoff SVG</strong> with hoop size, thread colors, stitch intent, and target machine format. Use Ink/Stitch in Inkscape to preview and export PES, DST, JEF, VP3, EXP, and more.
-                </p>
-              </div>
-            </div>
-
-            {/* ── Complete Novice Guide ──────────────────────── */}
-            <div className="mt-6 animate-fade-up delay-6">
-              <button
-                onClick={() => setShowBeginnerGuide(!showBeginnerGuide)}
-                className="w-full flex items-center justify-between p-3 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/50 rounded-xl hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
-              >
-                <span className="text-sm font-semibold text-emerald-700 dark:text-emerald-300" style={{ fontFamily: 'var(--font-display)' }}>
-                  New to laser engraving? Start here
-                </span>
-                <svg
-                  className={`w-4 h-4 text-emerald-500 transition-transform duration-300 ${showBeginnerGuide ? 'rotate-180' : ''}`}
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  strokeWidth={2}
-                  stroke="currentColor"
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
-
-              {showBeginnerGuide && (
-                <div className="animate-slide-down mt-2 p-4 bg-surface border border-emerald-200 dark:border-emerald-800/50 rounded-xl space-y-4">
-                  <div>
-                    <h4 className="text-sm font-semibold text-foreground mb-1">The basics</h4>
-                    <p className="text-xs text-text-secondary leading-relaxed">
-                      Laser cutters follow <strong>vector paths</strong>, not pixels. This tool checks source quality, improves low-resolution images when useful, then traces your image into SVG paths the laser can follow. The SVG scales to any size without losing quality.
-                    </p>
-                  </div>
-
-                  <div>
-                    <h4 className="text-sm font-semibold text-foreground mb-1">Quick-start steps</h4>
-                    <ol className="text-xs text-text-secondary space-y-1 list-decimal list-inside leading-relaxed">
-                      <li>Upload a high-contrast image (logo or clipart works best to start)</li>
-                      <li>For raster images, click <strong>Trace Image</strong> — SVG uploads open directly in the preview</li>
-                      <li>Aim for under 500 paths / 5,000 nodes — use <strong>Optimize for Laser</strong> if too complex</li>
-                      <li>Download the SVG and open it in your laser software (Inkscape, LightBurn, LaserGRBL, xTool, etc.)</li>
-                      <li>Set power &amp; speed in your laser software, then test on scrap material first</li>
-                    </ol>
-                  </div>
-
-                  <div>
-                    <h4 className="text-sm font-semibold text-foreground mb-1">Key terms</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-text-secondary">
-                      <div><strong className="text-foreground">Threshold</strong> — brightness cutoff for black vs. white</div>
-                      <div><strong className="text-foreground">Paths/Nodes</strong> — fewer = cleaner, faster engraving</div>
-                      <div><strong className="text-foreground">Despeckle</strong> — removes tiny noise dots</div>
-                      <div><strong className="text-foreground">Outline</strong> — traces edges only (for cutting)</div>
-                      <div><strong className="text-foreground">Filled</strong> — solid areas (for engraving)</div>
-                      <div><strong className="text-foreground">DPI</strong> — metadata for pixel-to-size context</div>
-                    </div>
-                  </div>
-
-                  <div className="p-3 bg-amber-50 dark:bg-amber-950/50 rounded-lg border border-amber-200/50 dark:border-amber-800/30">
-                    <p className="text-xs text-amber-700 dark:text-amber-400">
-                      <strong>Remember:</strong> LaserTrace creates SVG files compatible with Inkscape, LightBurn, LaserGRBL, and xTool. Power, speed, and material settings are configured in your laser software — not here.
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
+            </details>
           </div>
         ) : (
           /* ── Editor State ──────────────────────────────────── */
