@@ -33,10 +33,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const [legacy, modern] = await Promise.all([
-      comparePipelines.runLegacyPipelineSafely(body),
-      comparePipelines.runModernPipelineSafely(body),
-    ]);
+    let legacy: comparePipelines.EmbroideryPipelineResult;
+    let modern: comparePipelines.EmbroideryPipelineResult;
+    if (body.options?.classificationMode === 'logo-fill'
+      && body.options.stitchType === 'auto_fill_outline') {
+      // The modern fill+satin route intentionally uses the same generated stitch
+      // plan as the legacy export. Generate it once and reuse its PES/preview.
+      legacy = await comparePipelines.runLegacyPipelineSafely(body);
+      modern = comparePipelines.modernizeDenseFillSatinResult(body, legacy);
+    } else {
+      [legacy, modern] = await Promise.all([
+        comparePipelines.runLegacyPipelineSafely(body),
+        comparePipelines.runModernPipelineSafely(body),
+      ]);
+    }
 
     return NextResponse.json({
       success: true,

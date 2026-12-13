@@ -69,6 +69,37 @@ describe('POST /api/embroidery/compare', () => {
     });
   });
 
+  it('generates the dense fill and satin stitch plan once per comparison request', async () => {
+    const legacySpy = jest.spyOn(comparePipelines, 'runLegacyPipelineSafely').mockResolvedValue({
+      pipeline: 'legacy',
+      success: true,
+      filename: 'legacy.dst',
+      fileBase64: 'Zm9v',
+      mimeType: 'application/octet-stream',
+      metrics: { stitchCount: 1234, warningCount: 0 },
+      warnings: [],
+      errors: [],
+    });
+    const modernSpy = jest.spyOn(comparePipelines, 'runModernPipelineSafely');
+
+    const res = await POST(buildRequest({
+      svg: TINY_SVG,
+      format: 'dst',
+      options: { classificationMode: 'logo-fill', stitchType: 'auto_fill_outline', rowSpacingMm: 0.2 },
+    }));
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(legacySpy).toHaveBeenCalledTimes(1);
+    expect(modernSpy).not.toHaveBeenCalled();
+    expect(data.legacy.metrics.stitchCount).toBe(1234);
+    expect(data.modern).toMatchObject({
+      pipeline: 'modern',
+      metrics: { stitchCount: 1234 },
+      pipelineDebug: { fillCount: 0, satinCount: 0 },
+    });
+  });
+
   it('legacy failure does not suppress modern result', async () => {
     jest.spyOn(comparePipelines, 'runLegacyPipelineSafely').mockResolvedValue({
       pipeline: 'legacy',
