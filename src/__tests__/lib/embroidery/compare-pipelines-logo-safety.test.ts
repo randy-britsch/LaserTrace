@@ -65,4 +65,30 @@ describe('compare pipelines logo safety', () => {
     expect(response.success).toBe(true);
     expect(response.metrics.colorChangeCount).toBeGreaterThanOrEqual(3);
   });
+
+  it('uses dense fill plus satin outline at the requested 160 mm design width', async () => {
+    const response = await runModernPipelineSafely({
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><path d="M 5 5 H 95 V 95 H 5 Z M 35 35 H 65 V 65 H 35 Z" fill="#000000" fill-rule="evenodd"/></svg>',
+      format: 'pes',
+      options: {
+        widthMm: 160,
+        heightMm: 260,
+        designWidthMm: 160,
+        classificationMode: 'logo-fill',
+        stitchType: 'auto_fill_outline',
+        rowSpacingMm: 0.3,
+        fillStitchLengthMm: 3,
+        includePreviewSvg: true,
+      },
+    });
+
+    expect(response.success).toBe(true);
+    expect(response.metrics.stitchCount).toBeGreaterThan(20000);
+    expect(response.pipelineDebug).toMatchObject({
+      fillCount: 1,
+      satinCount: 1,
+      warnings: [expect.stringContaining('Dense 0.3 mm fill with satin outlines')],
+    });
+    expect(response.previewSvg).toContain('stroke="#000000"');
+  });
 });

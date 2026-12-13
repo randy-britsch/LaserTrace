@@ -96,6 +96,17 @@ describe('authored embroidery lettering routing', () => {
       artworkStyle: 'logo',
       stitchType: 'auto_fill',
     })).toBe(false);
+    const flatIllustration = {
+      detectedType: 'illustration',
+      recommendedPipeline: 'patch-simplified',
+      classificationReason: 'flat-opaque-illustration',
+    } as never;
+    const fillAndOutline = {
+      ...DEFAULT_EMBROIDERY_SETTINGS,
+      stitchType: 'auto_fill_outline' as const,
+    };
+    expect(shouldUseSourceFaithfulIllustrationExport(flatIllustration, fillAndOutline)).toBe(false);
+    expect(shouldUseModernLogoPathPreview(flatIllustration, fillAndOutline, false, '<svg/>')).toBe(true);
   });
 
   it('enables logo fill preview for flat illustrations when Logo + Auto-fill is selected', () => {

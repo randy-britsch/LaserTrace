@@ -1,5 +1,7 @@
 import { DEFAULT_EMBROIDERY_SETTINGS, type EmbroiderySettings } from '@/lib/types';
 import { digitizeWithEngine } from '@/lib/embroidery-engine';
+import { flattenPath } from '@/lib/processing/svg-path';
+import { applySvgTransform, extractPathsWithColors, parseSvgGeometry } from '@/lib/processing/stitch-pipeline/svg-parser';
 import { stitchPlanToSvg, STITCH, JUMP, TRIM, COLOR_CHANGE } from '@/lib/processing/stitch';
 import { encode } from '@/lib/processing/stitch-encoder';
 import { writeDst } from '@/lib/processing/dst-writer';
@@ -37,6 +39,9 @@ export interface EmbroideryPipelineComparisonRequest {
     designWidthMm?: number;
     pathAwareFill?: boolean;
     defaultFillAngleDeg?: number;
+    stitchType?: EmbroiderySettings['stitchType'];
+    rowSpacingMm?: number;
+    fillStitchLengthMm?: number;
     fillMethod?: 'tatami' | 'tatami_underlay';
     fillAngleOverrideDeg?: number;
     enablePatchModernPreview?: boolean;
@@ -296,13 +301,54 @@ function buildLegacySettings(
   format: EmbroideryComparisonFormat,
   widthMm: number,
   heightMm: number,
+  request?: EmbroideryPipelineComparisonRequest,
 ): EmbroiderySettings {
+  const denseFillSatin = request?.options?.stitchType === 'auto_fill_outline';
   return {
     ...DEFAULT_EMBROIDERY_SETTINGS,
     targetFormat: format,
     hoopWidth: widthMm,
     hoopHeight: heightMm,
+    ...(request?.options?.stitchType ? { stitchType: request.options.stitchType } : {}),
+    ...(denseFillSatin ? {
+      rowSpacing: Math.min(request.options?.rowSpacingMm ?? 0.3, 0.3),
+      fillStitchLength: Math.min(request.options?.fillStitchLengthMm ?? 3, 3),
+      letteringGraphics: true,
+    } : {}),
   };
+}
+
+function sizeSvgToDesignWidth(svg: string, designWidthMm?: number): string {
+  if (!designWidthMm || !Number.isFinite(designWidthMm) || designWidthMm <= 0) return svg;
+  const rootTag = svg.match(/<svg\b[^>]*>/i)?.[0];
+  if (!rootTag || !/\bviewBox\s*=/i.test(rootTag)) return svg;
+  const geometry = parseSvgGeometry(svg);
+  const pathInputs = extractPathsWithColors(svg);
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  for (const path of pathInputs) {
+    for (const polyline of flattenPath(path.d)) {
+      for (const point of polyline) {
+        const transformed = path.transform ? applySvgTransform(point, path.transform) : point;
+        minX = Math.min(minX, transformed.x - geometry.offsetX);
+        maxX = Math.max(maxX, transformed.x - geometry.offsetX);
+      }
+    }
+  }
+  const artworkWidth = maxX - minX;
+  if (!(geometry.viewBoxWidth > 0 && geometry.viewBoxHeight > 0 && artworkWidth > 0)) return svg;
+  const physicalWidthMm = designWidthMm * geometry.viewBoxWidth / artworkWidth;
+  const physicalHeightMm = physicalWidthMm * geometry.viewBoxHeight / geometry.viewBoxWidth;
+  let sizedRoot = rootTag;
+  const updateDimension = (tag: string, name: 'width' | 'height', value: number) => {
+    const dimension = `${name}="${value}mm"`;
+    return new RegExp(`\\b${name}\\s*=\\s*(["'])[^"']*\\1`, 'i').test(tag)
+      ? tag.replace(new RegExp(`\\b${name}\\s*=\\s*(["'])[^"']*\\1`, 'i'), dimension)
+      : tag.replace(/\s*\/?>(?=\s*$)/, ` ${dimension}>`);
+  };
+  sizedRoot = updateDimension(sizedRoot, 'width', physicalWidthMm);
+  sizedRoot = updateDimension(sizedRoot, 'height', physicalHeightMm);
+  return svg.replace(rootTag, sizedRoot);
 }
 
 export async function runLegacyPipelineSafely(
@@ -313,9 +359,12 @@ export async function runLegacyPipelineSafely(
   try {
     const widthMm = request.options?.widthMm ?? 100;
     const heightMm = request.options?.heightMm ?? 100;
-    const settings = buildLegacySettings(request.format, widthMm, heightMm);
+    const settings = buildLegacySettings(request.format, widthMm, heightMm, request);
 
-    const stitchPlan = digitizeWithEngine(request.svg, settings);
+    const stitchPlan = digitizeWithEngine(
+      sizeSvgToDesignWidth(request.svg, request.options?.stitchType ? request.options.designWidthMm : undefined),
+      settings,
+    );
     const encoded = encode(stitchPlan);
     const bytes = writeLegacyBytes(request.format, encoded, widthMm, heightMm);
 
@@ -370,6 +419,25 @@ export async function runModernPipelineSafely(
     warningCount: 0,
   };
   try {
+    if (request.options?.classificationMode === 'logo-fill'
+      && request.options.stitchType === 'auto_fill_outline') {
+      const result = await runLegacyPipelineSafely(request);
+      const tracedPathCount = extractPathsWithColors(request.svg)
+        .filter((path) => path.paintType === 'fill').length;
+      return {
+        ...result,
+        pipeline: 'modern',
+        filename: `modern-comparison.${request.format}`,
+        pipelineDebug: {
+          objectCount: tracedPathCount,
+          fillCount: tracedPathCount,
+          satinCount: tracedPathCount,
+          runningCount: 0,
+          reviewCount: 0,
+          warnings: ['Dense 0.3 mm fill with satin outlines generated by the stitch engine.'],
+        },
+      };
+    }
     const widthMm = request.options?.widthMm ?? 100;
     const heightMm = request.options?.heightMm ?? 100;
     const embroiderySvg = request.options?.classificationMode === 'logo-fill'

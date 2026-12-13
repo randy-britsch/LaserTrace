@@ -417,7 +417,8 @@ export function shouldUseModernLogoPathPreview(
   showTextOverlay: boolean,
   previewSvg: string | null | undefined,
 ): boolean {
-  const requestsLogoFill = isLogoAutoFillSettings(settings);
+  const requestsLogoFill = isLogoAutoFillSettings(settings)
+    || (isFlatOpaqueIllustrationAnalysis(analysis) && settings.stitchType === 'auto_fill_outline');
   const explicitlySelectedFlatIllustrationFill = isFlatOpaqueIllustrationAnalysis(analysis) && requestsLogoFill;
   return !showTextOverlay
     && (canContinueWithLogoPath(analysis) || requestsLogoFill)
@@ -437,8 +438,9 @@ export function shouldUseSourceFaithfulIllustrationExport(
   settings: EmbroiderySettings,
 ): boolean {
   return (analysis?.classificationReason === 'flat-opaque-illustration'
-    && !isLogoAutoFillSettings(settings))
-    || (!analysis && settings.artworkStyle === 'cartoon_render');
+    && !isLogoAutoFillSettings(settings)
+    && settings.stitchType !== 'auto_fill_outline')
+    || (!analysis && settings.artworkStyle === 'cartoon_render' && settings.stitchType !== 'auto_fill_outline');
 }
 
 export function hasMeasuredSourceOutlineWidths(svg: string | null | undefined): boolean {
@@ -2837,6 +2839,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     designWidthMm: requestedDesignWidthMm,
     fillAngleDeg: parsedModernFillAngle ?? 45,
     fillMethod: settings.fillMethod ?? 'tatami',
+    stitchType: settings.stitchType,
+    rowSpacing: settings.rowSpacing,
+    fillStitchLength: settings.fillStitchLength,
     format: autoModernPreviewFormat,
   }), [
     autoModernPreviewInput,
@@ -2851,6 +2856,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     requestedDesignWidthMm,
     parsedModernFillAngle,
     settings.fillMethod,
+    settings.stitchType,
+    settings.rowSpacing,
+    settings.fillStitchLength,
     autoModernPreviewFormat,
   ]);
 
@@ -2938,6 +2946,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               defaultFillAngleDeg: parsedModernFillAngle ?? 45,
               fillAngleOverrideDeg: parsedModernFillAngle,
               fillMethod: settings.fillMethod ?? 'tatami',
+              stitchType: settings.stitchType,
+              rowSpacingMm: settings.rowSpacing,
+              fillStitchLengthMm: settings.fillStitchLength,
             },
           }),
         });
@@ -3017,6 +3028,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     settings.hoopWidth,
     requestedDesignWidthMm,
     settings.fabricColor,
+    settings.fillStitchLength,
+    settings.rowSpacing,
+    settings.stitchType,
   ]);
 
   // The modern logo-flat preview output, rendered from the modern coordinate plan.
@@ -3030,7 +3044,11 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     const colorCount = coordinatePlan.threadPalette?.length ?? 1;
     return { svg, stitchCount: coordinatePlan.summary.stitchCount, colorCount };
   }, [coordinatePlan, settings.letteringGraphics, settings.fabricColor]);
-  const modernLogoFlatPreview = settings.letteringGraphics ? null : coordinateModernLogoFlatPreview ?? autoModernPreview;
+  const modernLogoFlatPreview = settings.letteringGraphics
+    ? null
+    : settings.stitchType === 'auto_fill_outline'
+      ? autoModernPreview
+      : coordinateModernLogoFlatPreview ?? autoModernPreview;
 
   const modernPatchPreview = useMemo<EmbroideryModernPreview | null>(() => {
     if (settings.letteringGraphics) return null;
@@ -3652,6 +3670,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             defaultFillAngleDeg: parsedModernFillAngle ?? 45,
             fillAngleOverrideDeg: parsedModernFillAngle,
             fillMethod: settings.fillMethod ?? 'tatami',
+            stitchType: settings.stitchType,
+            rowSpacingMm: settings.rowSpacing,
+            fillStitchLengthMm: settings.fillStitchLength,
           },
         }),
       });
@@ -4569,7 +4590,15 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                   </label>
                   <select
                     value={settings.stitchType}
-                    onChange={(e) => { userEditedStitchType.current = true; update('stitchType', e.target.value as EmbroiderySettings['stitchType']); }}
+                    onChange={(e) => {
+                      userEditedStitchType.current = true;
+                      const stitchType = e.target.value as EmbroiderySettings['stitchType'];
+                      if (stitchType === 'auto_fill_outline') {
+                        setSettings(current => ({ ...current, stitchType, rowSpacing: 0.3, fillStitchLength: 3 }));
+                      } else {
+                        update('stitchType', stitchType);
+                      }
+                    }}
                     className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
                     aria-label="Embroidery stitch plan"
                   >
