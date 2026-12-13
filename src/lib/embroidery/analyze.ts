@@ -36,6 +36,7 @@ export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): Embro
   const flatPrint = classificationReason === 'flat-chromatic-print-on-white'
     || classificationReason === 'transparent-multicolor-lettering'
     || classificationReason === 'opaque-monochrome-lettering'
+    || classificationReason === 'opaque-monochrome-graphic-with-lettering'
     || classificationReason === 'opaque-bold-multiline-lettering';
   const boldPrint = classificationReason === 'opaque-bold-lettering';
   const stitchMetrics = monochromeFlatGraphic ? {
@@ -189,6 +190,15 @@ export function classifyEmbroideryMetrics(
       classificationReason: opaqueBoldMultilineLettering
         ? 'opaque-bold-multiline-lettering'
         : 'opaque-monochrome-lettering',
+    };
+  }
+
+  if (isOpaqueMonochromeGraphicWithLettering(metrics)) {
+    return {
+      detectedType: 'illustration',
+      recommendedPipeline: 'lettering-graphics',
+      confidence: 0.82,
+      classificationReason: 'opaque-monochrome-graphic-with-lettering',
     };
   }
 
@@ -448,6 +458,28 @@ function isOpaqueMonochromeSilhouetteMark(metrics: EmbroideryImageMetrics): bool
     && aspectRatio <= 1.5
     && Math.max(metrics.width, metrics.height) >= 600
   );
+}
+
+function isOpaqueMonochromeGraphicWithLettering(metrics: EmbroideryImageMetrics): boolean {
+  const aspectRatio = aspectRatioForMetrics(metrics);
+  return !metrics.hasTransparentBackground
+    && metrics.isMostlyMonochrome
+    && !metrics.hasGradients
+    && (metrics.nearWhiteRatio ?? 0) >= 0.55
+    // Treat grayscale edge antialiasing as one ink color when the source is
+    // otherwise a flat, high-contrast graphic with a separate text row.
+    && metrics.estimatedColorCount <= 160
+    && (metrics.dominantColorCount ?? Infinity) <= 8
+    && (metrics.largeFlatRegionRatio ?? 0) >= 0.8
+    && (metrics.gradientScore ?? 1) <= 0.18
+    && metrics.edgeDensity >= 0.03
+    && metrics.edgeDensity <= 0.18
+    && metrics.tinyDetailScore <= 0.75
+    && metrics.connectedComponentCount <= 64
+    && (metrics.letteringRowBandCount ?? 0) >= 2
+    && aspectRatio >= 0.4
+    && aspectRatio <= 2.5
+    && Math.max(metrics.width, metrics.height) >= 600;
 }
 
 function isOpaqueEmblemLogo(

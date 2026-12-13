@@ -446,6 +446,38 @@ describe('embroidery analyzer classifier', () => {
     expect(result.classificationReason).toBe('opaque-monochrome-silhouette-mark');
   });
 
+  it('routes a monochrome silhouette with a separate caption to lettering graphics', () => {
+    const analysis = createEmbroideryAnalysis(makeMetrics({
+      width: 1254,
+      height: 1254,
+      estimatedColorCount: 90,
+      isMostlyMonochrome: true,
+      edgeDensity: 0.0915,
+      tinyDetailScore: 0.3333,
+      connectedComponentCount: 9,
+      dominantColorCount: 4,
+      largeFlatRegionRatio: 0.9,
+      gradientScore: 0.02,
+      aspectRatio: 1,
+      nearWhiteRatio: 0.8,
+      letteringRowBandCount: 2,
+      subjectCoverage: 0.35,
+      subjectComponentCount: 9,
+      subjectTinyDetailScore: 0.3333,
+      subjectFlatColorShare: 0.98,
+      subjectEffectiveColorCount: 2,
+    }));
+
+    expect(analysis.detectedType).toBe('illustration');
+    expect(analysis.recommendedPipeline).toBe('lettering-graphics');
+    expect(analysis.recommendedLetteringGraphics).toBe(true);
+    expect(analysis.classificationReason).toBe('opaque-monochrome-graphic-with-lettering');
+    expect(analysis.color.estimatedColorCount).toBe(4);
+    expect(analysis.stitchability.warnings).not.toContain(
+      'High color count detected; reducing thread colors is recommended for cleaner stitching.',
+    );
+  });
+
   it('does not treat antialiased RGB noise in flat monochrome artwork as dozens of thread colors', () => {
     const analysis = createEmbroideryAnalysis(makeMetrics({
       width: 1086,
