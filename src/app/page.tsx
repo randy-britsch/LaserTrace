@@ -22,10 +22,10 @@ import type { ConversionSettings, LaserSetupInputs, RefinedRecommendation } from
 import { generateLayerRecommendations, generateRecommendation } from '@/lib/laser-recommender';
 import { resolveSvgUpload } from '@/lib/svg-upload';
 
-const EMBROIDERY_SAMPLE_IMAGES: Array<{ src: string; label: string; artworkHint?: 'logo' | 'lettering-graphics' }> = [
-  { src: '/samples/wildflower.png', label: 'Wildflower' },
+const EMBROIDERY_SAMPLE_IMAGES: Array<{ src: string; label: string; artworkHint: 'lettering-graphics' }> = [
+  { src: '/samples/wildflower.png', label: 'Wildflower', artworkHint: 'lettering-graphics' },
   { src: '/samples/mountain-badge.png', label: 'Mountain Badge', artworkHint: 'lettering-graphics' },
-  { src: '/samples/sailboat.png', label: 'Sailboat' },
+  { src: '/samples/sailboat.png', label: 'Sailboat', artworkHint: 'lettering-graphics' },
 ];
 
 export default function Home() {
