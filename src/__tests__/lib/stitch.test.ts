@@ -139,6 +139,17 @@ describe('digitize', () => {
     expect(kept.blocks.some(block => block.color === '#ffffff')).toBe(true);
     expect(omitted.blocks.some(block => block.color === '#ffffff')).toBe(false);
     expect(omitted.blocks.some(block => block.color === '#000000')).toBe(true);
+
+    const sourceWhiteHighlight = `<svg width="30mm" height="20mm" viewBox="0 0 30 20">
+      <path fill="#ffffff" data-source-region-role="highlight" d="M1 1H9V9H1Z"/>
+      <path fill="#000000" d="M12 1H20V9H12Z"/>
+    </svg>`;
+    const preservedHighlight = digitize(sourceWhiteHighlight, {
+      ...options,
+      letteringGraphicsOmitWhite: true,
+    }, { fitToHoop: false });
+    expect(preservedHighlight.blocks.some(block => block.color === '#ffffff'
+      && block.stitches.some(stitch => stitch.cmd === STITCH))).toBe(true);
   });
 
   it.each([80, 160])('preserves physical fill spacing in a %i mm PES', width => {

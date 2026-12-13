@@ -1456,7 +1456,12 @@ export function createElements(
     const pathColor = path.color;
     const polylines = polylinesByPath[i];
     if (!polylines || polylines.length === 0) continue;
+    const isExplicitSourceForeground = path.sourceRegionRole === 'fill'
+      || path.sourceRegionRole === 'detail'
+      || path.sourceRegionRole === 'outline'
+      || path.sourceRegionRole === 'highlight';
     if (settings.letteringGraphicsOmitWhite && !path.isText && !path.embroideryTextElement
+      && !isExplicitSourceForeground
       && hexLuminance(pathColor) >= NEAR_WHITE_LUMINANCE && hexSaturation(pathColor) < 0.12) continue;
 
     const pathColorLower = pathColor.toLowerCase();
