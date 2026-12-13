@@ -77,7 +77,7 @@ test('PES export uses the selected white thread color instead of the SVG source 
   const legacyResult = await runLegacyPipelineSafely({
     svg: heartOnWhitePage.replaceAll('#e30101', '#111111'),
     format: 'pes',
-    options: { widthMm: 100, heightMm: 180, threadColors: ['#ffffff'] },
+    options: { widthMm: 100, heightMm: 180, stitchType: 'whitework', threadColors: ['#ffffff'] },
   });
   expect(legacyResult.success).toBe(true);
   const legacyExportedPlan = readPes(Buffer.from(legacyResult.fileBase64 ?? '', 'base64'));
