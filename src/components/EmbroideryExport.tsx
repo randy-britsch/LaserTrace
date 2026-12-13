@@ -3149,6 +3149,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       betaVerdict: logoFlatBetaVerdict,
       modernOptIn: modernExportEnabled,
       modernPreviewAvailable: sourceFaithfulLineArtPreview !== null || (!showTextOverlay && (modernLogoFlatPreview !== null || modernPatchPreview !== null)),
+      isUpdating: isGeneratingAutoModernPreview,
       legacyStitchCount: stitchPlan?.stitchCount ?? null,
       modernStitchCount: sourceFaithfulLineArtPreview?.stitchCount
         ?? (showTextOverlay ? null : modernPatchPreview?.stitchCount ?? modernLogoFlatPreview?.stitchCount ?? null),

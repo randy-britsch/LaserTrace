@@ -48,6 +48,8 @@ export interface PreviewDiagnostics {
   modernOptIn: boolean;
   /** Whether a modern preview payload has been generated. */
   modernPreviewAvailable: boolean;
+  /** Whether an updated modern preview is being generated for the current settings. */
+  isUpdating?: boolean;
   /** Legacy stitch-plan stitch count, if any. */
   legacyStitchCount: number | null;
   /** Modern coordinate-plan stitch count, if any. */
@@ -92,6 +94,7 @@ export default function PreviewPanel({
 }: PreviewPanelProps) {
   const [stitchView, setStitchView] = useState<'thread' | 'paths'>('thread');
   const showEmbroideryPreview = isEmbroideryMode || Boolean(embroideryStitchPlan || embroideryPreview || embroideryModernPreview);
+  const isUpdatingEmbroideryPreview = previewDiagnostics?.isUpdating === true;
   const svgImageUrl = svgContent ? svgToImageDataUrl(buildSourcePreviewSvg(svgContent)) : null;
   const textSvgPreviewNeedsContrast = Boolean(embroideryPreview)
     && isLightHexColor(fabricColor)
@@ -170,7 +173,16 @@ export default function PreviewPanel({
               {showEmbroideryPreview ? 'Embroidery Preview' : 'SVG Preview'}
             </h3>
           </div>
-          {embroideryModernPreview ? (
+          {isUpdatingEmbroideryPreview ? (
+            <span
+              role="status"
+              aria-live="polite"
+              className="text-[10px] text-accent font-mono whitespace-nowrap"
+              data-testid="embroidery-preview-updating"
+            >
+              Updating stitches…
+            </span>
+          ) : embroideryModernPreview ? (
             <span className="text-[10px] text-text-muted font-mono" data-testid="embroidery-preview-stats" data-preview-source={renderedSource}>
               {embroideryModernPreview.stitchCount.toLocaleString()} stitches &bull; {embroideryModernPreview.colorCount} {embroideryModernPreview.colorCount === 1 ? 'color' : 'colors'}
             </span>

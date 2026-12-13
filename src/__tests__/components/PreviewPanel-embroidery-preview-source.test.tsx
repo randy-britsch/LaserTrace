@@ -218,6 +218,24 @@ describe('PreviewPanel preview source metadata and debug panel', () => {
     expect(screen.queryByTestId('preview-source-action')).not.toBeInTheDocument();
   });
 
+  it('shows an updating status instead of a stale stitch count while the preview recalculates', () => {
+    render(
+      <PreviewPanel
+        originalImage={null}
+        svgContent={null}
+        isProcessing={false}
+        stats={null}
+        embroideryStitchPlan={LEGACY_NICE_PLAN}
+        embroideryModernPreview={MODERN_NICE_PREVIEW}
+        previewDiagnostics={{ ...MODERN_DIAGNOSTICS, isUpdating: true }}
+        isEmbroideryMode
+      />,
+    );
+
+    expect(screen.getByTestId('embroidery-preview-updating')).toHaveTextContent('Updating stitches…');
+    expect(screen.queryByText('25,011 stitches • 1 color')).not.toBeInTheDocument();
+  });
+
   it('hides the legacy stitch renderer when manual-review blocks automatic embroidery preview', () => {
     const blocked: PreviewDiagnostics = {
       status: 'blocked',
