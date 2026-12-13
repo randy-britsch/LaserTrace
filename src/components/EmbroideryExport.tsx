@@ -97,7 +97,7 @@ interface EmbroideryExportProps {
   svgContent: string | null;
   imageData?: string | null;
   fileName?: string;
-  sampleArtworkHint?: 'logo' | null;
+  sampleArtworkHint?: 'logo' | 'lettering-graphics' | null;
   defaultOpen?: boolean;
   startWithText?: boolean;
   initialPlan?: StitchPlan | null;
@@ -1649,7 +1649,15 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         }
 
         if (cancelled) return;
-        const resolvedAnalysis = sampleArtworkHint === 'logo'
+        const resolvedAnalysis = sampleArtworkHint === 'lettering-graphics'
+          ? {
+              ...data.analysis,
+              detectedType: 'logo' as const,
+              recommendedPipeline: 'lettering-graphics' as const,
+              recommendedLetteringGraphics: true,
+              classificationReason: 'built-in-sample-lettering-graphics-hint',
+            }
+          : sampleArtworkHint === 'logo'
           ? {
               ...data.analysis,
               detectedType: 'logo' as const,

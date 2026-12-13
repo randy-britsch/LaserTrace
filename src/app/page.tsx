@@ -22,16 +22,16 @@ import type { ConversionSettings, LaserSetupInputs, RefinedRecommendation } from
 import { generateLayerRecommendations, generateRecommendation } from '@/lib/laser-recommender';
 import { resolveSvgUpload } from '@/lib/svg-upload';
 
-const EMBROIDERY_SAMPLE_IMAGES: Array<{ src: string; label: string; artworkHint?: 'logo' }> = [
+const EMBROIDERY_SAMPLE_IMAGES: Array<{ src: string; label: string; artworkHint?: 'logo' | 'lettering-graphics' }> = [
   { src: '/samples/wildflower.png', label: 'Wildflower' },
-  { src: '/samples/mountain-badge.png', label: 'Mountain Badge', artworkHint: 'logo' },
+  { src: '/samples/mountain-badge.png', label: 'Mountain Badge', artworkHint: 'lettering-graphics' },
   { src: '/samples/sailboat.png', label: 'Sailboat' },
 ];
 
 export default function Home() {
   const [originalImage, setOriginalImage] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>('');
-  const [sampleArtworkHint, setSampleArtworkHint] = useState<'logo' | null>(null);
+  const [sampleArtworkHint, setSampleArtworkHint] = useState<'logo' | 'lettering-graphics' | null>(null);
   const [settings, setSettings] = useState<ConversionSettings>(DEFAULT_SETTINGS);
   const [svgContent, setSvgContent] = useState<string | null>(null);
   const [stats, setStats] = useState<ConversionResult | null>(null);
@@ -156,7 +156,7 @@ export default function Home() {
     }
   }, []);
 
-  const handleImageSelected = useCallback((imageData: string, file: File, artworkHint?: 'logo') => {
+  const handleImageSelected = useCallback((imageData: string, file: File, artworkHint?: 'logo' | 'lettering-graphics') => {
     const isSvg = file.type === 'image/svg+xml'
       || file.name.toLowerCase().endsWith('.svg')
       || imageData.startsWith('data:image/svg+xml')

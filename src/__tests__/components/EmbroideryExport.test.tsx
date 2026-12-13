@@ -637,6 +637,55 @@ describe('EmbroideryExport', () => {
     }, { timeout: 6000 });
   });
 
+  it('starts the Mountain Badge sample with dense fill and satin-outline treatment', async () => {
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const fetchMock = jest.fn((url: string) => {
+      if (url === '/api/embroidery/analyze') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            analysis: {
+              detectedType: 'photo',
+              recommendedPipeline: 'manual-review',
+              classificationReason: 'complex-source',
+              image: { hasTransparentBackground: false },
+              color: { dominantColors: ['#24384a'], estimatedColorCount: 1, hasGradients: false, isMostlyMonochrome: true },
+              geometry: { edgeDensity: 0.1, tinyDetailScore: 0.1, connectedComponentCount: 1 },
+              stitchability: { score: 80, recommendedMinWidthMm: 35, warnings: [] },
+            },
+          }),
+        });
+      }
+      if (url === '/api/color-trace') {
+        return Promise.resolve({
+          ok: true,
+          json: jest.fn().mockResolvedValue({
+            success: true,
+            svg: '<svg viewBox="0 0 100 100"><path d="M10 10 L90 10 L90 90 L10 90 Z" fill="#24384a"/></svg>',
+            detectedColors: ['#24384a'],
+          }),
+        });
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+    Object.defineProperty(global, 'fetch', { writable: true, value: fetchMock });
+
+    render(
+      <EmbroideryExport
+        svgContent={null}
+        imageData="data:image/png;base64,abc"
+        defaultOpen
+        sampleArtworkHint="lettering-graphics"
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill_outline'));
+    expect(screen.getByLabelText('Row Spacing (mm)')).toHaveValue(0.2);
+    expect(screen.getByLabelText('Max Stitch (mm)')).toHaveValue(3);
+    expect(screen.getByLabelText('Embroidery fill method')).toHaveValue('tatami');
+  });
+
   it('does not force direct SVG uploads into logo auto-fill defaults', () => {
     render(<EmbroideryExport svgContent={MULTI_COLOR_SVG} defaultOpen />);
 
