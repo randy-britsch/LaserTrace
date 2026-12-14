@@ -115,6 +115,9 @@ export default function PreviewPanel({
       : 'none';
   const showWhiteThreadContrast = isNearWhiteHexColor(fabricColor)
     && Boolean(embroideryModernPreview?.svg.match(/stroke=["']#ffffff["']/i));
+  const modernPreviewSvg = showWhiteThreadContrast
+    ? embroideryModernPreview?.svg.replace(/(stroke=["'])#ffffff(["'])/gi, '$1#c8c1b6$2')
+    : embroideryModernPreview?.svg;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -246,7 +249,7 @@ export default function PreviewPanel({
               <div
                 className={`max-w-full max-h-[400px] overflow-auto animate-scale-in mx-auto flex items-center justify-center [&_svg]:max-h-[400px] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto ${renderedSource === 'source-faithful-line-art' || showWhiteThreadContrast ? 'bg-white' : ''}`}
                 data-testid="embroidery-modern-preview-canvas"
-                dangerouslySetInnerHTML={{ __html: embroideryModernPreview.svg }}
+                dangerouslySetInnerHTML={{ __html: modernPreviewSvg ?? embroideryModernPreview.svg }}
               />
               <p className="text-[10px] text-text-muted text-center mt-2 opacity-70">
                 {renderedSource === 'modern-patch'

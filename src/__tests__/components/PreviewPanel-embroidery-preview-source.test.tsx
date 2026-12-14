@@ -118,7 +118,7 @@ describe('PreviewPanel embroidery preview source selection', () => {
         fabricColor="#ffffff"
         embroideryModernPreview={{
           source: 'modern-logo-flat',
-          svg: '<svg viewBox="0 0 100 100"><path class="emb-running" stroke="#ffffff" d="M10 10 L90 90"/></svg>',
+          svg: '<svg viewBox="0 0 100 100"><path class="emb-running" stroke="#FFFFFF" d="M10 10 L90 90"/></svg>',
           stitchCount: 100,
           colorCount: 1,
         }}
@@ -128,6 +128,8 @@ describe('PreviewPanel embroidery preview source selection', () => {
 
     expect(screen.getByTestId('embroidery-modern-preview')).toHaveClass('white-thread-preview-contrast');
     expect(screen.getByTestId('embroidery-modern-preview-canvas')).toHaveClass('bg-white');
+    expect(screen.getByTestId('embroidery-modern-preview')).toHaveAttribute('data-preview-source', 'modern-logo-flat');
+    expect(screen.getByTestId('embroidery-modern-preview').innerHTML).toContain('stroke="#c8c1b6"');
     expect(screen.getByText(/White stitches are shown in warm ivory for visibility/)).toBeInTheDocument();
   });
 });
