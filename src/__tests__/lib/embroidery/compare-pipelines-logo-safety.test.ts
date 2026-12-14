@@ -45,6 +45,32 @@ describe('compare pipelines logo safety', () => {
     });
   });
 
+  it('uses the requested dense row spacing for automatic logo fills', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 20 20 H 80 V 80 H 20 Z" fill="#1f4b7a"/></svg>';
+    const base = {
+      svg,
+      format: 'pes' as const,
+      options: {
+        widthMm: 100,
+        heightMm: 100,
+        classificationMode: 'logo-fill' as const,
+        pathAwareFill: true,
+      },
+    };
+    const loose = await runModernPipelineSafely({
+      ...base,
+      options: { ...base.options, rowSpacingMm: 0.7 },
+    });
+    const dense = await runModernPipelineSafely({
+      ...base,
+      options: { ...base.options, rowSpacingMm: 0.35 },
+    });
+
+    expect(loose.success).toBe(true);
+    expect(dense.success).toBe(true);
+    expect(dense.metrics.stitchCount).toBeGreaterThan(loose.metrics.stitchCount ?? 0);
+  });
+
   it('preserves alternating paint order for layered logo fills', async () => {
     const response = await runModernPipelineSafely({
       svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">

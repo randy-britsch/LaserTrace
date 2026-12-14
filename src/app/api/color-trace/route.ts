@@ -2408,7 +2408,11 @@ function inferFlatMultiInkLogoPalette(
     buckets.set(key, bucket);
   }
   if (inkPixels < 200) return null;
-  const minimumSupport = Math.max(40, inkPixels * 0.025);
+  // Small flat logo inks often appear only as outlines or highlight strokes.
+  // Keep a color once it has stable source support instead of requiring it to
+  // occupy 2.5% of all foreground ink (which drops accents like the gold trim
+  // on the Westlake Thunder mark).
+  const minimumSupport = Math.max(40, inkPixels * 0.005);
   const candidates = [...buckets.values()]
     .filter(bucket => bucket.count >= minimumSupport)
     .sort((a, b) => b.count - a.count)

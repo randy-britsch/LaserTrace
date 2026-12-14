@@ -403,6 +403,32 @@ async function createLogoWithSmallChromaticAccentImageDataUrl(): Promise<string>
   return `data:image/png;base64,${buffer.toString('base64')}`;
 }
 
+async function createLogoWithThinGoldInkImageDataUrl(): Promise<string> {
+  const width = 600;
+  const height = 600;
+  const pixels = Buffer.alloc(width * height * 4, 0);
+  const fillRect = (left: number, top: number, right: number, bottom: number, color: [number, number, number, number]) => {
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const index = (y * width + x) * 4;
+        pixels[index] = color[0];
+        pixels[index + 1] = color[1];
+        pixels[index + 2] = color[2];
+        pixels[index + 3] = color[3];
+      }
+    }
+  };
+
+  fillRect(70, 70, 530, 530, [13, 34, 63, 255]);
+  fillRect(105, 105, 495, 495, [47, 96, 149, 255]);
+  fillRect(145, 145, 455, 455, [108, 169, 226, 255]);
+  fillRect(200, 180, 400, 230, [255, 255, 255, 255]);
+  fillRect(278, 278, 323, 323, [199, 179, 119, 255]);
+
+  const buffer = await sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  return `data:image/png;base64,${buffer.toString('base64')}`;
+}
+
 async function createSameHueRedLogoImageDataUrl(): Promise<string> {
   const width = 160;
   const height = 80;
@@ -918,6 +944,25 @@ describe('POST /api/color-trace', () => {
     expect(data.traceMode).toBe('flat_graphic');
     expect(accentColor).toBeDefined();
     expect(getThreadGroup(data.svg, accentColor)).toContain('<path');
+  });
+
+  it('keeps thin gold ink as a separate color in a multi-ink logo', async () => {
+    const imageData = await createLogoWithThinGoldInkImageDataUrl();
+    const response = await POST(buildRequest({ imageData, artworkStyle: 'logo' }));
+    const data = await response.json();
+    const goldColor = data.detectedColors.find((color: string) => {
+      const hex = color.match(/^#([0-9a-f]{6})$/i)?.[1];
+      if (!hex) return false;
+      const r = Number.parseInt(hex.slice(0, 2), 16);
+      const g = Number.parseInt(hex.slice(2, 4), 16);
+      const b = Number.parseInt(hex.slice(4, 6), 16);
+      return r > g && g > b && g - b >= 25;
+    });
+
+    expect(response.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(goldColor).toBeDefined();
+    expect(getThreadGroup(data.svg, goldColor)).toContain('<path');
   });
 
   it('collapses same-hue saturated logo anti-alias shades into one foreground color', async () => {

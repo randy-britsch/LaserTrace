@@ -60,6 +60,7 @@ export interface FillCommandsOptions {
    */
   compoundFillRule?: CompoundFillRule;
   preserveSmallDetails?: boolean;
+  preserveSmallDetailOutlines?: boolean;
   preserveLargeThinStrokes?: boolean;
   preserveCounterOutlines?: boolean;
   preserveExteriorOutline?: boolean;
@@ -221,7 +222,7 @@ export function generateFillCommands(
           skipCounterRings: fillRule !== 'independent',
         })
       : [];
-    const detailPoints = options.preserveSmallDetails
+    const detailPoints = (options.preserveSmallDetails || options.preserveSmallDetailOutlines)
       && !options.preserveExteriorOutline
       ? smallDetailOutlinePoints(operation.geometry.pathData, {
           targetBounds,

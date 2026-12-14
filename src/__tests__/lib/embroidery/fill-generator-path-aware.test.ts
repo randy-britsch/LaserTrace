@@ -231,6 +231,25 @@ describe('fill-generator path-aware routing', () => {
     ]));
   });
 
+  it('adds small detail outlines when requested for a logo fill', () => {
+    const operation = makeFillOperation({
+      geometry: {
+        pathData: 'M 0 0 L 18 0 L 18 12 L 0 12 Z M 6 4 L 8 4 L 8 7 L 6 7 Z',
+        bounds: { x: 0, y: 0, width: 18, height: 12 },
+      },
+    });
+    const result = generateFillCommands(operation, {
+      defaultFillSpacingMm: 2,
+      defaultFillAngleDeg: 0,
+      maxFillStitchLengthMm: 3,
+      fillEdgeMarginMm: 0,
+      pathAwareFill: true,
+      preserveSmallDetailOutlines: true,
+    });
+
+    expect(result.warnings).toContain('Preserved 1 small logo detail outline.');
+  });
+
   it('adds thread contours around interior negative-space details when enabled', () => {
     const operation = makeFillOperation({
       geometry: {

@@ -164,7 +164,7 @@ const PATCH_COORDINATE_SAFETY_DEFAULTS = {
 const LOGO_FLAT_FILL_SAFETY = {
   maxEstimatedFillStitchesPerObject: 25000,
   maxEstimatedFillStitchesTotal: 75000,
-  minFillSpacingMm: 0.48,
+  minFillSpacingMm: 0.35,
 } as const;
 const LOGO_FLAT_BASE_FILL_DENSITY = 0.75;
 const LOGO_FLAT_DENSE_FILL_DENSITY = 1.05;
@@ -584,7 +584,9 @@ export async function runModernPipelineSafely(
 
     const coordinatePlan = generateStitchCoordinates(stitchPlan, {
       defaultRunningStitchLengthMm: 2.5,
-      defaultFillSpacingMm: 0.4,
+      defaultFillSpacingMm: isLogoFlat
+        ? request.options?.rowSpacingMm ?? 0.4
+        : 0.4,
       maxFillStitchLengthMm: request.options?.fillMethod === 'tatami_underlay' ? 4 : 3,
       defaultSatinSpacingMm: 0.35,
       pathAwareFill: patchPreviewEnabled

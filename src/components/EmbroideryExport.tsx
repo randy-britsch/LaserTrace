@@ -1828,11 +1828,13 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       : null;
     const isLogoFlatFamily = detectedFamily === 'logo-flat';
     const inkLikeFill = settings.fillMethod === 'tatami_underlay';
-    const defaultFillSpacingMm = defaultCoordinateFillSpacingMm(analysis, {
-      isDirectSvgUpload,
-      artworkStyle: settings.artworkStyle,
-      stitchType: settings.stitchType,
-    });
+    const defaultFillSpacingMm = isLogoFlatFamily
+      ? Math.min(0.4, settings.rowSpacing)
+      : defaultCoordinateFillSpacingMm(analysis, {
+          isDirectSvgUpload,
+          artworkStyle: settings.artworkStyle,
+          stitchType: settings.stitchType,
+      });
     const coordinateInputPlan = inkLikeFill
       ? {
           ...plannedStitchPlan,
@@ -2390,7 +2392,12 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             if (data.detectedColors?.length > 0 && !userEditedColorsRef.current) {
               setSettings(current => ({ ...current, threadColors: data.detectedColors }));
             }
-            if (data.sourceColorRampTrace && settings.letteringGraphics && !userEditedRowSpacing.current) {
+            if (!userEditedRowSpacing.current && traceArtworkStyle === 'logo') {
+              // Dense, compact satin-like coverage helps preserve small logo
+              // features at common embroidery sizes. Respect a tighter value
+              // already chosen by the user.
+              setSettings(current => ({ ...current, rowSpacing: Math.min(current.rowSpacing, 0.35) }));
+            } else if (data.sourceColorRampTrace && settings.letteringGraphics && !userEditedRowSpacing.current) {
               setSettings(current => ({ ...current, rowSpacing: Math.min(current.rowSpacing, 0.2) }));
             }
           } else if (data.error) {
