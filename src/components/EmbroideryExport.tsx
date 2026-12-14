@@ -3353,6 +3353,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       userEditedColorsBeforePreset.current = userEditedColors;
     }
 
+    const preserveSelectedStitchPlan = userEditedStitchType.current;
     setUserEditedColors(true);
     userEditedStitchType.current = true;
     setActivePreset(preset.label);
@@ -3368,7 +3369,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         sizeMode: nextFontSizeMm ? 'small' : region.sizeMode,
       };
     }));
-    setSettings((current) => applyEmbroideryPresetSettings(current, preset));
+    setSettings((current) => applyEmbroideryPresetSettings(current, preset, preserveSelectedStitchPlan));
     setLastResult(null);
   };
 

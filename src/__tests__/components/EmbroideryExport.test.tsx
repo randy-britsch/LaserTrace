@@ -1764,6 +1764,17 @@ describe('EmbroideryExport', () => {
     expect(threadInputs[0]).toHaveValue('#111827');
   });
 
+  it('keeps the selected Fill + satin outline treatment when applying White on White', () => {
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
+
+    const stitchPlan = screen.getByLabelText('Embroidery stitch plan');
+    fireEvent.change(stitchPlan, { target: { value: 'auto_fill_outline' } });
+    fireEvent.click(screen.getByRole('button', { name: 'White on White' }));
+
+    expect(stitchPlan).toHaveValue('auto_fill_outline');
+    expect(screen.getAllByLabelText(/Thread color \d+/)[0]).toHaveValue('#ffffff');
+  });
+
   it('moves pressed state between presets and clears it after manual edits', () => {
     render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
 

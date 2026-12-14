@@ -42,6 +42,7 @@ export interface EmbroideryPreset {
   trimJumpDistanceMm?: number;
   textFontId?: string;
   minCaptionSizeMm?: number;
+  preserveSelectedStitchPlan?: boolean;
 }
 
 export const STITCH_TYPE_OPTIONS: { value: EmbroideryStitchType; label: string; hint: string }[] = [
@@ -134,7 +135,7 @@ export const EMBROIDERY_PRESETS: EmbroideryPreset[] = [
     textFontId: 'auberge-small-satin',
     minCaptionSizeMm: 12,
   },
-  { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'whitework', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
+  { label: 'White on White', threadColor: '#ffffff', fabricColor: '#ffffff', stitchType: 'whitework', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2, preserveSelectedStitchPlan: true },
   { label: 'White on Cream', threadColor: '#ffffff', fabricColor: '#f5f0e6', stitchType: 'whitework', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
   { label: 'Ivory on White', threadColor: '#f5f0e6', fabricColor: '#ffffff', stitchType: 'whitework', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
   { label: 'Gold on White', threadColor: '#c9b77d', fabricColor: '#ffffff', stitchType: 'outline_light_fill', rowSpacing: 0.4, fillStitchLength: 3.0, pullCompensation: 0.2 },
@@ -143,7 +144,18 @@ export const EMBROIDERY_PRESETS: EmbroideryPreset[] = [
 export function applyEmbroideryPresetSettings(
   current: EmbroiderySettings,
   preset: EmbroideryPreset,
+  preserveSelectedStitchPlan = false,
 ): EmbroiderySettings {
+  if (preset.preserveSelectedStitchPlan && preserveSelectedStitchPlan) {
+    return {
+      ...current,
+      threadColors: [preset.threadColor],
+      fabricColor: preset.fabricColor,
+      directSvgSparseFill: undefined,
+      flatOutlinedIllustration: undefined,
+    };
+  }
+
   return {
     ...current,
     threadColors: [preset.threadColor],
