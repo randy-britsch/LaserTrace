@@ -969,7 +969,10 @@ describe('POST /api/color-trace', () => {
     expect(response.status).toBe(200);
     expect(data.success).toBe(true);
     expect(data.detectedColors).toEqual(expect.arrayContaining(['#426c53', '#6d9c8c', '#e8f0e9', '#ffffff']));
-    expect(getThreadGroup(data.svg, '#ffffff')).toContain('data-source-region-role="highlight"');
+    const whiteHighlightGroup = getThreadGroup(data.svg, '#ffffff');
+    expect(whiteHighlightGroup).toContain('data-source-region-role="highlight"');
+    expect(whiteHighlightGroup).toContain('data-fill-mode="solid"');
+    expect(whiteHighlightGroup).toContain('data-stitch-role="fill-region"');
     const navyGroup = getThreadGroup(data.svg, '#24384a');
     expect(navyGroup).toContain('data-source-region-role="outline"');
     expect(navyGroup).not.toContain('data-source-region-role="fill"');

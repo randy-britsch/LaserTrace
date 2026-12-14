@@ -5334,6 +5334,8 @@ export async function POST(request: NextRequest) {
               );
             const pathFillMode = useCartoonRenderTrace && isBlackIdx[c]
               ? isThinCartoonBlackOutlinePath(path, w, h) ? undefined : EMBROIDERY_FILL_MODE.solid
+              : useFlatGraphicTrace && sourceRegionRole === EMBROIDERY_SOURCE_REGION_ROLE.highlight
+                ? EMBROIDERY_FILL_MODE.solid
               : isFlatLogoFillPath
                 ? EMBROIDERY_FILL_MODE.solid
                 : fillMode;
