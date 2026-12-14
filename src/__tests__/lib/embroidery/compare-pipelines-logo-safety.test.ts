@@ -71,6 +71,34 @@ describe('compare pipelines logo safety', () => {
     expect(dense.metrics.stitchCount).toBeGreaterThan(loose.metrics.stitchCount ?? 0);
   });
 
+  it('keeps 160 mm logo fills dense when their traced paths occupy only part of their bounds', async () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 160">
+      <path fill="#0d223f" d="M 5 5 h 14 v 22 h -14 Z M 80 8 h 14 v 22 h -14 Z M 8 126 h 14 v 22 h -14 Z M 78 125 h 16 v 24 h -16 Z"/>
+      <path fill="#3b638d" d="M 28 34 h 9 v 30 h -9 Z M 60 36 h 9 v 30 h -9 Z M 29 91 h 10 v 30 h -10 Z M 61 90 h 9 v 29 h -9 Z"/>
+      <path fill="#6eabe3" d="M 43 8 h 10 v 20 h -10 Z M 42 132 h 12 v 16 h -12 Z M 5 70 h 15 v 9 h -15 Z M 80 72 h 14 v 9 h -14 Z"/>
+    </svg>`;
+    const response = await runModernPipelineSafely({
+      svg,
+      format: 'pes',
+      options: {
+        widthMm: 160,
+        heightMm: 260,
+        designWidthMm: 160,
+        fitArtworkToHoop: true,
+        classificationMode: 'logo-fill',
+        pathAwareFill: true,
+        rowSpacingMm: 0.35,
+      },
+    });
+
+    expect(response.success).toBe(true);
+    const unifiedSpacingWarnings = response.warnings.flatMap((warning) => {
+      const match = warning.match(/logo fill spacing unified to ([0-9.]+) mm/);
+      return match ? [Number(match[1])] : [];
+    });
+    expect(unifiedSpacingWarnings.every((spacing) => spacing <= 0.4)).toBe(true);
+  });
+
   it('preserves alternating paint order for layered logo fills', async () => {
     const response = await runModernPipelineSafely({
       svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">

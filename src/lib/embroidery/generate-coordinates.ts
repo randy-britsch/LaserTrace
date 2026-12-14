@@ -66,6 +66,28 @@ function normalizeLogoFlatFillOperations(
   });
 }
 
+function estimateLogoFillAreaMm2(operation: StitchOperation): number {
+  const bounds = operation.geometry.bounds;
+  const boundsArea = bounds ? Math.max(0, bounds.width * bounds.height) : 0;
+  const pathData = operation.geometry.pathData;
+  if (!pathData) return boundsArea;
+
+  const rings = flattenSvgPathData(pathData, { curveToleranceMm: 0.1 }).rings;
+  const pathArea = rings.reduce((total, ring) => {
+    let twiceArea = 0;
+    for (let index = 0; index < ring.length; index += 1) {
+      const current = ring[index];
+      const next = ring[(index + 1) % ring.length];
+      twiceArea += current.x * next.y - next.x * current.y;
+    }
+    return total + Math.abs(twiceArea) / 2;
+  }, 0);
+
+  // The sum of flattened contour areas remains conservative for nested rings,
+  // while avoiding the much larger empty corners of concave logo regions.
+  return pathArea > 0 ? Math.min(boundsArea || pathArea, pathArea) : boundsArea;
+}
+
 function resolveLogoFlatFillSpacingByColor(
   operations: StitchOperation[],
   options: Required<StitchCoordinateOptions>,
@@ -76,7 +98,7 @@ function resolveLogoFlatFillSpacingByColor(
   for (const operation of fillOperations) {
     if (!operation.colorHex) continue;
     const colorKey = operation.colorHex.toLowerCase();
-    const areaMm2 = Math.max(0, (operation.geometry.bounds?.width ?? 0) * (operation.geometry.bounds?.height ?? 0));
+    const areaMm2 = estimateLogoFillAreaMm2(operation);
     const fillSpacingMm = resolveFillSpacing(operation, options.defaultFillSpacingMm);
     const compactDenseLogoFillKind = operation.geometry.bounds
       && typeof operation.stitchSettings.density === 'number'
@@ -110,7 +132,7 @@ function resolveLogoFlatFillSpacingByColor(
   let estimatedTotal = fillOperations.reduce((total, operation) => {
     const colorKey = operation.colorHex?.toLowerCase();
     if (!colorKey) return total;
-    const areaMm2 = Math.max(0, (operation.geometry.bounds?.width ?? 0) * (operation.geometry.bounds?.height ?? 0));
+    const areaMm2 = estimateLogoFillAreaMm2(operation);
     return total + estimateFillStitches(areaMm2, spacingByColor.get(colorKey) ?? options.defaultFillSpacingMm, options.maxFillStitchLengthMm);
   }, 0);
   while (estimatedTotal > options.maxEstimatedFillStitchesTotal) {

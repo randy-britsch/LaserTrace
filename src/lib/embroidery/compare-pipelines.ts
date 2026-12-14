@@ -162,8 +162,8 @@ const PATCH_COORDINATE_SAFETY_DEFAULTS = {
 // evaluate to NaN and collapse wordmark fills to a degenerate bounds approximation.
 // Keep logo-flat fills readable without over-densifying large flat character art.
 const LOGO_FLAT_FILL_SAFETY = {
-  maxEstimatedFillStitchesPerObject: 25000,
-  maxEstimatedFillStitchesTotal: 75000,
+  maxEstimatedFillStitchesPerObject: 100000,
+  maxEstimatedFillStitchesTotal: 500000,
   minFillSpacingMm: 0.35,
 } as const;
 const LOGO_FLAT_BASE_FILL_DENSITY = 0.75;
