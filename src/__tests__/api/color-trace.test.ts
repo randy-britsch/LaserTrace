@@ -1324,8 +1324,27 @@ describe('POST /api/color-trace', () => {
     expect(response.status).toBe(200);
     expect(data.success).toBe(true);
     expect(data.detectedColors).toContain('#25394b');
+    expect(data.detectedColors).toContain('#80adcf');
     const navyGroup = getThreadGroup(data.svg, '#25394b');
     expect(navyGroup).toMatch(/data-source-region-role="fill"/);
+    const sailApex = (color: string) => {
+      const fillPath = getThreadGroup(data.svg, color)
+        .match(/<path[^>]*data-source-region-role="fill"[^>]*>/)?.[0] ?? '';
+      const pathData = fillPath.match(/\sd="([^"]*)"/)?.[1] ?? '';
+      const points = flattenPath(pathData).flat();
+      const top = Math.min(...points.map(point => point.y));
+      const topPoints = points.filter(point => point.y <= top + 1);
+      return {
+        top,
+        width: Math.max(...topPoints.map(point => point.x)) - Math.min(...topPoints.map(point => point.x)),
+      };
+    };
+    const leftSailApex = sailApex('#e98679');
+    const rightSailApex = sailApex('#80adcf');
+    expect(leftSailApex.top).toBeLessThan(160);
+    expect(leftSailApex.width).toBeLessThan(12);
+    expect(rightSailApex.top).toBeLessThan(165);
+    expect(rightSailApex.width).toBeLessThan(12);
     const outlineCenterlines = navyGroup.match(/<path[^>]*src-outline-divider-[^>]*>/g) ?? [];
     expect(outlineCenterlines.some(path => path.includes('src-outline-divider-25394b-circle'))).toBe(false);
     const upperSailOutlinePointCount = outlineCenterlines

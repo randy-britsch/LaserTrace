@@ -2323,6 +2323,7 @@ function collapseSameHueLogoAliasColors(
       }
       const overlappingFlatAlias = overlapRatio >= 0.95
         && candidate.count <= target.count * 0.5
+        && candidateArea >= targetArea * 0.18
         && hueDistance(candidate.stats.hue, targetHue) <= 10;
       if (
         sourceSupportCounts[candidate.index] >= minSourceSupportCount
