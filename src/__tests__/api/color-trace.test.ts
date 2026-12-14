@@ -976,55 +976,10 @@ describe('POST /api/color-trace', () => {
     const navyGroup = getThreadGroup(data.svg, '#24384a');
     expect(navyGroup).toContain('data-source-region-role="outline"');
     expect(navyGroup).not.toContain('data-source-region-role="fill"');
-    const navyOutlineCenterlines = navyGroup.match(/<path[^>]*src-outline-divider-[^>]*>/g) ?? [];
-    expect(navyOutlineCenterlines.length).toBeGreaterThan(0);
-    expect(navyOutlineCenterlines.every(path => path.includes('fill="none"') && path.includes('stroke="#24384a"'))).toBe(true);
-    const navyOutlinePoints = navyOutlineCenterlines.flatMap(path => {
-      const pathData = path.match(/\sd="([^"]+)"/)?.[1] ?? '';
-      return [...pathData.matchAll(/(?:M|L)\s*([\d.]+)\s+([\d.]+)/g)]
-        .map(([, x, y]) => ({ x: Number(x), y: Number(y) }));
-    });
-    const hasCircleArc = (minAngle: number, maxAngle: number) => navyOutlinePoints.some(point => {
-      const radius = Math.hypot(point.x - 250, point.y - 250);
-      const angle = Math.atan2(point.y - 250, point.x - 250) * 180 / Math.PI;
-      return radius >= 200 && radius <= 225 && angle >= minAngle && angle <= maxAngle;
-    });
-    expect(hasCircleArc(135, 165)).toBe(true);
-    expect(hasCircleArc(15, 45)).toBe(true);
-    const canonicalCircle = navyOutlineCenterlines.find(path => path.includes('src-outline-divider-24384a-circle'));
-    expect(canonicalCircle).toBeDefined();
-    expect(canonicalCircle).toMatch(/data-source-outline-width="[\d.]+"/);
-    const measuredOutlineWidths = navyOutlineCenterlines.map(path => Number(path.match(/data-source-outline-width="([\d.]+)"/)?.[1]));
-    const sortedOutlineWidths = [...measuredOutlineWidths].sort((a, b) => a - b);
-    const medianOutlineWidth = sortedOutlineWidths[Math.floor(sortedOutlineWidths.length / 2)];
-    const circleOutlineWidth = Number(canonicalCircle?.match(/data-source-outline-width="([\d.]+)"/)?.[1]);
-    expect(Math.abs(circleOutlineWidth - medianOutlineWidth)).toBeLessThanOrEqual(0.5);
-    expect(Math.max(...measuredOutlineWidths)).toBeLessThanOrEqual(medianOutlineWidth * 1.25 + 0.5);
-    expect(navyOutlineCenterlines.some(path => (
-      !path.includes('src-outline-divider-24384a-circle')
-      && /data-source-outline-width="[\d.]+"/.test(path)
-    ))).toBe(true);
-    const canonicalCircleData = canonicalCircle?.match(/\sd="([^"]+)"/)?.[1] ?? '';
-    expect(canonicalCircleData.match(/\bA\b/g)).toHaveLength(2);
-    const canonicalCirclePoints = flattenPath(canonicalCircleData)[0] ?? [];
-    const circleCenterX = (Math.min(...canonicalCirclePoints.map(point => point.x)) + Math.max(...canonicalCirclePoints.map(point => point.x))) / 2;
-    const circleCenterY = (Math.min(...canonicalCirclePoints.map(point => point.y)) + Math.max(...canonicalCirclePoints.map(point => point.y))) / 2;
-    const circleRadii = canonicalCirclePoints.map(point => Math.hypot(point.x - circleCenterX, point.y - circleCenterY));
-    expect(canonicalCirclePoints.length).toBeGreaterThan(8);
-    expect(Math.max(...circleRadii) - Math.min(...circleRadii)).toBeLessThan(0.5);
-    const residualCircleBins = new Set<number>();
-    for (const path of navyOutlineCenterlines) {
-      if (path === canonicalCircle) continue;
-      const pathData = path.match(/\sd="([^"]+)"/)?.[1] ?? '';
-      for (const polyline of flattenPath(pathData)) {
-        for (const point of polyline) {
-          const radius = Math.hypot(point.x - 250, point.y - 250);
-          const angle = (Math.atan2(point.y - 250, point.x - 250) + Math.PI * 2) % (Math.PI * 2);
-          if (radius >= 200 && radius <= 225) residualCircleBins.add(Math.floor(angle / (Math.PI * 2) * 72));
-        }
-      }
-    }
-    expect(residualCircleBins.size).toBeLessThan(20);
+    const navyOutlineFills = navyGroup.match(/<path[^>]*data-source-region-role="outline"[^>]*>/g) ?? [];
+    expect(navyOutlineFills.length).toBeGreaterThan(0);
+    expect(navyOutlineFills.every(path => !path.includes('fill="none"'))).toBe(true);
+    expect(navyOutlineFills.every(path => !path.includes('data-source-outline-width='))).toBe(true);
 
     const traceCalls = potraceTrace.mock.calls as Array<[Buffer, { color: string }] >;
     const traceColorClaimsSun = async (color: string) => {
@@ -1345,24 +1300,10 @@ describe('POST /api/color-trace', () => {
     expect(leftSailApex.width).toBeLessThan(12);
     expect(rightSailApex.top).toBeLessThan(165);
     expect(rightSailApex.width).toBeLessThan(12);
-    const outlineCenterlines = navyGroup.match(/<path[^>]*src-outline-divider-[^>]*>/g) ?? [];
-    expect(outlineCenterlines.some(path => path.includes('src-outline-divider-25394b-circle'))).toBe(false);
-    const upperSailOutlinePointCount = outlineCenterlines
-      .filter(path => {
-        const pathData = path.match(/\sd="([^"]*)"/)?.[1] ?? '';
-        const points = [...pathData.matchAll(/(?:M|L)\s*([\d.]+)\s+([\d.]+)/g)]
-          .map(([, x, y]) => ({ x: Number(x), y: Number(y) }));
-        return points.some(point => point.x >= 180 && point.x <= 310 && point.y <= 180);
-      })
-      .reduce((total, path) => total + ([...path.matchAll(/(?:M|L)\s*[\d.]+\s+[\d.]+/g)].length), 0);
-    expect(upperSailOutlinePointCount).toBeLessThan(100);
-    const sunRingCenterlined = outlineCenterlines.some(path => {
-      const pathData = path.match(/\sd="([^"]*)"/)?.[1] ?? '';
-      const points = [...pathData.matchAll(/(?:M|L)\s*([\d.]+)\s+([\d.]+)/g)]
-        .map(([, x, y]) => ({ x: Number(x), y: Number(y) }));
-      return points.some(point => point.x >= 315 && point.x <= 410 && point.y >= 60 && point.y <= 160);
-    });
-    expect(sunRingCenterlined).toBe(true);
+    const tracedOutlinePaths = navyGroup.match(/<path[^>]*data-source-region-role="outline"[^>]*>/g) ?? [];
+    expect(tracedOutlinePaths.length).toBeGreaterThan(0);
+    expect(tracedOutlinePaths.every(path => !path.includes('fill="none"'))).toBe(true);
+    expect(tracedOutlinePaths.every(path => /\sd="[^"]*[zZ]"/.test(path))).toBe(true);
 
     const embroideryObjects = adaptSvgToEmbroideryObjects({
       svgContent: data.svg,
@@ -1370,13 +1311,12 @@ describe('POST /api/color-trace', () => {
       hoopHeightMm: 100,
       mode: 'logo-fill',
     });
-    const wideSourceOutlines = embroideryObjects.filter((object) => (
-      object.source.kind === 'centerline'
+    const sourceOutlineFills = embroideryObjects.filter((object) => (
+      object.source.kind === 'svg-path'
       && object.source.sourceRegionRole === 'outline'
-      && (object.source.sourceOutlineWidthMm ?? 0) >= 1.1
     ));
-    expect(wideSourceOutlines.length).toBeGreaterThan(0);
-    expect(wideSourceOutlines.every((object) => (object.geometry.points?.filter((point) => point.jump).length ?? 0) >= 3)).toBe(true);
+    expect(sourceOutlineFills.length).toBeGreaterThan(0);
+    expect(sourceOutlineFills.every((object) => object.source.sourceOutlineWidthMm === undefined)).toBe(true);
   });
 
   it('collapses saturated logo anti-alias shades within each hue family', async () => {

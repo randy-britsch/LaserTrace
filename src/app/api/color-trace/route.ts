@@ -5397,21 +5397,43 @@ export async function POST(request: NextRequest) {
             remainingMask,
           );
         }
-        const centerlinePaths = await traceOutlineCenterlinePaths(
-          outlineMask,
-          { width: w, height: h },
-          threadColors[c],
-          traceAssignment,
-          c,
-          outlineBoundaryColorIndices,
-          true,
-          true,
-        );
-        if (centerlinePaths.length > 0) {
+        // Preserve flat artwork's detected outline as its original filled
+        // contour. Skeletonizing a thick border and expanding it back into
+        // parallel stitch rails creates hooks and blunt overshoots at acute
+        // corners (especially sail peaks). A closed contour lets the
+        // embroidery planner follow the actual silhouette instead.
+        const outlinePaths = useFlatGraphicTrace && preserveLogoDetailColors
+          ? (await Promise.all(outlineRegions.map(async (region) => {
+            const component = createCroppedForegroundComponentMask(
+              mask,
+              { width: w, height: h },
+              region.seedIndex,
+            );
+            return traceMaskPathsWithPotrace(
+              component.mask,
+              threadColors[c],
+              { width: component.width, height: component.height },
+              { turdSize, alphaMax, optTolerance },
+              { sharp, potrace },
+              region,
+              { x: component.offsetX, y: component.offsetY },
+            );
+          }))).flat()
+          : await traceOutlineCenterlinePaths(
+            outlineMask,
+            { width: w, height: h },
+            threadColors[c],
+            traceAssignment,
+            c,
+            outlineBoundaryColorIndices,
+            true,
+            true,
+          );
+        if (outlinePaths.length > 0) {
           const remainingPaths = remainingMask.includes(0)
             ? await traceMaskPaths(remainingMask, threadColors[c], { turdSize, alphaMax, optTolerance })
             : [];
-          paths = [...remainingPaths, ...centerlinePaths];
+          paths = [...remainingPaths, ...outlinePaths];
         } else {
           paths = await traceMaskPaths(mask, threadColors[c], { turdSize, alphaMax, optTolerance });
         }
