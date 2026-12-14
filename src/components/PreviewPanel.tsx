@@ -244,7 +244,7 @@ export default function PreviewPanel({
           ) : embroideryModernPreview ? (
             <div className={`w-full ${showWhiteThreadContrast ? 'white-thread-preview-contrast' : ''}`} data-testid="embroidery-modern-preview" data-preview-source={renderedSource}>
               <div
-                className={`max-w-full max-h-[400px] overflow-auto animate-scale-in mx-auto flex items-center justify-center [&_svg]:max-h-[400px] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto ${renderedSource === 'source-faithful-line-art' ? 'bg-white' : ''}`}
+                className={`max-w-full max-h-[400px] overflow-auto animate-scale-in mx-auto flex items-center justify-center [&_svg]:max-h-[400px] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto ${renderedSource === 'source-faithful-line-art' || showWhiteThreadContrast ? 'bg-white' : ''}`}
                 data-testid="embroidery-modern-preview-canvas"
                 dangerouslySetInnerHTML={{ __html: embroideryModernPreview.svg }}
               />

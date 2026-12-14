@@ -127,6 +127,7 @@ describe('PreviewPanel embroidery preview source selection', () => {
     );
 
     expect(screen.getByTestId('embroidery-modern-preview')).toHaveClass('white-thread-preview-contrast');
+    expect(screen.getByTestId('embroidery-modern-preview-canvas')).toHaveClass('bg-white');
     expect(screen.getByText(/White stitches are shown in warm ivory for visibility/)).toBeInTheDocument();
   });
 });
