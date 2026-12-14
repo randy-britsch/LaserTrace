@@ -136,7 +136,7 @@ const CARTOON_RENDER_DARK_MAX_HOLE_PIXELS = 220;
 const CARTOON_RENDER_DARK_ISLAND_MAX_PIXELS = 5000;
 // Preserve small enclosed whites such as eye sclera and teeth while still
 // absorbing isolated speckle in dark regions.
-const CARTOON_RENDER_WHITE_DARK_ISLAND_MAX_PIXELS = 32;
+const CARTOON_RENDER_WHITE_DARK_ISLAND_MAX_PIXELS = 80;
 const CARTOON_RENDER_DARK_ISLAND_MIN_BOUNDARY_RATIO = 0.52;
 const SHADED_TRACE_SMOOTH_RADIUS = 7;
 const CARTOON_RENDER_TRACE_SMOOTH_RADIUS = 3;
@@ -2092,6 +2092,50 @@ function dropOpaqueFlatLogoWhiteFabricPixels(
       }
     }
   }
+
+  const maxEnclosedCounterPixels = Math.max(24, Math.round(width * height * 0.0001));
+  const visited = new Uint8Array(assignment.length);
+  const neighbors = [
+    [-1, -1], [0, -1], [1, -1],
+    [-1, 0],           [1, 0],
+    [-1, 1],  [0, 1],  [1, 1],
+  ] as const;
+  for (let start = 0; start < assignment.length; start++) {
+    const startColor = assignment[start];
+    if (visited[start] || startColor === 255 || !isWhiteIdx[startColor]) continue;
+    const component: number[] = [];
+    const stack = [start];
+    const boundaryColors = new Map<number, number>();
+    visited[start] = 1;
+    while (stack.length > 0) {
+      const current = stack.pop() as number;
+      component.push(current);
+      const x = current % width;
+      const y = Math.floor(current / width);
+      for (const [dx, dy] of neighbors) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+        const next = ny * width + nx;
+        const nextColor = assignment[next];
+        if (nextColor !== 255 && isWhiteIdx[nextColor]) {
+          if (!visited[next]) {
+            visited[next] = 1;
+            stack.push(next);
+          }
+        } else if (nextColor !== 255) {
+          boundaryColors.set(nextColor, (boundaryColors.get(nextColor) ?? 0) + 1);
+        }
+      }
+    }
+    if (boundaryColors.size !== 1) continue;
+    const [enclosingColor] = boundaryColors.keys();
+    const enclosedColorStats = paletteStats[enclosingColor];
+    const enclosedByDarkInk = enclosedColorStats?.luminance <= 80
+      && enclosedColorStats.saturation < 0.18;
+    if (component.length > maxEnclosedCounterPixels && !enclosedByDarkInk) continue;
+    for (const index of component) assignment[index] = 255;
+  }
 }
 
 function collapseMonochromeLogoAliasColors(
@@ -2277,7 +2321,14 @@ function collapseSameHueLogoAliasColors(
         }
         isEmbeddedGradientShade = largestBin < candidate.count * 0.6;
       }
-      if (sourceSupportCounts[candidate.index] >= minSourceSupportCount && !isEmbeddedGradientShade) return [];
+      const overlappingFlatAlias = overlapRatio >= 0.95
+        && candidate.count <= target.count * 0.5
+        && hueDistance(candidate.stats.hue, targetHue) <= 10;
+      if (
+        sourceSupportCounts[candidate.index] >= minSourceSupportCount
+        && !isEmbeddedGradientShade
+        && !overlappingFlatAlias
+      ) return [];
       return candidate.count < target.count * 0.5 || overlapRatio >= 0.75
         ? [candidate.index]
         : [];
@@ -4006,7 +4057,6 @@ export async function POST(request: NextRequest) {
       thinInkThreadOrder = orderThinInkThreads(thinInkLetteringAnchors, thinInkAssignment);
     }
     if (useFlatGraphicTrace && preserveLogoDetailColors && !usingProvidedColors && !hasNativeTransparency) {
-      dropOpaqueFlatLogoWhiteFabricPixels(assignment, w, h, paletteStats, isWhiteIdx);
       const sourceRampAssignment = classifyFlatSourceColorRamps(pixels, alphaMask, palette, w, h);
       if (sourceRampAssignment) {
         assignment.set(sourceRampAssignment);
@@ -4019,6 +4069,7 @@ export async function POST(request: NextRequest) {
           }
         }
       }
+      dropOpaqueFlatLogoWhiteFabricPixels(assignment, w, h, paletteStats, isWhiteIdx);
     }
     captureAssignmentStage('after-source-color-ramps', assignment);
     // Palette merge protection: controls which colors survive createCartoonRenderPaletteMap

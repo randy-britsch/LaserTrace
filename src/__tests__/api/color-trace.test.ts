@@ -1908,7 +1908,9 @@ describe('POST /api/color-trace', () => {
     expect(sourceOutlinePaths.join('\n')).toContain('M18 44L70 44L70 54L18 54Z');
     expect(sourceOutlinePaths.join('\n')).not.toContain('M34 18L54 18L54 42L34 42Z');
     expect(profiledResponse.status).toBe(200);
-    expect(getThreadGroup(profiledData.svg, '#000000')).toContain('data-stitch-role="source-outline"');
+    expect(profiledData.svg).toMatch(
+      /<g id="color-\d+-compact-source-outlines" data-thread-color="#000000">[\s\S]*?data-stitch-role="source-outline"/,
+    );
   });
 
   it('removes recovered duplicate glyphs without dropping nearby linework', () => {
