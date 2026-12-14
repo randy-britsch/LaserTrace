@@ -2225,6 +2225,27 @@ describe('EmbroideryExport', () => {
     expect(screen.getByLabelText('Replace in embroidery')).toBeChecked();
   });
 
+  it('keeps the PES download reachable when many text regions make the export panel tall', async () => {
+    const { container } = render(
+      <EmbroideryExport
+        svgContent={SVG_CONTENT}
+        imageData="data:image/png;base64,abc"
+        defaultOpen
+      />,
+    );
+
+    await screen.findByDisplayValue('Test Text');
+    for (let index = 0; index < 8; index += 1) {
+      fireEvent.click(screen.getByRole('button', { name: '+ Add Text Region' }));
+    }
+
+    const panel = container.querySelector('.animate-fade-in');
+    const downloadButton = screen.getByRole('button', { name: 'Download PES file' });
+    expect(container.querySelectorAll('[aria-label$="text"]').length).toBeGreaterThanOrEqual(9);
+    expect(panel).toContainElement(downloadButton);
+    expect(panel).not.toHaveClass('animate-slide-down');
+  });
+
   it('reports an empty OCR result and still allows manual text entry', async () => {
     detectTextMock.mockResolvedValueOnce({
       regions: [],

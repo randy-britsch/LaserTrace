@@ -3959,7 +3959,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       </button>
 
       {isOpen && (
-        <div className="p-4 space-y-4 animate-slide-down">
+        <div className="p-4 space-y-4 animate-fade-in">
           <div className="rounded-lg border border-accent/40 bg-accent-soft/10 p-3" id="embroidery-image-size">
             <h4 className="text-sm font-semibold text-foreground mb-2">Design size and orientation</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
