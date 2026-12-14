@@ -1328,6 +1328,15 @@ describe('POST /api/color-trace', () => {
     expect(navyGroup).toMatch(/data-source-region-role="fill"/);
     const outlineCenterlines = navyGroup.match(/<path[^>]*src-outline-divider-[^>]*>/g) ?? [];
     expect(outlineCenterlines.some(path => path.includes('src-outline-divider-25394b-circle'))).toBe(false);
+    const upperSailOutlinePointCount = outlineCenterlines
+      .filter(path => {
+        const pathData = path.match(/\sd="([^"]*)"/)?.[1] ?? '';
+        const points = [...pathData.matchAll(/(?:M|L)\s*([\d.]+)\s+([\d.]+)/g)]
+          .map(([, x, y]) => ({ x: Number(x), y: Number(y) }));
+        return points.some(point => point.x >= 180 && point.x <= 310 && point.y <= 180);
+      })
+      .reduce((total, path) => total + ([...path.matchAll(/(?:M|L)\s*[\d.]+\s+[\d.]+/g)].length), 0);
+    expect(upperSailOutlinePointCount).toBeLessThan(100);
     const sunRingCenterlined = outlineCenterlines.some(path => {
       const pathData = path.match(/\sd="([^"]*)"/)?.[1] ?? '';
       const points = [...pathData.matchAll(/(?:M|L)\s*([\d.]+)\s+([\d.]+)/g)]

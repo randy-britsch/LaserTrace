@@ -70,6 +70,7 @@ import {
   type EmbroiderySvgSourceRegionRole,
 } from '@/lib/embroidery-svg-contract';
 import { distance, flattenPath, parseSvgPath, type Point } from '@/lib/processing/svg-path';
+import { simplifyPath } from '@/lib/processing/edge-stitches/path-simplifier';
 import { vectorize } from '@/lib/processing/vectorize';
 import { DEFAULT_SETTINGS } from '@/lib/types';
 import { removeNoisyTranslucentFringe } from '@/lib/embroidery/alpha-artifact-cleanup';
@@ -715,10 +716,14 @@ async function traceOutlineCenterlinePaths(
   const paths = result.svg.match(/<path[^>]*\/?\s*>/g) ?? [];
   const centerlinePaths = paths.flatMap((path, index) => {
     const pathData = path.match(/\sd="([^"]*)"/)?.[1] ?? '';
-    const polylines = flattenPath(pathData).map(polyline => polyline.map(point => ({
-      x: point.x / scaleX + left,
-      y: point.y / scaleY + top,
-    })));
+    // The raster skeleton has pixel stair-steps; simplify in source pixels before hoop scaling.
+    const polylines = flattenPath(pathData).map(polyline => simplifyPath(
+      polyline.map(point => ({
+        x: point.x / scaleX + left,
+        y: point.y / scaleY + top,
+      })),
+      3.5,
+    ));
     return polylines.flatMap((polyline, polylineIndex) => {
       const segments = circularOutline
         ? splitCircularOutlineSegments(polyline, circularOutline)
@@ -752,12 +757,12 @@ async function traceOutlineCenterlinePaths(
       }
       if (totalLength < 8 || outlineSamples / Math.max(1, sampleCount) < 0.6) return [];
 
+      const sourceWidth = estimateSourceOutlineWidth(segment, sourceAssignment, dimensions, outlineColorIndex);
       const polylineData = `M ${segment.map(point => `${point.x} ${point.y}`).join(' L ')}`;
       const translated = path
         .replace(/\sd="[^"]*"/, ` d="${polylineData}"`)
         .replace(/\sfill="[^"]*"/, ' fill="none"')
       .replace('stroke="#000000"', `stroke="${normalizedColor}"`);
-      const sourceWidth = estimateSourceOutlineWidth(segment, sourceAssignment, dimensions, outlineColorIndex);
       if (sourceWidth !== null) estimatedSourceWidths.push(sourceWidth);
       const withSourceWidth = withSourceOutlineWidth(translated, sourceWidth);
       const withRegion = markSourceRegionPath(
@@ -770,6 +775,85 @@ async function traceOutlineCenterlinePaths(
       });
     });
   });
+  const centerlineGeometry = centerlinePaths.map(path => {
+    const pathData = path.match(/\sd="([^"]*)"/)?.[1] ?? '';
+    const polyline = flattenPath(pathData).flat();
+    const length = polyline.slice(1).reduce((total, point, pointIndex) => (
+      total + distance(point, polyline[pointIndex])
+    ), 0);
+    return {
+      path,
+      polyline,
+      length,
+      bounds: polyline.reduce((bounds, point) => ({
+        minX: Math.min(bounds.minX, point.x),
+        minY: Math.min(bounds.minY, point.y),
+        maxX: Math.max(bounds.maxX, point.x),
+        maxY: Math.max(bounds.maxY, point.y),
+      }), {
+        minX: Number.POSITIVE_INFINITY,
+        minY: Number.POSITIVE_INFINITY,
+        maxX: Number.NEGATIVE_INFINITY,
+        maxY: Number.NEGATIVE_INFINITY,
+      }),
+    };
+  });
+  const nonRedundantCenterlinePaths = centerlineGeometry
+    .filter(candidate => candidate.polyline.length >= 2)
+    .filter((candidate, candidateIndex, candidates) => !candidates.some((other, otherIndex) => {
+      if (candidateIndex === otherIndex || other.length < candidate.length * 1.35) return false;
+      if (
+        candidate.bounds.minX < other.bounds.minX - 2
+        || candidate.bounds.maxX > other.bounds.maxX + 2
+        || candidate.bounds.minY < other.bounds.minY - 2
+        || candidate.bounds.maxY > other.bounds.maxY + 2
+      ) return false;
+      // Remove only fragments that substantially retrace a longer skeleton path.
+      const sampleCount = Math.max(2, Math.ceil(candidate.length / 2));
+      let nearOtherPath = 0;
+      for (let sampleIndex = 0; sampleIndex <= sampleCount; sampleIndex++) {
+        const targetDistance = candidate.length * sampleIndex / sampleCount;
+        let traversed = 0;
+        let sample: Point | null = null;
+        for (let pointIndex = 1; pointIndex < candidate.polyline.length; pointIndex++) {
+          const start = candidate.polyline[pointIndex - 1];
+          const end = candidate.polyline[pointIndex];
+          const segmentLength = distance(start, end);
+          if (traversed + segmentLength >= targetDistance) {
+            const ratio = segmentLength === 0 ? 0 : (targetDistance - traversed) / segmentLength;
+            sample = {
+              x: start.x + (end.x - start.x) * ratio,
+              y: start.y + (end.y - start.y) * ratio,
+            };
+            break;
+          }
+          traversed += segmentLength;
+        }
+        if (!sample) sample = candidate.polyline[candidate.polyline.length - 1];
+        const nearestDistance = other.polyline.slice(1).reduce((nearest, point, pointIndex) => {
+          const start = other.polyline[pointIndex];
+          const dx = point.x - start.x;
+          const dy = point.y - start.y;
+          const lengthSquared = dx * dx + dy * dy;
+          const ratio = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1,
+            ((sample!.x - start.x) * dx + (sample!.y - start.y) * dy) / lengthSquared,
+          ));
+          return Math.min(nearest, Math.hypot(sample!.x - (start.x + ratio * dx), sample!.y - (start.y + ratio * dy)));
+        }, Number.POSITIVE_INFINITY);
+        if (nearestDistance <= 2) nearOtherPath++;
+      }
+      return nearOtherPath / (sampleCount + 1) >= 0.85;
+    }))
+    .map(({ path }) => path);
+  const survivingSourceWidths = nonRedundantCenterlinePaths
+    .map(path => Number(path.match(new RegExp(`${EMBROIDERY_SVG_ATTR.sourceOutlineWidth}="([0-9.]+)"`))?.[1]))
+    .filter(Number.isFinite);
+  estimatedSourceWidths.splice(
+    0,
+    estimatedSourceWidths.length,
+    ...(circularOutlineWidth === null ? [] : [circularOutlineWidth]),
+    ...survivingSourceWidths,
+  );
   estimatedSourceWidths.sort((a, b) => a - b);
   const middleWidth = Math.floor(estimatedSourceWidths.length / 2);
   const referenceSourceWidth = estimatedSourceWidths.length === 0
@@ -782,7 +866,7 @@ async function traceOutlineCenterlinePaths(
     const sourceWidth = width ?? referenceSourceWidth;
     return Math.round(Math.max(referenceSourceWidth * 0.75, Math.min(sourceWidth, referenceSourceWidth * 1.25)) * 2) / 2;
   };
-  const normalizedCenterlinePaths = centerlinePaths.map(path => {
+  const normalizedCenterlinePaths = nonRedundantCenterlinePaths.map(path => {
     const width = Number(path.match(new RegExp(`${EMBROIDERY_SVG_ATTR.sourceOutlineWidth}="([0-9.]+)"`))?.[1]);
     return withSourceOutlineWidth(path, normalizeSourceWidth(Number.isFinite(width) ? width : null));
   });
