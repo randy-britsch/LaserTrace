@@ -21,6 +21,8 @@ describe('ImageUpload', () => {
     expect(screen.getByText(/drop an image or embroidery file here/i)).toBeInTheDocument();
     expect(screen.getByText(/PNG, JPEG, WebP, BMP, SVG, PES, or DST/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/paste a public image url/i)).toBeInTheDocument();
+    expect(screen.getByText(/flat-color art usually converts cleanly/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Logo.*trace style/i)).not.toBeInTheDocument();
   });
 
   it('should render a hidden file input', () => {

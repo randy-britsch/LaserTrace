@@ -184,7 +184,7 @@ export default function ImageUpload({ onImageSelected, onEmbroideryFileSelected 
               PNG, JPEG, WebP, BMP, SVG, PES, or DST &bull; Images max 10 MB
             </p>
             <p className="text-xs text-text-muted mt-2 leading-snug">
-              Best results: PNG with a <span className="font-semibold">transparent background</span> and a small margin around the subject. Flat-color art works best; photographic cartoons may need the &ldquo;Logo&rdquo; trace style.
+              Best results: PNG with a <span className="font-semibold">transparent background</span> and a small margin around the subject. Flat-color art usually converts cleanly; photos or highly textured artwork may need cleanup or specialist digitizing.
             </p>
           </div>
         </div>
