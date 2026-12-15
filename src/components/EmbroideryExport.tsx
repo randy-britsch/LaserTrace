@@ -129,9 +129,6 @@ interface EmbroideryExportProps {
 }
 
 type DebugExportFormat = 'dst' | 'pes' | 'jef' | 'vp3' | 'exp';
-type ManualArtworkClassification = 'logo' | 'lettering_graphics' | 'cartoon' | 'line_art' | 'photo';
-
-
 const CUSTOM_HOOP_VALUE = 'custom';
 const MIN_HOOP_SIZE_MM = 10;
 const MAX_HOOP_SIZE_MM = 400;
@@ -1127,17 +1124,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     detail: EmbroiderySettings['satinSmallDesignDetail'];
     scope: EmbroiderySettings['satinLineScope'];
   } | null>(null);
-  // M-perc-7b step 4: surface the perception verdict from /api/color-trace.
-  // Both fields are populated only when the route ran the perception
-  // classifier (env flag on, caller did not pin a style). Null otherwise.
-  const [perceptionVerdict, setPerceptionVerdict] = useState<{
-    category: string;
-    confidence: number | null;
-  } | null>(null);
   const [analysis, setAnalysis] = useState<EmbroideryAnalysis | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [analysisChoice, setAnalysisChoice] = useState<'none' | 'recommended' | 'manual' | 'continue' | 'override'>('none');
+  const [analysisChoice, setAnalysisChoice] = useState<'none' | 'recommended' | 'continue'>('none');
   // Diagnostic: which preview output is currently driving the visible UI preview.
   const [previewSource, setPreviewSource] = useState<EmbroideryPreviewSource>('legacy');
   const [preparedObjects, setPreparedObjects] = useState<EmbroideryObject[] | null>(null);
@@ -1210,7 +1200,6 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     if (!imageData || !isOpen) {
       setTracedBaseSvg(null);
       setMergedSvg(null);
-      setPerceptionVerdict(null);
     }
   }
 
@@ -1250,21 +1239,6 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       || ((showTextOverlay || textOnlyDesignActive) && !textArtworkReady),
     );
   }, [isRotatingImage, isAnalyzing, isPreparingObjects, isColorTracing, showTextOverlay, textOnlyDesignActive, textArtworkReady, onProcessingChange]);
-
-  const pipelineLabel = (pipeline: EmbroideryPipelineRecommendation): string => {
-    switch (pipeline) {
-      case 'logo-fill':
-        return 'Logo Fill';
-      case 'lettering-graphics':
-        return 'Lettering & graphics';
-      case 'line-running':
-        return 'Line Running';
-      case 'patch-simplified':
-        return 'Patch Simplified';
-      default:
-        return 'Manual Review';
-    }
-  };
 
   const parsedModernFillAngle = useMemo(() => {
     const trimmed = modernFillAngleDeg.trim();
@@ -1313,7 +1287,6 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
   const manualReviewExportReason = useMemo(() => {
     if (analysisChoice === 'continue') return null;
-    if (analysisChoice === 'override') return null;
     if (canContinueWithLogoPath(analysis)) return null;
     if (analysis?.recommendedPipeline !== 'manual-review') return null;
     return analysis.stitchability.warnings[0]
@@ -1439,14 +1412,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     letteringGraphics = false,
     transparentBackground = analysis?.image?.hasTransparentBackground ?? false,
   ) => {
-    userSelectedTreatmentForImage.current = null;
     setAnalysisChoice('recommended');
     clearActivePreset();
     setSettings(current => ({ ...current, letteringGraphics: false }));
-    if (pipeline === 'manual-review') {
-      setAnalysisChoice('manual');
-      return;
-    }
+    if (pipeline === 'manual-review') return;
     if (pipeline === 'line-running') {
       setSettings((current) => ({
         ...current,
@@ -1505,67 +1474,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     }));
   };
 
-  const applyManualArtworkClassification = (classification: ManualArtworkClassification) => {
-    userSelectedTreatmentForImage.current = imageData ?? null;
-    clearActivePreset();
-    setAnalysisChoice('override');
-    setLastResult(null);
-    setSettings(current => ({ ...current, letteringGraphics: classification === 'lettering_graphics' }));
-    if (classification === 'lettering_graphics') {
-      userEditedRowSpacing.current = false;
-      setSettings(current => ({
-        ...current,
-        artworkStyle: 'logo',
-        stitchType: 'auto_fill_outline',
-        perceptionCategoryHint: 'logo',
-        rowSpacing: 0.2,
-        fillStitchLength: 3,
-        fillMethod: analysis?.image?.hasTransparentBackground ? 'tatami_underlay' : 'tatami',
-        outlineOnly: false,
-        automaticSatinConversion: false,
-      }));
-      return;
-    }
-    if (classification === 'logo') {
-      setSettings((current) => ({
-        ...current,
-        artworkStyle: 'logo',
-        stitchType: 'auto_fill',
-        perceptionCategoryHint: 'logo',
-        fillMethod: 'tatami_underlay',
-      }));
-      return;
-    }
-    if (classification === 'cartoon') {
-      setSettings((current) => ({
-        ...current,
-        artworkStyle: 'cartoon_render',
-        stitchType: 'auto_fill',
-        perceptionCategoryHint: 'cartoon',
-      }));
-      return;
-    }
-    if (classification === 'line_art') {
-      setSettings((current) => ({
-        ...current,
-        artworkStyle: 'line_art',
-        stitchType: 'running_stitch',
-        perceptionCategoryHint: 'auto',
-      }));
-      return;
-    }
-    setSettings((current) => ({
-      ...current,
-      artworkStyle: 'shaded',
-      stitchType: 'outline_light_fill',
-      perceptionCategoryHint: 'other',
-    }));
-  };
-
   const handleAnalyzeForEmbroidery = async () => {
     if (!imageData || isAnalyzing) return;
 
-    userSelectedTreatmentForImage.current = null;
     setAnalysisError(null);
     setIsAnalyzing(true);
     setAnalysisChoice('none');
@@ -1595,7 +1506,6 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
           || data.analysis.recommendedPipeline === 'patch-simplified'
           || data.analysis.recommendedPipeline === 'line-running')
         && !userEditedStitchType.current
-        && userSelectedTreatmentForImage.current !== imageData
       ) {
         applyPipelineRecommendation(data.analysis.recommendedPipeline, data.analysis.recommendedLetteringGraphics,
           data.analysis.image?.hasTransparentBackground ?? false);
@@ -1606,16 +1516,6 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     } finally {
       setIsAnalyzing(false);
     }
-  };
-
-  const applyAutomaticArtworkClassification = () => {
-    setLastResult(null);
-    if (!analysis) {
-      setSettings(current => ({ ...current, letteringGraphics: false }));
-      void handleAnalyzeForEmbroidery();
-      return;
-    }
-    applyPipelineRecommendation(analysis.recommendedPipeline, analysis.recommendedLetteringGraphics);
   };
 
   useEffect(() => {
@@ -1674,7 +1574,6 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             || resolvedAnalysis.recommendedPipeline === 'patch-simplified'
             || resolvedAnalysis.recommendedPipeline === 'line-running')
           && !userEditedStitchType.current
-          && userSelectedTreatmentForImage.current !== imageData
         ) {
           applyPipelineRecommendation(resolvedAnalysis.recommendedPipeline, resolvedAnalysis.recommendedLetteringGraphics,
             resolvedAnalysis.image?.hasTransparentBackground ?? false);
@@ -2088,7 +1987,6 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
   const userEditedStitchType = useRef(false);
   const autoDetectedForImage = useRef<string | null>(null);
-  const userSelectedTreatmentForImage = useRef<string | null>(null);
   const settingsBeforePreset = useRef<EmbroiderySettings | null>(null);
   const userEditedColorsBeforePreset = useRef(false);
   // Latest-value ref synced from state, so async effects see the user's
@@ -2365,19 +2263,6 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
           if (signal.aborted) return;
           if (data.success && data.svg) {
             setTracedBaseSvg(data.svg);
-            // Record the perception verdict when the route ran the
-            // classifier. `perceptionCategory` is undefined when the
-            // env flag is off or the caller pinned a style.
-            if (data.perceptionCategory && data.perceptionSource !== 'requested') {
-              setPerceptionVerdict({
-                category: data.perceptionCategory,
-                confidence: typeof data.perceptionConfidence === 'number'
-                  ? data.perceptionConfidence
-                  : null,
-              });
-            } else {
-              setPerceptionVerdict(null);
-            }
             if (
               settings.artworkStyle === 'auto'
               && !userEditedStitchType.current
@@ -3131,8 +3016,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     const isSourceFaithfulLineArtPreview = sourceFaithfulLineArtPreview !== null;
     const isManualReview = analysis?.recommendedPipeline === 'manual-review'
       && !canContinueWithLogoPath(analysis)
-      && analysisChoice !== 'continue'
-      && analysisChoice !== 'override';
+      && analysisChoice !== 'continue';
     const status: PreviewDiagnostics['status'] = letteringTreatment ? 'legacy' : isManualReview ? 'blocked' : isPatchPreview ? 'modern-patch' : isSourceFaithfulLineArtPreview ? 'source-faithful-line-art' : diagnosis.status;
     const reason = letteringTreatment
       ? 'Lettering & graphics uses the lettering-safe stitch plan for preview and machine export.'
@@ -3158,7 +3042,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       : isLogoFlat && isGeneratingAutoModernPreview && diagnosis.status === 'legacy'
       ? 'Generating automatic logo-flat preview...'
       : isLogoFlat && autoModernPreviewError && diagnosis.status === 'legacy'
-        ? 'Adjust the tracing mode in Advanced tracing options or run the manual Prepare → Create Stitch Plan → Generate Stitch Coordinates flow.'
+        ? 'Run the manual Prepare → Create Stitch Plan → Generate Stitch Coordinates flow.'
         : diagnosis.actionNeeded;
     return {
       status,
@@ -3505,7 +3389,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       || (showTextOverlay && textRegions.some(region => Boolean(getFontOption(region.fontId).embroideryAssetPath)));
     const shouldUseModernImageTraceExport = settings.artworkStyle !== 'line_art'
       && Boolean(imageData)
-      && (analysisChoice === 'override' || exportAnalysis?.recommendedPipeline !== 'manual-review')
+      && exportAnalysis?.recommendedPipeline !== 'manual-review'
       && !isAntialiasedMonochromeLineArtAnalysis(exportAnalysis)
       && isModernLogoExportEligible(exportAnalysis);
     const shouldUseModernLogoExport = !settings.letteringGraphics && !exportUsesTracedSatin && !settings.automaticSatinConversion && !showTextOverlay && (Boolean(imageData && authoredEmbroideryLettering)
@@ -4126,97 +4010,13 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
             {imageData && (
               <div className="mt-3 rounded-lg border border-border-subtle bg-surface/60 p-2">
-                <div className="flex flex-wrap items-baseline justify-between gap-1">
-                  <p className="text-[11px] font-semibold text-foreground">Embroidery treatment</p>
-                  <p className="text-[10px] text-text-muted">
-                    {isAnalyzing
-                      ? 'Detecting automatically...'
-                      : analysis?.recommendedPipeline === 'manual-review'
-                        ? 'Choose a treatment to continue'
-                        : analysis
-                          ? `Automatic: ${analysis.recommendedLetteringGraphics ? 'lettering & graphics' : analysis.detectedType} (${Math.round(analysis.confidence * 100)}% confidence)`
-                          : 'Automatic detection'}
-                  </p>
-                </div>
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  <button
-                    type="button"
-                    onClick={applyAutomaticArtworkClassification}
-                    aria-pressed={analysisChoice === 'recommended'}
-                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      analysisChoice === 'recommended'
-                        ? 'border-indigo-400 bg-indigo-600 text-white'
-                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
-                    }`}
-                  >
-                    Automatic
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyManualArtworkClassification('logo')}
-                    aria-pressed={analysisChoice === 'override' && !settings.letteringGraphics && settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'}
-                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      analysisChoice === 'override' && !settings.letteringGraphics && settings.artworkStyle === 'logo' && settings.perceptionCategoryHint === 'logo'
-                        ? 'border-indigo-400 bg-indigo-600 text-white'
-                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
-                    }`}
-                  >
-                    Logo / brand
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyManualArtworkClassification('lettering_graphics')}
-                    aria-pressed={analysisChoice === 'override' && settings.letteringGraphics === true}
-                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      analysisChoice === 'override' && settings.letteringGraphics
-                        ? 'border-indigo-400 bg-indigo-600 text-white'
-                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
-                    }`}
-                  >
-                    Lettering &amp; graphics
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyManualArtworkClassification('cartoon')}
-                    aria-pressed={analysisChoice === 'override' && settings.artworkStyle === 'cartoon_render' && settings.perceptionCategoryHint === 'cartoon'}
-                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      analysisChoice === 'override' && settings.artworkStyle === 'cartoon_render' && settings.perceptionCategoryHint === 'cartoon'
-                        ? 'border-indigo-400 bg-indigo-600 text-white'
-                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
-                    }`}
-                  >
-                    Cartoon
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyManualArtworkClassification('line_art')}
-                    aria-pressed={analysisChoice === 'override' && settings.artworkStyle === 'line_art'}
-                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      analysisChoice === 'override' && settings.artworkStyle === 'line_art'
-                        ? 'border-indigo-400 bg-indigo-600 text-white'
-                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
-                    }`}
-                  >
-                    Line art
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyManualArtworkClassification('photo')}
-                    aria-pressed={analysisChoice === 'override' && settings.artworkStyle === 'shaded' && settings.perceptionCategoryHint === 'other'}
-                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
-                      analysisChoice === 'override' && settings.artworkStyle === 'shaded' && settings.perceptionCategoryHint === 'other'
-                        ? 'border-indigo-400 bg-indigo-600 text-white'
-                        : 'border-border-subtle text-text-secondary hover:text-foreground hover:bg-background'
-                    }`}
-                  >
-                    Photo
-                  </button>
-                </div>
-                <p className="mt-2 text-[10px] text-text-muted">
-                  This choice sets the recommended tracing approach and stitch plan. Use advanced tracing options only to override how the image is traced.
+                <p className="text-[10px] text-text-muted">
+                  {isAnalyzing ? 'Checking image…' : analysis ? 'Image check complete' : 'Image check'}
                 </p>
-                {analysisChoice === 'override' && (
-                  <p className="mt-2 text-[11px] text-emerald-600 dark:text-emerald-400">Manual classification applied. The next trace/export will use these settings.</p>
+                {analysis?.recommendedPipeline === 'manual-review' && (
+                  <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">
+                    This source needs cleanup or manual digitizing before machine-file export. Review the preview and warnings before continuing.
+                  </p>
                 )}
                 {letteringWhiteBackground && (
                   <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-400">White regions are treated as background and left unstitched. Use a transparent source if white areas need thread.</p>
@@ -4224,37 +4024,32 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                 {settings.letteringGraphics && (
                   <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-400">Dense fill can be too heavy for some fabrics and thread. Short jumps between shapes may leave visible connecting threads. Very small details may not have trim locks. Review the stitching and test-sew; adjust row spacing if needed.</p>
                 )}
-              </div>
-            )}
-
-            {analysis && (
-              <div className="mt-3 space-y-2 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <p className="text-text-secondary">Detected type: <span className="font-semibold text-foreground">{analysis.recommendedLetteringGraphics ? 'lettering & graphics' : analysis.detectedType}</span></p>
-                  <p className="text-text-secondary">Recommended pipeline: <span className="font-semibold text-foreground">{analysis.recommendedLetteringGraphics ? 'Lettering & graphics' : pipelineLabel(analysis.recommendedPipeline)}</span></p>
-                  <p className="text-text-secondary">Stitchability score: <span className="font-semibold text-foreground">{analysis.stitchability.score}/100</span></p>
-                  <p className="text-text-secondary">Recommended minimum width: <span className="font-semibold text-foreground">{analysis.stitchability.recommendedMinWidthMm} mm</span></p>
-                </div>
-
-                {analysis.stitchability.warnings.length > 0 && (
-                  <div className="rounded border border-amber-300/60 bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5">
-                    <p className="font-medium text-amber-700 dark:text-amber-300">Warnings</p>
+                {analysis?.stitchability.warnings.length ? (
+                  <div className="mt-2 rounded border border-amber-300/60 bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5 text-[11px]">
+                    <p className="font-medium text-amber-700 dark:text-amber-300">Review before sewing</p>
                     <ul className="mt-1 space-y-0.5 text-amber-700 dark:text-amber-300">
                       {analysis.stitchability.warnings.map((warning) => (
                         <li key={warning}>&bull; {warning}</li>
                       ))}
                     </ul>
                   </div>
-                )}
+                ) : null}
+              </div>
+            )}
+
+            {analysis && (
+              <div className="mt-3 space-y-2 text-xs">
+                <details>
+                  <summary className="cursor-pointer text-[10px] font-medium text-text-muted hover:text-foreground">
+                    Analysis details
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <p className="text-text-secondary">Stitchability score: <span className="font-semibold text-foreground">{analysis.stitchability.score}/100</span></p>
+                  <p className="text-text-secondary">Recommended minimum width: <span className="font-semibold text-foreground">{analysis.stitchability.recommendedMinWidthMm} mm</span></p>
+                </div>
 
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={() => applyPipelineRecommendation(analysis.recommendedPipeline, analysis.recommendedLetteringGraphics)}
-                    disabled={analysis.recommendedPipeline === 'manual-review'}
-                    className="px-2.5 py-1 text-[11px] font-semibold rounded border border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-60 disabled:cursor-not-allowed dark:border-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
-                  >
-                    Use recommended pipeline
-                  </button>
                   <button
                     onClick={handlePrepareEmbroideryObjects}
                     disabled={isPreparingObjects}
@@ -4263,24 +4058,15 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                     {isPreparingObjects ? 'Preparing Objects...' : 'Prepare Embroidery Objects'}
                   </button>
                   <button
-                    onClick={() => setAnalysisChoice('manual')}
-                    className="px-2.5 py-1 text-[11px] font-semibold rounded border border-border-subtle text-text-secondary hover:text-foreground hover:bg-surface"
-                  >
-                    Choose another pipeline
-                  </button>
-                  <button
                     onClick={handleContinueWithCurrentFlow}
                     className="px-2.5 py-1 text-[11px] font-semibold rounded border border-border-subtle text-text-secondary hover:text-foreground hover:bg-surface"
                   >
-                    Continue with current flow
+                    Continue with current settings
                   </button>
                 </div>
 
                 {analysisChoice === 'recommended' && (
-                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400">Applied recommended treatment. You can still change the Stitch Plan below or override tracing in Advanced tracing options.</p>
-                )}
-                {analysisChoice === 'manual' && (
-                  <p className="text-[11px] text-text-muted">Choose a treatment above, then adjust the Stitch Plan or tracing options if needed.</p>
+                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400">Automatic settings are ready. You can still adjust the stitch plan or advanced tracing settings.</p>
                 )}
                 {analysisChoice === 'continue' && (
                   <p className="text-[11px] text-text-muted">
@@ -4289,9 +4075,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                       : 'Keeping current settings. Analysis is shown as guidance only.'}
                   </p>
                 )}
-                {analysisChoice === 'override' && (
-                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400">Using your manual classification instead of the automatic recommendation.</p>
-                )}
+                  </div>
+                </details>
 
                 {prepareError && (
                   <p className="text-[11px] text-red-600 dark:text-red-400">{prepareError}</p>
@@ -4635,7 +4420,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                     ))}
                   </select>
                   <p className="text-[10px] text-text-muted mt-0.5">
-                    The treatment sets the default; this changes how shapes are sewn. {selectedStitchType.hint}
+                  This controls how shapes are sewn. {selectedStitchType.hint}
                   </p>
                   {!useTracedSatin && !settings.outlineOnly && settings.stitchType !== 'running_stitch' && (
                     <div className="mt-3">
@@ -4811,93 +4596,6 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             </div>
 
             <div className="space-y-3">
-              <div>
-                <details className="rounded-lg border border-border-subtle bg-background/50">
-                  <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-text-secondary">
-                    Advanced tracing options
-                  </summary>
-                  <div className="space-y-3 px-3 pb-3">
-                    <p className="text-[10px] text-text-muted">
-                      The treatment above chooses these settings automatically. Change them only to override how the source is traced.
-                    </p>
-                    <div>
-                      <label className="text-xs font-medium text-text-secondary block mb-1">Tracing mode</label>
-                      <select
-                        value={settings.artworkStyle}
-                        onChange={(e) => {
-                          const style = e.target.value as EmbroiderySettings['artworkStyle'];
-                          setSettings(current => ({ ...current, letteringGraphics: false, perceptionCategoryHint: 'auto' }));
-                          if (style === 'line_art' && !userEditedStitchType.current && FILL_ONLY_TYPES.has(settings.stitchType)) {
-                            clearActivePreset();
-                            setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'outline_light_fill' }));
-                            setLastResult(null);
-                          } else if (style === 'logo' && !userEditedStitchType.current) {
-                            clearActivePreset();
-                            setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'auto_fill' }));
-                            setLastResult(null);
-                          } else if ((style === 'cartoon_render' || style === 'shaded') && !userEditedStitchType.current) {
-                            clearActivePreset();
-                            setSettings(current => ({ ...current, artworkStyle: style, stitchType: 'outline_light_fill' }));
-                            setLastResult(null);
-                          } else {
-                            update('artworkStyle', style);
-                          }
-                        }}
-                        className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
-                        aria-label="Tracing mode"
-                      >
-                        <option value="auto">Auto-detect</option>
-                        <option value="line_art">Line art (outlines, text, clean drawings)</option>
-                        <option value="logo">{settings.letteringGraphics
-                          ? 'Lettering & graphics (crisp color regions)'
-                          : 'Logo / flat graphic (crisp regions)'}</option>
-                        <option value="cartoon_render">Cartoon render / plush character</option>
-                        <option value="shaded">Shaded / photo (detailed texture)</option>
-                      </select>
-                      <p className="text-[10px] text-text-muted mt-0.5">
-                        {settings.artworkStyle === 'auto'
-                          ? 'Automatically chooses line, logo, character, or shaded tracing.'
-                          : settings.artworkStyle === 'line_art'
-                          ? 'Centerline for outline stitches; fill tracing for filled lettering.'
-                          : settings.artworkStyle === 'logo'
-                          ? 'Keeps hard color edges and removes stray pixels.'
-                          : settings.artworkStyle === 'cartoon_render'
-                          ? 'Simplifies soft renders into larger stitchable color regions.'
-                          : 'Keeps more source texture for detailed images and photos.'}
-                      </p>
-                    </div>
-                    {settings.artworkStyle === 'auto' && (
-                      <div>
-                        <label className="text-xs font-medium text-text-secondary block mb-1">Image category hint</label>
-                        <select
-                          value={settings.perceptionCategoryHint ?? 'auto'}
-                          onChange={(e) => {
-                            const hint = e.target.value as NonNullable<EmbroiderySettings['perceptionCategoryHint']>;
-                            clearActivePreset();
-                            setSettings(current => ({ ...current, perceptionCategoryHint: hint }));
-                            setLastResult(null);
-                          }}
-                          className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
-                          aria-label="Image category hint"
-                          data-testid="perception-category-hint"
-                        >
-                          <option value="auto">Auto-detect</option>
-                          <option value="architecture">Architecture</option>
-                          <option value="logo">Logo / brand mark</option>
-                          <option value="cartoon">Cartoon / character</option>
-                          <option value="botanical">Botanical</option>
-                          <option value="figure">Figure / person</option>
-                          <option value="other">Other / unsure</option>
-                        </select>
-                        <p className="text-[10px] text-text-muted mt-0.5">
-                          This hint only affects automatic tracing and is hidden when a tracing mode is selected.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </details>
-              </div>
-
               <div>
                 <span className="text-xs font-medium text-text-secondary block mb-2">Thread Colors</span>
                 <div className="grid grid-cols-4 gap-2">
@@ -5128,22 +4826,6 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             </div>
           )}
 
-          {perceptionVerdict && (
-            <div
-              data-testid="perception-badge"
-              className="inline-flex items-center gap-1.5 self-start rounded-full border border-border-subtle bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-text-muted"
-              title="Detected by the perception classifier"
-            >
-              <span className="text-text-muted/70">Detected:</span>
-              <span className="text-text capitalize">{perceptionVerdict.category}</span>
-              {perceptionVerdict.confidence !== null && (
-                <span className="text-text-muted/70 font-mono">
-                  {Math.round(perceptionVerdict.confidence * 100)}%
-                </span>
-              )}
-            </div>
-          )}
-
           {effectiveExportMode === 'direct' && (
             isColorTracing ? (
               <div className="flex items-center justify-center h-[60px] rounded-lg border border-border-subtle bg-white">
@@ -5250,7 +4932,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             <div className="rounded-lg border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800/60 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
               <p className="font-semibold">Automatic machine export is disabled for this source.</p>
               <p className="mt-1">{manualReviewExportReason}</p>
-              <p className="mt-1 text-amber-700 dark:text-amber-300">Choose a manual classification above if this is a clean logo, cartoon, line drawing, or photo-ready source.</p>
+              <p className="mt-1 text-amber-700 dark:text-amber-300">This image may need cleanup or specialist digitizing before it can produce a reliable machine file.</p>
             </div>
           )}
 

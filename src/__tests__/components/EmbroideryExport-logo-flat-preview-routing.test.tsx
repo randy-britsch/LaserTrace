@@ -39,11 +39,9 @@ const COMPACT_DIRECT_LOGO_SVG = `<svg viewBox="0 0 100 100"><g fill-rule="evenod
 const PATCH_FILLED_SVG = '<svg viewBox="0 0 100 100"><path d="M10 10 L90 10 L90 90 L10 90 Z" fill="#111111" data-trace-mode="cartoon_render" data-fill-mode="solid"/></svg>';
 const MODERN_COMPARE_PREVIEW_SVG = '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g id="coordinate-preview"><path d="M0 0 L20 20"/></g></svg>';
 
-function getTracingModeSelect() {
-  const summary = screen.getByText('Advanced tracing options');
-  const details = summary.closest('details');
-  if (details && !details.open) fireEvent.click(summary);
-  return screen.getByLabelText('Tracing mode');
+function openAnalysisDetails() {
+  const summary = screen.getByText('Analysis details');
+  if (!summary.closest('details')?.open) fireEvent.click(summary);
 }
 
 type TestPipeline = 'logo-fill' | 'lettering-graphics' | 'line-running' | 'patch-simplified' | 'manual-review' | 'flat-opaque-character' | 'flat-opaque-illustration';
@@ -243,7 +241,7 @@ function blobToBytes(blob: Blob): Promise<Uint8Array> {
 }
 
 async function driveToCoordinates() {
-  await waitFor(() => expect(screen.getByText(/Recommended pipeline:/)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText('Image check complete')).toBeInTheDocument());
 
   fireEvent.click(screen.getByText('Prepare Embroidery Objects'));
   await waitFor(() => expect(screen.getByText('Object summary')).toBeInTheDocument());
@@ -573,27 +571,20 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     },
   );
 
-  it('honors Logo + Auto-fill when the analyzer initially calls an image a flat illustration', async () => {
+  it('keeps treatment controls hidden while automatically routing flat illustrations', async () => {
     const fetchMock = installFetchMock('flat-opaque-illustration');
     renderExport('beta-ready', jest.fn(), jest.fn(), jest.fn());
 
     await waitFor(() => expect(previewSource()).toBe('legacy'));
-    fireEvent.change(getTracingModeSelect(), { target: { value: 'logo' } });
-
     await waitFor(() => {
       const traceBodies = fetchMock.mock.calls
         .filter(([input]) => normalizeUrl(input).endsWith('/api/color-trace'))
         .map(([, init]) => JSON.parse((init as RequestInit).body as string));
-      expect(traceBodies.some((body) => body.artworkStyle === 'logo' && body.traceProfile === undefined)).toBe(true);
+      expect(traceBodies.some((body) => body.artworkStyle === 'cartoon_render' && body.traceProfile === 'flat-outlined-illustration')).toBe(true);
     });
-    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
-    await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled());
-    expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(true);
-    const exportedBlob = jest.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
-    expect(exportedBlob).toBeInstanceOf(Blob);
-    expect(String.fromCharCode(...(await blobToBytes(exportedBlob as Blob)))).toBe('modern-pes-bytes');
+    expect(screen.queryByText('Advanced tracing options')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Tracing mode')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Image category hint')).not.toBeInTheDocument();
   });
 
   it('disables direct machine export for manual-review sources', async () => {
@@ -604,7 +595,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     renderExport('beta-ready', onColorSvgChange, onStitchPlanChange);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByText(/Recommended pipeline:/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Image check complete')).toBeInTheDocument());
     await waitFor(() => expect(previewSource()).toBe('blocked'));
 
     const downloadButton = screen.getByRole('button', { name: 'Download PES file' });
@@ -619,7 +610,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
   });
 
   it('lets an explicit continue action unblock the current flow for manual-review sources', async () => {
-    const fetchMock = installFetchMock('manual-review');
+    installFetchMock('manual-review');
     const onColorSvgChange = jest.fn();
     const onStitchPlanChange = jest.fn();
 
@@ -628,7 +619,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     await waitFor(() => expect(previewSource()).toBe('blocked'));
     expect(screen.getByRole('button', { name: 'Download PES file' })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Continue with current flow' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue with current settings' }));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Download PES file' })).toBeEnabled());
     await waitFor(() => expect(previewSource()).toBe('legacy'));
@@ -636,55 +627,37 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(screen.queryByText('Automatic machine export is disabled for this source.')).not.toBeInTheDocument();
   });
 
-  it('lets the user manually classify a manual-review source as a logo', async () => {
-    const fetchMock = installFetchMock('manual-review');
-    const onColorSvgChange = jest.fn();
-    const onStitchPlanChange = jest.fn();
-    const onModernPreviewChange = jest.fn();
-    const onPreviewDiagnosticsChange = jest.fn();
-
-    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange, onModernPreviewChange, onPreviewDiagnosticsChange);
+  it('keeps treatment categories out of the image analysis UI', async () => {
+    installFetchMock('manual-review');
+    renderExport('beta-ready', jest.fn(), jest.fn());
 
     await waitFor(() => expect(previewSource()).toBe('blocked'));
-
-    fetchMock.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Logo / brand' }));
-
-    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
-    await waitFor(() => {
-      const traceCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
-      expect(traceCall).toBeTruthy();
-      const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
-      expect(body.artworkStyle).toBe('logo');
-      expect(body.perceptionCategoryHint).toBe('logo');
-    });
-    expect(screen.getByText(/Using your manual classification/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Download PES file' })).toBeEnabled();
+    expect(screen.getByText('Image check complete')).toBeInTheDocument();
+    expect(screen.getByText(/This source needs cleanup or manual digitizing/i)).toBeInTheDocument();
+    expect(screen.queryByText('Embroidery treatment')).not.toBeInTheDocument();
+    expect(screen.queryByText(/The treatment sets the default/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Automatic: (Logo|Lettering|Line art|Illustration)/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Logo / brand' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download PES file' })).toBeDisabled();
   });
 
   it('uses the lettering treatment for both the preview and PES after an illustration classification', async () => {
     const traceSvg = `<svg width="100mm" height="100mm" viewBox="0 0 100 100">
       <path fill="#000000" fill-rule="evenodd" d="M10 10H90V90H10Z M30 30H70V70H30Z"/>
     </svg>`;
-    const fetchMock = installFetchMock('flat-opaque-illustration', traceSvg);
+    const fetchMock = installFetchMock('lettering-graphics', traceSvg);
     const onStitchPlanChange = jest.fn();
     renderExport('beta-ready', jest.fn(), onStitchPlanChange);
 
-    await screen.findByText(/Automatic: illustration/i);
-    fetchMock.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Lettering & graphics' }));
-
+    await screen.findByText('Image check complete');
     await waitFor(() => {
       const traceCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
       expect(traceCall).toBeTruthy();
       const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
       expect(body.artworkStyle).toBe('logo');
-      expect(body.traceProfile).toBe('flat-outlined-illustration');
     });
     await waitFor(() => expect(previewSource()).toBe('legacy'));
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(100));
-    expect(screen.getByRole('button', { name: 'Lettering & graphics' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Logo / brand' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByText(/Short jumps between shapes may leave visible connecting threads/)).toBeInTheDocument();
 
     fetchMock.mockClear();
@@ -704,11 +677,9 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect((fillRows.at(-1)! - fillRows[0]) / (10 * (fillRows.length - 1))).toBeLessThanOrEqual(0.25);
     expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Automatic' }));
-    expect(screen.getByRole('button', { name: 'Lettering & graphics' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('keeps a manual treatment selected when automatic analysis finishes afterward', async () => {
+  it('applies automatic settings when analysis finishes', async () => {
     const traceSvg = '<svg viewBox="0 0 100 100"><path fill="#111111" d="M10 10H90V90H10Z"/></svg>';
     let resolveAnalyze: ((response: ReturnType<typeof makeJsonResponse>) => void) | null = null;
     const fetchMock = jest.fn((input: RequestInfo | URL) => {
@@ -725,16 +696,13 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     renderExport('beta-ready', jest.fn(), jest.fn());
 
     await waitFor(() => expect(resolveAnalyze).toBeInstanceOf(Function));
-    fireEvent.click(screen.getByRole('button', { name: 'Lettering & graphics' }));
-    expect(screen.getByRole('button', { name: 'Lettering & graphics' })).toHaveAttribute('aria-pressed', 'true');
-
     await act(async () => {
       resolveAnalyze?.(makeJsonResponse(makeAnalyzeResponse('logo-fill')));
     });
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Lettering & graphics' })).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.getByRole('combobox', { name: 'Embroidery stitch plan' })).toHaveValue('auto_fill_outline');
+      expect(screen.getByText('Image check complete')).toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: 'Embroidery stitch plan' })).toHaveValue('auto_fill');
     });
   });
 
@@ -747,10 +715,10 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     const onPreviewDiagnosticsChange = jest.fn();
     renderExport('beta-ready', jest.fn(), onStitchPlanChange, undefined, onPreviewDiagnosticsChange);
 
-    await screen.findByText(/Automatic: lettering & graphics/i);
+    await screen.findByText('Image check complete');
     await waitFor(() => expect(previewSource()).toBe('legacy'));
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(100));
-    expect(screen.getByRole('spinbutton', { name: 'Row Spacing (mm)' })).toHaveValue(0.25);
+    expect(screen.getByRole('spinbutton', { name: 'Row Spacing (mm)' })).toHaveValue(0.2);
     expect(screen.getByRole('combobox', { name: 'Embroidery fill method' })).toHaveValue('tatami');
     expect(screen.getByRole('combobox', { name: 'Embroidery fill method' })).toBeEnabled();
     expect(onPreviewDiagnosticsChange.mock.calls.at(-1)?.[0]?.detectedFamily).toBe('lettering-graphics');
@@ -773,24 +741,17 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(readPes(await blobToBytes(exportedBlob)).stitchCount).toBeGreaterThan(100);
     expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/embroidery/compare'))).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Logo / brand' }));
-    await waitFor(() => expect(previewSource()).toBe('modern-logo-flat'));
-    expect(screen.getByRole('combobox', { name: 'Embroidery fill method' })).toHaveValue('tatami_underlay');
-    fireEvent.click(screen.getByRole('button', { name: 'Automatic' }));
-    await waitFor(() => expect(previewSource()).toBe('legacy'));
-    expect(screen.getByRole('combobox', { name: 'Embroidery fill method' })).toHaveValue('tatami');
   });
 
   it('defaults transparent lettering to supported tatami and keeps top fill selectable', async () => {
     const traceSvg = `<svg width="100mm" height="100mm" viewBox="0 0 100 100">
       <path fill="#996633" fill-rule="evenodd" d="M10 10H40V30H10Z M60 10H90V30H60Z"/>
     </svg>`;
-    installFetchMock('patch-simplified', traceSvg, false, false, true);
+    installFetchMock('lettering-graphics', traceSvg, false, false, true);
     const onStitchPlanChange = jest.fn();
     renderExport('beta-ready', jest.fn(), onStitchPlanChange);
 
-    await screen.findByText(/Automatic: illustration/i);
-    fireEvent.click(screen.getByRole('button', { name: 'Lettering & graphics' }));
+    await screen.findByText('Image check complete');
     expect(screen.getByRole('combobox', { name: 'Embroidery stitch plan' })).toHaveValue('auto_fill_outline');
     const fillMethod = screen.getByRole('combobox', { name: 'Embroidery fill method' });
     expect(fillMethod).toHaveValue('tatami_underlay');
@@ -811,7 +772,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     installFetchMock('logo-fill', traceSvg, false, true, true);
     renderExport('beta-ready', jest.fn(), jest.fn());
 
-    await screen.findByText(/Automatic: lettering & graphics/i);
+    await screen.findByText('Image check complete');
     expect(screen.getByRole('combobox', { name: 'Embroidery stitch plan' })).toHaveValue('auto_fill_outline');
     expect(screen.getByRole('combobox', { name: 'Embroidery fill method' }))
       .toHaveValue('tatami_underlay');
@@ -830,13 +791,13 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     const onPreviewDiagnosticsChange = jest.fn();
     renderExport('beta-ready', jest.fn(), onStitchPlanChange, undefined, onPreviewDiagnosticsChange);
 
-    await screen.findByText(/Automatic: lettering & graphics/i);
-    expect(screen.getByText(/Detected type:/).textContent).toContain('lettering & graphics');
-    expect(screen.getByText(/Recommended pipeline:/).textContent).toContain('Lettering & graphics');
+    await screen.findByText('Image check complete');
+    openAnalysisDetails();
+    expect(screen.queryByText(/Detected type:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Recommended pipeline:/)).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Embroidery fill method' }))
       .toHaveValue('tatami_underlay');
-    expect(getTracingModeSelect())
-      .toHaveDisplayValue('Lettering & graphics (crisp color regions)');
+    expect(screen.queryByLabelText('Tracing mode')).not.toBeInTheDocument();
     await waitFor(() => expect(previewSource()).toBe('legacy'));
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(100));
     expect(new Set(onStitchPlanChange.mock.calls.at(-1)?.[0]?.blocks.map((block: { color: string }) => block.color)).size)
@@ -853,7 +814,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     const onStitchPlanChange = jest.fn();
     renderExport('beta-ready', jest.fn(), onStitchPlanChange);
 
-    await screen.findByText(/Automatic: lettering & graphics/i);
+    await screen.findByText('Image check complete');
     const fillMethod = screen.getByRole('combobox', { name: 'Embroidery fill method' });
     expect(fillMethod).toHaveValue('tatami');
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(100));
@@ -882,11 +843,10 @@ describe('EmbroideryExport logo-flat preview routing', () => {
       <path fill="#eadecd" d="M55 8H90V43H55Z"/>
       <path fill="#b6c0a8" d="M10 10H40V40H10Z"/>
     </svg>`;
-    const fetchMock = installFetchMock('logo-fill', traceSvg, true);
+    const fetchMock = installFetchMock('lettering-graphics', traceSvg, true, true);
     renderExport('beta-ready', jest.fn(), jest.fn());
 
-    await screen.findByText(/Automatic: logo/i);
-    fireEvent.click(screen.getByRole('button', { name: 'Lettering & graphics' }));
+    await screen.findByText('Image check complete');
     await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Row Spacing (mm)' })).toHaveValue(0.2));
 
     fireEvent.click(screen.getByRole('button', { name: 'Download PES file' }));
@@ -910,33 +870,16 @@ describe('EmbroideryExport logo-flat preview routing', () => {
     expect(fetchMock.mock.calls.some(([input]) => normalizeUrl(input).endsWith('/api/color-trace'))).toBe(true);
   });
 
-  it('lets the user override automatic treatment and then restore it', async () => {
-    const fetchMock = installFetchMock('logo-fill');
-    const onColorSvgChange = jest.fn();
-    const onStitchPlanChange = jest.fn();
+  it('does not display treatment categories in the analysis UI', async () => {
+    installFetchMock('logo-fill');
+    renderExport('beta-ready', jest.fn(), jest.fn());
 
-    renderExport('beta-ready', onColorSvgChange, onStitchPlanChange);
-
-    const automaticButton = await screen.findByRole('button', { name: 'Automatic' });
-    await waitFor(() => expect(automaticButton).toHaveAttribute('aria-pressed', 'true'));
-    expect(screen.getByText(/Automatic: logo/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cartoon' }));
-    expect(screen.getByRole('button', { name: 'Cartoon' })).toHaveAttribute('aria-pressed', 'true');
-    expect(automaticButton).toHaveAttribute('aria-pressed', 'false');
-
-    fetchMock.mockClear();
-    fireEvent.click(automaticButton);
-
-    await waitFor(() => expect(automaticButton).toHaveAttribute('aria-pressed', 'true'));
-    await waitFor(() => {
-      const traceCalls = fetchMock.mock.calls.filter(([input]) => normalizeUrl(input).endsWith('/api/color-trace'));
-      const traceCall = traceCalls.at(-1);
-      expect(traceCall).toBeTruthy();
-      const body = JSON.parse((traceCall?.[1] as RequestInit).body as string);
-      expect(body.artworkStyle).toBe('logo');
-      expect(body.perceptionCategoryHint).toBe('logo');
-    });
+    await screen.findByText('Image check complete');
+    expect(screen.queryByText('Embroidery treatment')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Detected type:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Recommended pipeline:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Logo / brand' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cartoon' })).not.toBeInTheDocument();
   });
 
   it('still auto-analyzes and routes the modern preview under React Strict Mode', async () => {
@@ -980,7 +923,7 @@ describe('EmbroideryExport logo-flat preview routing', () => {
 
     const coordinateCall = fetchMock.mock.calls.find(([input]) => normalizeUrl(input).endsWith('/api/embroidery/coordinates'));
     expect(coordinateCall).toBeTruthy();
-    expect(JSON.parse((coordinateCall?.[1] as RequestInit).body as string).options.defaultFillSpacingMm).toBe(0.4);
+    expect(JSON.parse((coordinateCall?.[1] as RequestInit).body as string).options.defaultFillSpacingMm).toBe(0.35);
   });
 
   it('uses sparse fill spacing for patch-simplified coordinate generation', async () => {

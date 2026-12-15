@@ -239,7 +239,7 @@ function normalizeUrl(input: RequestInfo | URL): string {
 }
 
 async function driveToCoordinateSummary() {
-  await waitFor(() => expect(screen.getByText(/Recommended pipeline:/)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText('Image check complete')).toBeInTheDocument());
 
   fireEvent.click(screen.getByText('Prepare Embroidery Objects'));
   await waitFor(() => expect(screen.getByText('Object summary')).toBeInTheDocument());

@@ -34,6 +34,7 @@ export function createEmbroideryAnalysis(metrics: EmbroideryImageMetrics): Embro
     && isMultiLineLetteringGraphics(metrics));
   const paleGraphic = isPaleGraphicOnWhite(metrics);
   const flatPrint = classificationReason === 'flat-chromatic-print-on-white'
+    || classificationReason === 'opaque-emblem-logo'
     || classificationReason === 'transparent-multicolor-lettering'
     || classificationReason === 'opaque-monochrome-lettering'
     || classificationReason === 'opaque-monochrome-graphic-with-lettering'
@@ -143,6 +144,9 @@ export function classifyEmbroideryMetrics(
     && !metrics.hasGradients;
   const antialiasedMonochromeLineArt = isAntialiasedMonochromeLineArt(metrics);
   const thinChromaticLineArt = isThinChromaticLineArt(metrics);
+  const vectorLineArt = (metrics.vectorOpenStrokePathCount ?? 0) >= 2
+    && metrics.hasTransparentBackground
+    && metrics.isMostlyMonochrome;
   const opaqueMonochromeWordmarkLogo = isOpaqueMonochromeWordmarkLogo(metrics);
   const opaqueBoldMultilineLettering = isOpaqueBoldMultilineLettering(metrics);
 
@@ -152,6 +156,24 @@ export function classifyEmbroideryMetrics(
       recommendedPipeline: 'manual-review',
       confidence: 0.96,
       classificationReason: 'baked-checkerboard-background',
+    };
+  }
+
+  if (vectorLineArt) {
+    return {
+      detectedType: 'line-art',
+      recommendedPipeline: 'line-running',
+      confidence: 0.96,
+      classificationReason: 'svg-open-strokes',
+    };
+  }
+
+  if ((metrics.vectorOpenStrokePathCount ?? 0) > 0 && metrics.hasTransparentBackground) {
+    return {
+      detectedType: 'illustration',
+      recommendedPipeline: 'manual-review',
+      confidence: 0.6,
+      classificationReason: 'sparse-svg-strokes',
     };
   }
 
@@ -384,10 +406,13 @@ export function classifyEmbroideryMetrics(
   }
 
   return {
-    detectedType: 'logo',
-    recommendedPipeline: 'logo-fill',
-    confidence: 0.66,
-    classificationReason: 'logo-fallback',
+    // Unknown artwork should not silently inherit the logo fill strategy. The
+    // specialized routes above require positive evidence; when none matched,
+    // leave the choice to review instead of treating a fallback as a finding.
+    detectedType: 'illustration',
+    recommendedPipeline: 'manual-review',
+    confidence: 0.35,
+    classificationReason: 'ambiguous-source',
   };
 }
 
@@ -438,6 +463,7 @@ function isOpaqueWhiteBackgroundLogo(
 
 function isOpaqueMonochromeSilhouetteMark(metrics: EmbroideryImageMetrics): boolean {
   const aspectRatio = aspectRatioForMetrics(metrics);
+  const subjectTinyDetailScore = metrics.subjectTinyDetailScore ?? metrics.tinyDetailScore;
   return (
     !metrics.hasTransparentBackground
     && metrics.isMostlyMonochrome
@@ -451,12 +477,12 @@ function isOpaqueMonochromeSilhouetteMark(metrics: EmbroideryImageMetrics): bool
     && (metrics.gradientScore ?? 1) <= 0.18
     && metrics.edgeDensity >= 0.03
     && metrics.edgeDensity <= 0.18
-    && metrics.tinyDetailScore <= 0.75
+    && subjectTinyDetailScore <= 0.85
     && metrics.connectedComponentCount <= 32
     && (metrics.letteringRowBandCount ?? 0) < 2
     && aspectRatio >= 0.65
     && aspectRatio <= 1.5
-    && Math.max(metrics.width, metrics.height) >= 600
+    && Math.max(metrics.width, metrics.height) >= 400
   );
 }
 
@@ -487,18 +513,26 @@ function isOpaqueEmblemLogo(
   signals: LogoDetectionSignals,
 ): boolean {
   const aspectRatio = aspectRatioForMetrics(metrics);
+  const hasFlatPaletteDespiteAntialiasing = metrics.hasGradients
+    && metrics.format !== 'jpeg'
+    && metrics.format !== 'jpg'
+    && metrics.tinyDetailScore <= 0.05
+    && signals.dominantColorCount <= 8
+    && signals.largeFlatRegionRatio >= 0.55
+    && signals.gradientScore <= 0.65
+    && (metrics.chromaticSolidInteriorRatio ?? 0) >= 0.5;
   return (
     !metrics.hasTransparentBackground
     && (metrics.nearWhiteRatio ?? 0) >= 0.35
     && metrics.estimatedColorCount <= 192
-    && !metrics.hasGradients
+    && (!metrics.hasGradients || hasFlatPaletteDespiteAntialiasing)
     && metrics.tinyDetailScore <= 0.22
     && metrics.edgeDensity >= 0.035
     && metrics.edgeDensity <= 0.22
     && metrics.connectedComponentCount <= 32
     && signals.dominantColorCount <= 12
     && signals.largeFlatRegionRatio >= 0.55
-    && signals.gradientScore <= 0.35
+    && signals.gradientScore <= (hasFlatPaletteDespiteAntialiasing ? 0.65 : 0.35)
     && aspectRatio >= 0.7
     && aspectRatio <= 2.2
   );
@@ -1149,7 +1183,36 @@ async function computeEmbroideryMetrics(imageBuffer: Buffer): Promise<Embroidery
     subjectFlatColorShare,
     subjectEffectiveColorCount,
     letteringRowBandCount,
+    ...(format === 'svg' ? { vectorOpenStrokePathCount: countOpenUnfilledSvgStrokes(imageBuffer) } : {}),
   };
+}
+
+function countOpenUnfilledSvgStrokes(imageBuffer: Buffer): number {
+  const svg = imageBuffer.toString('utf8');
+  const elements = svg.matchAll(/<(path|polyline|line)\b([^>]*)>/gi);
+  let count = 0;
+
+  for (const [, tagName, rawAttributes] of elements) {
+    const attributes = new Map<string, string>();
+    for (const [, name, quotedValue, unquotedValue] of rawAttributes.matchAll(
+      /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g,
+    )) {
+      attributes.set(name.toLowerCase(), quotedValue ?? unquotedValue ?? '');
+    }
+    const style = attributes.get('style') ?? '';
+    const styleValue = (property: string) =>
+      style.match(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, 'i'))?.[1]?.trim();
+    const stroke = attributes.get('stroke') ?? styleValue('stroke');
+    const fill = attributes.get('fill') ?? styleValue('fill');
+    const tag = tagName.toLowerCase();
+    const pathData = attributes.get('d') ?? '';
+    const isOpenPath = tag !== 'path' || !/\bz\s*$/i.test(pathData);
+    const isUnfilled = tag === 'line' || fill?.toLowerCase() === 'none';
+
+    if (stroke && stroke.toLowerCase() !== 'none' && isUnfilled && isOpenPath) count++;
+  }
+
+  return count;
 }
 
 function buildLogoDetectionSignals(metrics: EmbroideryImageMetrics): LogoDetectionSignals {
@@ -1295,8 +1358,6 @@ function computeAlternatingRepeatRatio(
       const second = gray[secondIndex];
       const third = gray[thirdIndex];
 
-      if (first < 120 || second < 120 || third < 120) continue;
-
       eligibleSamples++;
       if (Math.abs(first - third) <= 12 && Math.abs(first - second) >= 24) {
         alternatingRepeats++;
@@ -1315,7 +1376,6 @@ function computeEdgeDensity(gray: Uint8Array, width: number, height: number): nu
 
   for (let y = 1; y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
-      const idx = y * width + x;
       const gx =
         -gray[(y - 1) * width + (x - 1)] + gray[(y - 1) * width + (x + 1)]
         - 2 * gray[y * width + (x - 1)] + 2 * gray[y * width + (x + 1)]

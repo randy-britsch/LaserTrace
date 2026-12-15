@@ -1,6 +1,11 @@
 import { NextRequest } from 'next/server';
 import sharp from 'sharp';
 import { POST } from '@/app/api/embroidery/analyze/route';
+import { classifyEmbroideryMetrics } from '@/lib/embroidery/analyze';
+import { analyzeEmbroideryImage } from '@/lib/embroidery/analyze';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { EmbroideryImageMetrics } from '@/lib/embroidery/types';
 
 function buildRequest(body: Record<string, unknown>, headers?: Record<string, string>): NextRequest {
   const jsonBody = JSON.stringify(body);
@@ -69,6 +74,44 @@ async function createGradientDataUrl(): Promise<string> {
 }
 
 describe('POST /api/embroidery/analyze', () => {
+  it('does not guess logo-fill when no specialized artwork evidence matches', () => {
+    const metrics: EmbroideryImageMetrics = {
+      width: 1200,
+      height: 320,
+      format: 'png',
+      hasAlpha: false,
+      hasTransparentBackground: false,
+      estimatedColorCount: 10,
+      dominantColors: ['#434343', '#bdbdbd'],
+      hasGradients: false,
+      isMostlyMonochrome: false,
+      edgeDensity: 0.42,
+      tinyDetailScore: 0.98,
+      connectedComponentCount: 240,
+      dominantColorCount: 10,
+      largeFlatRegionRatio: 0.12,
+      gradientScore: 0.2,
+      textOrMarkLikeShapeCount: 0,
+      aspectRatio: 3.75,
+      nearWhiteRatio: 0.12,
+      chromaticForegroundRatio: 0.4,
+      chromaticSolidInteriorRatio: 0.4,
+      bakedCheckerboardScore: 0,
+      subjectCoverage: 0.8,
+      subjectComponentCount: 240,
+      subjectTinyDetailScore: 0.98,
+      subjectFlatColorShare: 0.12,
+      subjectEffectiveColorCount: 10,
+      letteringRowBandCount: 0,
+    };
+
+    expect(classifyEmbroideryMetrics(metrics)).toMatchObject({
+      detectedType: 'illustration',
+      recommendedPipeline: 'manual-review',
+      confidence: 0.35,
+      classificationReason: 'ambiguous-source',
+    });
+  });
   it('returns 400 for missing image data', async () => {
     const res = await POST(buildRequest({ imageData: '' }));
     const data = await res.json();
@@ -170,6 +213,53 @@ describe('POST /api/embroidery/analyze', () => {
         recommendedMinWidthMm: expect.any(Number),
         warnings: expect.any(Array),
       },
+    });
+  });
+});
+
+describe('embroidery analyzer sample regressions', () => {
+  it('recognizes the star logo and mountain badge as logo artwork', async () => {
+    for (const sample of ['star-logo.png', 'mountain-badge.png']) {
+      const image = fs.readFileSync(path.join(process.cwd(), 'public/samples', sample));
+      const analysis = await analyzeEmbroideryImage(image);
+
+      expect(analysis.recommendedPipeline).toBe('logo-fill');
+      expect(analysis.detectedType).toBe('logo');
+      if (sample === 'mountain-badge.png') {
+        expect(analysis.color.estimatedColorCount).toBeLessThanOrEqual(8);
+        expect(analysis.color.hasGradients).toBe(false);
+        expect(analysis.stitchability.score).toBeGreaterThan(70);
+      }
+    }
+  });
+
+  it('recognizes open-stroke SVG artwork as line art and sends sparse strokes for review', async () => {
+    const lineArt = fs.readFileSync(path.join(process.cwd(), 'test-fixtures/embroidery/line-art-simple.svg'));
+    const openPaths = fs.readFileSync(path.join(process.cwd(), 'test-fixtures/embroidery/line-art-open-paths.svg'));
+    const sparseArt = fs.readFileSync(path.join(process.cwd(), 'test-fixtures/embroidery/line-art-tiny-specks.svg'));
+
+    expect(await analyzeEmbroideryImage(lineArt)).toMatchObject({
+      detectedType: 'line-art',
+      recommendedPipeline: 'line-running',
+      classificationReason: 'svg-open-strokes',
+    });
+    expect(await analyzeEmbroideryImage(openPaths)).toMatchObject({
+      detectedType: 'line-art',
+      recommendedPipeline: 'line-running',
+      classificationReason: 'svg-open-strokes',
+    });
+    expect(await analyzeEmbroideryImage(sparseArt)).toMatchObject({
+      recommendedPipeline: 'manual-review',
+      classificationReason: 'sparse-svg-strokes',
+    });
+  });
+
+  it('flags a black-and-white checkerboard as a baked background', async () => {
+    const image = fs.readFileSync(path.join(process.cwd(), 'e2e/fixtures/checkerboard.png'));
+    expect(await analyzeEmbroideryImage(image)).toMatchObject({
+      detectedType: 'photo',
+      recommendedPipeline: 'manual-review',
+      classificationReason: 'baked-checkerboard-background',
     });
   });
 });

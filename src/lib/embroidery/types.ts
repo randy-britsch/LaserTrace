@@ -12,6 +12,7 @@ export interface EmbroideryAnalysis {
   recommendedPipeline: EmbroideryPipelineRecommendation;
   /** Use lettering-safe fill routing for a separated, multi-line composition. */
   recommendedLetteringGraphics?: boolean;
+  /** Rule-based routing score for diagnostics; this is not a calibrated probability. */
   confidence: number;
   /**
    * Short machine-readable reason for the chosen pipeline (diagnostic only).
@@ -73,4 +74,6 @@ export interface EmbroideryImageMetrics {
   subjectEffectiveColorCount?: number;
   /** Count of broad, vertically separated foreground rows at analysis resolution. */
   letteringRowBandCount?: number;
+  /** SVG paths drawn as open, unfilled strokes, when the source is an SVG. */
+  vectorOpenStrokePathCount?: number;
 }
