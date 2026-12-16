@@ -936,6 +936,10 @@ describe('EmbroideryExport', () => {
     expect(screen.getByRole('checkbox', { name: 'Use in embroidery' })).toBeChecked();
     expect(screen.getByRole('button', { name: 'Choose font for region 1' })).toHaveTextContent('Allegria 55 (Satin)');
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(0));
+    expect(digitizeWithEngineMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ stitchType: 'auto_fill_outline', rowSpacing: 0.2, fillStitchLength: 3 }),
+    );
     const encodeSpy = jest.spyOn(stitchEncoder, 'encode');
     fireEvent.click(screen.getByLabelText('Download PES file'));
     await waitFor(() => expect(encodeSpy).toHaveBeenCalledWith(

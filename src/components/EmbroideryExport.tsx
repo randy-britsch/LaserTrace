@@ -1222,6 +1222,19 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const textOnlyDesignActive = textOnlyEditorMode && showTextOverlay;
   const isDirectSvgUpload = Boolean(svgContent) && !sourceImageData && !importedPlan && !textOnlyDesignActive;
   const activeTextOnlySvg = textOnlyDesignActive ? textOnlySvg : null;
+  useEffect(() => {
+    if (!textOnlyDesignActive) return;
+    setSettings(current => current.stitchType === 'auto_fill_outline'
+      && current.rowSpacing === 0.2
+      && current.fillStitchLength === 3
+      ? current
+      : {
+          ...current,
+          stitchType: 'auto_fill_outline',
+          rowSpacing: 0.2,
+          fillStitchLength: 3,
+        });
+  }, [textOnlyDesignActive]);
   const embroideryInputSvg = activeTextOnlySvg ?? colorSvg ?? (rotationRequested ? null : svgContent);
   const textArtworkReady = textOnlyDesignActive
     ? Boolean(textOnlySvg)
