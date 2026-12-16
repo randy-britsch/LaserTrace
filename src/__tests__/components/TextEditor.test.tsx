@@ -44,6 +44,51 @@ const mockRegions: TextRegion[] = [
 ];
 
 describe('TextEditor', () => {
+  it('shows the estimated finished dimensions for text-only lettering', async () => {
+    render(
+      <TextEditor
+        regions={[{
+          ...mockRegions[0],
+          text: 'APRON',
+          fontId: 'inkstitch-medium-satin',
+          fontSizeMm: 12,
+          sizeMode: 'medium',
+        }]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+        textOnlyMode
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('text-physical-size-text-region-0'))
+        .toHaveTextContent('Finished lettering: about 12 mm (0.47 in) high × 46.4 mm wide');
+    });
+  });
+
+  it('shows the selected stitched height when font geometry is unavailable', async () => {
+    mockMeasureEmbroideryText.mockRejectedValueOnce(new Error('Font measurement unavailable'));
+    render(
+      <TextEditor
+        regions={[{
+          ...mockRegions[0],
+          text: 'APRON',
+          fontId: 'inkstitch-medium-satin',
+          fontSizeMm: 12,
+          sizeMode: 'medium',
+        }]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+        textOnlyMode
+      />,
+    );
+
+    expect(await screen.findByTestId('text-physical-size-text-region-0'))
+      .toHaveTextContent('Finished lettering: about 12 mm (0.47 in) high');
+  });
+
   it('keeps an available authored satin font', () => {
     const onRegionsChange = jest.fn();
     render(

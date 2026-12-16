@@ -705,6 +705,16 @@ export default function TextEditor({
           && Boolean(textBounds && hoopDimensionsForFit && largestSupportedSizeMm !== undefined
             && hoopMaxSizeMm + 0.001 < largestSupportedSizeMm);
         const currentHeightMm = currentRegionHeightMm(region);
+        const physicalPreview = textOnlyMode && textBounds
+          ? {
+            widthMm: textBounds.width * currentHeightMm / textBounds.height,
+            heightMm: currentHeightMm,
+          }
+          : undefined;
+        const physicalWidthLabel = physicalPreview
+          ? ` × ${Math.round(physicalPreview.widthMm * 10) / 10} mm wide`
+          : '';
+        const physicalHeightInches = (currentHeightMm / 25.4).toFixed(2);
         const fontOption = getFontOption(region.fontId);
         const selectedSizeMode = selectedTextSizeMode(region, textOnlyMode, sizeOptions, currentHeightMm);
 
@@ -810,18 +820,26 @@ export default function TextEditor({
           )}
 
           <div className="mt-2 rounded border border-gray-700 bg-gray-100 px-3 py-2 overflow-hidden">
+            {textOnlyMode && (
+              <p className="mb-1 text-center text-xs font-medium text-gray-700" data-testid={`text-physical-size-${region.id}`}>
+                Finished lettering: about {Math.round(currentHeightMm * 10) / 10} mm ({physicalHeightInches} in) high{physicalWidthLabel}
+              </p>
+            )}
             <EmbroideryFontPreview
               testId={`text-preview-${region.id}`}
               text={region.text || 'Text preview'}
               fontId={region.fontId}
               color={region.textColor ?? defaultTextColor}
               fontSizeMm={textOnlyMode || isEmbroideryFont(region.fontId) ? region.fontSizeMm : undefined}
+              physicalPreview={physicalPreview}
               sizeMode={region.sizeMode}
               className="block w-full text-center text-gray-950"
               style={{
                 fontFamily: `"${fontFamilyForFontId(region.fontId)}", ${FONT_OPTIONS.find(f => f.id === region.fontId)?.style ?? 'cursive'}`,
                   filter: 'drop-shadow(0 0 1px #111827) drop-shadow(0 0 2px #111827)',
-                height: (textOnlyMode || isEmbroideryFont(region.fontId)) && region.fontSizeMm
+                height: physicalPreview
+                  ? Math.max(32, Math.min(72, Math.round((physicalPreview.heightMm + 4) * 3)))
+                  : (textOnlyMode || isEmbroideryFont(region.fontId)) && region.fontSizeMm
                   ? Math.max(24, Math.min(60, Math.round(region.fontSizeMm * 1.25)))
                   : getTextSizeOption(region.sizeMode).previewFontSizePx * 1.25,
                 fontSize: (textOnlyMode || isEmbroideryFont(region.fontId)) && region.fontSizeMm
