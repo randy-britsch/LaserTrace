@@ -63,7 +63,7 @@ describe('TextEditor', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('text-physical-size-text-region-0'))
-        .toHaveTextContent('Finished lettering: about 12 mm (0.47 in) high × 46.4 mm wide');
+        .toHaveTextContent('Target lettering: about 12 mm (0.47 in) high × 46.4 mm wide');
     });
   });
 
@@ -86,7 +86,29 @@ describe('TextEditor', () => {
     );
 
     expect(await screen.findByTestId('text-physical-size-text-region-0'))
-      .toHaveTextContent('Finished lettering: about 12 mm (0.47 in) high');
+      .toHaveTextContent('Target lettering: about 12 mm (0.47 in) high');
+  });
+
+  it('shows exact PES stitch bounds when the machine preview is available', () => {
+    render(
+      <TextEditor
+        regions={[{
+          ...mockRegions[0],
+          text: 'Randy Britsch',
+          fontId: 'allegria-55-satin',
+          fontSizeMm: 16,
+          sizeMode: 'petite',
+        }]}
+        enabled={true}
+        onRegionsChange={() => {}}
+        onEnabledChange={() => {}}
+        textOnlyMode
+        pesStitchBoundsMm={{ widthMm: 73, heightMm: 14.2 }}
+      />,
+    );
+
+    expect(screen.getByTestId('text-physical-size-text-region-0'))
+      .toHaveTextContent('PES stitch bounds: 73.0 mm wide × 14.2 mm high');
   });
 
   it('keeps an available authored satin font', () => {
@@ -694,6 +716,33 @@ describe('TextEditor', () => {
     expect(lastCall[0]).toMatchObject({ sizeMode: 'small', fontSizeMm: 12 });
     expect(lastCall[0].bbox.height).toBe(14);
     expect(lastCall[0].baseline.y0).toBe(82);
+  });
+
+  it('sizes a text-only region from the selected font geometry instead of shrinking it to the old box', async () => {
+    const onRegionsChange = jest.fn();
+    render(
+      <TextEditor
+        regions={[{
+          ...mockRegions[0],
+          text: 'APRON',
+          fontId: 'allegria-55-satin',
+          sizeMode: 'medium',
+          fontSizeMm: 18,
+          bbox: { x: 9, y: 42, width: 82, height: 21 },
+        }]}
+        enabled={true}
+        onRegionsChange={onRegionsChange}
+        onEnabledChange={() => {}}
+        imageDims={{ w: 100, h: 100 }}
+        textOnlyMode
+      />,
+    );
+
+    await screen.findByRole('option', { name: '24 mm' });
+    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'petite' } });
+
+    const lastCall = onRegionsChange.mock.calls[onRegionsChange.mock.calls.length - 1][0];
+    expect(lastCall[0]).toMatchObject({ fontSizeMm: 16, bbox: { width: 62 } });
   });
 
   it('maps overlay embroidery font sizes through the design hoop width', () => {

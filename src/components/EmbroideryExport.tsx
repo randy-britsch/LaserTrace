@@ -10,6 +10,7 @@ import { addNarrowLineZigzag, connectShortLineArtJumps, insetStitchPlan } from '
 import { embroideryArtworkAspectRatio } from '@/lib/embroidery/object-adapter';
 import { digitizeSatinTracedLines } from '@/lib/embroidery/traced-line-satin';
 import { assessSmallSatinQuality } from '@/lib/embroidery/small-satin-quality';
+import { getPesStitchBoundsMm } from '@/lib/embroidery/pes-stitch-bounds';
 import { removeCoveredTinyRuns } from '@/lib/embroidery/covered-tiny-runs';
 import {
   readConversionResponse,
@@ -2645,6 +2646,23 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     return remapStitchPlanThreadColors(visiblePlan, settings.threadColors);
   }, [basePlan, imageData, importedPlan, isDirectSvgUpload, userEditedColors, settings.threadColors, settings.trimJumpDistanceMm, settings.hoopWidth, settings.hoopHeight, satinDesignWidthMm, useTracedSatin]);
 
+  const textOnlyPesStitchBoundsMm = useMemo(() => {
+    if (!textOnlyDesignActive || !textArtworkReady || !stitchPlan || settings.targetFormat !== 'pes') return null;
+    try {
+      return getPesStitchBoundsMm(
+        stitchPlan,
+        {
+          hoopWidthMm: settings.hoopWidth,
+          hoopHeightMm: settings.hoopHeight,
+          lockTrimmedRuns: hasAuthoredEmbroideryLettering(embroideryInputSvg)
+            || textRegions.some(region => Boolean(getFontOption(region.fontId).embroideryAssetPath)),
+        },
+      );
+    } catch {
+      return null;
+    }
+  }, [embroideryInputSvg, settings.hoopHeight, settings.hoopWidth, settings.targetFormat, stitchPlan, textArtworkReady, textOnlyDesignActive, textRegions]);
+
   const lineArtExportInputFingerprint = useMemo(() => JSON.stringify({
     imageHead: imageData?.slice(0, 96) ?? null,
     imageLength: imageData?.length ?? 0,
@@ -3812,6 +3830,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       hoopWidthMm={settings.hoopWidth}
       hoopHeightMm={settings.hoopHeight}
       textOnlyMode={textOnlyEditorMode}
+      pesStitchBoundsMm={textOnlyPesStitchBoundsMm}
       panelId={textOnlyEditorMode ? 'text-only-embroidery-editor' : undefined}
       autoAdd={startWithText && textOnlyEditorMode}
     />

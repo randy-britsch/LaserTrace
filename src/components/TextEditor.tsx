@@ -39,6 +39,7 @@ interface TextEditorProps {
   hoopWidthMm?: number;
   hoopHeightMm?: number;
   textOnlyMode?: boolean;
+  pesStitchBoundsMm?: { widthMm: number; heightMm: number } | null;
   panelId?: string;
   autoAdd?: boolean;
 }
@@ -277,6 +278,7 @@ export default function TextEditor({
   hoopWidthMm,
   hoopHeightMm,
   textOnlyMode = false,
+  pesStitchBoundsMm,
   panelId,
   autoAdd = false,
 }: TextEditorProps) {
@@ -397,7 +399,10 @@ export default function TextEditor({
       : 1;
     const currentFontSizeMm = currentRegionHeightMm(region);
     const widthScale = fontSizeMm / Math.max(0.001, currentFontSizeMm);
-    const requestedWidth = Math.max(30, Math.round(region.bbox.width * widthScale));
+    const geometryWidth = textOnlyMode && textBounds && textBounds.height > 0
+      ? textBounds.width * fontSizeMm / textBounds.height
+      : region.bbox.width * widthScale;
+    const requestedWidth = Math.max(30, Math.round(geometryWidth));
     const hoopMargin = textOnlyMode && imageDims?.w ? TEXT_HOOP_MARGIN_MM : 0;
     const maxTextBoxWidth = textOnlyMode && imageDims?.w
       ? Math.max(1, imageDims.w - hoopMargin * 2)
@@ -529,14 +534,31 @@ export default function TextEditor({
       );
       const options = getFittingSizeOptions(region);
       const currentSizeMm = region.fontSizeMm ?? getTextSizeOption(region.sizeMode).textOnlyFontSizeMm ?? 18;
+      const normalizedRegion = textOnlyMode && currentSizeMm <= maxSizeMm + 0.001
+        ? applyFontSizeMm(region, currentSizeMm)
+        : region;
+      const textOnlyBoxNeedsCorrection = textOnlyMode && (
+        Math.abs(normalizedRegion.bbox.width - region.bbox.width) > 0.01
+        || Math.abs(normalizedRegion.bbox.x - region.bbox.x) > 0.01
+        || Math.abs(normalizedRegion.bbox.height - region.bbox.height) > 0.01
+        || Math.abs(normalizedRegion.baseline.y0 - region.baseline.y0) > 0.01
+      );
       if (options.length === 0) {
-        if (currentSizeMm <= maxSizeMm + 0.001) return region;
+        if (currentSizeMm <= maxSizeMm + 0.001) {
+          if (!textOnlyBoxNeedsCorrection) return region;
+          changed = true;
+          return normalizedRegion;
+        }
         changed = true;
         return applyFontSizeMm(region, maxSizeMm);
       }
       const largestOption = options[options.length - 1];
       const largestSizeMm = Math.min(largestOption.textOnlyFontSizeMm!, maxSizeMm);
-      if (currentSizeMm <= largestSizeMm + 0.001) return region;
+      if (currentSizeMm <= largestSizeMm + 0.001) {
+        if (!textOnlyBoxNeedsCorrection) return region;
+        changed = true;
+        return normalizedRegion;
+      }
       changed = true;
       return applyFontSizeMm({ ...region, sizeMode: largestOption.value }, largestSizeMm);
     });
@@ -705,11 +727,11 @@ export default function TextEditor({
           && Boolean(textBounds && hoopDimensionsForFit && largestSupportedSizeMm !== undefined
             && hoopMaxSizeMm + 0.001 < largestSupportedSizeMm);
         const currentHeightMm = currentRegionHeightMm(region);
-        const physicalPreview = textOnlyMode && textBounds
-          ? {
+        const physicalPreview = textOnlyMode
+          ? pesStitchBoundsMm ?? (textBounds ? {
             widthMm: textBounds.width * currentHeightMm / textBounds.height,
             heightMm: currentHeightMm,
-          }
+          } : undefined)
           : undefined;
         const physicalWidthLabel = physicalPreview
           ? ` × ${Math.round(physicalPreview.widthMm * 10) / 10} mm wide`
@@ -822,7 +844,9 @@ export default function TextEditor({
           <div className="mt-2 rounded border border-gray-700 bg-gray-100 px-3 py-2 overflow-hidden">
             {textOnlyMode && (
               <p className="mb-1 text-center text-xs font-medium text-gray-700" data-testid={`text-physical-size-${region.id}`}>
-                Finished lettering: about {Math.round(currentHeightMm * 10) / 10} mm ({physicalHeightInches} in) high{physicalWidthLabel}
+                {pesStitchBoundsMm
+                  ? `PES stitch bounds: ${pesStitchBoundsMm.widthMm.toFixed(1)} mm wide × ${pesStitchBoundsMm.heightMm.toFixed(1)} mm high`
+                  : `Target lettering: about ${Math.round(currentHeightMm * 10) / 10} mm (${physicalHeightInches} in) high${physicalWidthLabel}`}
               </p>
             )}
             <EmbroideryFontPreview
