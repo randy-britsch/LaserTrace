@@ -3,6 +3,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   FONT_OPTIONS,
+  DEFAULT_TEXT_ONLY_FONT_ID,
   TEXT_SIZE_OPTIONS,
   clampFontSizeMm,
   getFontOption,
@@ -495,7 +496,7 @@ export default function TextEditor({
       bbox: { x, y, width: regionW, height: regionH },
       baseline: { x0: x, y0: y + Math.round(regionH * 0.85), x1: x + regionW, y1: y + Math.round(regionH * 0.85) },
       fontSize: Math.round(regionH * 0.85),
-      fontId: 'inkstitch-medium-satin',
+      fontId: isTextOnly ? DEFAULT_TEXT_ONLY_FONT_ID : 'inkstitch-medium-satin',
       sizeMode: isTextOnly ? 'medium' : 'auto',
       textColor: defaultTextColor,
       fontSizeMm: isTextOnly ? initialTextSizeMm : undefined,

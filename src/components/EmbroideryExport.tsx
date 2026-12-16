@@ -28,7 +28,7 @@ import ThreadPaletteSelector from './ThreadPaletteSelector';
 import NumberField from './embroidery/NumberField';
 import TextEditor, { type EditableTextRegion } from './TextEditor';
 import { detectText } from '@/lib/text-detection';
-import { renderTextToSvgPaths, defaultFontForText, getFontOption, getTextSizeOption, type TextSizeMode } from '@/lib/text-renderer';
+import { renderTextToSvgPaths, defaultFontForText, DEFAULT_TEXT_ONLY_FONT_ID, getFontOption, getTextSizeOption, type TextSizeMode } from '@/lib/text-renderer';
 import { measureEmbroideryText } from '@/lib/embroidery-font-renderer';
 import { mergeSvgWithTextPaths } from '@/lib/svg-merge';
 import { extractPathsWithColors } from '@/lib/processing/stitch-pipeline/svg-parser';
@@ -2123,7 +2123,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     const height = Math.max(MIN_HOOP_SIZE_MM, settings.hoopHeight);
     const textPathPromises = textRegions.map(r => renderTextToSvgPaths({
       text: r.text,
-      fontId: r.fontId ?? 'inkstitch-medium-satin',
+      fontId: r.fontId ?? DEFAULT_TEXT_ONLY_FONT_ID,
       color: r.textColor ?? settings.threadColors[0] ?? '#000000',
       bbox: r.bbox,
       baseline: r.baseline,

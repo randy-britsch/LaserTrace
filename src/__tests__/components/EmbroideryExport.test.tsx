@@ -934,6 +934,7 @@ describe('EmbroideryExport', () => {
     expect(textInput).toHaveProperty('selectionEnd', 4);
     expect(screen.getByText('Embroidery Text')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Use in embroidery' })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Choose font for region 1' })).toHaveTextContent('Allegria 55 (Satin)');
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(0));
     const encodeSpy = jest.spyOn(stitchEncoder, 'encode');
     fireEvent.click(screen.getByLabelText('Download PES file'));

@@ -59,6 +59,8 @@ export const FONT_OPTIONS: FontOption[] = [
   { id: 'bathaus-fi-satin', label: 'Bathaus FI (Satin)', style: 'sans-serif', path: '/fonts/Montserrat-Regular.ttf', embroideryAssetPath: '/fonts/embroidery/bathaus-fi-satin.json', minSizeMm: 24, maxSizeMm: 45 },
 ];
 
+export const DEFAULT_TEXT_ONLY_FONT_ID = 'allegria-55-satin';
+
 export const TEXT_SIZE_OPTIONS: TextSizeOption[] = [
   { value: 'auto', label: 'Auto (match original)', scale: 1.0, previewFontSizePx: 25 },
   { value: 'micro', label: 'Micro - 6 mm', scale: 0.333, previewFontSizePx: 14, textOnlyFontSizeMm: 6 },
