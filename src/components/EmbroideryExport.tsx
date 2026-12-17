@@ -4587,6 +4587,29 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               </div>
 
               <div>
+                <label className="text-xs font-medium text-text-secondary block mb-2">Density</label>
+                <div className="flex w-full rounded-lg border border-border-subtle bg-background p-0.5" role="group" aria-label="Embroidery density">
+                  {EMBROIDERY_DENSITY_OPTIONS.map((option) => {
+                    const isSelected = selectedDensity?.label === option.label;
+                    return (
+                      <button
+                        key={option.label}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => update('rowSpacing', option.rowSpacingMm)}
+                        className={`min-h-9 flex-1 rounded-md px-2 text-xs font-semibold transition-colors ${isSelected ? 'border border-border-subtle bg-surface text-foreground shadow-sm' : 'border border-transparent text-text-muted hover:text-foreground'}`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1.5 text-xs text-text-muted" aria-live="polite">
+                  {settings.rowSpacing.toFixed(2)} mm rows · {selectedDensity?.description ?? 'custom or automatically tuned spacing'}
+                </p>
+              </div>
+
+              <div>
                 <details className="mt-3 rounded-lg border border-border-subtle bg-background/50">
                   <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-text-secondary">
                     Advanced: Hoop size — {settings.hoopWidth} × {settings.hoopHeight} mm{autoSelectHoop && automaticHoopChoice ? ' (auto)' : ''}
@@ -4648,30 +4671,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             </details>
 
             <details className="workspace-settings-section">
-              <summary>Thread colors and density · {settings.threadColors.length} colors</summary>
+              <summary>Thread colors · {settings.threadColors.length} colors</summary>
               <div className="space-y-3 pt-3">
-              <div>
-                <label className="text-xs font-medium text-text-secondary block mb-2">Density</label>
-                <div className="flex w-full rounded-lg border border-border-subtle bg-background p-0.5" role="group" aria-label="Embroidery density">
-                  {EMBROIDERY_DENSITY_OPTIONS.map((option) => {
-                    const isSelected = selectedDensity?.label === option.label;
-                    return (
-                      <button
-                        key={option.label}
-                        type="button"
-                        aria-pressed={isSelected}
-                        onClick={() => update('rowSpacing', option.rowSpacingMm)}
-                        className={`min-h-9 flex-1 rounded-md px-2 text-xs font-semibold transition-colors ${isSelected ? 'border border-border-subtle bg-surface text-foreground shadow-sm' : 'border border-transparent text-text-muted hover:text-foreground'}`}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mt-1.5 text-xs text-text-muted" aria-live="polite">
-                  {settings.rowSpacing.toFixed(2)} mm rows · {selectedDensity?.description ?? 'custom or automatically tuned spacing'}
-                </p>
-              </div>
               <div>
                 <span className="text-xs font-medium text-text-secondary block mb-2">Thread Colors</span>
                 <div className="grid grid-cols-4 gap-2">

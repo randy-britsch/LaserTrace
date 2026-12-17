@@ -203,9 +203,8 @@ describe('authored embroidery lettering routing', () => {
 });
 
 describe('embroidery density controls', () => {
-  it('applies the selected row spacing and explains the fabric use', () => {
+  it('shows the density presets in the main settings and applies their row spacing', () => {
     render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
-    fireEvent.click(screen.getByText(/Thread colors and density/));
 
     const densityGroup = screen.getByRole('group', { name: 'Embroidery density' });
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
