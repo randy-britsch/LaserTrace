@@ -1,27 +1,24 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import { Syne } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const geistSans = Geist({
+const geistSans = localFont({
+  src: "../../public/fonts/Montserrat-Regular.ttf",
   variable: "--font-geist-sans",
-  subsets: ["latin"],
+  weight: "100 900",
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
-const displayFont = Syne({
+const displayFont = localFont({
+  src: "../../public/fonts/PlayfairDisplay-Regular.ttf",
   variable: "--font-display",
-  subsets: ["latin"],
-  weight: ["500", "700", "800"],
+  weight: "400 900",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "LaserTrace — Image to Laser-Ready SVG",
-  description: "Convert any image to optimized SVG files for laser engraving, cutting, and 3D relief carving",
+  title: "LaserTrace — Laser & Embroidery Design Studio",
+  description: "Turn artwork into machine-ready laser engraving and embroidery designs, with a preview you can refine before export.",
 };
 
 export default function RootLayout({
@@ -32,7 +29,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${displayFont.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${displayFont.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col" suppressHydrationWarning>
         {children}
