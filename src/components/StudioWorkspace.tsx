@@ -442,6 +442,9 @@ export default function Home() {
                   <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3 3 7-7" /></svg>Preview before export</span>
                   <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3 3 7-7" /></svg>Laser + embroidery</span>
                 </div>
+              </div>
+
+              <div className="landing-hero-columns">
                 <section className="landing-showcase landing-showcase-inline" aria-labelledby="landing-showcase-title">
                   <div className="landing-showcase-heading">
                     <span className="landing-step-label">SEE IT IN STITCHES</span>
@@ -450,25 +453,25 @@ export default function Home() {
                   </div>
                   <LandingComparison />
                 </section>
-              </div>
 
-              <div id="upload" className="landing-upload-card">
-                <div className="landing-card-heading">
-                  <div>
-                    <span className="landing-step-label">START HERE</span>
-                    <h2>Bring your design</h2>
+                <div id="upload" className="landing-upload-card">
+                  <div className="landing-card-heading">
+                    <div>
+                      <span className="landing-step-label">START HERE</span>
+                      <h2>Bring your design</h2>
+                    </div>
+                    <span className="landing-upload-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v4.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V15" /></svg>
+                    </span>
                   </div>
-                  <span className="landing-upload-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v4.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V15" /></svg>
-                  </span>
+                  <div className="animate-fade-up">
+                    <ImageUpload onImageSelected={handleImageSelected} onEmbroideryFileSelected={handleEmbroideryImport} />
+                  </div>
+                  <p className="landing-upload-note">Works with PNG, JPG, WebP, BMP, SVG, PES and DST · Images up to 10 MB</p>
+                  <button type="button" onClick={handleStartTextOnlyEmbroidery} className="landing-text-link">
+                    Create embroidery from lettering <span aria-hidden="true">→</span>
+                  </button>
                 </div>
-                <div className="animate-fade-up">
-                  <ImageUpload onImageSelected={handleImageSelected} onEmbroideryFileSelected={handleEmbroideryImport} />
-                </div>
-                <p className="landing-upload-note">Works with PNG, JPG, WebP, BMP, SVG, PES and DST · Images up to 10 MB</p>
-                <button type="button" onClick={handleStartTextOnlyEmbroidery} className="landing-text-link">
-                  Create embroidery from lettering <span aria-hidden="true">→</span>
-                </button>
               </div>
             </section>
 
