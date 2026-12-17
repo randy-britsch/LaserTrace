@@ -222,6 +222,15 @@ describe('embroidery density controls', () => {
     expect(screen.getByText('0.36 mm rows · caps, thick fabrics')).toBeInTheDocument();
     expect(densityGroup).toBeInTheDocument();
   });
+
+  it('disables density changes for imported stitch paths', () => {
+    render(<EmbroideryExport initialPlan={MINIMAL_STITCH_PLAN} defaultOpen />);
+
+    expect(screen.getByRole('button', { name: 'Light' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Standard' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Dense' })).toBeDisabled();
+    expect(screen.getByText('Imported stitches are fixed; density only changes newly generated stitches.')).toBeInTheDocument();
+  });
 });
 
 describe('embroidery image preprocessing', () => {

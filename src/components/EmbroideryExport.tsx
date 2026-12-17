@@ -3851,6 +3851,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     />
   );
   const selectedDensity = EMBROIDERY_DENSITY_OPTIONS.find(option => Math.abs(settings.rowSpacing - option.rowSpacingMm) < 0.015) ?? null;
+  const importedStitchesAreFixed = Boolean(importedPlan && !showTextOverlay);
+  const densityDoesNotApplyToStitchType = settings.stitchType === 'running_stitch' || settings.stitchType === 'manual_stitch';
 
   return (
     <div className="border border-border-subtle rounded-xl overflow-hidden">
@@ -4593,8 +4595,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                         key={option.label}
                         type="button"
                         aria-pressed={isSelected}
+                        disabled={importedStitchesAreFixed}
                         onClick={() => update('rowSpacing', option.rowSpacingMm)}
-                        className={`min-h-9 flex-1 rounded-md px-2 text-xs font-semibold transition-colors ${isSelected ? 'border border-border-subtle bg-surface text-foreground shadow-sm' : 'border border-transparent text-text-muted hover:text-foreground'}`}
+                        className={`min-h-9 flex-1 rounded-md px-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${isSelected ? 'border border-border-subtle bg-surface text-foreground shadow-sm' : 'border border-transparent text-text-muted hover:text-foreground'}`}
                       >
                         {option.label}
                       </button>
@@ -4602,7 +4605,13 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                   })}
                 </div>
                 <p className="mt-1.5 text-xs text-text-muted" aria-live="polite">
-                  {settings.rowSpacing.toFixed(2)} mm rows · {selectedDensity?.description ?? 'custom or automatically tuned spacing'}
+                  {importedStitchesAreFixed
+                    ? 'Imported stitches are fixed; density only changes newly generated stitches.'
+                    : importedPlan && showTextOverlay
+                    ? `${settings.rowSpacing.toFixed(2)} mm rows · applies to added lettering; imported stitches stay fixed.`
+                    : densityDoesNotApplyToStitchType
+                    ? `${settings.rowSpacing.toFixed(2)} mm rows · this stitch plan has no fill rows, so the stitch count will not change.`
+                    : `${settings.rowSpacing.toFixed(2)} mm rows · ${selectedDensity?.description ?? 'custom or automatically tuned spacing'}`}
                 </p>
               </div>
 
