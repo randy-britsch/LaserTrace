@@ -2297,6 +2297,15 @@ function collapseSameHueLogoAliasColors(
         ? boundsOverlapArea(targetBounds, candidateBounds)
         : 0;
       const overlapRatio = overlapArea / Math.max(1, Math.min(targetArea, candidateArea));
+      // Keep well-supported deep ink separate from a nearby dark fill. Their
+      // shared hue and overlapping bounds can otherwise make real contours
+      // look like duplicate anti-alias shades.
+      const isSupportedDarkContour = candidate.stats.luminance < 48
+        && target.stats.luminance >= candidate.stats.luminance + 8
+        && target.stats.luminance < 80
+        && candidate.count >= Math.max(minClusterCount, total * 0.01)
+        && sourceSupportCounts[candidate.index] >= minSourceSupportCount;
+      if (isSupportedDarkContour) return [];
       // An embedded shade made from many source colors is a gradient, while
       // a deliberate flat accent has one dominant source color.
       const possibleEmbeddedShade = candidate.count <= target.count * 0.4

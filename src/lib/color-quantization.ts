@@ -877,7 +877,10 @@ function getCharacterDetailColorCandidates(
     const luminanceBand = stats.luminance < 80 ? 'd' : stats.luminance > 165 ? 'l' : 'm';
 
     if (stats.luminance < 90 && stats.saturation > 0.12 && stats.chroma > 12) {
-      const key = `${hueBucket}:shadow`;
+      // Keep very dark ink separate from nearby dark fills. Flat illustrations
+      // often use a subtle value shift for their outline, and merging that shade
+      // into the fill erases the contour before the stitch tracer sees it.
+      const key = `${hueBucket}:${stats.luminance < 48 ? 'outline' : 'shadow'}`;
       pushBucket(darkChromaticRegions, key, pixel);
     }
 
@@ -966,7 +969,9 @@ function getLogoAccentColorCandidates(
     if (stats.luminance < 24 || stats.luminance > 232) continue;
 
     const hueBucket = Math.round(stats.hue / 18) % 20;
-    const luminanceBand = stats.luminance < 80 ? 'd' : stats.luminance > 145 ? 'l' : 'm';
+    const luminanceBand = stats.luminance < 48
+      ? 'outline'
+      : stats.luminance < 80 ? 'd' : stats.luminance > 145 ? 'l' : 'm';
     const key = `${hueBucket}:${luminanceBand}`;
     pushBucket(buckets, key, pixel);
   }
@@ -1337,7 +1342,20 @@ export function extractDominantColors(
   for (const color of rawPalette) {
     let found = false;
     for (const existing of merged) {
-      if (colorDistanceSq(color[0], color[1], color[2], existing[0], existing[1], existing[2]) < mergeThreshold) {
+      const colorStats = getColorStats(color[0], color[1], color[2]);
+      const existingStats = getColorStats(existing[0], existing[1], existing[2]);
+      const deepOutlineAndFill = options.preserveLogoAccents
+        && colorStats.hue !== null
+        && existingStats.hue !== null
+        && Math.abs(colorStats.hue - existingStats.hue) <= 12
+        && Math.min(colorStats.luminance, existingStats.luminance) < 48
+        && Math.max(colorStats.luminance, existingStats.luminance) >= 48
+        && Math.max(colorStats.luminance, existingStats.luminance) < 80
+        && Math.abs(colorStats.luminance - existingStats.luminance) >= 8;
+      if (
+        !deepOutlineAndFill
+        && colorDistanceSq(color[0], color[1], color[2], existing[0], existing[1], existing[2]) < mergeThreshold
+      ) {
         found = true;
         break;
       }

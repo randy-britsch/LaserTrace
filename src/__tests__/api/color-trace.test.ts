@@ -1320,13 +1320,15 @@ describe('POST /api/color-trace', () => {
       artworkStyle: 'logo',
     }));
     const data = await response.json();
-
     expect(response.status).toBe(200);
     expect(data.success).toBe(true);
     expect(data.detectedColors).toContain('#25394b');
+    expect(data.detectedColors).toContain('#1c2d3b');
     expect(data.detectedColors).toContain('#80adcf');
     const navyGroup = getThreadGroup(data.svg, '#25394b');
     expect(navyGroup).toMatch(/data-source-region-role="fill"/);
+    const hullOutlineGroup = getThreadGroup(data.svg, '#1c2d3b');
+    expect(hullOutlineGroup).toMatch(/<path/);
     const sailApex = (color: string) => {
       const fillPath = getThreadGroup(data.svg, color)
         .match(/<path[^>]*data-source-region-role="fill"[^>]*>/)?.[0] ?? '';
