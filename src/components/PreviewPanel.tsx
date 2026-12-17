@@ -93,6 +93,7 @@ export default function PreviewPanel({
   fabricColor,
 }: PreviewPanelProps) {
   const [stitchView, setStitchView] = useState<'thread' | 'paths'>('thread');
+  const [previewCanvasView, setPreviewCanvasView] = useState<'image' | 'output'>('output');
   const showEmbroideryPreview = isEmbroideryMode || Boolean(embroideryStitchPlan || embroideryPreview || embroideryModernPreview);
   const isUpdatingEmbroideryPreview = previewDiagnostics?.isUpdating === true;
   const svgImageUrl = svgContent ? svgToImageDataUrl(buildSourcePreviewSvg(svgContent)) : null;
@@ -120,9 +121,15 @@ export default function PreviewPanel({
     : embroideryModernPreview?.svg;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div className="workspace-preview-canvas">
+      <div className="workspace-preview-tabs" role="group" aria-label="Preview canvas view">
+        <button type="button" onClick={() => setPreviewCanvasView('image')} aria-pressed={previewCanvasView === 'image'}>Image</button>
+        <button type="button" onClick={() => setPreviewCanvasView('output')} aria-pressed={previewCanvasView === 'output'}>
+          {showEmbroideryPreview ? 'Stitches' : 'Engraving'}
+        </button>
+      </div>
       {/* Original Image */}
-      <div className="border border-border-subtle rounded-xl overflow-hidden bg-surface shadow-sm">
+      <div className={`border border-border-subtle rounded-xl overflow-hidden bg-surface shadow-sm ${previewCanvasView === 'image' ? '' : 'hidden'}`}>
         <div className="px-4 py-2 border-b border-border-subtle bg-background flex items-center justify-between gap-2">
           <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>Original Image</h3>
           {stats?.quality && (
@@ -169,7 +176,7 @@ export default function PreviewPanel({
       </div>
 
       {/* SVG Preview */}
-      <div className="border border-border-subtle rounded-xl overflow-hidden bg-surface shadow-sm">
+      <div className={`border border-border-subtle rounded-xl overflow-hidden bg-surface shadow-sm ${previewCanvasView === 'output' ? '' : 'hidden'}`}>
         <div className="px-4 py-2 border-b border-border-subtle bg-background flex items-center justify-between">
           <div className="flex items-center gap-2 min-w-0">
             <h3 className="text-xs font-bold text-text-muted uppercase tracking-wide" style={{ fontFamily: 'var(--font-display)' }}>
@@ -206,7 +213,7 @@ export default function PreviewPanel({
         {showEmbroideryPreview && previewDiagnostics && (
           <PreviewSourceDebugPanel diagnostics={previewDiagnostics} renderedSource={renderedSource} />
         )}
-        <div className={`p-4 flex items-center justify-center min-h-[300px] ${showEmbroideryPreview || (isProcessing && isEmbroideryMode) ? '' : 'bg-white'}`}>
+        <div className={`workspace-preview-stage p-4 flex items-center justify-center ${showEmbroideryPreview || (isProcessing && isEmbroideryMode) ? '' : 'bg-white'}`}>
           {isProcessing ? (
             <div className="flex flex-col items-center gap-4">
               <div className="relative h-12 w-12">
@@ -247,7 +254,7 @@ export default function PreviewPanel({
           ) : embroideryModernPreview ? (
             <div className={`w-full ${showWhiteThreadContrast ? 'white-thread-preview-contrast' : ''}`} data-testid="embroidery-modern-preview" data-preview-source={renderedSource}>
               <div
-                className={`max-w-full max-h-[400px] overflow-auto animate-scale-in mx-auto flex items-center justify-center [&_svg]:max-h-[400px] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto ${renderedSource === 'source-faithful-line-art' || showWhiteThreadContrast ? 'bg-white' : ''}`}
+                className={`max-w-full max-h-[min(68vh,760px)] overflow-auto animate-scale-in mx-auto flex items-center justify-center [&_svg]:max-h-[min(68vh,760px)] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto ${renderedSource === 'source-faithful-line-art' || showWhiteThreadContrast ? 'bg-white' : ''}`}
                 data-testid="embroidery-modern-preview-canvas"
                 dangerouslySetInnerHTML={{ __html: modernPreviewSvg ?? embroideryModernPreview.svg }}
               />
@@ -306,7 +313,7 @@ export default function PreviewPanel({
               <StitchPreview
                 plan={embroideryStitchPlan}
                 fabricColor={stitchView === 'thread' ? fabricColor ?? '#ede8df' : undefined}
-                height={400}
+                height={560}
                 hideHeader
                 viewMode={stitchView}
               />

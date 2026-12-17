@@ -39,7 +39,6 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [uploadWarning, setUploadWarning] = useState<string | null>(null);
   const [embroideryOutputWarning, setEmbroideryOutputWarning] = useState<string | null>(null);
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [workflowMode, setWorkflowMode] = useState<'laser' | 'embroidery'>('embroidery');
   const [deepReliefLayerCount, setDeepReliefLayerCount] = useState(4);
   const [lastUsedTraceType, setLastUsedTraceType] = useState<ConversionSettings['traceType']>(DEFAULT_SETTINGS.traceType);
@@ -80,11 +79,10 @@ export default function Home() {
   }, []);
 
   const embroideryExportPanel = workflowMode === 'embroidery' ? (
-    <div className="mt-4">
+    <div>
       <EmbroideryExport svgContent={textOnlyEmbroidery ? null : svgContent} imageData={textOnlyEmbroidery ? null : originalImage} fileName={directImportName || fileName} defaultOpen startWithText={textOnlyEmbroidery} initialPlan={textOnlyEmbroidery ? null : directImportPlan} onColorSvgChange={setEmbroideryPreview} onStitchPlanChange={handleEmbroideryStitchPlanChange} onProcessingChange={setEmbroideryProcessing} onTraceProgressChange={setEmbroideryTraceProgress} onTraceErrorChange={setEmbroideryTraceError} onFabricColorChange={setEmbroideryFabricColor} onModernPreviewChange={handleEmbroideryModernPreviewChange} onPreviewDiagnosticsChange={setEmbroideryPreviewDiagnostics} logoFlatBetaVerdict={logoFlatBetaVerdict} sampleArtworkHint={sampleArtworkHint} />
     </div>
   ) : null;
-  const showTextOnlyEditorFirst = workflowMode === 'embroidery' && textOnlyEmbroidery;
 
   // Fetch the canonical logo-flat beta verdict once so the embroidery preview can
   // route logo-flat to the modern output when the decision matrix says beta-ready.
@@ -710,31 +708,9 @@ export default function Home() {
                 </div>
               )}
 
-              {showTextOnlyEditorFirst && embroideryExportPanel}
-
               {/* Preview */}
-              <div className="mt-4">
-                {workflowMode === 'embroidery' && !textOnlyEmbroidery && (
-                  <div className="mb-2 flex justify-end">
-                    <a
-                      href="#embroidery-image-size"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        if (!document.getElementById('embroidery-design-width')) {
-                          document.getElementById('embroidery-export-toggle')?.click();
-                        }
-                        window.setTimeout(() => {
-                          const field = document.getElementById('embroidery-design-width');
-                          field?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                          field?.focus({ preventScroll: true });
-                        }, 0);
-                      }}
-                      className="rounded-lg border border-accent/40 bg-accent-soft/20 px-3 py-2 text-sm font-semibold text-accent hover:bg-accent-soft/40"
-                    >
-                      Set design size &amp; rotation ↓
-                    </a>
-                  </div>
-                )}
+              <div className="workspace-editor-grid mt-4">
+                <div className="workspace-editor-main">
                 <PreviewPanel
                   originalImage={originalImage}
                   svgContent={svgContent}
@@ -756,19 +732,28 @@ export default function Home() {
                     {directImportStatus}
                   </p>
                 )}
-              </div>
+                </div>
 
-              {/* ── Embroidery mode content ── */}
-              {workflowMode === 'embroidery' && !showTextOnlyEditorFirst && embroideryExportPanel}
+                <aside className="workspace-editor-sidebar" aria-label={workflowMode === 'embroidery' ? 'Embroidery settings' : 'Engraving settings'}>
+                  {workflowMode === 'embroidery' ? embroideryExportPanel : (
+                    <div className="space-y-4">
+                      <LaserSetupWizard onRecommendation={(rec: RefinedRecommendation) => setLaserInputs(rec.inputs)} />
+                      <div className="bg-surface rounded-xl border border-border-subtle p-4">
+                        <div className="flex items-center justify-between mb-4">
+                          <h3 className="text-sm font-bold text-foreground" style={{ fontFamily: 'var(--font-display)' }}>Fine-Tune Settings</h3>
+                          <button onClick={() => setSettings(DEFAULT_SETTINGS)} className="text-xs text-accent hover:text-accent-hover transition-colors">Reset</button>
+                        </div>
+                        <SettingsPanel settings={settings} onChange={setSettings} />
+                      </div>
+                      <GcodeExport svgContent={svgContent} originalImage={originalImage} recommendation={overallRec} profile={laserProfile} />
+                    </div>
+                  )}
+                </aside>
+              </div>
 
               {/* ── Laser mode content ── */}
               {workflowMode === 'laser' && (
                 <>
-                  {/* Laser Setup Assistant */}
-                  <div className="mt-4">
-                    <LaserSetupWizard onRecommendation={(rec: RefinedRecommendation) => setLaserInputs(rec.inputs)} />
-                  </div>
-
                   {/* Deep Relief Layer Legend */}
                   {svgContent && lastUsedTraceType === 'deep_relief' && (
                 <div className="mt-4 p-4 bg-surface border border-border-subtle rounded-xl animate-scale-in">
@@ -932,47 +917,6 @@ export default function Home() {
               )}
             </section>
 
-            {/* ── Advanced Section (collapsible) — laser mode only ── */}
-            {workflowMode === 'laser' && (
-            <section>
-              <button
-                onClick={() => setShowAdvanced(!showAdvanced)}
-                className="w-full flex items-center justify-between mb-3"
-              >
-                <h2 className="text-xs font-bold text-text-muted uppercase tracking-[0.15em]" style={{ fontFamily: 'var(--font-display)' }}>Fine-Tune &amp; Export</h2>
-                <svg
-                  className={`w-4 h-4 text-text-muted transition-transform duration-300 ${showAdvanced ? 'rotate-180' : ''}`}
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  strokeWidth={2}
-                  stroke="currentColor"
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
-
-              {showAdvanced && (
-                <div className="space-y-4 animate-slide-down">
-                  {/* Settings */}
-                  <div className="bg-surface rounded-xl border border-border-subtle p-4">
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-sm font-bold text-foreground" style={{ fontFamily: 'var(--font-display)' }}>Settings</h3>
-                      <button
-                        onClick={() => setSettings(DEFAULT_SETTINGS)}
-                        className="text-xs text-accent hover:text-accent-hover transition-colors"
-                      >
-                        Reset defaults
-                      </button>
-                    </div>
-                    <SettingsPanel settings={settings} onChange={setSettings} />
-                  </div>
-
-                  {/* G-code Export */}
-                  <GcodeExport svgContent={svgContent} originalImage={originalImage} recommendation={overallRec} profile={laserProfile} />
-                </div>
-              )}
-            </section>
-            )}
           </div>
         )}
       </main>

@@ -394,3 +394,26 @@ input[type="range"] {
   .landing-sample-card, .landing-sample-caption span:last-child, .landing-bottom-cta span, .landing-comparison-controls button { transition: none; }
   .landing-sample-card:hover { transform: none; }
 }
+
+.workspace-editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 390px); gap: 20px; align-items: start; }
+.workspace-editor-main { min-width: 0; }
+.workspace-editor-sidebar { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.workspace-preview-canvas { min-width: 0; }
+.workspace-preview-tabs { display: inline-flex; gap: 3px; padding: 4px; margin: 0 0 10px 4px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface); box-shadow: 0 2px 8px rgb(15 23 42 / 8%); }
+.workspace-preview-tabs button { border: 0; border-radius: 7px; padding: 7px 13px; background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+.workspace-preview-tabs button[aria-pressed="true"] { background: var(--accent); color: white; }
+.workspace-preview-stage { min-height: min(72vh, 760px); background-color: #f8f8f7; background-image: linear-gradient(rgb(15 23 42 / 5%) 1px, transparent 1px), linear-gradient(90deg, rgb(15 23 42 / 5%) 1px, transparent 1px); background-size: 28px 28px; }
+.workspace-preview-stage img { max-height: min(68vh, 760px); object-fit: contain; }
+.workspace-preview-stage canvas { height: min(68vh, 560px) !important; }
+@media (max-width: 1023px) {
+  .workspace-editor-grid { grid-template-columns: minmax(0, 1fr); }
+  .workspace-editor-sidebar { position: static; max-height: none; overflow: visible; }
+  .workspace-preview-stage { min-height: min(58vh, 620px); }
+  .workspace-preview-stage img { max-height: min(54vh, 560px); }
+  .workspace-preview-stage canvas { height: min(54vh, 460px) !important; }
+}
+@media (max-width: 600px) {
+  .workspace-preview-stage { min-height: min(52vh, 460px); padding: 10px; }
+  .workspace-preview-tabs { margin-left: 0; }
+  .workspace-preview-stage canvas { height: min(48vh, 360px) !important; }
+}
