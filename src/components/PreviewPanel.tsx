@@ -254,7 +254,7 @@ export default function PreviewPanel({
           ) : embroideryModernPreview ? (
             <div className={`w-full ${showWhiteThreadContrast ? 'white-thread-preview-contrast' : ''}`} data-testid="embroidery-modern-preview" data-preview-source={renderedSource}>
               <div
-                className={`max-w-full max-h-[min(68vh,760px)] overflow-auto animate-scale-in mx-auto flex items-center justify-center [&_svg]:max-h-[min(68vh,760px)] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto ${renderedSource === 'source-faithful-line-art' || showWhiteThreadContrast ? 'bg-white' : ''}`}
+                className={`max-w-full max-h-[min(45vh,440px)] overflow-auto animate-scale-in mx-auto flex items-center justify-center [&_svg]:max-h-[min(45vh,440px)] [&_svg]:max-w-full [&_svg]:h-auto [&_svg]:w-auto ${renderedSource === 'source-faithful-line-art' || showWhiteThreadContrast ? 'bg-white' : ''}`}
                 data-testid="embroidery-modern-preview-canvas"
                 dangerouslySetInnerHTML={{ __html: modernPreviewSvg ?? embroideryModernPreview.svg }}
               />
@@ -313,7 +313,7 @@ export default function PreviewPanel({
               <StitchPreview
                 plan={embroideryStitchPlan}
                 fabricColor={stitchView === 'thread' ? fabricColor ?? '#ede8df' : undefined}
-                height={560}
+                height={400}
                 hideHeader
                 viewMode={stitchView}
               />

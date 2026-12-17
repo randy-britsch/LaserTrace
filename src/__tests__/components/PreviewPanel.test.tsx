@@ -329,7 +329,7 @@ describe('PreviewPanel', () => {
     expect(mockStitchPreview.mock.calls[0][0]).toMatchObject({
       plan: embroideryStitchPlan,
       fabricColor: '#ffffff',
-      height: 560,
+      height: 400,
       hideHeader: true,
     });
     expect(mockStitchPreview.mock.calls[0][0]).not.toHaveProperty('sourceImageUrl');
