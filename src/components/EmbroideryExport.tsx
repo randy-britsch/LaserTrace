@@ -1236,7 +1236,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       : {
           ...current,
           stitchType: 'auto_fill_outline',
-          rowSpacing: 0.2,
+          rowSpacing: 0.42,
           fillStitchLength: 3,
         });
   }, [textOnlyDesignActive]);
@@ -1456,7 +1456,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         letteringGraphics: useLetteringTreatment,
         fillMethod: useLetteringTreatment && !transparentBackground ? 'tatami' : 'tatami_underlay',
         ...(useLetteringTreatment ? {
-          rowSpacing: 0.2,
+          rowSpacing: 0.42,
           fillStitchLength: 3,
           outlineOnly: false,
           automaticSatinConversion: false,
@@ -2297,12 +2297,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               setSettings(current => ({ ...current, threadColors: data.detectedColors }));
             }
             if (!userEditedRowSpacing.current && traceArtworkStyle === 'logo') {
-              // Dense, compact satin-like coverage helps preserve small logo
-              // features at common embroidery sizes. Respect a tighter value
-              // already chosen by the user.
-              setSettings(current => ({ ...current, rowSpacing: Math.min(current.rowSpacing, 0.35) }));
+              setSettings(current => ({ ...current, rowSpacing: 0.42 }));
             } else if (data.sourceColorRampTrace && settings.letteringGraphics && !userEditedRowSpacing.current) {
-              setSettings(current => ({ ...current, rowSpacing: Math.min(current.rowSpacing, 0.2) }));
+              setSettings(current => ({ ...current, rowSpacing: 0.42 }));
             }
           } else if (data.error) {
             if (!signal.aborted) setTraceError(data.error);
@@ -4456,7 +4453,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                       userEditedStitchType.current = true;
                       const stitchType = e.target.value as EmbroiderySettings['stitchType'];
                       if (stitchType === 'auto_fill_outline') {
-                        setSettings(current => ({ ...current, stitchType, rowSpacing: 0.2, fillStitchLength: 3 }));
+                        setSettings(current => ({ ...current, stitchType, rowSpacing: 0.42, fillStitchLength: 3 }));
                       } else {
                         update('stitchType', stitchType);
                       }

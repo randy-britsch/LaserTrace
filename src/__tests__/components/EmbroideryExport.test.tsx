@@ -675,7 +675,7 @@ describe('EmbroideryExport', () => {
     );
 
     await waitFor(() => expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill_outline'));
-    expect(screen.getByLabelText('Row Spacing (mm)')).toHaveValue(0.2);
+    expect(screen.getByLabelText('Row Spacing (mm)')).toHaveValue(0.42);
     expect(screen.getByLabelText('Max Stitch (mm)')).toHaveValue(3);
     expect(screen.getByLabelText('Embroidery fill method')).toHaveValue('tatami');
   });
@@ -960,7 +960,7 @@ describe('EmbroideryExport', () => {
     await waitFor(() => expect(onStitchPlanChange.mock.calls.at(-1)?.[0]?.stitchCount).toBeGreaterThan(0));
     expect(digitizeWithEngineMock).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ stitchType: 'auto_fill_outline', rowSpacing: 0.2, fillStitchLength: 3 }),
+      expect.objectContaining({ stitchType: 'auto_fill_outline', rowSpacing: 0.42, fillStitchLength: 3 }),
     );
     const encodeSpy = jest.spyOn(stitchEncoder, 'encode');
     fireEvent.click(screen.getByLabelText('Download PES file'));
