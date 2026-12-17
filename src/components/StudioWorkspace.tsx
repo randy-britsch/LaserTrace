@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import Link from 'next/link';
 import ImageUpload from '@/components/ImageUpload';
+import LandingComparison from '@/components/LandingComparison';
 const SettingsPanel = dynamic(() => import('@/components/SettingsPanel'), { ssr: false });
 const PreviewPanel = dynamic(() => import('@/components/PreviewPanel'), { ssr: false });
 import type { EmbroideryModernPreview, PreviewDiagnostics } from '@/components/PreviewPanel';
@@ -461,6 +462,15 @@ export default function Home() {
                   Create embroidery from lettering <span aria-hidden="true">→</span>
                 </button>
               </div>
+            </section>
+
+            <section className="landing-showcase" aria-labelledby="landing-showcase-title">
+              <div className="landing-showcase-heading">
+                <span className="landing-step-label">SEE IT IN STITCHES</span>
+                <h2 id="landing-showcase-title">From drawing to embroidery</h2>
+                <p>Drag the divider to compare the original sailboat with its embroidered result.</p>
+              </div>
+              <LandingComparison />
             </section>
 
             <section id="examples" className="landing-samples" aria-labelledby="samples-title">
