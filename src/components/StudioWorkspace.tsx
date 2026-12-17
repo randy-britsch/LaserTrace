@@ -442,6 +442,14 @@ export default function Home() {
                   <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3 3 7-7" /></svg>Preview before export</span>
                   <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3 3 7-7" /></svg>Laser + embroidery</span>
                 </div>
+                <section className="landing-showcase landing-showcase-inline" aria-labelledby="landing-showcase-title">
+                  <div className="landing-showcase-heading">
+                    <span className="landing-step-label">SEE IT IN STITCHES</span>
+                    <h2 id="landing-showcase-title">From drawing to embroidery</h2>
+                    <p>Drag the divider to compare the original sailboat with its embroidered result.</p>
+                  </div>
+                  <LandingComparison />
+                </section>
               </div>
 
               <div id="upload" className="landing-upload-card">
@@ -462,15 +470,6 @@ export default function Home() {
                   Create embroidery from lettering <span aria-hidden="true">→</span>
                 </button>
               </div>
-            </section>
-
-            <section className="landing-showcase" aria-labelledby="landing-showcase-title">
-              <div className="landing-showcase-heading">
-                <span className="landing-step-label">SEE IT IN STITCHES</span>
-                <h2 id="landing-showcase-title">From drawing to embroidery</h2>
-                <p>Drag the divider to compare the original sailboat with its embroidered result.</p>
-              </div>
-              <LandingComparison />
             </section>
 
             <section id="examples" className="landing-samples" aria-labelledby="samples-title">
