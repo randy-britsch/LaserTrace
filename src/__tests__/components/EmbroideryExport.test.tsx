@@ -202,6 +202,28 @@ describe('authored embroidery lettering routing', () => {
   });
 });
 
+describe('embroidery density controls', () => {
+  it('applies the selected row spacing and explains the fabric use', () => {
+    render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
+    fireEvent.click(screen.getByText(/Thread colors and density/));
+
+    const densityGroup = screen.getByRole('group', { name: 'Embroidery density' });
+    fireEvent.click(screen.getByRole('button', { name: 'Light' }));
+    expect(screen.getByLabelText('Row Spacing (mm)')).toHaveValue(0.5);
+    expect(screen.getByText('0.50 mm rows · thin fabrics')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Light' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Standard' }));
+    expect(screen.getByLabelText('Row Spacing (mm)')).toHaveValue(0.42);
+    expect(screen.getByText('0.42 mm rows · most garments')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dense' }));
+    expect(screen.getByLabelText('Row Spacing (mm)')).toHaveValue(0.36);
+    expect(screen.getByText('0.36 mm rows · caps, thick fabrics')).toBeInTheDocument();
+    expect(densityGroup).toBeInTheDocument();
+  });
+});
+
 describe('embroidery image preprocessing', () => {
   const originalImage = global.Image;
 

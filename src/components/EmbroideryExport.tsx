@@ -72,6 +72,11 @@ const PES_NATIVE_LIKE_MAX_JUMP_MM = 120;
 const CARTOON_RENDER_TRIM_JUMP_DISTANCE_MM = 10;
 const OUTLINED_ILLUSTRATION_TRIM_JUMP_DISTANCE_MM = 10;
 const PES_RUNNING_RETRACE_TRIM_GAP_MM = 0.6;
+const EMBROIDERY_DENSITY_OPTIONS = [
+  { label: 'Light', rowSpacingMm: 0.5, description: 'thin fabrics' },
+  { label: 'Standard', rowSpacingMm: 0.42, description: 'most garments' },
+  { label: 'Dense', rowSpacingMm: 0.36, description: 'caps, thick fabrics' },
+] as const;
 
 export function usesLimitedRetracePesRouting(settings: EmbroiderySettings): boolean {
   return settings.targetFormat === 'pes'
@@ -3848,6 +3853,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
       autoAdd={startWithText && textOnlyEditorMode}
     />
   );
+  const selectedDensity = EMBROIDERY_DENSITY_OPTIONS.find(option => Math.abs(settings.rowSpacing - option.rowSpacingMm) < 0.015) ?? null;
 
   return (
     <div className="border border-border-subtle rounded-xl overflow-hidden">
@@ -4644,6 +4650,28 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             <details className="workspace-settings-section">
               <summary>Thread colors and density · {settings.threadColors.length} colors</summary>
               <div className="space-y-3 pt-3">
+              <div>
+                <label className="text-xs font-medium text-text-secondary block mb-2">Density</label>
+                <div className="flex w-full rounded-lg border border-border-subtle bg-background p-0.5" role="group" aria-label="Embroidery density">
+                  {EMBROIDERY_DENSITY_OPTIONS.map((option) => {
+                    const isSelected = selectedDensity?.label === option.label;
+                    return (
+                      <button
+                        key={option.label}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => update('rowSpacing', option.rowSpacingMm)}
+                        className={`min-h-9 flex-1 rounded-md px-2 text-xs font-semibold transition-colors ${isSelected ? 'border border-border-subtle bg-surface text-foreground shadow-sm' : 'border border-transparent text-text-muted hover:text-foreground'}`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1.5 text-xs text-text-muted" aria-live="polite">
+                  {settings.rowSpacing.toFixed(2)} mm rows · {selectedDensity?.description ?? 'custom or automatically tuned spacing'}
+                </p>
+              </div>
               <div>
                 <span className="text-xs font-medium text-text-secondary block mb-2">Thread Colors</span>
                 <div className="grid grid-cols-4 gap-2">
