@@ -195,8 +195,8 @@ input[type="range"] {
 .landing-copy { max-width: none; }
 .landing-hero-columns {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(390px, 0.9fr);
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
   gap: clamp(28px, 4vw, 56px);
   margin-top: 38px;
 }
@@ -295,11 +295,11 @@ input[type="range"] {
 .landing-showcase-heading h2 { margin: 8px 0 10px; color: var(--landing-ink); font-family: var(--font-display), Georgia, serif; font-size: clamp(1.8rem, 3.5vw, 2.6rem); font-weight: 700; letter-spacing: -0.05em; line-height: 1.08; }
 .landing-showcase-heading p { margin: 0; color: var(--landing-muted); font-size: 0.9rem; line-height: 1.65; }
 .landing-comparison-demo { max-width: 500px; margin: 0 auto; }
-.landing-hero-columns .landing-showcase-inline { max-width: 520px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.landing-hero-columns .landing-showcase-inline { max-width: none; margin: 0; padding: 25px; border: 1px solid var(--landing-line); border-radius: 22px; background: var(--landing-card); box-shadow: 0 18px 55px rgba(74, 58, 35, 0.08), 0 2px 6px rgba(74, 58, 35, 0.035); }
 .landing-showcase-inline .landing-showcase-heading { margin: 0 0 12px; text-align: left; }
-.landing-showcase-inline .landing-showcase-heading h2 { margin: 5px 0; font-size: clamp(1.25rem, 2vw, 1.55rem); letter-spacing: -0.035em; }
+.landing-showcase-inline .landing-showcase-heading h2 { margin: 5px 0; font-size: 1.4rem; letter-spacing: -0.035em; }
 .landing-showcase-inline .landing-showcase-heading p { font-size: 0.76rem; }
-.landing-showcase-inline .landing-comparison-demo { max-width: 480px; margin: 0; }
+.landing-showcase-inline .landing-comparison-demo { max-width: none; width: 100%; margin: 0; }
 .landing-showcase-inline .landing-comparison-controls { justify-content: flex-start; margin-top: 8px; }
 .landing-showcase-inline .landing-comparison-controls button { padding: 7px 11px; font-size: 0.72rem; }
 .landing-showcase-inline .landing-comparison-caption { font-size: 0.68rem; text-align: left; }
@@ -372,6 +372,7 @@ input[type="range"] {
 @media (max-width: 600px) {
   .landing-section-heading { align-items: start; flex-direction: column; gap: 10px; }
   .landing-showcase { margin-bottom: 48px; padding: 18px 13px; border-radius: 18px; }
+  .landing-hero-columns .landing-showcase-inline { padding: 18px; }
   .landing-comparison-frame { border-radius: 10px; }
   .landing-comparison-tag { top: 8px; padding: 6px 8px; font-size: 11px; }
   .landing-comparison-tag-left { left: 8px; }
