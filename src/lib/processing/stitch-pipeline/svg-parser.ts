@@ -494,12 +494,26 @@ function clusterSimilarPathColors(paths: SvgPathData[]): SvgPathData[] {
     const normalized = normalizeColor(path.color).trim().toLowerCase();
     if (!/^#[0-9a-f]{6}$/.test(normalized)) return path;
 
-    const clusteredColor = clusters.find((color) => colorDistance(normalized, color) <= SIMILAR_THREAD_COLOR_DISTANCE);
+    const clusteredColor = clusters.find((color) => (
+      colorDistance(normalized, color) <= SIMILAR_THREAD_COLOR_DISTANCE
+      && !isDarkOutlineFillPair(normalized, color)
+    ));
     if (clusteredColor) return { ...path, color: clusteredColor };
 
     clusters.push(normalized);
     return { ...path, color: normalized };
   });
+}
+
+function isDarkOutlineFillPair(a: string, b: string): boolean {
+  const luminance = (color: string) => {
+    const red = Number.parseInt(color.slice(1, 3), 16);
+    const green = Number.parseInt(color.slice(3, 5), 16);
+    const blue = Number.parseInt(color.slice(5, 7), 16);
+    return 0.299 * red + 0.587 * green + 0.114 * blue;
+  };
+  const [darker, lighter] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return darker < 48 && lighter >= 48 && lighter < 80 && lighter - darker >= 8;
 }
 
 function colorDistance(a: string, b: string): number {

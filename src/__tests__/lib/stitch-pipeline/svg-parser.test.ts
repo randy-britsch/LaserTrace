@@ -398,6 +398,18 @@ describe('svg-parser', () => {
       ]);
     });
 
+    it('keeps a dark illustrated outline separate from a nearby hull fill color', () => {
+      const svg = `<svg viewBox="0 0 100 100">
+        <path d="M 0 0 L 90 0 L 90 60 L 0 60 Z" fill="#25394b"/>
+        <path d="M 5 5 L 85 5 L 85 55 L 5 55 Z" fill="#1c2d3b"/>
+      </svg>`;
+
+      expect(extractPathsWithColors(svg).map((path) => path.color)).toEqual([
+        '#25394b',
+        '#1c2d3b',
+      ]);
+    });
+
     it('clusters near-duplicate RGB functional colors from Adobe SVG exports', () => {
       const svg = `<svg viewBox="0 0 100 100">
         <path d="M 0 0 L 10 0 L 10 10 Z" fill="rgb(159,118,66)"/>

@@ -73,6 +73,9 @@ describe('sailboat outline embroidery integration', () => {
       expect(comparison.modern?.success).toBe(true);
       expect(comparison.modern?.previewSvg?.length).toBeGreaterThan(0);
       expect(comparison.modern?.errors ?? []).toEqual([]);
+      if (widthMm === 100) {
+        expect(comparison.modern?.previewSvg?.includes('#1c2d3b')).toBe(true);
+      }
     }
   });
 });
