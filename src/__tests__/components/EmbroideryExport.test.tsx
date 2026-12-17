@@ -207,6 +207,7 @@ describe('embroidery density controls', () => {
     render(<EmbroideryExport svgContent={SVG_CONTENT} defaultOpen />);
 
     const densityGroup = screen.getByRole('group', { name: 'Embroidery density' });
+    expect(screen.getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
     expect(screen.getByLabelText('Row Spacing (mm)')).toHaveValue(0.5);
     expect(screen.getByText('0.50 mm rows · thin fabrics')).toBeInTheDocument();
@@ -753,7 +754,7 @@ describe('EmbroideryExport', () => {
         expect.any(String),
         expect.objectContaining({
           stitchType: 'auto_fill',
-          rowSpacing: 0.55,
+          rowSpacing: 0.42,
           directSvgSparseFill: true,
         }),
       );
