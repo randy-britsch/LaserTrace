@@ -3860,7 +3860,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         onClick={() => setIsOpen(!isOpen)}
         className="w-full px-4 py-3 bg-background flex items-center justify-between hover:bg-accent-soft/30 transition-colors"
       >
-        <h3 className="text-xs font-bold text-text-muted uppercase tracking-[0.12em]" style={{ fontFamily: 'var(--font-display)' }}>
+          <h3 className="text-xs font-bold text-text-muted uppercase tracking-[0.12em]" style={{ fontFamily: 'var(--font-display)' }}>
           Embroidery Export (Ink/Stitch)
         </h3>
         <svg
@@ -4002,8 +4002,10 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               </div>
             )}
           </div>
-          {/* Quick Presets */}
-          <div className="flex items-center gap-2 flex-wrap">
+          {/* Optional presets stay tucked away until needed. */}
+          <details className="workspace-settings-section">
+            <summary>Quick presets{activePreset ? ` · ${activePreset}` : ''}</summary>
+            <div className="flex items-center gap-2 flex-wrap pt-3">
             <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Presets</span>
             {EMBROIDERY_PRESETS.map((preset) => {
               const isActive = activePreset === preset.label;
@@ -4022,11 +4024,19 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                 </button>
               );
             })}
-          </div>
+            </div>
+          </details>
 
-          {textOnlyEditorMode && textEditorPanel}
+          {textOnlyEditorMode && (
+            <details open className="workspace-settings-section">
+              <summary>Add lettering</summary>
+              <div className="pt-3">{textEditorPanel}</div>
+            </details>
+          )}
 
-          <div className="rounded-lg border border-border-subtle bg-background p-3">
+          <details className="workspace-settings-section">
+            <summary>Image checks and advanced tracing</summary>
+            <div className="rounded-lg border border-border-subtle bg-background p-3 mt-3">
             {analysisError && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-300 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/30">
                 <p className="text-xs text-red-700 dark:text-red-300">{analysisError}</p>
@@ -4401,10 +4411,13 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                 )}
               </div>
             )}
-          </div>
+            </div>
+          </details>
 
           <div className="grid grid-cols-1 gap-4">
-            <div className="space-y-3">
+            <details open className="workspace-settings-section">
+              <summary>Format and stitch plan</summary>
+              <div className="space-y-3 pt-3">
               <div>
                 <label className="text-xs font-medium text-text-secondary block mb-1">
                   Target Format
@@ -4625,9 +4638,12 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                   </div>
                 </details>
               </div>
-            </div>
+              </div>
+            </details>
 
-            <div className="space-y-3">
+            <details className="workspace-settings-section">
+              <summary>Thread colors and density · {settings.threadColors.length} colors</summary>
+              <div className="space-y-3 pt-3">
               <div>
                 <span className="text-xs font-medium text-text-secondary block mb-2">Thread Colors</span>
                 <div className="grid grid-cols-4 gap-2">
@@ -4793,10 +4809,16 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                   />
                 </div>
               )}
-            </div>
+              </div>
+            </details>
           </div>
 
-          {!textOnlyEditorMode && textEditorPanel}
+          {!textOnlyEditorMode && (
+            <details className="workspace-settings-section">
+              <summary>Text overlay · optional</summary>
+              <div className="pt-3">{textEditorPanel}</div>
+            </details>
+          )}
 
           <div className="rounded-lg border border-border-subtle bg-background p-3 text-xs text-text-secondary">
             <div className="flex items-center gap-3 mb-2">
@@ -4921,7 +4943,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
               Download paused. <a className="underline" href="#small-satin-quality-warning">Review the small satin design warning</a> before exporting.
             </p>
           )}
-          <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+          <div id="embroidery-export-action" className="flex flex-col sm:flex-row gap-2 sm:items-center">
             {effectiveExportMode === 'direct' ? (
               <>
                 <button

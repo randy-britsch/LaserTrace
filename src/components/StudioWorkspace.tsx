@@ -117,6 +117,14 @@ export default function Home() {
     return generateLayerRecommendations(laserInputs, lastUsedLayerCount);
   }, [laserInputs, lastUsedLayerCount]);
 
+  const currentEmbroideryPlan = embroideryStitchPlan ?? directImportPlan;
+  const previewStitchCount = embroideryModernPreview?.stitchCount ?? currentEmbroideryPlan?.stitchCount ?? null;
+  const previewColorCount = embroideryModernPreview?.colorCount
+    ?? (currentEmbroideryPlan ? new Set(currentEmbroideryPlan.blocks.map(block => block.color)).size : null);
+  const previewSize = currentEmbroideryPlan
+    ? `${currentEmbroideryPlan.width.toFixed(1)} × ${currentEmbroideryPlan.height.toFixed(1)} mm`
+    : null;
+
   // Overall recommendation for G-code export pre-fill
   const overallRec = useMemo(() => {
     const hasInput = laserInputs.material !== 'unknown' || laserInputs.laserType !== 'unknown';
@@ -727,6 +735,42 @@ export default function Home() {
                   isTextOnlyEmbroidery={workflowMode === 'embroidery' && textOnlyEmbroidery}
                   fabricColor={workflowMode === 'embroidery' ? embroideryFabricColor : undefined}
                 />
+                {workflowMode === 'embroidery' && (
+                  <section className="workspace-preview-summary mt-3 rounded-xl border border-border-subtle bg-surface p-4 shadow-sm" aria-label="Embroidery design overview">
+                    <div className="flex items-center justify-between gap-3 mb-3">
+                      <h3 className="text-sm font-semibold text-foreground">Design overview</h3>
+                      <span className="text-[11px] text-text-muted">
+                        {embroideryProcessing ? 'Updating preview…' : previewStitchCount != null ? 'Preview ready' : 'Waiting for stitch preview'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <div className="rounded-lg bg-background px-3 py-2">
+                        <p className="text-[10px] uppercase tracking-wide text-text-muted">Stitches</p>
+                        <p className="mt-0.5 text-sm font-semibold text-foreground">{previewStitchCount?.toLocaleString() ?? '—'}</p>
+                      </div>
+                      <div className="rounded-lg bg-background px-3 py-2">
+                        <p className="text-[10px] uppercase tracking-wide text-text-muted">Colors</p>
+                        <p className="mt-0.5 text-sm font-semibold text-foreground">{previewColorCount ?? '—'}</p>
+                      </div>
+                      <div className="rounded-lg bg-background px-3 py-2">
+                        <p className="text-[10px] uppercase tracking-wide text-text-muted">Design size</p>
+                        <p className="mt-0.5 text-sm font-semibold text-foreground">{previewSize ?? '—'}</p>
+                      </div>
+                    </div>
+                    {embroideryOutputWarning && <p role="alert" className="mt-3 text-xs text-amber-700 dark:text-amber-300">{embroideryOutputWarning}</p>}
+                    <div className="mt-3 flex items-center justify-between gap-3">
+                      <p className="text-[11px] text-text-muted">Settings and export controls are alongside the preview.</p>
+                      <button
+                        type="button"
+                        onClick={() => document.getElementById('embroidery-export-action')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                        className="shrink-0 rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover"
+                        aria-label="Jump to embroidery export"
+                      >
+                        Go to export ↓
+                      </button>
+                    </div>
+                  </section>
+                )}
                 {workflowMode === 'embroidery' && directImportStatus && (
                   <p role="status" aria-live="polite" className={`mt-2 text-xs ${directImportStatus.startsWith('Failed') || directImportStatus.startsWith('Unsupported') ? 'text-red-500' : 'text-emerald-600'}`}>
                     {directImportStatus}
