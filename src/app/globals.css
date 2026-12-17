@@ -189,8 +189,10 @@ input[type="range"] {
 
 .landing-hero {
   display: block;
-  padding: clamp(40px, 7vw, 82px) 0 70px;
+  padding: 8px 0 70px;
 }
+
+.landing-main { padding-top: 8px; padding-bottom: 24px; }
 
 .landing-copy { max-width: none; }
 .landing-hero-columns {
@@ -226,7 +228,7 @@ input[type="range"] {
   margin: 23px 0 18px;
   color: var(--landing-ink);
   font-family: var(--font-display), Georgia, serif;
-  font-size: clamp(3.25rem, 6.5vw, 5.25rem);
+  font-size: clamp(2.6rem, 5.4vw, 4.5rem);
   font-weight: 700;
   letter-spacing: -0.065em;
   line-height: 0.99;
@@ -362,9 +364,9 @@ input[type="range"] {
 }
 
 @media (max-width: 800px) {
-  .landing-hero { padding: 42px 0 58px; }
+  .landing-hero { padding: 8px 0 58px; }
   .landing-copy { max-width: 620px; }
-  .landing-copy h1 { font-size: clamp(3.2rem, 10vw, 4.5rem); }
+  .landing-copy h1 { font-size: clamp(2.25rem, 9.8vw, 3.35rem); }
   .landing-hero-columns { grid-template-columns: minmax(0, 1fr); gap: 34px; margin-top: 30px; }
   .landing-upload-card { max-width: 620px; width: 100%; }
 }

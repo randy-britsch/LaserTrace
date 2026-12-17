@@ -421,7 +421,14 @@ export default function Home() {
             <nav aria-label="Main navigation" className="hidden items-center gap-7 md:flex">
               <a href="#examples" className="text-sm font-medium text-text-secondary transition-colors hover:text-accent">Examples</a>
               <a href="#how-it-works" className="text-sm font-medium text-text-secondary transition-colors hover:text-accent">How it works</a>
-              <a href="#upload" className="rounded-full bg-accent px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-accent-hover">Start a design</a>
+              <button
+                type="button"
+                onClick={() => document.getElementById('file-input')?.click()}
+                aria-controls="file-input"
+                className="rounded-full bg-accent px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
+              >
+                Start a design
+              </button>
             </nav>
           )}
           {(originalImage || svgContent || directImportPlan || textOnlyEmbroidery) && (
@@ -435,14 +442,14 @@ export default function Home() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 py-6">
+      <main className={`max-w-7xl mx-auto px-4 ${!originalImage && !svgContent && !directImportPlan && !textOnlyEmbroidery ? 'landing-main' : 'py-6'}`}>
         {!originalImage && !svgContent && !directImportPlan && !textOnlyEmbroidery ? (
           /* ── Upload State ──────────────────────────────────── */
           <div className="landing-page">
             <section className="landing-hero" aria-labelledby="landing-title">
               <div className="landing-copy">
                 <span className="landing-eyebrow"><span className="landing-eyebrow-dot" /> A creative workspace for makers</span>
-                <h1 id="landing-title">Your artwork,<br /><em>ready to make.</em></h1>
+                <h1 id="landing-title">Your artwork, <em>ready to make.</em></h1>
                 <p className="landing-lede">Turn an image into a clean laser engraving design or an embroidery file. Upload your artwork, explore the preview, and shape it into something you can make.</p>
                 <div className="landing-proof" aria-label="Key benefits">
                   <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3 3 7-7" /></svg>Preview before export</span>
