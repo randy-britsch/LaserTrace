@@ -65,11 +65,18 @@ export class AuthoredSatinTextElement implements StitchElement {
     let top = generateSatinColumn({ rails: [railA, railB], rungs: this.polylines.slice(2) }, params);
 
     const stitches: Stitch[] = [];
-    if (this.centerWalkUnderlayStitchLengthMm) {
+    const underlayType = settings.underlayType
+      ?? (settings.fillMethod === 'tatami_underlay' ? 'perpendicular' : 'center_run');
+    if (this.centerWalkUnderlayStitchLengthMm && underlayType !== 'none') {
       const center = top.flatMap((point, index) => index % 2 === 0 && top[index + 1]
         ? [{ x: (point.x + top[index + 1].x) / 2, y: (point.y + top[index + 1].y) / 2 }]
         : []);
-      const underlay = generateRunningStitch(center, {
+      const underlayPath = underlayType === 'center_run'
+        ? center
+        : underlayType === 'edge_run' || underlayType === 'contour'
+          ? [...railA, ...railB.slice().reverse()]
+          : top.filter((_, index) => index % (underlayType === 'perpendicular' ? 4 : 2) === 0);
+      const underlay = generateRunningStitch(underlayPath, {
         ...defaultRunningParams(),
         stitchLengthMm: this.centerWalkUnderlayStitchLengthMm,
       });

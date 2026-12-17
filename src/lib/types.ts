@@ -437,6 +437,14 @@ export type EmbroideryStitchType =
   | 'circular_fill'
   | 'meander_fill';
 
+export type EmbroideryUnderlayType =
+  | 'none'
+  | 'center_run'
+  | 'edge_run'
+  | 'contour'
+  | 'zigzag_parallel'
+  | 'perpendicular';
+
 export type EmbroideryLetteringStyle = 'font_default' | 'satin' | 'running';
 
 export interface EmbroideryFormatOption {
@@ -499,6 +507,8 @@ export interface EmbroiderySettings {
   rowSpacing: number;          // mm
   /** Modern filled-artwork method. */
   fillMethod?: 'tatami' | 'tatami_underlay';
+  /** Underlay pattern used beneath satin and fill stitches. */
+  underlayType?: EmbroideryUnderlayType;
   pullCompensation: number;    // mm
   fabricColor: string;         // Hex color for preview fabric background
   outlineOnly?: boolean;       // Skip fill, satin outlines only (tone-on-tone embroidery)
@@ -547,6 +557,7 @@ export const DEFAULT_EMBROIDERY_SETTINGS: EmbroiderySettings = {
   fillStitchLength: 4.0,
   rowSpacing: 0.42,
   fillMethod: 'tatami_underlay',
+  underlayType: 'perpendicular',
   pullCompensation: 0.1,
   fabricColor: '#ffffff',
   automaticSatinConversion: false,

@@ -4,6 +4,7 @@ import { STITCH, JUMP, TRIM } from '../types';
 import type { Stitch, StitchElement, EmbroiderySettings } from '../types';
 import { RunningStitchElement } from './running-stitch';
 import { routeWithinFill, segmentWithinFill } from '../route-geometry';
+import { offsetPolygon } from '../../advanced-fills';
 
 export interface FillStitchOptions {
   solidFill?: boolean;
@@ -1084,7 +1085,44 @@ function collapseShortUnderlaySteps(stitches: readonly Stitch[], group: Point[][
   return result;
 }
 
-function addSafePerpendicularUnderlay(
+function resolveUnderlayType(settings: EmbroiderySettings): NonNullable<EmbroiderySettings['underlayType']> {
+  return settings.underlayType ?? (settings.fillMethod === 'tatami_underlay' ? 'perpendicular' : 'none');
+}
+
+function polygonSignedArea(polygon: readonly Point[]): number {
+  let area = 0;
+  for (let index = 0; index < polygon.length - 1; index++) {
+    area += polygon[index].x * polygon[index + 1].y - polygon[index + 1].x * polygon[index].y;
+  }
+  return area / 2;
+}
+
+function offsetContourIntoFill(polygon: Point[], distanceMm: number, towardInterior: boolean): Point[] {
+  const orientation = polygonSignedArea(polygon) >= 0 ? 1 : -1;
+  return offsetPolygon(polygon, orientation * distanceMm * (towardInterior ? 1 : -1));
+}
+
+function sampleClosedContour(polygon: Point[], stitchLength: number, group: Point[][], scale: number): Stitch[] | null {
+  if (polygon.length < 4) return null;
+  const points: Point[] = [];
+  for (let index = 1; index < polygon.length; index++) {
+    const from = polygon[index - 1];
+    const to = polygon[index];
+    const length = distance(from, to);
+    const segments = Math.max(1, Math.ceil(length / stitchLength));
+    for (let step = index === 1 ? 0 : 1; step <= segments; step++) {
+      const ratio = step / segments;
+      points.push({ x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio });
+    }
+  }
+  if (points.length < 3) return null;
+  for (let index = 1; index < points.length; index++) {
+    if (!segmentWithinFill(points[index - 1], points[index], group, 0.2 * scale)) return null;
+  }
+  return points.map(point => ({ ...point, cmd: STITCH }));
+}
+
+function addSafeUnderlay(
   group: Point[][],
   topFill: Stitch[],
   settings: EmbroiderySettings,
@@ -1097,18 +1135,42 @@ function addSafePerpendicularUnderlay(
   staggerMinLength: number,
   shortJumpDistance: number,
 ): Stitch[] {
+  const underlayType = resolveUnderlayType(settings);
   // A small glyph can receive an extra layer while its neighbor cannot route
   // one. Keep narrow shapes on the same top fill in either user-selected mode.
   const minUnderlayDimension = settings.letteringGraphicsTransparentSource ? 0 : 14 * scale;
-  if (settings.fillMethod !== 'tatami_underlay'
+  if (underlayType === 'none'
     || !hasBroadUnderlayFootprint(group, minUnderlayDimension)
     || topFill[0]?.cmd !== STITCH) return topFill;
 
+  if (underlayType === 'center_run' || underlayType === 'edge_run' || underlayType === 'contour') {
+    const underlayRuns: Stitch[][] = [];
+    const ringCount = underlayType === 'contour' ? 3 : 1;
+    const insetStep = Math.max(0.45 * scale, rowSpacing * (underlayType === 'contour' ? 1.5 : 0.8));
+    for (let contourIndex = 0; contourIndex < group.length; contourIndex++) {
+      const polygon = group[contourIndex];
+      for (let ringIndex = 0; ringIndex < ringCount; ringIndex++) {
+        const offset = insetStep * (ringIndex + 1);
+        const ring = offsetContourIntoFill(polygon, offset, contourIndex === 0);
+        const sampled = sampleClosedContour(ring, stitchLen, group, scale);
+        if (sampled) underlayRuns.push(sampled);
+      }
+    }
+    if (underlayRuns.length === 0) return topFill;
+    const combined: Stitch[] = [];
+    for (const run of underlayRuns) {
+      if (combined.length > 0) combined.push({ ...run[0], cmd: JUMP });
+      combined.push(...run);
+    }
+    combined.push({ ...topFill[0], cmd: JUMP }, ...topFill);
+    return combined;
+  }
+
   const allowance = Math.max(0.15 * scale, pullComp + 0.05 * scale);
-  const perpendicular = fillAngleDeg + 90;
-  const underlayAngles = group.length > 1
-    ? [perpendicular, perpendicular - 10]
-    : [perpendicular];
+  const baseUnderlayAngle = underlayType === 'perpendicular' ? fillAngleDeg + 90 : fillAngleDeg;
+  const underlayAngles = group.length > 1 && underlayType === 'perpendicular'
+    ? [baseUnderlayAngle, baseUnderlayAngle - 10]
+    : [baseUnderlayAngle];
   for (const angle of underlayAngles) {
     const rawUnderlay = scanlineFillPolygons(group, rowSpacing * 3, stitchLen, 0,
       minRowLen, angle, 3 * scale, staggerMinLength, true, shortJumpDistance, true, scale);
@@ -1187,32 +1249,33 @@ export class FillStitchElement implements StitchElement {
 
     const stitches: Stitch[] = [];
     if (this.options.solidFill && this.options.evenOddFill) {
-      if (settings.letteringGraphics && settings.fillMethod === 'tatami_underlay'
-        && settings.letteringGraphicsTransparentSource && tooSmall.length === 0) {
+      if (resolveUnderlayType(settings) === 'none') {
+        appendStitches(stitches, scanlineFillPolygons(closedPolygons, rowSpacing, stitchLen,
+          pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance,
+          staggerMinLength, interiorTravel, shortJumpDistance, false, scale,
+          settings.automaticSatinConversion === true));
+      } else {
         for (const group of groupContoursWithHoles(closedPolygons, minHoleArea)) {
           const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp,
             minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance,
             staggerMinLength, interiorTravel, shortJumpDistance, false, scale,
             settings.automaticSatinConversion === true);
-          const filledGroup = addSafePerpendicularUnderlay(group, groupStitches, settings, scale,
-            rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg ?? 0,
-            staggerMinLength, shortJumpDistance);
+          const filledGroup = tooSmall.length === 0
+            ? addSafeUnderlay(group, groupStitches, settings, scale,
+              rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg ?? 0,
+              staggerMinLength, shortJumpDistance)
+            : groupStitches;
           appendStitchGroup(stitches, filledGroup, this.options.trimBetweenGroups,
             this.options.trimJumpDistance);
         }
-      } else {
-        appendStitches(stitches, scanlineFillPolygons(closedPolygons, rowSpacing, stitchLen,
-          pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance,
-          staggerMinLength, interiorTravel, shortJumpDistance, false, scale,
-          settings.automaticSatinConversion === true));
       }
     } else if (this.options.solidFill && this.options.respectHoles) {
       // Hole-aware solid fill: group each outer island with its contained
       // holes so disjoint cartoon regions don't get scanline-paired together.
       for (const group of groupContoursWithHoles(closedPolygons, minHoleArea)) {
         const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, false, scale, settings.automaticSatinConversion === true);
-        const filledGroup = settings.letteringGraphics && tooSmall.length === 0
-          ? addSafePerpendicularUnderlay(group, groupStitches, settings, scale, rowSpacing,
+        const filledGroup = tooSmall.length === 0
+          ? addSafeUnderlay(group, groupStitches, settings, scale, rowSpacing,
             stitchLen, pullComp, minRowLen, this.options.fillAngleDeg ?? 0,
             staggerMinLength, shortJumpDistance)
           : groupStitches;
@@ -1220,18 +1283,27 @@ export class FillStitchElement implements StitchElement {
       }
     } else if (this.options.solidFill) {
       for (const closed of removeContainedSolidFillContours(closedPolygons)) {
-        const group = scanlineFillPolygons([closed], rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, false, scale, settings.automaticSatinConversion === true);
-        appendStitchGroup(stitches, group, this.options.trimBetweenGroups);
+        const groupPolygons = [closed];
+        const groupStitches = scanlineFillPolygons(groupPolygons, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance, staggerMinLength, interiorTravel, shortJumpDistance, false, scale, settings.automaticSatinConversion === true);
+        const filledGroup = tooSmall.length === 0
+          ? addSafeUnderlay(groupPolygons, groupStitches, settings, scale, rowSpacing, stitchLen,
+            pullComp, minRowLen, this.options.fillAngleDeg ?? 0, staggerMinLength, shortJumpDistance)
+          : groupStitches;
+        appendStitchGroup(stitches, filledGroup, this.options.trimBetweenGroups);
       }
     } else if (this.options.sparseFill && this.options.respectHoles) {
       for (const group of groupContoursWithHoles(closedPolygons, minHoleArea)) {
         const groupStitches = scanlineFillPolygons(group, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance);
-        appendStitchGroup(stitches, groupStitches, this.options.trimBetweenGroups, this.options.trimJumpDistance);
+        const filledGroup = addSafeUnderlay(group, groupStitches, settings, scale, rowSpacing, stitchLen,
+          pullComp, minRowLen, this.options.fillAngleDeg ?? 0, staggerMinLength, shortJumpDistance);
+        appendStitchGroup(stitches, filledGroup, this.options.trimBetweenGroups, this.options.trimJumpDistance);
       }
     } else if (this.options.sparseFill) {
       for (const closed of removeContainedSolidFillContours(closedPolygons)) {
         const group = scanlineFillPolygons([closed], rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance);
-        appendStitchGroup(stitches, group, this.options.trimBetweenGroups);
+        const filledGroup = addSafeUnderlay([closed], group, settings, scale, rowSpacing, stitchLen,
+          pullComp, minRowLen, this.options.fillAngleDeg ?? 0, staggerMinLength, shortJumpDistance);
+        appendStitchGroup(stitches, filledGroup, this.options.trimBetweenGroups);
       }
     } else {
       appendStitches(stitches, scanlineFillPolygons(closedPolygons, rowSpacing, stitchLen, pullComp, minRowLen, this.options.fillAngleDeg, this.options.trimJumpDistance));

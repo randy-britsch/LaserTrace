@@ -77,6 +77,14 @@ const EMBROIDERY_DENSITY_OPTIONS = [
   { label: 'Standard', rowSpacingMm: 0.42, description: 'most garments' },
   { label: 'Dense', rowSpacingMm: 0.36, description: 'caps, thick fabrics' },
 ] as const;
+const EMBROIDERY_UNDERLAY_OPTIONS = [
+  { value: 'none', label: 'None', description: 'No underlay. Fewest stitches, fine on stable woven fabric.' },
+  { value: 'center_run', label: 'Center run', description: 'A run down the middle of satin columns; fills get an edge run. Light, for small lettering.' },
+  { value: 'edge_run', label: 'Edge run', description: 'A run just inside the edge of every shape, for crisp edges.' },
+  { value: 'contour', label: 'Contour', description: 'Runs that follow each shape’s outline inward, to hold large fills flat.' },
+  { value: 'zigzag_parallel', label: 'Zig-zag / Parallel', description: 'A zig-zag under satin and parallel rows under fills, for raised, full satin.' },
+  { value: 'perpendicular', label: 'Perpendicular', description: 'Rows across the top stitches that hold the fabric flat. Right for most garments.' },
+] as const;
 
 export function usesLimitedRetracePesRouting(settings: EmbroiderySettings): boolean {
   return settings.targetFormat === 'pes'
@@ -1106,6 +1114,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
   const [importedFileName, setImportedFileName] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [activePreset, setActivePreset] = useState<string | null>(null);
+  const [underlayMenuOpen, setUnderlayMenuOpen] = useState(false);
   const [textRegions, setTextRegions] = useState<EditableTextRegion[]>([]);
   const [textReplaceEnabled, setTextReplaceEnabled] = useState(false);
   const [textDetectionStatus, setTextDetectionStatus] = useState<'idle' | 'detecting' | 'no-text' | 'error'>('idle');
@@ -1455,6 +1464,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
         perceptionCategoryHint: 'logo',
         letteringGraphics: useLetteringTreatment,
         fillMethod: useLetteringTreatment && !transparentBackground ? 'tatami' : 'tatami_underlay',
+        underlayType: useLetteringTreatment && !transparentBackground ? 'none' : 'perpendicular',
         ...(useLetteringTreatment ? {
           rowSpacing: 0.42,
           fillStitchLength: 3,
@@ -2756,7 +2766,11 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
 
   const autoModernPreviewInput = colorSvg ?? (rotationRequested ? null : svgContent);
   const fitRasterArtworkToHoop = Boolean(imageData && !/^data:image\/svg\+xml/i.test(imageData));
+  const activeUnderlayType = settings.underlayType
+    ?? (settings.fillMethod === 'tatami_underlay' ? 'perpendicular' : 'none');
+  const underlayNeedsLegacyPipeline = activeUnderlayType !== 'none' && activeUnderlayType !== 'perpendicular';
   const useModernLogoPathPreview = !settings.letteringGraphics
+    && !underlayNeedsLegacyPipeline
     && shouldUseModernLogoPathPreview(analysis, settings, showTextOverlay, autoModernPreviewInput);
   const autoModernPreviewFormat = machineExportFormat(settings.targetFormat);
   const imageDataFingerprint = imageData ? `${imageData.length}:${imageData.slice(0, 96)}` : null;
@@ -2773,6 +2787,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     designWidthMm: requestedDesignWidthMm,
     fillAngleDeg: parsedModernFillAngle ?? 45,
     fillMethod: settings.fillMethod ?? 'tatami',
+    underlayType: activeUnderlayType,
     stitchType: settings.stitchType,
     rowSpacing: settings.rowSpacing,
     fillStitchLength: settings.fillStitchLength,
@@ -2791,6 +2806,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     requestedDesignWidthMm,
     parsedModernFillAngle,
     settings.fillMethod,
+    activeUnderlayType,
     settings.stitchType,
     settings.rowSpacing,
     settings.fillStitchLength,
@@ -3421,11 +3437,12 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     const authoredEmbroideryLettering = hasAuthoredEmbroideryLettering(embroideryInputSvg)
       || (showTextOverlay && textRegions.some(region => Boolean(getFontOption(region.fontId).embroideryAssetPath)));
     const shouldUseModernImageTraceExport = settings.artworkStyle !== 'line_art'
+      && !underlayNeedsLegacyPipeline
       && Boolean(imageData)
       && exportAnalysis?.recommendedPipeline !== 'manual-review'
       && !isAntialiasedMonochromeLineArtAnalysis(exportAnalysis)
       && isModernLogoExportEligible(exportAnalysis);
-    const shouldUseModernLogoExport = !settings.letteringGraphics && !exportUsesTracedSatin && !settings.automaticSatinConversion && !showTextOverlay && (Boolean(imageData && authoredEmbroideryLettering)
+    const shouldUseModernLogoExport = !underlayNeedsLegacyPipeline && !settings.letteringGraphics && !exportUsesTracedSatin && !settings.automaticSatinConversion && !showTextOverlay && (Boolean(imageData && authoredEmbroideryLettering)
       || (
       modernLogoFlatPreview !== null
       || previewSource === 'modern-logo-flat'
@@ -3851,6 +3868,9 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     />
   );
   const selectedDensity = EMBROIDERY_DENSITY_OPTIONS.find(option => Math.abs(settings.rowSpacing - option.rowSpacingMm) < 0.015) ?? null;
+  const selectedUnderlayType = activeUnderlayType;
+  const selectedUnderlay = EMBROIDERY_UNDERLAY_OPTIONS.find(option => option.value === selectedUnderlayType)
+    ?? EMBROIDERY_UNDERLAY_OPTIONS[5];
   const importedStitchesAreFixed = Boolean(importedPlan && !showTextOverlay);
   const densityDoesNotApplyToStitchType = settings.stitchType === 'running_stitch' || settings.stitchType === 'manual_stitch';
 
@@ -4472,31 +4492,80 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                   <p className="text-[10px] text-text-muted mt-0.5">
                   This controls how shapes are sewn. {selectedStitchType.hint}
                   </p>
-                  {!useTracedSatin && !settings.outlineOnly && settings.stitchType !== 'running_stitch' && (
-                    <div className="mt-3">
-                      <label htmlFor="embroidery-fill-method" className="text-xs font-medium text-text-secondary block mb-1">
-                        Fill method
-                      </label>
-                      <select
-                        id="embroidery-fill-method"
-                        value={settings.fillMethod ?? 'tatami'}
-                        onChange={(event) => update('fillMethod', event.target.value as NonNullable<EmbroiderySettings['fillMethod']>)}
-                        disabled={(!useModernLogoPathPreview && !settings.letteringGraphics) || Boolean(settings.automaticSatinConversion)}
-                        className="w-full text-sm border border-border-subtle rounded-lg px-2 py-1.5 bg-surface text-foreground focus:ring-1 focus:ring-accent/40 focus:border-accent/40 outline-none transition-colors"
-                        aria-label="Embroidery fill method"
+                  <div className="mt-3">
+                    <label className="text-xs font-medium text-text-secondary block mb-1" id="embroidery-underlay-label">
+                      Underlay
+                    </label>
+                    <div
+                      className="relative"
+                      onBlur={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setUnderlayMenuOpen(false);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') setUnderlayMenuOpen(false);
+                      }}
+                    >
+                      <button
+                        type="button"
+                        aria-labelledby="embroidery-underlay-label embroidery-underlay-value"
+                        aria-haspopup="listbox"
+                        aria-expanded={underlayMenuOpen}
+                        aria-controls="embroidery-underlay-options"
+                        disabled={importedStitchesAreFixed}
+                        onClick={() => setUnderlayMenuOpen(open => !open)}
+                        className="flex w-full items-center justify-between rounded-lg border border-border-subtle bg-surface px-3 py-2 text-left text-sm text-foreground transition-colors hover:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        <option value="tatami">Tatami (top fill only)</option>
-                        <option value="tatami_underlay">Tatami + supporting underlay</option>
-                      </select>
-                      <p className="text-[10px] text-text-muted mt-0.5">
-                        {settings.letteringGraphics
-                          ? 'Top fill only has no supporting layer. The second option adds contained support where each shape has a safe route; narrow shapes on white paper stay top-fill-only.'
-                          : useModernLogoPathPreview && !settings.automaticSatinConversion
-                          ? 'Top rows and sparse perpendicular underlay. Preview and machine export use the same choice.'
-                          : 'Fill methods are available for filled logos using the modern preview and export.'}
-                      </p>
+                        <span id="embroidery-underlay-value">{selectedUnderlay.label}</span>
+                        <svg className={`h-4 w-4 text-text-muted transition-transform ${underlayMenuOpen ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                          <path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </button>
+                      {underlayMenuOpen && !importedStitchesAreFixed && (
+                        <div
+                          id="embroidery-underlay-options"
+                          role="listbox"
+                          aria-labelledby="embroidery-underlay-label"
+                          className="absolute left-0 right-0 top-[calc(100%+4px)] z-50 max-h-80 overflow-y-auto rounded-xl border border-border-subtle bg-surface p-1.5 shadow-xl"
+                        >
+                          {EMBROIDERY_UNDERLAY_OPTIONS.map((option) => {
+                            const isSelected = option.value === selectedUnderlayType;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                role="option"
+                                aria-selected={isSelected}
+                                onClick={() => {
+                                  clearActivePreset();
+                                  setSettings(current => ({
+                                    ...current,
+                                    underlayType: option.value,
+                                    fillMethod: option.value === 'none' ? 'tatami' : 'tatami_underlay',
+                                  }));
+                                  setLastResult(null);
+                                  setUnderlayMenuOpen(false);
+                                }}
+                                className={`flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${isSelected ? 'bg-background text-foreground' : 'text-text-secondary hover:bg-background/70 hover:text-foreground'}`}
+                              >
+                                <span className="min-w-0">
+                                  <span className="block text-sm font-medium">{option.label}</span>
+                                  <span className="mt-0.5 block text-xs leading-snug text-text-muted">{option.description}</span>
+                                </span>
+                                {isSelected && <span className="pt-1 text-accent" aria-hidden="true">✓</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                  )}
+                    <p className="mt-1.5 text-xs text-text-muted" aria-live="polite">
+                      {importedStitchesAreFixed
+                        ? 'Imported stitches are fixed; underlay only changes newly generated stitches.'
+                        : importedPlan && showTextOverlay
+                        ? 'Underlay applies to added lettering; imported stitches stay fixed.'
+                        : selectedUnderlay.description}
+                    </p>
+                  </div>
                   {useTracedSatin && (
                     <div className="mt-2">
                       <label htmlFor="satin-line-scope" className="text-xs font-medium text-text-secondary block mb-1">

@@ -686,7 +686,7 @@ describe('EmbroideryExport', () => {
     await waitFor(() => expect(screen.getByLabelText('Embroidery stitch plan')).toHaveValue('auto_fill_outline'));
     expect(screen.getByLabelText('Row Spacing (mm)')).toHaveValue(0.42);
     expect(screen.getByLabelText('Max Stitch (mm)')).toHaveValue(3);
-    expect(screen.getByLabelText('Embroidery fill method')).toHaveValue('tatami');
+    expect(screen.getByRole('button', { name: /Underlay None/ })).toBeInTheDocument();
   });
 
   it('does not force direct SVG uploads into logo auto-fill defaults', () => {
@@ -724,16 +724,16 @@ describe('EmbroideryExport', () => {
     expect(screen.queryByLabelText('Image category hint')).not.toBeInTheDocument();
   });
 
-  it('offers working logo fill methods in the main export settings', async () => {
+  it('offers underlay choices in the main export settings', async () => {
     const logoSvg = '<svg viewBox="0 0 100 100"><path d="M 5 5 L 95 5 L 95 95 L 5 95 Z" fill="#d11d35"/><path d="M 35 35 L 65 35 L 65 65 L 35 65 Z" fill="#ffffff"/></svg>';
     render(<EmbroideryExport svgContent={logoSvg} defaultOpen />);
 
-    await waitFor(() => expect(screen.getByLabelText('Embroidery fill method')).toBeInTheDocument());
-    const fillMethod = screen.getByLabelText('Embroidery fill method');
-    expect(fillMethod).toHaveValue('tatami_underlay');
-    expect(fillMethod.querySelectorAll('option')).toHaveLength(2);
-    fireEvent.change(fillMethod, { target: { value: 'tatami' } });
-    expect(fillMethod).toHaveValue('tatami');
+    const underlay = await screen.findByRole('button', { name: /Underlay Perpendicular/ });
+    expect(underlay).toBeInTheDocument();
+    fireEvent.click(underlay);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: /None No underlay/ }));
+    expect(screen.getByRole('button', { name: /Underlay None/ })).toBeInTheDocument();
   });
 
   it('uses logo auto-fill for compact-decimal artwork inside an unpainted group', async () => {

@@ -7,6 +7,8 @@ import kitchenOrangeUnderlayAngle from './fixtures/kitchen-orange-underlay-angle
 
 const settings = {
   ...DEFAULT_EMBROIDERY_SETTINGS,
+  underlayType: undefined,
+  fillMethod: 'tatami' as const,
   runningStitchLength: 2.5,
   fillStitchLength: 3.0,
   rowSpacing: 0.45,
@@ -22,6 +24,24 @@ const cwSquare: Point[] = [
 ];
 
 describe('FillStitchElement', () => {
+  it.each(['center_run', 'edge_run', 'contour', 'zigzag_parallel', 'perpendicular'] as const)(
+    'generates %s underlay for broad fills', underlayType => {
+    const rectangle: Point[] = [
+      { x: 0, y: 0 }, { x: 35, y: 0 }, { x: 35, y: 25 }, { x: 0, y: 25 },
+    ];
+    const element = new FillStitchElement([rectangle], '#000', { solidFill: true, respectHoles: true });
+    const fillSettings = {
+      ...settings, letteringGraphicsTransparentSource: true,
+      rowSpacing: 0.42, pullCompensation: 0,
+    };
+    const topOnly = element.digitize({ ...fillSettings, underlayType: 'none' });
+    const withUnderlay = element.digitize({ ...fillSettings, underlayType });
+
+    expect(withUnderlay.filter(stitch => stitch.cmd === STITCH).length)
+      .toBeGreaterThan(topOnly.filter(stitch => stitch.cmd === STITCH).length);
+    },
+  );
+
   it('uses safe satin zigzags for a narrow solid stroke when automatic conversion is enabled', () => {
     const rectangle: Point[] = [
       { x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 20 }, { x: 0, y: 20 },

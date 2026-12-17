@@ -10,6 +10,18 @@ const settings = {
 };
 
 describe('SatinColumnElement', () => {
+  it.each(['center_run', 'edge_run', 'contour', 'zigzag_parallel', 'perpendicular'] as const)(
+    'applies %s underlay to satin columns', underlayType => {
+      const line: Point[] = [{ x: 0, y: 50 }, { x: 100, y: 50 }];
+      const element = new SatinColumnElement([line], '#000', 2.4);
+      const withoutUnderlay = element.digitize({ ...settings, underlayType: 'none' });
+      const withUnderlay = element.digitize({ ...settings, underlayType });
+
+      expect(withUnderlay.filter(stitch => stitch.cmd === STITCH).length)
+        .toBeGreaterThan(withoutUnderlay.filter(stitch => stitch.cmd === STITCH).length);
+    },
+  );
+
   it('straight line produces zigzag cross-stitches', () => {
     const line: Point[] = [
       { x: 0, y: 50 },

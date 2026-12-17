@@ -278,13 +278,47 @@ export class SatinColumnElement implements StitchElement {
       const zigzagSpacing = this.columnWidth !== undefined
         ? Math.min(settings.rowSpacing, MAX_SOURCE_OUTLINE_SATIN_SPACING)
         : settings.rowSpacing;
-      const centerRunSegments = Math.max(1, Math.ceil(totalLen / MAX_CENTER_UNDERLAY_STITCH_LENGTH));
+      const underlayType = settings.underlayType
+        ?? (settings.fillMethod === 'tatami_underlay' ? 'perpendicular' : 'center_run');
+      const appendUnderlaySegment = (from: Point, to: Point) => {
+        const segments = Math.max(1, Math.ceil(distance(from, to) / MAX_CENTER_UNDERLAY_STITCH_LENGTH));
+        for (let step = 1; step <= segments; step++) {
+          const ratio = step / segments;
+          stitches.push({ x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio, cmd: STITCH });
+        }
+      };
+      const appendUnderlayRun = (points: Point[], jumpToStart: boolean) => {
+        if (points.length < 2) return;
+        if (jumpToStart) stitches.push({ ...points[0], cmd: JUMP });
+        else stitches.push({ ...points[0], cmd: STITCH });
+        for (let index = 1; index < points.length; index++) appendUnderlaySegment(points[index - 1], points[index]);
+      };
 
-      // Center-run underlay for stability
-      stitches.push({ x: centerPoints[0].x, y: centerPoints[0].y, cmd: STITCH });
-      for (let i = 1; i <= centerRunSegments; i++) {
-        const point = interpolateAlongPath(centerPoints, i / centerRunSegments);
-        stitches.push({ x: point.x, y: point.y, cmd: STITCH });
+      if (underlayType === 'center_run') {
+        const centerRunSegments = Math.max(1, Math.ceil(totalLen / MAX_CENTER_UNDERLAY_STITCH_LENGTH));
+        const centerRun = Array.from({ length: centerRunSegments + 1 }, (_, index) =>
+          interpolateAlongPath(centerPoints, index / centerRunSegments));
+        appendUnderlayRun(centerRun, false);
+      } else if (underlayType === 'edge_run' || underlayType === 'contour') {
+        const inset = Math.min(0.35, halfWidth * 0.35);
+        for (const side of [1, -1]) {
+          const runSegments = Math.max(1, Math.ceil(totalLen / MAX_CENTER_UNDERLAY_STITCH_LENGTH));
+          const edgeRun = Array.from({ length: runSegments + 1 }, (_, index) =>
+            interpolateOffsetAlongPath(centerPoints, index / runSegments,
+              side * Math.max(0.1, halfWidth - inset), 0));
+          appendUnderlayRun(edgeRun, stitches.length > 0);
+        }
+      } else if (underlayType === 'zigzag_parallel' || underlayType === 'perpendicular') {
+        const underlayAdvance = zigzagSpacing * (underlayType === 'perpendicular' ? 2.5 : 3.5);
+        const underlayPairs = Math.max(2, Math.ceil(totalLen / underlayAdvance));
+        const underlayPath: Point[] = [];
+        for (let index = 0; index <= underlayPairs; index++) {
+          const t = index / underlayPairs;
+          const side = index % 2 === 0 ? 1 : -1;
+          underlayPath.push(interpolateOffsetAlongPath(centerPoints, t, side * Math.max(0.1, halfWidth - 0.2), 0));
+          underlayPath.push(interpolateOffsetAlongPath(centerPoints, t, -side * Math.max(0.1, halfWidth - 0.2), 0));
+        }
+        appendUnderlayRun(underlayPath, stitches.length > 0);
       }
 
       // Continue at the underlay endpoint, then sew the satin pass back along the column.
