@@ -192,15 +192,7 @@ export default function PreviewPanel({
             >
               Updating stitches…
             </span>
-          ) : embroideryModernPreview ? (
-            <span className="text-[10px] text-text-muted font-mono" data-testid="embroidery-preview-stats" data-preview-source={renderedSource}>
-              {embroideryModernPreview.stitchCount.toLocaleString()} stitches &bull; {embroideryModernPreview.colorCount} {embroideryModernPreview.colorCount === 1 ? 'color' : 'colors'}
-            </span>
-          ) : embroideryStitchPlan && !isBlockedPreview && (
-            <span className="text-[10px] text-text-muted font-mono" data-testid="embroidery-preview-stats" data-preview-source="legacy">
-              {embroideryStitchPlan.stitchCount.toLocaleString()} stitches &bull; {new Set(embroideryStitchPlan.blocks.map(b => b.color)).size} {new Set(embroideryStitchPlan.blocks.map(b => b.color)).size === 1 ? 'color' : 'colors'}
-            </span>
-          )}
+          ) : null}
           {stats && (
             <span className="text-[10px] text-text-muted font-mono">
               {stats.pathCount} paths &bull; {stats.nodeCount} nodes &bull; {stats.processingTimeMs}ms

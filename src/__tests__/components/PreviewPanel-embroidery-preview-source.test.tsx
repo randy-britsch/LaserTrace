@@ -55,11 +55,10 @@ describe('PreviewPanel embroidery preview source selection', () => {
 
     expect(screen.getByTestId('legacy-stitch-preview')).toHaveTextContent('legacy:170');
     expect(screen.queryByTestId('embroidery-modern-preview')).not.toBeInTheDocument();
-    expect(screen.getByTestId('embroidery-preview-stats')).toHaveAttribute('data-preview-source', 'legacy');
-    expect(screen.getByTestId('embroidery-preview-stats')).toHaveTextContent('170 stitches');
+    expect(screen.queryByTestId('embroidery-preview-stats')).not.toBeInTheDocument();
   });
 
-  it('renders the modern logo-flat preview and stitch count, replacing the stale 170-stitch legacy preview', () => {
+  it('renders the modern logo-flat preview without duplicating counts in its header', () => {
     render(
       <PreviewPanel
         originalImage={null}
@@ -80,11 +79,7 @@ describe('PreviewPanel embroidery preview source selection', () => {
     // The legacy stitch preview must not be rendered.
     expect(screen.queryByTestId('legacy-stitch-preview')).not.toBeInTheDocument();
 
-    // The visible stitch count reflects the modern preview, not the stale 170.
-    const stats = screen.getByTestId('embroidery-preview-stats');
-    expect(stats).toHaveAttribute('data-preview-source', 'modern-logo-flat');
-    expect(stats).toHaveTextContent('25,011 stitches');
-    expect(stats).not.toHaveTextContent('170 stitches');
+    expect(screen.queryByTestId('embroidery-preview-stats')).not.toBeInTheDocument();
   });
 
   it('renders source-faithful line art on a light canvas so black source ink is visible in dark mode', () => {
@@ -189,7 +184,7 @@ describe('PreviewPanel preview source metadata and debug panel', () => {
     expect(screen.getByTestId('preview-source-action')).not.toBeVisible();
   });
 
-  it('stores modern-logo-flat metadata and the count matches the rendered modern source', () => {
+  it('stores modern-logo-flat metadata separately from the visible preview header', () => {
     render(
       <PreviewPanel
         originalImage={null}
@@ -208,10 +203,7 @@ describe('PreviewPanel preview source metadata and debug panel', () => {
     expect(indicator).toHaveAttribute('data-preview-source', 'modern-logo-flat');
     expect(indicator).not.toBeVisible();
 
-    // The header stitch count and the rendered source agree (both modern), not 170.
-    const stats = screen.getByTestId('embroidery-preview-stats');
-    expect(stats).toHaveAttribute('data-preview-source', 'modern-logo-flat');
-    expect(stats).toHaveTextContent('25,011 stitches');
+    expect(screen.queryByTestId('embroidery-preview-stats')).not.toBeInTheDocument();
 
     // The debug panel's rendered/decision both report modern, and no action is needed.
     const debug = screen.getByTestId('preview-source-debug');
