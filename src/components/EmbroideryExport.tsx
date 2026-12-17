@@ -4403,7 +4403,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
             )}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr] gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <div className="space-y-3">
               <div>
                 <label className="text-xs font-medium text-text-secondary block mb-1">
