@@ -224,7 +224,7 @@ describe('embroidery density controls', () => {
   });
 
   it('disables density changes for imported stitch paths', () => {
-    render(<EmbroideryExport initialPlan={MINIMAL_STITCH_PLAN} defaultOpen />);
+    render(<EmbroideryExport svgContent={null} initialPlan={MINIMAL_STITCH_PLAN} defaultOpen />);
 
     expect(screen.getByRole('button', { name: 'Light' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Standard' })).toBeDisabled();
@@ -734,6 +734,8 @@ describe('EmbroideryExport', () => {
     expect(screen.getByRole('listbox')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('option', { name: /None No underlay/ }));
     expect(screen.getByRole('button', { name: /Underlay None/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Embroidery stitch plan'), { target: { value: 'running_stitch' } });
+    expect(screen.getByRole('button', { name: /Underlay None/ })).toBeDisabled();
   });
 
   it('uses logo auto-fill for compact-decimal artwork inside an unpainted group', async () => {

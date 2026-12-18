@@ -300,13 +300,21 @@ export class SatinColumnElement implements StitchElement {
           interpolateAlongPath(centerPoints, index / centerRunSegments));
         appendUnderlayRun(centerRun, false);
       } else if (underlayType === 'edge_run' || underlayType === 'contour') {
-        const inset = Math.min(0.35, halfWidth * 0.35);
+        const edgeClearance = Math.min(0.2, halfWidth * 0.2);
+        const edgeOffset = Math.max(0.05, halfWidth - edgeClearance);
+        const edgeRuns: Point[][] = [];
         for (const side of [1, -1]) {
           const runSegments = Math.max(1, Math.ceil(totalLen / MAX_CENTER_UNDERLAY_STITCH_LENGTH));
           const edgeRun = Array.from({ length: runSegments + 1 }, (_, index) =>
             interpolateOffsetAlongPath(centerPoints, index / runSegments,
-              side * Math.max(0.1, halfWidth - inset), 0));
-          appendUnderlayRun(edgeRun, stitches.length > 0);
+              side * Math.max(0.05, edgeOffset), 0));
+          edgeRuns.push(edgeRun);
+        }
+        if (underlayType === 'contour') {
+          const contour = [...edgeRuns[0], ...edgeRuns[1].slice().reverse(), edgeRuns[0][0]];
+          appendUnderlayRun(contour, false);
+        } else {
+          edgeRuns.forEach((edgeRun, index) => appendUnderlayRun(edgeRun, index > 0));
         }
       } else if (underlayType === 'zigzag_parallel' || underlayType === 'perpendicular') {
         const underlayAdvance = zigzagSpacing * (underlayType === 'perpendicular' ? 2.5 : 3.5);
@@ -315,8 +323,12 @@ export class SatinColumnElement implements StitchElement {
         for (let index = 0; index <= underlayPairs; index++) {
           const t = index / underlayPairs;
           const side = index % 2 === 0 ? 1 : -1;
-          underlayPath.push(interpolateOffsetAlongPath(centerPoints, t, side * Math.max(0.1, halfWidth - 0.2), 0));
-          underlayPath.push(interpolateOffsetAlongPath(centerPoints, t, -side * Math.max(0.1, halfWidth - 0.2), 0));
+          const first = interpolateOffsetAlongPath(centerPoints, t, side * Math.max(0.1, halfWidth - 0.2), 0);
+          const second = interpolateOffsetAlongPath(centerPoints, t, -side * Math.max(0.1, halfWidth - 0.2), 0);
+          if (underlayPath.length === 0 || distance(underlayPath[underlayPath.length - 1], first) > 1e-6) {
+            underlayPath.push(first);
+          }
+          if (distance(underlayPath[underlayPath.length - 1], second) > 1e-6) underlayPath.push(second);
         }
         appendUnderlayRun(underlayPath, stitches.length > 0);
       }

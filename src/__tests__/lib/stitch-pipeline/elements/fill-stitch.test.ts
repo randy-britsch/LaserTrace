@@ -42,6 +42,27 @@ describe('FillStitchElement', () => {
     },
   );
 
+  it('uses fill-specific edge, contour, parallel, and perpendicular underlay paths', () => {
+    const rectangle: Point[] = [
+      { x: 0, y: 0 }, { x: 35, y: 0 }, { x: 35, y: 25 }, { x: 0, y: 25 },
+    ];
+    const element = new FillStitchElement([rectangle], '#000', { solidFill: true, respectHoles: true });
+    const fillSettings = { ...settings, letteringGraphicsTransparentSource: true, rowSpacing: 0.42, pullCompensation: 0 };
+    const generate = (underlayType: 'center_run' | 'edge_run' | 'contour' | 'zigzag_parallel' | 'perpendicular') =>
+      element.digitize({ ...fillSettings, underlayType });
+    const centerRun = generate('center_run');
+    const edgeRun = generate('edge_run');
+    const contour = generate('contour');
+    const parallel = generate('zigzag_parallel');
+    const perpendicular = generate('perpendicular');
+
+    // The option descriptions intentionally map Center run to Edge run for fill areas.
+    expect(centerRun).toEqual(edgeRun);
+    expect(contour.filter(stitch => stitch.cmd === STITCH).length)
+      .toBeGreaterThan(edgeRun.filter(stitch => stitch.cmd === STITCH).length);
+    expect(parallel).not.toEqual(perpendicular);
+  });
+
   it('uses safe satin zigzags for a narrow solid stroke when automatic conversion is enabled', () => {
     const rectangle: Point[] = [
       { x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 20 }, { x: 0, y: 20 },

@@ -3873,6 +3873,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
     ?? EMBROIDERY_UNDERLAY_OPTIONS[5];
   const importedStitchesAreFixed = Boolean(importedPlan && !showTextOverlay);
   const densityDoesNotApplyToStitchType = settings.stitchType === 'running_stitch' || settings.stitchType === 'manual_stitch';
+  const underlayDoesNotApplyToStitchType = densityDoesNotApplyToStitchType;
 
   return (
     <div className="border border-border-subtle rounded-xl overflow-hidden">
@@ -4511,7 +4512,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                         aria-haspopup="listbox"
                         aria-expanded={underlayMenuOpen}
                         aria-controls="embroidery-underlay-options"
-                        disabled={importedStitchesAreFixed}
+                        disabled={importedStitchesAreFixed || underlayDoesNotApplyToStitchType}
                         onClick={() => setUnderlayMenuOpen(open => !open)}
                         className="flex w-full items-center justify-between rounded-lg border border-border-subtle bg-surface px-3 py-2 text-left text-sm text-foreground transition-colors hover:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-50"
                       >
@@ -4520,7 +4521,7 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                           <path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
                       </button>
-                      {underlayMenuOpen && !importedStitchesAreFixed && (
+                      {underlayMenuOpen && !importedStitchesAreFixed && !underlayDoesNotApplyToStitchType && (
                         <div
                           id="embroidery-underlay-options"
                           role="listbox"
@@ -4563,6 +4564,8 @@ export default function EmbroideryExport({ svgContent, imageData: sourceImageDat
                         ? 'Imported stitches are fixed; underlay only changes newly generated stitches.'
                         : importedPlan && showTextOverlay
                         ? 'Underlay applies to added lettering; imported stitches stay fixed.'
+                        : underlayDoesNotApplyToStitchType
+                        ? 'Underlay applies to satin and filled stitches. Choose another stitch type to use it.'
                         : selectedUnderlay.description}
                     </p>
                   </div>

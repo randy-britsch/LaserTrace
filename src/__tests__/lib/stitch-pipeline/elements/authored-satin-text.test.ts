@@ -52,13 +52,44 @@ describe('AuthoredSatinTextElement', () => {
       [{ x: 0, y: 2 }, { x: 12, y: 2 }],
     ];
     const withUnderlay = new AuthoredSatinTextElement(rails, '#000000', 'caption', 0.25, 1.2)
-      .digitize(DEFAULT_EMBROIDERY_SETTINGS);
+      .digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, underlayType: 'center_run' });
     const topOnly = new AuthoredSatinTextElement(rails, '#000000', 'caption', 0.25)
-      .digitize(DEFAULT_EMBROIDERY_SETTINGS);
+      .digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, underlayType: 'none' });
 
     expect(withUnderlay.filter(stitch => stitch.cmd === STITCH).length)
       .toBeGreaterThan(topOnly.filter(stitch => stitch.cmd === STITCH).length);
     expect(withUnderlay[0].y).toBeCloseTo(1);
+  });
+
+  it.each(['center_run', 'edge_run', 'contour', 'zigzag_parallel', 'perpendicular'] as const)(
+    'generates %s underlay for authored satin without font-specific underlay metadata', underlayType => {
+      const rails = [
+        [{ x: 0, y: 0 }, { x: 12, y: 0 }],
+        [{ x: 0, y: 2 }, { x: 12, y: 2 }],
+      ];
+      const element = new AuthoredSatinTextElement(rails, '#000000', 'caption', 0.25);
+      const noUnderlay = element.digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, underlayType: 'none' });
+      const withUnderlay = element.digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, underlayType });
+
+      expect(withUnderlay.filter(stitch => stitch.cmd === STITCH).length)
+        .toBeGreaterThan(noUnderlay.filter(stitch => stitch.cmd === STITCH).length);
+      expect(withUnderlay).not.toEqual(noUnderlay);
+    },
+  );
+
+  it('uses separate satin patterns for edge, contour, parallel zig-zag, and perpendicular underlay', () => {
+    const element = new AuthoredSatinTextElement([
+      [{ x: 0, y: 0 }, { x: 12, y: 0 }],
+      [{ x: 0, y: 2 }, { x: 12, y: 2 }],
+    ], '#000000', 'caption', 0.25);
+    const edge = element.digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, underlayType: 'edge_run' });
+    const contour = element.digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, underlayType: 'contour' });
+    const parallel = element.digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, underlayType: 'zigzag_parallel' });
+    const perpendicular = element.digitize({ ...DEFAULT_EMBROIDERY_SETTINGS, underlayType: 'perpendicular' });
+
+    expect(contour.filter(stitch => stitch.cmd === STITCH).length)
+      .toBeGreaterThan(edge.filter(stitch => stitch.cmd === STITCH).length);
+    expect(parallel).not.toEqual(perpendicular);
   });
 
   it('uses the authored running-stitch length', () => {

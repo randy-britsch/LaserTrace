@@ -22,6 +22,18 @@ describe('SatinColumnElement', () => {
     },
   );
 
+  it('uses distinct edge, contour, parallel zig-zag, and perpendicular satin paths', () => {
+    const element = new SatinColumnElement([[{ x: 0, y: 50 }, { x: 100, y: 50 }],], '#000', 2.4);
+    const edge = element.digitize({ ...settings, underlayType: 'edge_run' });
+    const contour = element.digitize({ ...settings, underlayType: 'contour' });
+    const parallel = element.digitize({ ...settings, underlayType: 'zigzag_parallel' });
+    const perpendicular = element.digitize({ ...settings, underlayType: 'perpendicular' });
+
+    expect(contour.filter(stitch => stitch.cmd === STITCH).length)
+      .toBeGreaterThan(edge.filter(stitch => stitch.cmd === STITCH).length);
+    expect(parallel).not.toEqual(perpendicular);
+  });
+
   it('straight line produces zigzag cross-stitches', () => {
     const line: Point[] = [
       { x: 0, y: 50 },

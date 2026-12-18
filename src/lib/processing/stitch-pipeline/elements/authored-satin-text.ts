@@ -67,21 +67,47 @@ export class AuthoredSatinTextElement implements StitchElement {
     const stitches: Stitch[] = [];
     const underlayType = settings.underlayType
       ?? (settings.fillMethod === 'tatami_underlay' ? 'perpendicular' : 'center_run');
-    if (this.centerWalkUnderlayStitchLengthMm && underlayType !== 'none') {
+    if (underlayType !== 'none') {
+      const [underlayRailA, underlayRailB] = insetSatinRails(railA, railB, 0.2);
       const center = top.flatMap((point, index) => index % 2 === 0 && top[index + 1]
         ? [{ x: (point.x + top[index + 1].x) / 2, y: (point.y + top[index + 1].y) / 2 }]
         : []);
-      const underlayPath = underlayType === 'center_run'
-        ? center
-        : underlayType === 'edge_run' || underlayType === 'contour'
-          ? [...railA, ...railB.slice().reverse()]
-          : top.filter((_, index) => index % (underlayType === 'perpendicular' ? 4 : 2) === 0);
-      const underlay = generateRunningStitch(underlayPath, {
-        ...defaultRunningParams(),
-        stitchLengthMm: this.centerWalkUnderlayStitchLengthMm,
-      });
-      appendPhase(stitches, underlay.map(point => ({ ...point, cmd: STITCH })));
-      const underlayEnd = underlay[underlay.length - 1];
+      const underlayStitchLength = this.centerWalkUnderlayStitchLengthMm ?? 2.5;
+      const addRunningUnderlay = (path: Point[]) => {
+        if (path.length < 2) return [];
+        return generateRunningStitch(path, {
+          ...defaultRunningParams(),
+          stitchLengthMm: underlayStitchLength,
+        }).map(point => ({ ...point, cmd: STITCH }));
+      };
+      const appendSeparatedRun = (path: Point[]) => {
+        const phase = addRunningUnderlay(path);
+        if (phase.length === 0) return;
+        if (stitches.length === 0) {
+          appendPhase(stitches, phase);
+          return;
+        }
+        stitches.push({ ...phase[0], cmd: JUMP }, ...phase.slice(1));
+      };
+
+      if (underlayType === 'center_run') {
+        appendPhase(stitches, addRunningUnderlay(center));
+      } else if (underlayType === 'edge_run') {
+        appendSeparatedRun(underlayRailA);
+        appendSeparatedRun(underlayRailB);
+      } else if (underlayType === 'contour') {
+        const contour = [...underlayRailA, ...underlayRailB.slice().reverse(), underlayRailA[0]];
+        appendPhase(stitches, addRunningUnderlay(contour));
+      } else {
+        const spacingFactor = underlayType === 'perpendicular' ? 2.5 : 3.5;
+        const zigzag = generateSatinColumn(
+          { rails: [underlayRailA, underlayRailB], rungs: this.polylines.slice(2) },
+          { ...params, zigzagSpacing: Math.max(topSpacing * spacingFactor, 0.8) },
+        );
+        appendPhase(stitches, zigzag.map(point => ({ ...point, cmd: STITCH })));
+      }
+
+      const underlayEnd = stitches[stitches.length - 1];
       if (
         underlayEnd
         && top.length > 1
@@ -102,6 +128,48 @@ export class AuthoredSatinTextElement implements StitchElement {
     appendPhase(stitches, top.map(point => ({ ...point, cmd: STITCH })));
     return splitLongStitches(stitches, MAX_SATIN_STITCH_LENGTH);
   }
+}
+
+function insetSatinRails(railA: Point[], railB: Point[], insetMm: number): [Point[], Point[]] {
+  const sameDirectionCost = Math.hypot(railA[0].x - railB[0].x, railA[0].y - railB[0].y)
+    + Math.hypot(railA[railA.length - 1].x - railB[railB.length - 1].x,
+      railA[railA.length - 1].y - railB[railB.length - 1].y);
+  const oppositeDirectionCost = Math.hypot(railA[0].x - railB[railB.length - 1].x,
+    railA[0].y - railB[railB.length - 1].y)
+    + Math.hypot(railA[railA.length - 1].x - railB[0].x,
+      railA[railA.length - 1].y - railB[0].y);
+  const alignedRailB = oppositeDirectionCost < sameDirectionCost ? railB.slice().reverse() : railB;
+  const length = (line: Point[]) => line.slice(1).reduce((total, point, index) => (
+    total + Math.hypot(point.x - line[index].x, point.y - line[index].y)
+  ), 0);
+  const pointAt = (line: Point[], fraction: number): Point => {
+    const total = length(line);
+    let remaining = total * fraction;
+    for (let index = 1; index < line.length; index++) {
+      const from = line[index - 1];
+      const to = line[index];
+      const segmentLength = Math.hypot(to.x - from.x, to.y - from.y);
+      if (remaining <= segmentLength || index === line.length - 1) {
+        const amount = segmentLength === 0 ? 0 : Math.min(1, remaining / segmentLength);
+        return { x: from.x + (to.x - from.x) * amount, y: from.y + (to.y - from.y) * amount };
+      }
+      remaining -= segmentLength;
+    }
+    return { ...line[line.length - 1] };
+  };
+  const sampleCount = Math.max(2, Math.ceil(Math.max(length(railA), length(alignedRailB)) / 2.5));
+  const innerA: Point[] = [];
+  const innerB: Point[] = [];
+  for (let index = 0; index <= sampleCount; index++) {
+    const fraction = index / sampleCount;
+    const a = pointAt(railA, fraction);
+    const b = pointAt(alignedRailB, fraction);
+    const width = Math.hypot(b.x - a.x, b.y - a.y);
+    const amount = width < 1e-6 ? 0 : Math.min(0.35, insetMm / width);
+    innerA.push({ x: a.x + (b.x - a.x) * amount, y: a.y + (b.y - a.y) * amount });
+    innerB.push({ x: b.x + (a.x - b.x) * amount, y: b.y + (a.y - b.y) * amount });
+  }
+  return [innerA, innerB];
 }
 
 function nearestRungMidpoint(point: Point | undefined, rungs: Point[][]): Point | undefined {
